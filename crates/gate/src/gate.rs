@@ -794,10 +794,8 @@ mod tests {
 
     #[test]
     fn a_hacked_page_cant_reach_what_other_sites_stored() {
-        let real = [
-            stores(&Process::in_tab(SHOP), SHOP),
-            stores(&Process::inside(SHOP, NEWS), SHOP),
-        ];
+        let real =
+            [stores(&Process::in_tab(SHOP), SHOP), stores(&Process::inside(SHOP, NEWS), SHOP)];
         for process in [
             Process::in_tab(NEWS),
             Process::inside(WIDGET, NEWS),
