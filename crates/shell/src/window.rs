@@ -23,6 +23,7 @@ use winit::window::{Window, WindowId};
 
 use crate::chrome::{Action, Chrome, wants_pointer};
 use crate::downloads::{Downloads, State};
+use crate::memory::Memory;
 use crate::tab::{RequestLog, Tab};
 use crate::{controls, look, rules};
 
@@ -34,16 +35,21 @@ const ZOOM_STEP: f32 = 1.1;
 const MOST_OFFERS: usize = 5;
 
 /// Shows the window until the person closes it. Without a `url` it opens the start page.
-pub fn run(url: Option<Url>, temporary_folder: &Path) -> Result<(), EventLoopError> {
+pub fn run(
+    url: Option<Url>,
+    memory: Memory,
+    temporary_folder: &Path,
+) -> Result<(), EventLoopError> {
     let event_loop = EventLoop::<Signal>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let folder = temporary_folder.to_owned();
-    event_loop.run_app(&mut App { url, folder, proxy, browser: None })
+    event_loop.run_app(&mut App { url, memory: Some(memory), folder, proxy, browser: None })
 }
 
 struct App {
     /// The address to open first.
     url: Option<Url>,
+    memory: Option<Memory>,
     folder: std::path::PathBuf,
     proxy: EventLoopProxy<Signal>,
     browser: Option<Browser>,
@@ -63,8 +69,7 @@ struct Browser {
     /// All requests since the browser opened.
     session: RequestLog,
     downloads: Downloads,
-    /// The person wants to close the window, but files are still arriving.
-    wants_to_close: bool,
+    memory: Memory,
     /// Whether the window closes as soon as possible.
     closes: bool,
     pointer: PhysicalPosition<f64>,
@@ -84,6 +89,7 @@ impl Browser {
         event_loop: &ActiveEventLoop,
         proxy: &EventLoopProxy<Signal>,
         folder: &Path,
+        memory: Memory,
     ) -> Result<Self, SurfaceError> {
         // Screen readers have to be connected before the window appears.
         let attributes = Window::default_attributes()
@@ -120,7 +126,7 @@ impl Browser {
             chrome: Chrome::default(),
             session: RequestLog::default(),
             downloads: Downloads::new(Box::new(Waker(proxy.clone()))),
-            wants_to_close: false,
+            memory,
             closes: false,
             pointer: PhysicalPosition::default(),
             modifiers: ModifiersState::empty(),
@@ -188,7 +194,10 @@ impl Browser {
     fn act(&mut self, action: Action) {
         match action {
             Action::Open(url) => self.go_to(url),
-            Action::NewTab => self.select_tab(|tabs| tabs.open_last(Tab::default())),
+            Action::NewTab => {
+                self.chrome.show_settings(false);
+                self.select_tab(|tabs| tabs.open_last(Tab::default()));
+            }
             Action::SelectTab(index) => self.select_tab(|tabs| tabs.select(index)),
             Action::CloseTab(index) => self.close_tab(index),
             Action::Back => self.move_in_tab(Page::go_back),
@@ -197,6 +206,16 @@ impl Browser {
             Action::OpenInSystemBrowser => {
                 if let Some(url) = self.tabs.front().and_then(Tab::address) {
                     open_in_system_browser(&url);
+                }
+            }
+            Action::Bookmark => {
+                if !self.memory.is_open() {
+                    // The start page asks for the passphrase.
+                    self.act(Action::NewTab);
+                } else if let Some(tab) = self.tabs.front()
+                    && let Some(address) = tab.address()
+                {
+                    self.memory.toggle_bookmark(&tab.label(), &address);
                 }
             }
             Action::LeaveAddress => self.page_has_keyboard = self.page().is_some(),
@@ -216,7 +235,7 @@ impl Browser {
                 }
             }
             Action::CloseNow => self.closes = true,
-            Action::KeepOpen => self.wants_to_close = false,
+            Action::KeepOpen => self.chrome.wants_to_close = false,
         }
         self.window.request_redraw();
     }
@@ -249,7 +268,7 @@ impl Browser {
     /// Whether the window can close now. If not, it asks the person.
     fn may_close(&mut self) -> bool {
         self.closes |= self.downloads.unfinished() == 0;
-        self.wants_to_close = !self.closes;
+        self.chrome.wants_to_close = !self.closes;
         self.window.request_redraw();
         self.closes
     }
@@ -266,8 +285,8 @@ impl Browser {
         if self.downloads.work() {
             self.window.request_redraw();
         }
-        if self.wants_to_close && self.downloads.unfinished() == 0 {
-            self.wants_to_close = false;
+        if self.chrome.wants_to_close && self.downloads.unfinished() == 0 {
+            self.chrome.wants_to_close = false;
             self.closes = !self.downloads.has_failures();
         }
         let front = self.tabs.front_index();
@@ -365,7 +384,7 @@ impl Browser {
                 &mut self.tabs,
                 &self.session,
                 &self.downloads,
-                self.wants_to_close,
+                &mut self.memory,
                 &self.surface,
             );
         });
@@ -530,6 +549,14 @@ impl Browser {
                     "t" if control => self.act(Action::NewTab),
                     "w" if control => self.act(Action::CloseTab(front)),
                     "l" if control => self.edit_address(),
+                    "d" if control => self.act(Action::Bookmark),
+                    "," if control => {
+                        if self.page().is_some() {
+                            self.act(Action::NewTab);
+                        }
+                        self.chrome.show_settings(true);
+                        self.window.request_redraw();
+                    }
                     "r" => self.act(Action::Reload),
                     "+" | "=" => self.zoom(|zoom| zoom * ZOOM_STEP),
                     "-" => self.zoom(|zoom| zoom / ZOOM_STEP),
@@ -594,7 +621,8 @@ impl ApplicationHandler<Signal> for App {
         if self.browser.is_some() {
             return;
         }
-        match Browser::open(event_loop, &self.proxy, &self.folder) {
+        let Some(memory) = self.memory.take() else { return };
+        match Browser::open(event_loop, &self.proxy, &self.folder, memory) {
             Ok(mut browser) => {
                 match self.url.take() {
                     Some(url) => browser.go_to(url),

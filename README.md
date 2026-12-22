@@ -21,6 +21,7 @@ These are goals. The list below is what works today, and each line has a test.
 - A website whose certificate is wrong doesn't open, and there is no way around it.
 - A file is saved only if you say so. Its name can't pretend to be a different kind of file, programs come with a warning, and Windows is told that the file is from the internet.
 - Every website runs in its own process, and a widget inside it in another one.
+- Bookmarks and settings are kept in an encrypted file that only your Windows account can open. You can add a passphrase. If the file is damaged, Cadence says so and doesn't use it.
 - Cookies, history and everything else a website stores are thrown away when you close the browser. If the browser is killed, the next start cleans up.
 - The browser sends nothing by itself: no updates, no statistics, no suggestions while you type.
 
@@ -28,10 +29,12 @@ These are goals. The list below is what works today, and each line has a test.
 
 - Websites can still compare details such as your internet address, screen size and fonts to guess that you are the same person.
 - A page process is not fully locked in yet. See phase 4 of the plan.
-- Bookmarks, choosing a file or a colour, sign-in pop-ups of websites, and screen reader support for page content.
+- Choosing a file or a colour, sign-in pop-ups of websites, and screen reader support for page content.
 - If a page process is killed, its page freezes until you reload it.
 
 ## What it won't do
+
+It can't protect your bookmarks from a harmful program that you run on your own computer, because Windows opens the file for that program too.
 
 It won't make you anonymous. If your safety depends on anonymity, use [Tor Browser](https://www.torproject.org).
 

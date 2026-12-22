@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cadence_core::{AddressError, Tabs, Url, is_program, parse_address, site};
+use cadence_core::{AddressError, Search, Tabs, Url, is_program, parse_address, site};
 use cadence_engine::{Download, Failure, WindowSurface};
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use egui::text_edit::TextEditState;
@@ -18,6 +18,8 @@ use winit::dpi::PhysicalSize;
 use crate::controls;
 use crate::downloads::{self, Downloads, State};
 use crate::look::{self, BAIZE, BRASS, CHALK, DEEP, FADED, INK, LIFTED, MIST};
+use crate::memory::Memory;
+use crate::start::StartPage;
 use crate::tab::{RequestLog, Tab};
 
 const TAB_HEIGHT: f32 = 34.0;
@@ -39,6 +41,8 @@ pub enum Action {
     Forward,
     Reload,
     OpenInSystemBrowser,
+    /// Adds the page to the bookmarks, or removes it.
+    Bookmark,
     /// The person is done with the address, so typing goes to the page again.
     LeaveAddress,
     /// The answer to a file that a website offers.
@@ -54,11 +58,14 @@ pub enum Action {
 
 /// What the browser's own parts need to remember between two pictures.
 pub struct Chrome {
+    /// The person wants to close the window, but files are still arriving.
+    pub wants_to_close: bool,
     /// The text in the address field.
     address: String,
     error: Option<AddressError>,
     wants_address: bool,
     letters: look::MoreLetters,
+    start: StartPage,
     /// The tab in front and how many files it offers, and since when.
     questions: (usize, usize),
     asked: Instant,
@@ -69,10 +76,12 @@ pub struct Chrome {
 impl Default for Chrome {
     fn default() -> Self {
         Self {
+            wants_to_close: false,
             address: String::new(),
             error: None,
             wants_address: false,
             letters: look::MoreLetters::default(),
+            start: StartPage::default(),
             questions: (0, 0),
             asked: Instant::now(),
             page_area: Rect::NOTHING,
@@ -86,6 +95,11 @@ impl Chrome {
     }
 
     /// Puts the cursor in the address field the next time the window is drawn.
+    /// Whether tabs without a page show the settings or the start page.
+    pub fn show_settings(&mut self, settings: bool) {
+        self.start.show_settings(settings);
+    }
+
     pub fn go_to_address(&mut self) {
         self.wants_address = true;
     }
@@ -97,16 +111,16 @@ impl Chrome {
         tabs: &mut Tabs<Tab>,
         session: &RequestLog,
         downloads: &Downloads,
-        wants_to_close: bool,
+        memory: &mut Memory,
         surface: &WindowSurface,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
         self.tab_strip(root, tabs, &mut actions);
         let front = tabs.front_index();
         if let Some(tab) = tabs.front_mut() {
-            self.toolbar(root, tab, &mut actions);
-            self.files(root, front, tab, downloads, wants_to_close, &mut actions);
-            self.page(root, tab, session, surface, &mut actions);
+            self.toolbar(root, tab, memory, &mut actions);
+            self.files(root, front, tab, downloads, &mut actions);
+            self.page(root, tab, session, memory, surface, &mut actions);
         }
         actions
     }
@@ -157,7 +171,7 @@ impl Chrome {
         );
     }
 
-    fn toolbar(&mut self, root: &mut Ui, tab: &Tab, actions: &mut Vec<Action>) {
+    fn toolbar(&mut self, root: &mut Ui, tab: &Tab, memory: &Memory, actions: &mut Vec<Action>) {
         let frame =
             Frame::new().fill(BAIZE).inner_margin(Margin { left: 8, right: 8, top: 7, bottom: 0 });
         Panel::top("toolbar").frame(frame).show_separator_line(false).resizable(false).show(
@@ -204,7 +218,20 @@ impl Chrome {
                             blocked_count(ui, tab.requests());
                         }
                         ui.add_space(8.0);
-                        self.address_field(ui, tab, actions);
+                        if let Some(address) = tab.address() {
+                            let (name, icon): (_, fn(&Painter, Pos2, Color32)) =
+                                if memory.contents().has_bookmark(&address) {
+                                    ("Remove from bookmarks (Ctrl+D)", full_ribbon)
+                                } else {
+                                    ("Add to bookmarks (Ctrl+D)", empty_ribbon)
+                                };
+                            if icon_button(ui, name, true, icon).clicked() {
+                                actions.push(Action::Bookmark);
+                            }
+                            ui.add_space(2.0);
+                        }
+                        let search = memory.contents().search;
+                        self.address_field(ui, tab, search, actions);
                     });
                 });
                 let (row, _) =
@@ -236,7 +263,6 @@ impl Chrome {
         front: usize,
         tab: &Tab,
         downloads: &Downloads,
-        wants_to_close: bool,
         actions: &mut Vec<Action>,
     ) {
         if tab.offers.is_empty() && downloads.items().is_empty() {
@@ -247,7 +273,7 @@ impl Chrome {
         Panel::top("files").frame(frame).show_separator_line(true).resizable(false).show(
             root,
             |ui| {
-                if wants_to_close {
+                if self.wants_to_close {
                     let text = match downloads.unfinished() {
                         1 => "Cadence closes as soon as this file is here.".to_owned(),
                         count => format!("Cadence closes as soon as these {count} files are here."),
@@ -276,7 +302,7 @@ impl Chrome {
         );
     }
 
-    fn address_field(&mut self, ui: &mut Ui, tab: &Tab, actions: &mut Vec<Action>) {
+    fn address_field(&mut self, ui: &mut Ui, tab: &Tab, search: Search, actions: &mut Vec<Action>) {
         let id = Id::new("address");
         let editing = ui.memory(|memory| memory.has_focus(id));
         let current = tab.address();
@@ -321,7 +347,7 @@ impl Chrome {
         if response.lost_focus() {
             self.error = None;
             if ui.input(|input| input.key_pressed(Key::Enter)) {
-                match parse_address(&self.address) {
+                match parse_address(&self.address, search) {
                     Ok(url) => actions.push(Action::Open(url)),
                     Err(AddressError::Empty) => {}
                     Err(error) => {
@@ -347,6 +373,7 @@ impl Chrome {
         root: &mut Ui,
         tab: &mut Tab,
         session: &RequestLog,
+        memory: &mut Memory,
         surface: &WindowSurface,
         actions: &mut Vec<Action>,
     ) {
@@ -356,7 +383,7 @@ impl Chrome {
             return;
         }
         let Some(page) = &tab.page else {
-            start_page(root, session);
+            self.start.show(root, session, memory, actions);
             return;
         };
 
@@ -466,7 +493,7 @@ fn blocked_count(ui: &mut Ui, requests: &RequestLog) {
 }
 
 /// One tick for every request, in order: up if it was sent, down and gold if it was blocked.
-fn ticks(painter: &Painter, row: Rect, requests: &[bool], spacing: f32) {
+pub fn ticks(painter: &Painter, row: Rect, requests: &[bool], spacing: f32) {
     let middle = row.center().y;
     painter.hline(row.x_range(), middle, Stroke::new(1.0, LIFTED));
     let spacing = spacing.min(row.width() / requests.len().max(1) as f32).max(1.0);
@@ -479,48 +506,6 @@ fn ticks(painter: &Painter, row: Rect, requests: &[bool], spacing: f32) {
             painter.vline(x, middle..=row.bottom() - 1.0, Stroke::new(width, BRASS));
         } else {
             painter.vline(x, row.top() + 2.0..=middle, Stroke::new(width, MIST));
-        }
-    }
-}
-
-/// Shown in a tab that has no page yet. The browser draws it itself, so it loads nothing.
-fn start_page(root: &mut Ui, session: &RequestLog) {
-    CentralPanel::default().frame(Frame::new().fill(DEEP)).show(root, |ui| {
-        let height = ui.available_height();
-        ui.add_space((height * 0.24).max(24.0));
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::hover());
-        ticks(ui.painter(), row, session.latest(), 7.0);
-        ui.add_space(28.0);
-
-        let side = ((ui.available_width() - 620.0) / 2.0).clamp(24.0, 160.0);
-        ui.horizontal(|ui| {
-            ui.add_space(side);
-            ui.vertical(|ui| {
-                ui.set_max_width(620.0);
-                ui.label(RichText::new(session_summary(session)).heading().color(CHALK));
-                ui.add_space(14.0);
-                ui.spacing_mut().item_spacing.y = 10.0;
-                ui.label("Cadence forgets when it closes. History, cookies and site data are deleted.");
-                ui.label(
-                    "This is an early version. It can't stop every harmful page from breaking out \
-                     yet, so don't use it for banking or important accounts.",
-                );
-                ui.add_space(18.0);
-                let credit = "Blocks ads and trackers with EasyList and EasyPrivacy by the EasyList \
-                              authors (easylist.to), used under CC BY-SA 3.0.";
-                ui.label(RichText::new(credit).small().color(MIST));
-            });
-        });
-    });
-}
-
-fn session_summary(session: &RequestLog) -> String {
-    match (session.total, session.blocked) {
-        (0, _) => "Cadence has sent nothing yet.".to_owned(),
-        (_, 0) => "No ads or trackers so far.".to_owned(),
-        (total, 1) => format!("1 of {total} requests was for an ad or a tracker. It was blocked."),
-        (total, blocked) => {
-            format!("{blocked} of {total} requests were for ads or trackers. All were blocked.")
         }
     }
 }
@@ -738,7 +723,7 @@ fn icon_button(
     response.on_hover_text(name)
 }
 
-fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
+pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
     if response.has_focus() {
         let stroke = Stroke::new(2.0, CHALK);
         ui.painter().rect_stroke(rect, 6.0, stroke, egui::StrokeKind::Inside);
@@ -749,6 +734,25 @@ fn chevron(painter: &Painter, center: Pos2, direction: f32, color: Color32) {
     let points = [(-2.5, -5.5), (3.0, 0.0), (-2.5, 5.5)];
     let points = points.map(|(x, y)| center + vec2(x * direction, y)).to_vec();
     painter.add(Shape::line(points, Stroke::new(1.8, color)));
+}
+
+/// The ribbon that marks a page in a book.
+const RIBBON: [(f32, f32); 5] = [(-4.5, -6.5), (4.5, -6.5), (4.5, 6.5), (0.0, 2.5), (-4.5, 6.5)];
+
+fn empty_ribbon(painter: &Painter, center: Pos2, color: Color32) {
+    let points = RIBBON.map(|(x, y)| center + vec2(x, y)).to_vec();
+    painter.add(Shape::closed_line(points, Stroke::new(1.6, color)));
+}
+
+fn full_ribbon(painter: &Painter, center: Pos2, color: Color32) {
+    // Only shapes without a notch can be filled, so this is the two halves of it.
+    for side in [-1.0, 1.0] {
+        let half = [(0.0, -6.5), (4.5, -6.5), (4.5, 6.5), (0.0, 2.5)];
+        let points = half.map(|(x, y)| center + vec2(x * side, y)).to_vec();
+        painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+    }
+    empty_ribbon(painter, center, color);
+    painter.vline(center.x, center.y - 6.5..=center.y + 2.5, Stroke::new(1.6, color));
 }
 
 fn reload_icon(painter: &Painter, center: Pos2, color: Color32) {
