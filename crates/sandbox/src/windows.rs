@@ -23,7 +23,6 @@ use windows_sys::Win32::System::JobObjects::{
     JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, SetInformationJobObject,
     TerminateJobObject,
 };
-use windows_sys::Win32::System::SystemServices::JOB_OBJECT_UILIMIT_ALL;
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
@@ -144,8 +143,9 @@ fn make_job() -> io::Result<OwnedHandle> {
         ..Default::default()
     };
     set_limits(&job, JobObjectExtendedLimitInformation, &limits)?;
-    // No clipboard, no windows of other programs, no logging off and so on.
-    let limits = JOBOBJECT_BASIC_UI_RESTRICTIONS { UIRestrictionsClass: JOB_OBJECT_UILIMIT_ALL };
+    // No clipboard, no windows of other programs, no logging off and so on. These are all limits that
+    // every Windows 10 knows. It refuses the newest one, which is about typing in other languages.
+    let limits = JOBOBJECT_BASIC_UI_RESTRICTIONS { UIRestrictionsClass: 0xff };
     set_limits(&job, JobObjectBasicUIRestrictions, &limits)?;
     Ok(job)
 }
