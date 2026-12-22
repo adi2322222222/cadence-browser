@@ -27,6 +27,9 @@ use windows_sys::Win32::System::JobObjects::{
     JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, SetInformationJobObject,
     TerminateJobObject,
 };
+use windows_sys::Win32::System::SystemServices::{
+    PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY, PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY_0,
+};
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
@@ -34,8 +37,8 @@ use windows_sys::Win32::System::Threading::{
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-    UpdateProcThreadAttribute, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION, ProcessSystemCallDisablePolicy, STARTF_USESTDHANDLES,
+    STARTUPINFOEXW, SetProcessMitigationPolicy, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows_sys::Win32::System::WindowsProgramming::{
     PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT, PROCESS_CREATION_CHILD_PROCESS_RESTRICTED,
@@ -128,7 +131,27 @@ pub fn enter_page_process() -> io::Result<()> {
     let desk: usize = desk.parse().map_err(io::Error::other)?;
     // SAFETY: the browser made this handle for us alone, and this runs only once.
     cloakroom::use_desk(unsafe { OwnedHandle::from_raw_handle(desk as _) });
-    Ok(())
+    give_up_windows()
+}
+
+/// Closes off win32k, the part of the Windows kernel for windows and drawing. Attackers like it,
+/// and a page process has no window.
+///
+/// This can't be part of `MITIGATIONS`, because then the libraries that belong to win32k fail to
+/// load and the process doesn't start. Windows refuses it once a thread has used win32k.
+fn give_up_windows() -> io::Result<()> {
+    let no_win32k = PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY {
+        Anonymous: PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY_0 { Flags: 1 },
+    };
+    let policy: *const PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY = &no_win32k;
+    // SAFETY: the pointer and the size describe `no_win32k`, which is the structure for this policy.
+    check(unsafe {
+        SetProcessMitigationPolicy(
+            ProcessSystemCallDisablePolicy,
+            policy.cast(),
+            size_of_val(&no_win32k),
+        )
+    })
 }
 
 fn check(ok: i32) -> io::Result<()> {

@@ -76,11 +76,13 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 7. Fonts from inside the container
 
-- **Where:** one file in `third_party/servo-fonts-traits` (`font_identifier.rs`) and two in `third_party/servo-fonts` (`platform/windows`), copies of the published 0.9.0. Changed places are marked "Cadence patch 7".
-- **Why:** Servo's page processes ask Windows for a font by its name. In the container, Windows answers that there are no fonts, so pages had no text.
-- **What changed:** the browser looks up the file of each font, and the page process opens that file itself. It may only read the shared fonts folder. Fonts that a person installed only for themselves are left out: the container can't read them, and websites could recognise the person by them.
+- **Where:** `font_identifier.rs` in `third_party/servo-fonts-traits`, two files in `platform/windows` in `third_party/servo-fonts` (copies of the published 0.9.0), and `crates/typeface`. Changed places are marked "Cadence patch 7".
+- **Why:** Servo's page processes ask Windows for a font by its name. In the container, Windows answers that there are no fonts, so pages had no text. Its font library is slow there too: up to 0.7 seconds for each new font on the build server.
+- **What changed:**
+  - The browser looks up the file of each font, and the page process opens that file itself. It can only read the shared fonts folder. Fonts that a person installed only for themselves are left out: the container can't read them, and websites could recognise the person by them.
+  - Page processes measure fonts with `skrifa`, a library written in Rust that Servo already uses. `crates/typeface` follows the rules of Windows, so pages look the same.
 - **A hacked page** can put another file name in its answer. The browser then opens a different font from the shared folder and nothing else.
-- **Test:** `crates/sandbox/tests/fonts.rs`.
+- **Tests:** `crates/sandbox/tests/fonts.rs`, and `crates/typeface/tests/like_windows.rs`, which compares every font that comes with Windows.
 - **Delete it when:** Servo looks up fonts in the browser process on Windows.
 
 ## 10. The cache is separate for every website

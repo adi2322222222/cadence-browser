@@ -255,6 +255,9 @@ version = "0.3"
 [target.'cfg(target_os = "windows")'.dependencies.wio]
 version = "0.2"
 
+[target.'cfg(target_os = "windows")'.dependencies.cadence-typeface]
+path = "../../crates/typeface"
+
 [lints.clippy]
 manual_string_new = "warn"
 

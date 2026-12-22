@@ -47,21 +47,33 @@ impl Measures {
         };
         let underline = style.underline.unwrap_or_default();
         let strikethrough = style.strike_through.unwrap_or_default();
+        let thickness = |wanted| if wanted == 0. { (units_per_em / 14.).round() } else { wanted };
         Self {
             units_per_em,
             ascent,
             descent,
             line_gap,
             x_height: match metrics.x_height.unwrap_or_default().to_f32() {
-                0. => units_per_em / 2.,
+                0. => height_of_x(font).unwrap_or(units_per_em / 2.),
                 height => height,
             },
             underline_position: underline.position.to_f32(),
-            underline_thickness: underline.thickness.to_f32(),
+            underline_thickness: thickness(underline.thickness.to_f32()),
             strikethrough_position: strikethrough.position.to_f32(),
-            strikethrough_thickness: strikethrough.thickness.to_f32(),
+            strikethrough_thickness: thickness(strikethrough.thickness.to_f32()),
         }
     }
+}
+
+fn height_of_x(font: &Font) -> Option<f32> {
+    let [_, bottom, _, height] = bounds(font, glyph(font, 'x')?)?;
+    Some(bottom + height)
+}
+
+/// How much wider and higher a glyph gets if a program makes it bold, because the font has no bold
+/// version.
+pub fn bold_extra(font: &Font) -> f32 {
+    (f32::from(font.units_per_em()) / 50.).ceil()
 }
 
 /// The glyph for a character. `None` if the font has none.

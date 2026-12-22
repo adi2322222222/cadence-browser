@@ -12,6 +12,7 @@ use std::{env, fs};
 use cadence_sandbox::PageProcess;
 use ipc_channel::ipc::{self, IpcOneShotServer, IpcSender};
 use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, OpenClipboard};
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualProtect,
@@ -42,6 +43,11 @@ fn attacks((folder, port, browser): &Target) -> Vec<(&'static str, bool)> {
     };
     // SAFETY: no window has to be named, and the clipboard is closed right away.
     let clipboard = unsafe { OpenClipboard(null_mut()) != 0 && CloseClipboard() != 0 };
+    // SAFETY: null stands for the whole screen, and the result is given back right away.
+    let screen = unsafe {
+        let screen = GetDC(null_mut());
+        !screen.is_null() && ReleaseDC(null_mut(), screen) != 0
+    };
     // Inside the container Windows doesn't even start its network library, and Rust panics.
     let finds = |address: &str| {
         let found = catch_unwind(|| address.to_socket_addrs().ok().and_then(|mut all| all.next()));
@@ -66,6 +72,7 @@ fn attacks((folder, port, browser): &Target) -> Vec<(&'static str, bool)> {
         ("copy handles of the browser", opens(PROCESS_DUP_HANDLE)),
         ("look at the browser process", opens(PROCESS_QUERY_LIMITED_INFORMATION)),
         ("use the clipboard", clipboard),
+        ("draw on the screen", screen),
     ]
 }
 
@@ -116,6 +123,6 @@ fn a_hostile_page_process_gets_nowhere() {
         println!("in the container: {result}");
     }
     assert_eq!(page.wait().unwrap(), 0);
-    assert_eq!(results.len(), 13);
+    assert_eq!(results.len(), 14);
     assert!(results.iter().all(|result| result.ends_with(": blocked")));
 }
