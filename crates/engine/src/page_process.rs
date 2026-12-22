@@ -3,6 +3,7 @@
 //! Servo starts it by running our own program again with `--content-process <token>`.
 
 use std::panic::PanicHookInfo;
+use std::path::Path;
 
 /// Returns the token if this program was started to run pages.
 pub fn page_process_token(mut args: impl Iterator<Item = String>) -> Option<String> {
@@ -13,7 +14,18 @@ pub fn page_process_token(mut args: impl Iterator<Item = String>) -> Option<Stri
 /// Runs pages until the browser no longer needs this process.
 pub fn run_page_process(token: String) {
     report_panics();
+    // Servo writes files that a page unpacks from a form into the temporary folder and can leave
+    // them there. A page process has no business on the disk, so give it a folder that can't exist.
+    set_temporary_folder(Path::new("\0"));
     servo::run_content_process(token);
+}
+
+/// Sends everything that Servo stores in the temporary folder to `folder` instead.
+pub(crate) fn set_temporary_folder(folder: &Path) {
+    if let Err(current) = tempfile::env::override_temp_dir(folder) {
+        // This would leave site data where nothing deletes it.
+        assert!(current == folder, "the temporary folder is already {}", current.display());
+    }
 }
 
 /// Servo learns that a page crashed by reading the log, so every panic has to be logged.

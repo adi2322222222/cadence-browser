@@ -9,8 +9,8 @@ pub(crate) fn options() -> Opts {
         multiprocess: true,
         // A page that crashes must not take the whole browser with it.
         hard_fail: false,
-        // Without a folder, Servo keeps site data in memory or in a temporary folder that it
-        // deletes when the browser closes.
+        // Without a folder, Servo keeps cookies and most site data in memory. It writes the rest
+        // to the temporary folder that `Engine::start` sets.
         config_dir: None,
         temporary_storage: true,
         ..Opts::default()
@@ -23,6 +23,24 @@ pub(crate) fn preferences() -> Preferences {
         // JIT or WebAssembly. This switches both off, and the page process then forbids new
         // machine code altogether.
         js_disable_jit: true,
+
+        // Every address opens over HTTPS, apart from programs on this computer.
+        network_enforce_tls_enabled: true,
+        network_enforce_tls_localhost: false,
+        // An empty path means that Servo keeps no copies of pages on disk.
+        network_http_disk_cache: String::new(),
+        network_local_directory_listing_enabled: false,
+
+        // Pages can't ask about devices, places or the clipboard. Most of these are off in
+        // Servo already. They are listed so that an upgrade can't switch one on unnoticed.
+        devtools_server_enabled: false,
+        dom_async_clipboard_enabled: false,
+        dom_bluetooth_enabled: false,
+        dom_gamepad_enabled: false,
+        dom_geolocation_enabled: false,
+        dom_notification_enabled: false,
+        dom_webrtc_enabled: false,
+        dom_webxr_enabled: false,
         ..Preferences::default()
     }
 }

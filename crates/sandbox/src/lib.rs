@@ -8,6 +8,9 @@
 #[cfg(windows)]
 mod windows;
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 /// One lock, and whether the operating system accepted it.
 #[derive(Debug)]
 pub struct Lock {
@@ -17,11 +20,13 @@ pub struct Lock {
 
 /// Applies every lock to the current process and reports each result.
 ///
-/// The locks can't be undone, so call this only in a page process. On systems
-/// other than Windows there are no locks yet and the list is empty.
+/// The locks can't be undone, so call this only in a page process. Linux has only the first
+/// lock, because it is there for development.
 pub fn lock_down_page_process() -> Vec<Lock> {
     #[cfg(windows)]
     return windows::lock_down_page_process();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return linux::lock_down_page_process();
+    #[cfg(not(any(windows, target_os = "linux")))]
     return Vec::new();
 }

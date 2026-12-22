@@ -1,73 +1,523 @@
-//! The browser window.
+//! The browser window: it passes events to the page or to the browser's own parts.
 
-use cadence_engine::{Engine, EventLoopWaker, Page, PageEvent, Surface, SurfaceError, Url};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use cadence_core::{Tabs, Url};
+use cadence_engine::{
+    Control, ControlId, Engine, EventLoopWaker, Page, PageEvent, SurfaceError, WindowSurface,
+};
+use egui_glow::EguiGlow;
+use egui_winit::accesskit_winit;
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalPosition;
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::error::EventLoopError;
-use winit::event::{MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::event::{
+    ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, StartCause, WindowEvent,
+};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
+
+use crate::chrome::{Action, Chrome, wants_pointer};
+use crate::tab::{RequestLog, Tab};
+use crate::{controls, look, rules};
 
 /// How far one notch of a mouse wheel scrolls.
 const PIXELS_PER_LINE: f64 = 76.0;
+const ZOOM_STEP: f32 = 1.1;
 
-/// Shows `url` in a window until the person closes it.
-pub fn run(url: Url) -> Result<(), EventLoopError> {
-    let event_loop = EventLoop::<Wake>::with_user_event().build()?;
-    let waker = Waker(event_loop.create_proxy());
-    event_loop.run_app(&mut App { url, waker, browser: None })
+/// Shows the window until the person closes it. Without a `url` it opens the start page.
+pub fn run(url: Option<Url>, temporary_folder: &Path) -> Result<(), EventLoopError> {
+    let event_loop = EventLoop::<Signal>::with_user_event().build()?;
+    let proxy = event_loop.create_proxy();
+    let folder = temporary_folder.to_owned();
+    event_loop.run_app(&mut App { url, folder, proxy, browser: None })
 }
 
 struct App {
-    url: Url,
-    waker: Waker,
+    /// The address to open first.
+    url: Option<Url>,
+    folder: std::path::PathBuf,
+    proxy: EventLoopProxy<Signal>,
     browser: Option<Browser>,
 }
 
 /// Everything that exists only while the window is open.
 ///
-/// Fields are dropped in this order: the page has to go before the engine, and both
-/// before the window they draw on.
+/// Fields are dropped in this order: pages have to go before the engine, and everything before
+/// the window they draw on.
 struct Browser {
-    page: Page,
+    tabs: Tabs<Tab>,
     engine: Engine,
+    ui: EguiGlow,
+    surface: WindowSurface,
     window: Window,
+    chrome: Chrome,
+    /// All requests since the browser opened.
+    session: RequestLog,
     pointer: PhysicalPosition<f64>,
+    modifiers: ModifiersState,
+    /// Whether typing goes to the page or to the browser's own parts.
+    page_has_keyboard: bool,
+    /// The button that went down on the page. The page also gets it when it goes up elsewhere.
+    pressed_on_page: Option<MouseButton>,
+    pointer_on_page: bool,
+    /// The text field in the page that receives text from an input method.
+    text_field: Option<ControlId>,
+    next_drawing: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Browser {
-    fn open(event_loop: &ActiveEventLoop, url: Url, waker: Waker) -> Result<Self, SurfaceError> {
-        let window =
-            event_loop.create_window(Window::default_attributes().with_title("Cadence"))?;
-        let surface = Surface::window(&window, window.inner_size())?;
-        let engine = Engine::start(Box::new(waker));
-        let page = engine.open(url, &surface, window.scale_factor() as f32);
-        Ok(Self { page, engine, window, pointer: PhysicalPosition::default() })
+    fn open(
+        event_loop: &ActiveEventLoop,
+        proxy: &EventLoopProxy<Signal>,
+        folder: &Path,
+    ) -> Result<Self, SurfaceError> {
+        // Screen readers have to be connected before the window appears.
+        let attributes = Window::default_attributes()
+            .with_title("Cadence")
+            .with_inner_size(LogicalSize::new(1200.0, 800.0))
+            .with_min_inner_size(LogicalSize::new(420.0, 320.0))
+            .with_visible(false);
+        let window = event_loop.create_window(attributes)?;
+        let surface = WindowSurface::new(&window, window.inner_size())?;
+        let mut ui = EguiGlow::new(event_loop, surface.gl(), None, None, false);
+        ui.egui_winit.init_accesskit(event_loop, &window, proxy.clone());
+        look::apply(&ui.egui_ctx);
+
+        let next_drawing = Arc::new(Mutex::new(None::<Instant>));
+        let next = next_drawing.clone();
+        ui.egui_ctx.set_request_repaint_callback(move |request| {
+            let time = Instant::now().checked_add(request.delay);
+            let mut next = next.lock().unwrap_or_else(|error| error.into_inner());
+            *next = match (*next, time) {
+                (Some(earlier), Some(time)) => Some(earlier.min(time)),
+                (earlier, time) => earlier.or(time),
+            };
+        });
+
+        let engine = Engine::start(Box::new(Waker(proxy.clone())), folder, rules::rules());
+        window.set_visible(true);
+        window.request_redraw();
+        Ok(Self {
+            tabs: Tabs::new(Tab::default()),
+            engine,
+            ui,
+            surface,
+            window,
+            chrome: Chrome::default(),
+            session: RequestLog::default(),
+            pointer: PhysicalPosition::default(),
+            modifiers: ModifiersState::empty(),
+            page_has_keyboard: false,
+            pressed_on_page: None,
+            pointer_on_page: false,
+            text_field: None,
+            next_drawing,
+        })
     }
 
-    /// Lets Servo work and shows what changed.
-    fn update(&self) {
-        self.engine.work();
-        for event in self.page.take_events() {
-            match event {
-                PageEvent::NewFrame => self.window.request_redraw(),
-                PageEvent::TitleChanged(title) => {
-                    self.window.set_title(title.as_deref().unwrap_or("Cadence"));
+    fn page(&self) -> Option<&Page> {
+        self.tabs.front().filter(|tab| !tab.crashed)?.page.as_ref()
+    }
+
+    /// Opens `url` in the tab in front.
+    fn go_to(&mut self, url: Url) {
+        let scale = self.window.scale_factor() as f32;
+        let Some(tab) = self.tabs.front_mut() else { return };
+        tab.ask_for(url.clone());
+        if let Some(page) = &tab.page {
+            page.load(url);
+        } else {
+            let page = self.engine.open(url, &self.surface.pages(), scale);
+            page.show();
+            tab.page = Some(page);
+        }
+        self.page_has_keyboard = true;
+        self.window.request_redraw();
+    }
+
+    fn select_tab(&mut self, choose: impl FnOnce(&mut Tabs<Tab>)) {
+        self.leave_front_tab();
+        choose(&mut self.tabs);
+        self.show_front_tab();
+    }
+
+    fn close_tab(&mut self, index: usize) {
+        self.select_tab(|tabs| drop(tabs.close(index)));
+    }
+
+    fn leave_front_tab(&mut self) {
+        if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref()) {
+            page.hide();
+        }
+        self.pressed_on_page = None;
+        self.pointer_on_page = false;
+        self.stop_text_input();
+    }
+
+    fn show_front_tab(&mut self) {
+        // Give up what was typed in the address field, since it belongs to the other tab.
+        self.ui.egui_ctx.memory_mut(|memory| memory.stop_text_input());
+        if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref()) {
+            page.show();
+            self.page_has_keyboard = true;
+        } else {
+            self.page_has_keyboard = false;
+            self.chrome.go_to_address();
+        }
+        self.window.request_redraw();
+    }
+
+    fn act(&mut self, action: Action) {
+        match action {
+            Action::Open(url) => self.go_to(url),
+            Action::NewTab => self.select_tab(|tabs| tabs.open_last(Tab::default())),
+            Action::SelectTab(index) => self.select_tab(|tabs| tabs.select(index)),
+            Action::CloseTab(index) => self.close_tab(index),
+            Action::Back => self.with_page(Page::go_back),
+            Action::Forward => self.with_page(Page::go_forward),
+            Action::Reload => {
+                if let Some(tab) = self.tabs.front_mut() {
+                    tab.crashed = false;
                 }
-                PageEvent::Crashed(_) => self.window.set_title("This page crashed"),
-                PageEvent::Loaded => {}
+                self.with_page(Page::reload);
+            }
+            Action::OpenInSystemBrowser => {
+                if let Some(url) = self.tabs.front().and_then(Tab::address) {
+                    open_in_system_browser(&url);
+                }
+            }
+            Action::LeaveAddress => self.page_has_keyboard = self.page().is_some(),
+        }
+        self.window.request_redraw();
+    }
+
+    fn with_page(&self, act: impl FnOnce(&Page)) {
+        if let Some(page) = self.page() {
+            act(page);
+        }
+    }
+
+    /// Lets Servo work and takes in what changed.
+    fn update(&mut self) {
+        self.engine.work();
+        let front = self.tabs.front_index();
+        let mut opened = Vec::new();
+        let mut closed = Vec::new();
+        let mut redraw = false;
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            let events = tab.page.as_ref().map(Page::take_events).unwrap_or_default();
+            for event in events {
+                // A new picture matters only if someone can see it.
+                redraw |= index == front || !matches!(event, PageEvent::NewFrame);
+                match event {
+                    PageEvent::NewFrame => {}
+                    PageEvent::Changed => tab.page_changed(),
+                    PageEvent::Loaded => tab.arrived(),
+                    PageEvent::Leaving => tab.leave(),
+                    PageEvent::Requested { url, blocked } => {
+                        if tab.add_request(url, blocked) {
+                            self.session.add(blocked);
+                        }
+                    }
+                    PageEvent::Crashed(reason) => {
+                        eprintln!("cadence: a page crashed: {reason}");
+                        tab.crashed = true;
+                        tab.controls.clear();
+                    }
+                    PageEvent::Opened(page) => opened.push(page),
+                    PageEvent::Closed => closed.push(index),
+                    PageEvent::Control(Control::InputMethod(field)) => {
+                        if index == front {
+                            let place = field.position();
+                            let top =
+                                self.chrome.page_area().top() * self.window.scale_factor() as f32;
+                            self.text_field = Some(field.id());
+                            self.window.set_ime_allowed(true);
+                            self.window.set_ime_cursor_area(
+                                PhysicalPosition::new(place.min.x, place.min.y + top as i32),
+                                PhysicalSize::new(place.width(), place.height()),
+                            );
+                        }
+                    }
+                    PageEvent::Control(control) => {
+                        if controls::is_supported(&control) {
+                            tab.controls.push(control);
+                        }
+                    }
+                    PageEvent::ControlGone(id) => {
+                        tab.controls.retain(|control| control.id() != id);
+                        if self.text_field == Some(id) {
+                            self.text_field = None;
+                            self.window.set_ime_allowed(false);
+                        }
+                    }
+                }
             }
         }
+        for index in closed.into_iter().rev() {
+            self.close_tab(index);
+        }
+        for page in opened {
+            self.select_tab(|tabs| tabs.open(Tab::with_page(page)));
+        }
+        if redraw {
+            self.window.request_redraw();
+        }
+    }
+
+    fn stop_text_input(&mut self) {
+        if self.text_field.take().is_some() {
+            self.window.set_ime_allowed(false);
+        }
+    }
+
+    fn draw(&mut self) {
+        *self.next_drawing.lock().unwrap_or_else(|error| error.into_inner()) = None;
+        let title = self.tabs.front().map(Tab::label).filter(|label| label != "New tab");
+        self.window.set_title(title.as_deref().unwrap_or("Cadence"));
+
+        self.surface.activate();
+        let mut actions = Vec::new();
+        self.ui.run(&self.window, |root| {
+            actions = self.chrome.show(root, &mut self.tabs, &self.session, &self.surface);
+        });
+        self.surface.prepare();
+        self.ui.paint(&self.window);
+        self.surface.present();
+        for action in actions {
+            self.act(action);
+        }
+        self.update_cursor();
+    }
+
+    /// Lets the page choose the pointer while it is over the page.
+    fn update_cursor(&self) {
+        if !self.pointer_on_page {
+            self.window.set_cursor_visible(true);
+            return;
+        }
+        let Some(page) = self.page() else { return };
+        let cursor = page.cursor();
+        self.window.set_cursor_visible(cursor.is_some());
+        if let Some(cursor) = cursor {
+            self.window.set_cursor(cursor);
+        }
+    }
+
+    /// Whether the pointer is over the page and nothing covers it there.
+    fn is_over_page(&self) -> bool {
+        let position = self.pointer.to_logical::<f32>(self.window.scale_factor());
+        let position = egui::pos2(position.x, position.y);
+        !wants_pointer(&self.ui.egui_ctx, &self.chrome, self.tabs.front(), position)
+    }
+
+    /// The pointer's place in the page, in pixels.
+    fn place_in_page(&self) -> (f32, f32) {
+        let area = self.chrome.page_area().min * self.window.scale_factor() as f32;
+        (self.pointer.x as f32 - area.x, self.pointer.y as f32 - area.y)
+    }
+
+    fn window_event(&mut self, event: &WindowEvent) {
+        match event {
+            WindowEvent::RedrawRequested => return self.draw(),
+            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+                self.surface.resize(*size);
+                self.window.request_redraw();
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                let pages = self.tabs.iter().filter_map(|tab| tab.page.as_ref());
+                pages.for_each(|page| page.set_scale(*scale_factor as f32));
+            }
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.pointer = *position;
+                self.move_pointer();
+            }
+            WindowEvent::CursorLeft { .. } if self.pointer_on_page => {
+                self.pointer_on_page = false;
+                self.with_page(Page::pointer_left);
+            }
+            WindowEvent::MouseInput { state, button, .. } if self.mouse_button(*button, *state) => {
+                return;
+            }
+            WindowEvent::MouseWheel { delta, .. } if self.is_over_page() => {
+                let delta = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => {
+                        (f64::from(*x) * PIXELS_PER_LINE, f64::from(*y) * PIXELS_PER_LINE)
+                    }
+                    MouseScrollDelta::PixelDelta(delta) => (delta.x, delta.y),
+                };
+                let place = self.place_in_page();
+                return self.with_page(|page| page.scroll(delta, place, self.modifiers));
+            }
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
+                if event.state == ElementState::Pressed && self.shortcut(event) {
+                    return;
+                }
+                if self.is_typing_in_page() {
+                    return self.with_page(|page| page.key(event, self.modifiers));
+                }
+            }
+            WindowEvent::Ime(event) if self.is_typing_in_page() => {
+                if self.text_field.is_some() || !matches!(event, Ime::Enabled) {
+                    self.with_page(|page| page.input_method(event));
+                }
+                return;
+            }
+            _ => {}
+        }
+        if self.ui.on_window_event(&self.window, event).repaint {
+            self.window.request_redraw();
+        }
+    }
+
+    fn is_typing_in_page(&self) -> bool {
+        let covered = self.tabs.front().is_some_and(|tab| !tab.controls.is_empty());
+        self.page_has_keyboard && self.page().is_some() && !covered
+    }
+
+    fn move_pointer(&mut self) {
+        let over_page = self.is_over_page() || self.pressed_on_page.is_some();
+        let place = self.place_in_page();
+        if over_page {
+            self.with_page(|page| page.pointer_moved(place));
+        } else if self.pointer_on_page {
+            self.with_page(Page::pointer_left);
+        }
+        if over_page != self.pointer_on_page {
+            self.pointer_on_page = over_page;
+            self.update_cursor();
+        }
+    }
+
+    /// Handles a mouse button. Returns whether it was for the page.
+    fn mouse_button(&mut self, button: MouseButton, state: ElementState) -> bool {
+        match (button, state) {
+            (MouseButton::Back, ElementState::Pressed) => self.act(Action::Back),
+            (MouseButton::Forward, ElementState::Pressed) => self.act(Action::Forward),
+            (MouseButton::Back | MouseButton::Forward, ElementState::Released) => {}
+            (_, ElementState::Pressed) if self.is_over_page() => {
+                self.pressed_on_page = Some(button);
+                self.page_has_keyboard = true;
+                self.ui.egui_ctx.memory_mut(|memory| memory.stop_text_input());
+                let place = self.place_in_page();
+                self.with_page(|page| page.mouse_button(button, state, place));
+                self.window.request_redraw();
+            }
+            (_, ElementState::Released) if self.pressed_on_page == Some(button) => {
+                self.pressed_on_page = None;
+                let place = self.place_in_page();
+                self.with_page(|page| page.mouse_button(button, state, place));
+            }
+            (_, ElementState::Pressed) => {
+                // A click on the browser's own parts takes the keyboard away from the page.
+                if self.tabs.front().is_none_or(|tab| tab.controls.is_empty()) {
+                    self.page_has_keyboard = false;
+                }
+                return false;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Runs a keyboard shortcut of the browser. Pages can't see or change these.
+    fn shortcut(&mut self, event: &KeyEvent) -> bool {
+        let control = self.modifiers == ModifiersState::CONTROL;
+        let control_shift = self.modifiers == ModifiersState::CONTROL | ModifiersState::SHIFT;
+        let alt = self.modifiers == ModifiersState::ALT;
+        let plain = self.modifiers.is_empty();
+        let front = self.tabs.front_index();
+        match &event.logical_key {
+            Key::Named(NamedKey::Tab) if control => self.select_tab(Tabs::select_next),
+            Key::Named(NamedKey::Tab) if control_shift => self.select_tab(Tabs::select_previous),
+            Key::Named(NamedKey::ArrowLeft) if alt => self.act(Action::Back),
+            Key::Named(NamedKey::ArrowRight) if alt => self.act(Action::Forward),
+            Key::Named(NamedKey::BrowserBack) => self.act(Action::Back),
+            Key::Named(NamedKey::BrowserForward) => self.act(Action::Forward),
+            Key::Named(NamedKey::F5) if plain => self.act(Action::Reload),
+            Key::Named(NamedKey::F6) if plain => self.edit_address(),
+            Key::Character(text) if control || control_shift => {
+                match text.to_lowercase().as_str() {
+                    "t" if control => self.act(Action::NewTab),
+                    "w" if control => self.act(Action::CloseTab(front)),
+                    "l" if control => self.edit_address(),
+                    "r" => self.act(Action::Reload),
+                    "+" | "=" => self.zoom(|zoom| zoom * ZOOM_STEP),
+                    "-" => self.zoom(|zoom| zoom / ZOOM_STEP),
+                    "0" if control => self.zoom(|_| 1.0),
+                    "9" if control => self.select_tab(|tabs| tabs.select(tabs.len() - 1)),
+                    _ => match digit(event.physical_key).filter(|_| control) {
+                        Some(number) => self.select_tab(|tabs| tabs.select(number - 1)),
+                        None => return false,
+                    },
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn zoom(&self, change: impl FnOnce(f32) -> f32) {
+        self.with_page(|page| page.set_zoom(change(page.zoom()).clamp(0.3, 5.0)));
+    }
+
+    fn edit_address(&mut self) {
+        self.page_has_keyboard = false;
+        self.chrome.go_to_address();
+        self.window.request_redraw();
     }
 }
 
-impl ApplicationHandler<Wake> for App {
+impl Drop for Browser {
+    fn drop(&mut self) {
+        self.surface.activate();
+        self.ui.destroy();
+    }
+}
+
+/// The digit from 1 to 8 on this key, whatever the keyboard layout writes there.
+fn digit(key: PhysicalKey) -> Option<usize> {
+    let PhysicalKey::Code(code) = key else { return None };
+    let digits = [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+    ];
+    digits.iter().position(|digit| *digit == code).map(|index| index + 1)
+}
+
+fn open_in_system_browser(url: &Url) {
+    // Windows starts a program for some other kinds of address.
+    if matches!(url.scheme(), "http" | "https")
+        && let Err(error) = open::that_detached(url.as_str())
+    {
+        eprintln!("cadence: can't open the system browser: {error}");
+    }
+}
+
+impl ApplicationHandler<Signal> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.browser.is_some() {
             return;
         }
-        match Browser::open(event_loop, self.url.clone(), self.waker.clone()) {
-            Ok(browser) => self.browser = Some(browser),
+        match Browser::open(event_loop, &self.proxy, &self.folder) {
+            Ok(mut browser) => {
+                match self.url.take() {
+                    Some(url) => browser.go_to(url),
+                    None => browser.edit_address(),
+                }
+                self.browser = Some(browser);
+            }
             Err(error) => {
                 eprintln!("cadence: {error}");
                 event_loop.exit();
@@ -75,40 +525,73 @@ impl ApplicationHandler<Wake> for App {
         }
     }
 
-    fn user_event(&mut self, _: &ActiveEventLoop, _: Wake) {
-        if let Some(browser) = &self.browser {
-            browser.update();
+    fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
+        if let (StartCause::ResumeTimeReached { .. }, Some(browser)) = (cause, &self.browser) {
+            browser.window.request_redraw();
+        }
+    }
+
+    fn user_event(&mut self, _: &ActiveEventLoop, signal: Signal) {
+        let Some(browser) = &mut self.browser else { return };
+        if let Signal::ScreenReader(event) = signal {
+            let ctx = &browser.ui.egui_ctx;
+            match event.window_event {
+                accesskit_winit::WindowEvent::InitialTreeRequested => ctx.enable_accesskit(),
+                accesskit_winit::WindowEvent::AccessibilityDeactivated => ctx.disable_accesskit(),
+                accesskit_winit::WindowEvent::ActionRequested(request) => {
+                    browser.ui.egui_winit.on_accesskit_action_request(request);
+                }
+            }
+            browser.window.request_redraw();
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(browser) = &mut self.browser else { return };
-        match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::RedrawRequested => browser.page.paint(),
-            WindowEvent::Resized(size) => browser.page.resize(size),
-            WindowEvent::CursorMoved { position, .. } => browser.pointer = position,
-            WindowEvent::MouseWheel { delta, .. } => {
-                let delta = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => {
-                        (f64::from(x) * PIXELS_PER_LINE, f64::from(y) * PIXELS_PER_LINE)
-                    }
-                    MouseScrollDelta::PixelDelta(delta) => (delta.x, delta.y),
-                };
-                browser.page.scroll(delta, (browser.pointer.x as f32, browser.pointer.y as f32));
-            }
-            _ => {}
+        if event == WindowEvent::CloseRequested {
+            event_loop.exit();
+            return;
         }
+        browser.window_event(&event);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(browser) = &mut self.browser else { return };
         browser.update();
+        if browser.tabs.is_empty() {
+            event_loop.exit();
+            return;
+        }
+        let next = *browser.next_drawing.lock().unwrap_or_else(|error| error.into_inner());
+        match next {
+            Some(time) if time <= Instant::now() => browser.window.request_redraw(),
+            Some(time) => event_loop.set_control_flow(ControlFlow::WaitUntil(time)),
+            None => event_loop.set_control_flow(ControlFlow::Wait),
+        }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        // Close every page before the program goes on to delete the temporary files.
+        self.browser = None;
     }
 }
 
-/// Sent to the event loop when Servo has work to do.
+/// Wakes the event loop.
 #[derive(Debug)]
-struct Wake;
+enum Signal {
+    /// Servo has work to do.
+    Work,
+    ScreenReader(accesskit_winit::Event),
+}
+
+impl From<accesskit_winit::Event> for Signal {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::ScreenReader(event)
+    }
+}
 
 #[derive(Clone)]
-struct Waker(EventLoopProxy<Wake>);
+struct Waker(EventLoopProxy<Signal>);
 
 impl EventLoopWaker for Waker {
     fn clone_box(&self) -> Box<dyn EventLoopWaker> {
@@ -117,6 +600,6 @@ impl EventLoopWaker for Waker {
 
     fn wake(&self) {
         // This fails only once the window is closed, when there is nothing left to do.
-        let _ = self.0.send_event(Wake);
+        let _ = self.0.send_event(Signal::Work);
     }
 }

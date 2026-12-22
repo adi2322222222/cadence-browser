@@ -1,13 +1,17 @@
 //! Opens pages without a window and reports how each one went.
 
+use std::path::Path;
 use std::process::{self, ExitCode};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cadence_engine::{Engine, EventLoopWaker, PageEvent, Surface, Url};
+use cadence_core::Url;
+use cadence_engine::{Engine, EventLoopWaker, PageEvent, Surface};
 use winit::dpi::PhysicalSize;
+
+use crate::rules;
 
 /// When this variable is set, every page process prints its process id.
 pub const REPORT_PROCESSES: &str = "CADENCE_REPORT_PROCESSES";
@@ -28,18 +32,20 @@ enum Outcome {
 }
 
 /// Succeeds only if every page finished loading and none crashed.
-pub fn run(urls: &[Url]) -> Result<ExitCode, Box<dyn std::error::Error>> {
+pub fn run(urls: &[Url], temporary_folder: &Path) -> Result<ExitCode, Box<dyn std::error::Error>> {
     // This has to be the first, so that it is the last to go and also watches the closing.
     let watch = Watch::start();
     let (waker, wakeups) = Waker::new();
     let surface = Surface::offscreen(SIZE)?;
-    let engine = Engine::start(Box::new(waker));
+    let engine = Engine::start(Box::new(waker), temporary_folder, rules::rules());
 
     let mut failures = 0;
     for url in urls {
         watch.step(url.as_str());
         let started = Instant::now();
         let page = engine.open(url.clone(), &surface, 1.0);
+        page.resize(SIZE);
+        page.show();
         let outcome = wait_until_loaded(&engine, &page, &wakeups, &watch, started + TIME_LIMIT);
         let time = started.elapsed().as_millis();
         let title = page.title().unwrap_or_default();
@@ -80,7 +86,7 @@ fn wait_until_loaded(
                 PageEvent::NewFrame => new_frame = true,
                 PageEvent::Loaded => return Outcome::Loaded,
                 PageEvent::Crashed(reason) => return Outcome::Crashed(reason),
-                PageEvent::TitleChanged(_) => {}
+                _ => {}
             }
         }
         if new_frame {

@@ -2,7 +2,7 @@
 
 A private, lightweight web browser for Windows, written in Rust on the [Servo](https://servo.org) engine.
 
-> **Status: early experiment.** You can build it and open a page, and that is all so far. Pages run in their own processes with a few Windows locks, but that is not a full sandbox, so don't use it for banking or important accounts.
+> **Status: early experiment.** You can build it and look around the web with it. Pages run in their own processes with a few Windows locks, but that is not a full sandbox, so don't use it for banking or important accounts.
 
 ## Goals
 
@@ -10,7 +10,22 @@ A private, lightweight web browser for Windows, written in Rust on the [Servo](h
 - **Private:** block trackers, stop sites from sharing data about you, and collect nothing.
 - **Fast:** load ordinary pages quickly by leaving out ads and trackers.
 
-These are goals, not features that exist today. Each one will be claimed only once a test proves it.
+These are goals. The list below is what works today, and each line has a test.
+
+## What works today
+
+- Ads and trackers on [EasyList and EasyPrivacy](crates/blocker/lists/README.md) are blocked before they load, and the number next to the address counts them.
+- Tracking codes such as `fbclid` and `utm_source` are cut out of the links you open.
+- Every website opens over HTTPS. A site that can't do that doesn't open.
+- Cookies, history and everything else a website stores are thrown away when you close the browser. If the browser is killed, the next start cleans up.
+- The browser sends nothing by itself: no updates, no statistics, no suggestions while you type.
+
+## What is missing
+
+- Websites can still recognise you across other websites through cookies, until you close the browser. This is the next thing on the plan.
+- A page process is not fully locked in yet. See phase 4 of the plan.
+- Downloads, bookmarks, choosing a file or a colour, sign-in pop-ups of websites, and screen reader support for page content.
+- If a page process is killed, its page freezes until you reload it.
 
 ## What it won't do
 

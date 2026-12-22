@@ -1,0 +1,19 @@
+[package]
+name = "cadence-core"
+description = "Rules that need neither the engine nor a window: addresses, tabs, tracking codes, the temporary profile."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+psl.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,19 @@
+[package]
+name = "cadence-blocker"
+description = "Decides which requests are ads or trackers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+adblock.workspace = true
+cadence-core.workspace = true
+
+[build-dependencies]
+adblock.workspace = true
+
+[lints]
+workspace = true

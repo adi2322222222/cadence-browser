@@ -9,9 +9,18 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+cadence-blocker.workspace = true
+cadence-core.workspace = true
 cadence-engine.workspace = true
 cadence-sandbox.workspace = true
+egui.workspace = true
+egui_glow.workspace = true
+egui-winit.workspace = true
+open.workspace = true
 winit.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

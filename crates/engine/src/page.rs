@@ -1,0 +1,445 @@
+//! One open page: what it tells the browser and what the browser can do with it.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use cadence_core::{RequestKind, Url};
+use servo::{
+    CompositionEvent, CompositionState, CreateNewWebViewRequest, Cursor, DevicePoint,
+    EmbedderControl, EmbedderControlId, ImeEvent, InputEvent, LoadStatus, MouseButtonAction,
+    MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest, RenderingContext,
+    WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate, WheelDelta, WheelEvent, WheelMode,
+};
+use winit::dpi::PhysicalSize;
+use winit::event::{ElementState, Ime, KeyEvent, MouseButton};
+use winit::keyboard::ModifiersState;
+use winit::window::CursorIcon;
+
+use crate::Surface;
+use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
+use crate::requests::{Outcome, Rules, answer, kind};
+
+/// How long after a click or key press a page may open another tab. Without a limit, any page
+/// could open one at any time. The web's own rules use the same five seconds.
+const NEW_TAB_TIME: Duration = Duration::from_secs(5);
+
+/// How soon after a press a drop-down menu has to close for us to think that Servo closed it.
+const MENU_TIME: Duration = Duration::from_millis(500);
+
+pub type Control = EmbedderControl;
+pub type ControlId = EmbedderControlId;
+
+/// Something that happened to a page.
+pub enum PageEvent {
+    /// There is something new to draw. Call [`Page::paint`].
+    NewFrame,
+    /// The title, address, history, cursor or loading state is different now.
+    Changed,
+    Loaded,
+    Crashed(String),
+    /// The page starts to load another address.
+    Leaving,
+    /// The page asked for something from the internet.
+    Requested {
+        url: Url,
+        blocked: bool,
+    },
+    /// The page opened another page, which needs a tab of its own.
+    Opened(Page),
+    /// The page closed itself.
+    Closed,
+    /// The page wants to show a menu or a message, or to receive text.
+    Control(Control),
+    ControlGone(ControlId),
+}
+
+/// One open page.
+pub struct Page {
+    view: WebView,
+    surface: Rc<dyn RenderingContext>,
+    listener: Rc<Listener>,
+}
+
+impl Page {
+    pub(crate) fn build(
+        builder: WebViewBuilder,
+        surface: &Surface,
+        scale: f32,
+        rules: Rules,
+    ) -> Self {
+        let listener = Rc::new(Listener {
+            events: RefCell::default(),
+            address: RefCell::default(),
+            moving_on: Cell::default(),
+            last_input: Cell::default(),
+            press: Cell::default(),
+            is_pressed: Cell::default(),
+            menu: Cell::default(),
+            press_again: Cell::default(),
+            scale: Cell::new(scale),
+            surface: surface.clone(),
+            rules,
+        });
+        let view = builder
+            .hidpi_scale_factor(euclid::Scale::new(scale))
+            .delegate(listener.clone())
+            .build();
+        Self { view, surface: surface.0.clone(), listener }
+    }
+
+    /// Takes everything that happened since the last call.
+    pub fn take_events(&self) -> Vec<PageEvent> {
+        if let Some(point) = self.listener.press_again.take() {
+            self.primary_button(MouseButtonAction::Down, point);
+            if !self.listener.is_pressed.get() {
+                self.primary_button(MouseButtonAction::Up, point);
+            }
+        }
+        self.listener.events.take()
+    }
+
+    fn primary_button(&self, action: MouseButtonAction, point: DevicePoint) {
+        let event = MouseButtonEvent::new(action, servo::MouseButton::Primary, point.into());
+        self.view.notify_input_event(InputEvent::MouseButton(event));
+    }
+
+    pub fn title(&self) -> Option<String> {
+        self.view.page_title().filter(|title| !title.is_empty())
+    }
+
+    pub fn address(&self) -> Option<Url> {
+        self.view.url()
+    }
+
+    /// Where the link under the pointer leads.
+    pub fn status(&self) -> Option<String> {
+        self.view.status_text().filter(|status| !status.is_empty())
+    }
+
+    pub fn is_loading(&self) -> bool {
+        matches!(self.view.load_status(), LoadStatus::Started | LoadStatus::HeadParsed)
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.view.can_go_back()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.view.can_go_forward()
+    }
+
+    pub fn go_back(&self) {
+        if self.can_go_back() {
+            self.view.go_back(1);
+        }
+    }
+
+    pub fn go_forward(&self) {
+        if self.can_go_forward() {
+            self.view.go_forward(1);
+        }
+    }
+
+    pub fn reload(&self) {
+        self.view.reload();
+    }
+
+    pub fn load(&self, url: Url) {
+        self.view.load(url);
+    }
+
+    /// Puts the page in front and gives it the keyboard.
+    pub fn show(&self) {
+        self.view.show();
+        self.view.set_focused(true);
+    }
+
+    pub fn hide(&self) {
+        self.view.set_focused(false);
+        self.view.hide();
+    }
+
+    pub fn paint(&self) {
+        if let Err(error) = self.surface.make_current() {
+            log::error!("can't draw the page: {error:?}");
+            return;
+        }
+        self.view.paint();
+        self.surface.present();
+    }
+
+    pub fn resize(&self, size: PhysicalSize<u32>) {
+        let current = self.view.size();
+        let same = current.width == size.width as f32 && current.height == size.height as f32;
+        // Servo refuses empty surfaces, and a minimized window has no size.
+        if !same && size.width > 0 && size.height > 0 {
+            self.view.resize(size);
+        }
+    }
+
+    pub fn set_scale(&self, scale: f32) {
+        self.listener.scale.set(scale);
+        self.view.set_hidpi_scale_factor(euclid::Scale::new(scale));
+    }
+
+    /// How much the person zoomed in, where 1 is normal.
+    pub fn zoom(&self) -> f32 {
+        self.view.page_zoom()
+    }
+
+    pub fn set_zoom(&self, zoom: f32) {
+        self.view.set_page_zoom(zoom);
+    }
+
+    /// The pointer that the page wants, or `None` if it hides it.
+    pub fn cursor(&self) -> Option<CursorIcon> {
+        cursor_icon(self.view.cursor())
+    }
+
+    // Positions are in pixels from the top left corner of the page.
+
+    pub fn pointer_moved(&self, (x, y): (f32, f32)) {
+        let point = DevicePoint::new(x, y).into();
+        self.view.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(point)));
+    }
+
+    pub fn pointer_left(&self) {
+        self.view
+            .notify_input_event(InputEvent::MouseLeftViewport(MouseLeftViewportEvent::default()));
+    }
+
+    pub fn mouse_button(&self, button: MouseButton, state: ElementState, (x, y): (f32, f32)) {
+        let action = match state {
+            ElementState::Pressed => MouseButtonAction::Down,
+            ElementState::Released => MouseButtonAction::Up,
+        };
+        let button = match button {
+            MouseButton::Left => servo::MouseButton::Primary,
+            MouseButton::Right => servo::MouseButton::Secondary,
+            MouseButton::Middle => servo::MouseButton::Auxiliary,
+            MouseButton::Back => servo::MouseButton::Back,
+            MouseButton::Forward => servo::MouseButton::Forward,
+            MouseButton::Other(number) => servo::MouseButton::Other(number),
+        };
+        self.person_acted();
+        let point = DevicePoint::new(x, y);
+        if button == servo::MouseButton::Primary {
+            let is_pressed = state == ElementState::Pressed;
+            self.listener.is_pressed.set(is_pressed);
+            if is_pressed {
+                self.listener.press.set(Some((Instant::now(), point)));
+            }
+        }
+        self.view.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
+            action,
+            button,
+            point.into(),
+        )));
+    }
+
+    /// Tells the page that the person just did something on purpose. For a short time, it may then
+    /// open a tab.
+    pub fn person_acted(&self) {
+        self.listener.last_input.set(Some(Instant::now()));
+    }
+
+    /// Scrolls by a number of pixels, with the pointer at the given position.
+    pub fn scroll(&self, delta: (f64, f64), (x, y): (f32, f32), modifiers: ModifiersState) {
+        self.view.notify_input_event(InputEvent::Wheel(WheelEvent::new(
+            WheelDelta { x: delta.0, y: delta.1, z: 0.0, mode: WheelMode::DeltaPixel },
+            DevicePoint::new(x, y).into(),
+            keyboard_modifiers_from_winit_modifiers(modifiers),
+        )));
+    }
+
+    pub fn key(&self, event: &KeyEvent, modifiers: ModifiersState) {
+        if event.state == ElementState::Pressed {
+            self.person_acted();
+        }
+        self.view
+            .notify_input_event(InputEvent::Keyboard(keyboard_event_from_winit(event, modifiers)));
+    }
+
+    /// Passes on text from an input method, which people use to type Chinese, for example.
+    pub fn input_method(&self, event: &Ime) {
+        let send = |state, data: &str| {
+            let event = CompositionEvent { state, data: data.to_owned() };
+            self.view.notify_input_event(InputEvent::Ime(ImeEvent::Composition(event)));
+        };
+        match event {
+            Ime::Enabled => send(CompositionState::Start, ""),
+            Ime::Preedit(text, _) => send(CompositionState::Update, text),
+            Ime::Commit(text) => {
+                send(CompositionState::Update, text);
+                send(CompositionState::End, text);
+            }
+            Ime::Disabled => {}
+        }
+    }
+}
+
+/// Collects what Servo tells us about a page until the browser asks for it.
+struct Listener {
+    events: RefCell<Vec<PageEvent>>,
+    /// The address the tab is at or on its way to.
+    address: RefCell<Option<Url>>,
+    /// Whether the tab holds only the tiny page that leads to an address without tracking codes.
+    moving_on: Cell<bool>,
+    /// When the person last clicked or typed in this page.
+    last_input: Cell<Option<Instant>>,
+    /// When and where the main mouse button last went down, until a press is repeated.
+    press: Cell<Option<(Instant, DevicePoint)>>,
+    is_pressed: Cell<bool>,
+    /// The drop-down menu that opened last.
+    menu: Cell<Option<EmbedderControlId>>,
+    /// Where to press the main mouse button again.
+    press_again: Cell<Option<DevicePoint>>,
+    scale: Cell<f32>,
+    surface: Surface,
+    rules: Rules,
+}
+
+impl Listener {
+    fn push(&self, event: PageEvent) {
+        self.events.borrow_mut().push(event);
+    }
+}
+
+impl WebViewDelegate for Listener {
+    fn notify_new_frame_ready(&self, _: WebView) {
+        self.push(PageEvent::NewFrame);
+    }
+
+    fn notify_page_title_changed(&self, _: WebView, _: Option<String>) {
+        self.push(PageEvent::Changed);
+    }
+
+    fn notify_url_changed(&self, _: WebView, _: Url) {
+        self.push(PageEvent::Changed);
+    }
+
+    fn notify_history_changed(&self, _: WebView, _: Vec<Url>, _: usize) {
+        self.push(PageEvent::Changed);
+    }
+
+    fn notify_status_text_changed(&self, _: WebView, _: Option<String>) {
+        self.push(PageEvent::Changed);
+    }
+
+    fn notify_cursor_changed(&self, _: WebView, _: Cursor) {
+        self.push(PageEvent::Changed);
+    }
+
+    fn notify_load_status_changed(&self, _: WebView, status: LoadStatus) {
+        self.push(PageEvent::Changed);
+        if status == LoadStatus::Complete && !self.moving_on.get() {
+            self.push(PageEvent::Loaded);
+        }
+    }
+
+    fn notify_crashed(&self, _: WebView, reason: String, _: Option<String>) {
+        self.push(PageEvent::Crashed(reason));
+    }
+
+    fn notify_closed(&self, _: WebView) {
+        self.push(PageEvent::Closed);
+    }
+
+    fn request_navigation(&self, _: WebView, request: NavigationRequest) {
+        // Links to local files and to other programs don't work. The rules for requests would
+        // stop them too, but this way the page stays instead of turning into an error.
+        if !matches!(request.url.scheme(), "http" | "https" | "about" | "blob" | "data") {
+            request.deny();
+        }
+    }
+
+    fn request_create_new(&self, _: WebView, request: CreateNewWebViewRequest) {
+        if self.last_input.take().is_none_or(|time| time.elapsed() > NEW_TAB_TIME) {
+            return;
+        }
+        let builder = request.builder(self.surface.0.clone());
+        let page = Page::build(builder, &self.surface, self.scale.get(), self.rules.clone());
+        self.push(PageEvent::Opened(page));
+    }
+
+    fn load_web_resource(&self, _: WebView, load: WebResourceLoad) {
+        let is_page = kind(load.request()) == RequestKind::Page;
+        if is_page {
+            if !load.request().is_redirect {
+                self.push(PageEvent::Leaving);
+            }
+            *self.address.borrow_mut() = Some(load.request().url.clone().into_url());
+        }
+        let page = self.address.borrow().clone();
+        let url = load.request().url.clone().into_url();
+        let outcome = answer(&self.rules, load, page);
+        if is_page {
+            self.moving_on.set(outcome == Outcome::Replaced);
+        }
+        match outcome {
+            Outcome::Sent => self.push(PageEvent::Requested { url, blocked: false }),
+            Outcome::Blocked => self.push(PageEvent::Requested { url, blocked: true }),
+            Outcome::Internal | Outcome::Replaced => {}
+        }
+    }
+
+    fn show_embedder_control(&self, _: WebView, control: EmbedderControl) {
+        if matches!(control, EmbedderControl::SelectElement(_)) {
+            self.menu.set(Some(control.id()));
+        }
+        self.push(PageEvent::Control(control));
+    }
+
+    fn hide_embedder_control(&self, _: WebView, id: EmbedderControlId) {
+        // A mistake in Servo 0.9.0: the first press on a drop-down menu opens it, but also selects
+        // the field, which closes the menu again. Pressing once more opens it for good.
+        if self.menu.take() == Some(id)
+            && let Some((time, point)) = self.press.take()
+            && time.elapsed() < MENU_TIME
+        {
+            self.press_again.set(Some(point));
+        }
+        self.push(PageEvent::ControlGone(id));
+    }
+}
+
+fn cursor_icon(cursor: Cursor) -> Option<CursorIcon> {
+    Some(match cursor {
+        Cursor::None => return None,
+        Cursor::Default => CursorIcon::Default,
+        Cursor::Pointer => CursorIcon::Pointer,
+        Cursor::ContextMenu => CursorIcon::ContextMenu,
+        Cursor::Help => CursorIcon::Help,
+        Cursor::Progress => CursorIcon::Progress,
+        Cursor::Wait => CursorIcon::Wait,
+        Cursor::Cell => CursorIcon::Cell,
+        Cursor::Crosshair => CursorIcon::Crosshair,
+        Cursor::Text => CursorIcon::Text,
+        Cursor::VerticalText => CursorIcon::VerticalText,
+        Cursor::Alias => CursorIcon::Alias,
+        Cursor::Copy => CursorIcon::Copy,
+        Cursor::Move => CursorIcon::Move,
+        Cursor::NoDrop => CursorIcon::NoDrop,
+        Cursor::NotAllowed => CursorIcon::NotAllowed,
+        Cursor::Grab => CursorIcon::Grab,
+        Cursor::Grabbing => CursorIcon::Grabbing,
+        Cursor::EResize => CursorIcon::EResize,
+        Cursor::NResize => CursorIcon::NResize,
+        Cursor::NeResize => CursorIcon::NeResize,
+        Cursor::NwResize => CursorIcon::NwResize,
+        Cursor::SResize => CursorIcon::SResize,
+        Cursor::SeResize => CursorIcon::SeResize,
+        Cursor::SwResize => CursorIcon::SwResize,
+        Cursor::WResize => CursorIcon::WResize,
+        Cursor::EwResize => CursorIcon::EwResize,
+        Cursor::NsResize => CursorIcon::NsResize,
+        Cursor::NeswResize => CursorIcon::NeswResize,
+        Cursor::NwseResize => CursorIcon::NwseResize,
+        Cursor::ColResize => CursorIcon::ColResize,
+        Cursor::RowResize => CursorIcon::RowResize,
+        Cursor::AllScroll => CursorIcon::AllScroll,
+        Cursor::ZoomIn => CursorIcon::ZoomIn,
+        Cursor::ZoomOut => CursorIcon::ZoomOut,
+    })
+}
