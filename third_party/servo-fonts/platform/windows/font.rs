@@ -14,7 +14,7 @@ use std::sync::Arc;
 use app_units::Au;
 use dwrote::{
     DWRITE_FONT_AXIS_VALUE, DWRITE_FONT_SIMULATIONS_BOLD, DWRITE_FONT_SIMULATIONS_NONE,
-    FontCollection, FontFace, FontFile, FontSimulations,
+    FontFace, FontFile, FontSimulations,
 };
 use euclid::default::{Point2D, Rect, Size2D};
 use fonts_traits::{FontData, LocalFontIdentifier, SkrifaFont};
@@ -170,23 +170,13 @@ impl PlatformFontMethods for PlatformFont {
         font_identifier: LocalFontIdentifier,
         pt_size: Option<Au>,
     ) -> Result<PlatformFont, &'static str> {
-        let mut font_face = FontCollection::system()
-            .font_from_descriptor(&font_identifier.font_descriptor)
-            .ok()
-            .flatten()
-            .ok_or("Could not create Font from descriptor")?
-            .create_font_face();
-
-        // If DirectWrite created this font face with simulations already applied, we need
-        // to strip them here. That way if Servo decides not to apply synthetic bold the
-        // face will reflect that.
-        if matches!(
-            font_face.simulations(),
-            FontSimulations::Bold | FontSimulations::BoldOblique
-        ) {
-            font_face = font_face.create_font_face_with_simulations(DWRITE_FONT_SIMULATIONS_NONE);
-        }
-
+        // Cadence patch 7: this runs in a page process, where Windows knows no fonts by name.
+        // DirectWrite reads each file once and keeps what it learned until the process ends.
+        let handle = font_identifier.native_font_handle();
+        let font_face = FontFile::new_from_path(&handle.path)
+            .ok_or("Could not open font file")?
+            .create_face(handle.index, DWRITE_FONT_SIMULATIONS_NONE)
+            .map_err(|_| "Could not create FontFace")?;
         Self::new(font_face, pt_size, vec![])
     }
 

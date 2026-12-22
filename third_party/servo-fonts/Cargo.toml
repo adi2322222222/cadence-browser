@@ -251,6 +251,10 @@ default-features = false
 [target.'cfg(target_os = "windows")'.dependencies.winapi]
 version = "0.3"
 
+# Cadence patch 7
+[target.'cfg(target_os = "windows")'.dependencies.wio]
+version = "0.2"
+
 [lints.clippy]
 manual_string_new = "warn"
 

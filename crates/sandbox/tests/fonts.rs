@@ -1,79 +1,57 @@
-//! Finds out which ways to fonts are open to a page process.
+//! A page process can't ask Windows for a font by name, but it can open the font files.
+//! Engine patch 7 depends on both.
 #![cfg(windows)]
 
 use std::env;
-use std::sync::Arc;
+use std::time::Instant;
 
 use cadence_sandbox::PageProcess;
-use dwrote::{
-    DWRITE_FONT_AXIS_VALUE, DWRITE_FONT_SIMULATIONS_BOLD, DWRITE_FONT_SIMULATIONS_NONE, FontFile,
-};
-use ipc_channel::ipc::{self, IpcOneShotServer, IpcSender};
+use dwrote::{DWRITE_FONT_SIMULATIONS_NONE, FontCollection, FontFile};
+use ipc_channel::ipc::{IpcOneShotServer, IpcSender};
 
-type Work = (Vec<u8>, IpcSender<String>);
+const FONTS: [&str; 4] = ["arial.ttf", "bahnschrift.ttf", "cambria.ttc", "segoeui.ttf"];
 
-fn probe(bytes: Vec<u8>, say: &dyn Fn(String)) {
-    let measure = |name: &str, file: &dyn Fn() -> Option<FontFile>| {
-        let start = std::time::Instant::now();
-        for turn in 0..200 {
-            let Some(file) = file() else { return say(format!("{name}: no file")) };
-            let face = match file.create_face(0, DWRITE_FONT_SIMULATIONS_NONE) {
-                Ok(face) => face,
-                Err(error) => return say(format!("{name}: no face {error:#x}")),
-            };
-            drop(file);
-            let glyphs = face.glyph_indices(&[65]);
-            if turn == 0 || turn == 199 {
-                say(format!("{name}: {glyphs:?} after {:?}", start.elapsed()));
-            }
-            if turn == 199 {
-                let bold = face.create_font_face_with_simulations(DWRITE_FONT_SIMULATIONS_BOLD);
-                say(format!("{name}: bold {:?}", bold.glyph_indices(&[65])));
-                let varied = face.create_font_face_with_variations(
-                    DWRITE_FONT_SIMULATIONS_NONE,
-                    &[DWRITE_FONT_AXIS_VALUE {
-                        axisTag: u32::from_le_bytes(*b"wght"),
-                        value: 700.,
-                    }],
-                );
-                say(format!(
-                    "{name}: varied {:?}",
-                    varied.map(|face| face.variations().map(|all| all.len()))
-                ));
-            }
-        }
-    };
-    for name in ["arial.ttf", "bahnschrift.ttf", "cambria.ttc", "segoeui.ttf"] {
-        let path = format!("C:\\Windows\\Fonts\\{name}");
-        measure(&format!("{name} by path"), &|| FontFile::new_from_path(&path));
-        measure(&format!("{name} read"), &|| {
-            FontFile::new_from_buffer(Arc::new(std::fs::read(&path).ok()?))
-        });
-    }
-    let bytes = Arc::new(bytes);
-    measure("bytes", &|| FontFile::new_from_buffer(bytes.clone()));
+/// Opens a font and describes the letter A in it.
+fn look_at(name: &str) -> Option<String> {
+    let start = Instant::now();
+    let file = FontFile::new_from_path(format!("C:\\Windows\\Fonts\\{name}"))?;
+    let opened = start.elapsed();
+    let face = file.create_face(0, DWRITE_FONT_SIMULATIONS_NONE).ok()?;
+    let created = start.elapsed();
+    let ascent = face.metrics().metrics0().ascent;
+    let measured = start.elapsed();
+    let glyphs = face.glyph_indices(&[65]).ok()?;
+    let mapped = start.elapsed();
+    let width = face.design_glyph_metrics(&glyphs, false).ok()?.first()?.advanceWidth;
+    let weighed = start.elapsed();
+    let table = face.font_table(u32::from_le_bytes(*b"glyf")).ok()??.len();
+    println!(
+        "{name}: open {opened:?} face {created:?} metrics {measured:?} letter {mapped:?} \
+         width {weighed:?} table {:?}",
+        start.elapsed()
+    );
+    Some(format!("{name} {ascent} {glyphs:?} {width} {table}"))
+}
+
+fn look_at_all() -> Vec<Option<String>> {
+    FONTS.into_iter().map(look_at).collect()
 }
 
 #[test]
-fn fonts_reach_the_container() {
+fn a_page_process_can_use_font_files() {
     if env::var("CADENCE_DESK").is_ok() {
         cadence_sandbox::enter_page_process().unwrap();
-        let (sender, receiver) = ipc::channel::<Work>().unwrap();
-        let token = env::args().next_back().unwrap();
-        IpcSender::connect(token).unwrap().send(sender).unwrap();
-        let (bytes, report) = receiver.recv().unwrap();
-        return probe(bytes, &|line| report.send(line).unwrap());
+        let report = IpcSender::connect(env::args().next_back().unwrap()).unwrap();
+        let families = FontCollection::system().get_font_family_count();
+        return report.send((families, look_at_all())).unwrap();
     }
-    let bytes = std::fs::read("C:\\Windows\\Fonts\\arial.ttf").unwrap();
-    probe(bytes.clone(), &|line| println!("outside: {line}"));
-    let (server, token) = IpcOneShotServer::<IpcSender<Work>>::new().unwrap();
-    let test = "fonts_reach_the_container";
+    let (server, token) = IpcOneShotServer::<(u32, Vec<Option<String>>)>::new().unwrap();
+    let test = "a_page_process_can_use_font_files";
     let page = PageProcess::start(&["--exact", test, "--nocapture", &token], &token).unwrap();
-    let (_, to_page) = server.accept().unwrap();
-    let (report, lines) = ipc::channel().unwrap();
-    to_page.send((bytes, report)).unwrap();
-    while let Ok(line) = lines.recv() {
-        println!("inside: {line}");
-    }
-    println!("the page process ended with {:#x}", page.wait().unwrap());
+    let (_, (families, fonts)) = server.accept().unwrap();
+    assert_eq!(page.wait().unwrap(), 0);
+    // If this fails, Windows has changed and patch 7 may not be needed any more.
+    assert_eq!(families, 0);
+    assert!(fonts.iter().all(Option::is_some));
+    assert_eq!(fonts, look_at_all());
 }

@@ -2,14 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::sync::Arc;
-
-use dwrote::{Font, FontCollection, FontStretch, FontStyle};
+use dwrote::{Font, FontCollection, FontFace, FontStretch, FontStyle};
 use fonts_traits::LocalFontIdentifier;
 use servo_base::text::{UnicodeBlock, UnicodeBlockMethod, unicode_plane};
 use style::values::computed::font::GenericFontFamily;
 use style::values::computed::{FontStyle as StyleFontStyle, FontWeight as StyleFontWeight};
 use style::values::specified::font::FontWidthKeyword;
+use winapi::shared::winerror::S_OK;
+use wio::com::ComPtr;
 
 use crate::{
     EmojiPresentationPreference, FallbackFontSelectionOptions, FontIdentifier, FontTemplate,
@@ -40,8 +40,9 @@ where
                 continue;
             };
             let template_descriptor = font_template_descriptor_from_font(&font);
-            let local_font_identifier = LocalFontIdentifier {
-                font_descriptor: Arc::new(font.to_descriptor()),
+            // Cadence patch 7: page processes can't look up the file themselves.
+            let Some(local_font_identifier) = local_font_identifier(&font) else {
+                continue;
             };
             callback(FontTemplate::new(
                 FontIdentifier::Local(local_font_identifier),
@@ -50,6 +51,19 @@ where
             ))
         }
     }
+}
+
+/// Cadence patch 7: finds the file of a font. `None` if Windows lists a font whose file is gone,
+/// or if the file is outside the fonts folder.
+fn local_font_identifier(font: &Font) -> Option<LocalFontIdentifier> {
+    let mut face = std::ptr::null_mut();
+    // SAFETY: `font` is alive, and a font face that Windows returns is ours to release.
+    let face = unsafe {
+        let result = (*font.as_ptr()).CreateFontFace(&mut face);
+        (result == S_OK && !face.is_null()).then(|| FontFace::take(ComPtr::from_raw(face)))?
+    };
+    let path = face.files().ok()?.first()?.font_file_path().ok()?;
+    LocalFontIdentifier::new(font.to_descriptor(), path, face.get_index())
 }
 
 // Based on gfxWindowsPlatform::GetCommonFallbackFonts() in Gecko

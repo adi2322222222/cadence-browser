@@ -6682,6 +6682,7 @@ dependencies = [
  "uuid",
  "webrender_api",
  "winapi",
+ "wio",
  "xml",
  "yeslogic-fontconfig-sys",
 ]

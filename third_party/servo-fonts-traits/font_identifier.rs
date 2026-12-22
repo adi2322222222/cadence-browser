@@ -189,66 +189,87 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
+    use std::fs::File;
     use std::hash::Hash;
-    use std::sync::Arc;
+    use std::path::PathBuf;
+    use std::sync::{Arc, LazyLock};
 
-    use dwrote::{FontCollection, FontDescriptor};
+    use dwrote::FontDescriptor;
     use malloc_size_of_derive::MallocSizeOf;
+    use memmap2::Mmap;
     use serde::{Deserialize, Serialize};
     use webrender_api::NativeFontHandle;
 
     use crate::{FontData, FontDataAndIndex};
 
+    /// Cadence patch 7: the folder with the fonts that Windows and its programs share.
+    static FONTS_FOLDER: LazyLock<PathBuf> = LazyLock::new(|| {
+        let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        PathBuf::from(windows).join("Fonts")
+    });
+
     /// An identifier for a local font on a Windows system.
+    ///
+    /// Cadence patch 7: Windows doesn't show its list of fonts to a process in our container. The
+    /// browser therefore looks up the file of each font and adds it here. A page process may open
+    /// the files in the fonts folder.
     #[derive(Clone, Debug, Deserialize, MallocSizeOf, PartialEq, Serialize)]
     pub struct LocalFontIdentifier {
         /// The FontDescriptor of this font.
         #[ignore_malloc_size_of = "dwrote does not support MallocSizeOf"]
         pub font_descriptor: Arc<FontDescriptor>,
+        /// The name of the file in the fonts folder.
+        file_name: String,
+        /// The place of the font in that file.
+        index: u32,
     }
 
     impl LocalFontIdentifier {
+        /// Cadence patch 7: `None` for a font outside the fonts folder. That is a font which one
+        /// person installed only for themselves. A page process can't open it, and websites could
+        /// recognise the person by it.
+        pub fn new(font_descriptor: FontDescriptor, path: PathBuf, index: u32) -> Option<Self> {
+            let folder = path.parent()?.as_os_str();
+            let is_shared = folder.eq_ignore_ascii_case(FONTS_FOLDER.as_os_str());
+            is_shared.then_some(())?;
+            Some(Self {
+                font_descriptor: Arc::new(font_descriptor),
+                file_name: path.file_name()?.to_str()?.to_owned(),
+                index,
+            })
+        }
+
+        /// Cadence patch 7: the browser gets identifiers back from page processes, and a hacked one
+        /// can write anything into them. The answer is always a real file in the fonts folder.
+        fn path(&self) -> Option<PathBuf> {
+            if self.file_name.contains(['\\', '/', ':']) {
+                return None;
+            }
+            let path = FONTS_FOLDER.join(&self.file_name);
+            path.is_file().then_some(path)
+        }
+
         pub fn index(&self) -> u32 {
-            FontCollection::system()
-                .font_from_descriptor(&self.font_descriptor)
-                .ok()
-                .flatten()
-                .map_or(0, |font| font.create_font_face().get_index())
+            self.index
         }
 
         pub fn native_font_handle(&self) -> NativeFontHandle {
-            let face = FontCollection::system()
-                .font_from_descriptor(&self.font_descriptor)
-                .ok()
-                .flatten()
-                .expect("Could not create Font from FontDescriptor")
-                .create_font_face();
-            let path = face
-                .files()
-                .ok()
-                .and_then(|files| files.first().cloned())
-                .expect("Could not get FontFace files")
-                .font_file_path()
-                .expect("Could not get FontFace files path");
+            // WebRender uses Arial for a file it can't open.
             NativeFontHandle {
-                path,
-                index: face.get_index(),
+                path: self.path().unwrap_or_default(),
+                index: self.index,
             }
         }
 
+        #[expect(unsafe_code)]
         pub fn font_data_and_index(&self) -> Option<FontDataAndIndex> {
-            let font = FontCollection::system()
-                .font_from_descriptor(&self.font_descriptor)
-                .ok()??;
-            let face = font.create_font_face();
-            let index = face.get_index();
-            let files = face.files().ok()?;
-            assert!(!files.is_empty());
-
-            let data = files[0].font_file_bytes().ok()?;
-            let data = FontData::from_bytes(&data);
-
-            Some(FontDataAndIndex { data, index })
+            let file = File::open(self.path()?).ok()?;
+            // SAFETY: as for the other systems, nothing changes a font file while it is in use.
+            let mmap = unsafe { Mmap::map(&file).ok()? };
+            Some(FontDataAndIndex {
+                data: FontData::from_mmap(mmap),
+                index: self.index,
+            })
         }
     }
 

@@ -74,6 +74,15 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - The macOS part, benchmarks and tests are left out. Our own tests are in `crates/sandbox/tests`.
 - **Delete it when:** those tests pass on Windows with the published version.
 
+## 7. Fonts from inside the container
+
+- **Where:** one file in `third_party/servo-fonts-traits` (`font_identifier.rs`) and two in `third_party/servo-fonts` (`platform/windows`), copies of the published 0.9.0. Changed places are marked "Cadence patch 7".
+- **Why:** Servo's page processes ask Windows for a font by its name. In the container, Windows answers that there are no fonts, so pages had no text.
+- **What changed:** the browser looks up the file of each font, and the page process opens that file itself. It may only read the shared fonts folder. Fonts that a person installed only for themselves are left out: the container can't read them, and websites could recognise the person by them.
+- **A hacked page** can put another file name in its answer. The browser then opens a different font from the shared folder and nothing else.
+- **Test:** `crates/sandbox/tests/fonts.rs`.
+- **Delete it when:** Servo looks up fonts in the browser process on Windows.
+
 ## 10. The cache is separate for every website
 
 - **Where:** `third_party/servo-net/http_cache.rs`, marked "Cadence patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
