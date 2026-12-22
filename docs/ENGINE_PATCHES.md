@@ -2,7 +2,7 @@
 
 Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Delete an entry as soon as Servo ships the same fix.
 
-Servo doesn't accept AI-written code, so never send any of these upstream.
+The numbers are the ones in the plan. Servo doesn't accept AI-written code, so never send any of these upstream.
 
 ## 1. SpiderMonkey 153.9
 
@@ -23,9 +23,10 @@ This is also the routine for an emergency security fix.
 
 If Servo no longer compiles against the new source, the engine's interface changed. Keep the old `src` folder and change only the `mozjs_sys` version.
 
-## 2. A crash when closing
+## 6. A crash when closing
 
 - **Where:** `third_party/ipc-channel`, switched on by `[patch.crates-io]` in `Cargo.toml`.
 - **Why:** the browser and its page processes talk through `ipc-channel`. On Windows, version 0.23.2 ends the whole program with an error if it closes while a message has arrived that nobody has read yet. Servo's own tests [run into this too](https://github.com/servo/servo/issues/37187).
-- **What changed:** one `if` in `issue_async_cancel` in `src/platform/windows/mod.rs`, marked "Cadence patch 2". The macOS part, benchmarks and tests are left out. Our own test is `crates/sandbox/tests/closing_channels.rs`.
-- **Delete it when:** that test passes on Windows with the published version.
+- **What changed:** one `if` in `issue_async_cancel` in `src/platform/windows/mod.rs`, marked "Cadence patch 6". The macOS part, benchmarks and tests are left out. Our own test is `crates/sandbox/tests/closing_channels.rs`.
+- **Still to come:** phase 4 adds safe handle passing to the same copy.
+- **Delete it when:** that test passes on Windows with the published version and safe handle passing is no longer needed.

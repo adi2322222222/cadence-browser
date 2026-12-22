@@ -680,7 +680,7 @@ impl MessageReader {
                 // and the caller should not attempt to wait for completion.
                 assert!(error.code() == ERROR_NOT_FOUND.to_hresult());
 
-                // Cadence patch 2: the read is complete, but for a reader in a set the message
+                // Cadence patch 6: the read is complete, but for a reader in a set the message
                 // that says so is still waiting in the set's queue. Forgetting the reader now
                 // makes `fetch_iocp_result()` panic when it gets to that message. So keep the
                 // reader until then, like one whose read was cancelled.
