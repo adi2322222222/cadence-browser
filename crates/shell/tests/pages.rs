@@ -175,12 +175,16 @@ fn a_page_cannot_open_tabs_on_its_own() {
 
 #[test]
 fn trackers_are_never_contacted() {
-    // Both scripts are on this computer, but the block lists have the name of the first.
-    let site = Site::new("<script src='/bottomads.js'></script><script src='/story.js'></script>");
+    // Everything is on this computer, but the block lists have the first two names.
+    let site = Site::new(
+        "<script src='/bottomads.js'></script><iframe src='/topad.html'></iframe>
+         <script src='/story.js'></script>",
+    );
     assert!(check(&site.address()).status.success());
     let paths = site.paths();
     assert!(paths.contains(&"/story.js".to_owned()), "{paths:?}");
     assert!(!paths.contains(&"/bottomads.js".to_owned()), "{paths:?}");
+    assert!(!paths.contains(&"/topad.html".to_owned()), "{paths:?}");
 }
 
 #[test]

@@ -28,7 +28,7 @@ pub(crate) fn answer(rules: &Rules, load: WebResourceLoad, page: Option<Url>) ->
         "http" | "https" | "ws" | "wss" => {}
         // A website must never reach local files or anything else.
         _ => {
-            cancel(load);
+            block(load);
             return Outcome::Blocked;
         }
     }
@@ -41,7 +41,7 @@ pub(crate) fn answer(rules: &Rules, load: WebResourceLoad, page: Option<Url>) ->
     match rules(&request) {
         Verdict::Allow => Outcome::Sent,
         Verdict::Block => {
-            cancel(load);
+            block(load);
             Outcome::Blocked
         }
         Verdict::OpenInstead(address) => {
@@ -55,9 +55,17 @@ pub(crate) fn answer(rules: &Rules, load: WebResourceLoad, page: Option<Url>) ->
     }
 }
 
-fn cancel(load: WebResourceLoad) {
-    let address = load.request().url.clone().into_url();
-    load.intercept(WebResourceResponse::new(address)).cancel();
+fn block(load: WebResourceLoad) {
+    let request = load.request();
+    let address = request.url.clone().into_url();
+    if kind(request) == RequestKind::Frame {
+        // Servo waits forever for a frame whose request was cancelled, and the page around it
+        // never finishes loading. An empty page takes the place of the answer instead.
+        let headers = [(CONTENT_TYPE, HeaderValue::from_static("text/html"))].into_iter().collect();
+        load.intercept(WebResourceResponse::new(address).headers(headers)).finish();
+    } else {
+        load.intercept(WebResourceResponse::new(address)).cancel();
+    }
 }
 
 /// Servo has no way to change the address of a request. This tiny page takes the place of the
