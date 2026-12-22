@@ -680,6 +680,14 @@ impl MessageReader {
                 // and the caller should not attempt to wait for completion.
                 assert!(error.code() == ERROR_NOT_FOUND.to_hresult());
 
+                // Cadence patch 2: the read is complete, but for a reader in a set the message
+                // that says so is still waiting in the set's queue. Forgetting the reader now
+                // makes `fetch_iocp_result()` panic when it gets to that message. So keep the
+                // reader until then, like one whose read was cancelled.
+                if self.entry_id.is_some() {
+                    return;
+                }
+
                 let async_data = self.r#async.take().unwrap().into_inner();
                 self.handle = async_data.handle;
                 self.read_buf = async_data.buf;

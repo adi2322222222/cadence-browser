@@ -22,3 +22,10 @@ This is also the routine for an emergency security fix.
 5. Run `cargo update -p mozjs_sys`, then build and run the tests.
 
 If Servo no longer compiles against the new source, the engine's interface changed. Keep the old `src` folder and change only the `mozjs_sys` version.
+
+## 2. A crash when closing
+
+- **Where:** `third_party/ipc-channel`, switched on by `[patch.crates-io]` in `Cargo.toml`.
+- **Why:** the browser and its page processes talk through `ipc-channel`. On Windows, version 0.23.2 ends the whole program with an error if it closes while a message has arrived that nobody has read yet. Servo's own tests [run into this too](https://github.com/servo/servo/issues/37187).
+- **What changed:** one `if` in `issue_async_cancel` in `src/platform/windows/mod.rs`, marked "Cadence patch 2". The macOS part, benchmarks and tests are left out. Our own test is `crates/sandbox/tests/closing_channels.rs`.
+- **Delete it when:** that test passes on Windows with the published version.

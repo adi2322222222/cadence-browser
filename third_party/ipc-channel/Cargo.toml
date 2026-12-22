@@ -1,4 +1,7 @@
-# The published source of ipc-channel 0.23.2 with one fix. See docs/ENGINE_PATCHES.md.
+# Cadence patch 2: closing no longer crashes.
+#
+# The published source of ipc-channel 0.23.2 with one fix in src/platform/windows/mod.rs.
+# See docs/ENGINE_PATCHES.md.
 
 [package]
 edition = "2021"

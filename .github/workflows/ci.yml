@@ -82,6 +82,10 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           tail -n 30 sites-*.log
+      - name: Open the window, measure it and close it
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: tests/try-window.ps1
       - name: Keep the program for trying it out
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
