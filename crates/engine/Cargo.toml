@@ -32,6 +32,7 @@ content-security-policy = { version = "0.9", features = ["serde"] }
 embedder_traits = { package = "servo-embedder-traits", version = "=0.9.0" }
 ipc-channel = "0.23.2"
 net_traits = { package = "servo-net-traits", version = "=0.9.0" }
+paint_api = { package = "servo-paint-api", version = "=0.9.0" }
 script_traits = { package = "servo-script-traits", version = "=0.9.0" }
 serde_json = "1"
 servo-base = "=0.9.0"
@@ -40,6 +41,7 @@ servo-constellation = "=0.9.0"
 servo-constellation-traits = "=0.9.0"
 servo-url = "=0.9.0"
 storage_traits = { package = "servo-storage-traits", version = "=0.9.0" }
+webrender_api = "0.70"
 
 [[test]]
 name = "hacked_page"

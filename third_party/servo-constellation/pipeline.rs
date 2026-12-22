@@ -128,6 +128,8 @@ impl Pipeline {
         webview_hidden: bool,
         load_data: LoadData,
     ) -> Self {
+        // Cadence patch 8
+        event_loop.gate().add_page(id);
         let pipeline = Self {
             id,
             browsing_context_id,

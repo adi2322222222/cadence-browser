@@ -2,7 +2,8 @@
 //!
 //! Servo believes a page process when it says which page a message is about. A hacked page could
 //! speak for the pages of another website that way, or change them. `cadence_gate` checks what
-//! goes to the network and the storage; this checks what goes to the constellation and the window.
+//! goes to the network and the storage; this checks what goes to the constellation, the window and the
+//! painter.
 
 use cadence_gate::{Gate, Load, Move};
 use http::header::{
@@ -12,6 +13,7 @@ use http::header::{
 use http::Method;
 use embedder_traits::{EmbedderMsg, EventLoopWaker, ScriptToEmbedderChan};
 use net_traits::request::Referrer;
+use paint_api::CrossProcessPaintApi;
 use script_traits::NewPipelineInfo;
 use servo_url::MutableOrigin;
 
@@ -247,6 +249,83 @@ fn may_tell(gate: &Gate, message: &EmbedderMsg) -> bool {
         OnDevtoolsStarted(..) | RequestDevtoolsConnection(_) => return false,
     };
     tab.is_none_or(|tab| gate.has_tab(*tab))
+}
+
+/// Gives a page process a connection to the painter. It leads through a check.
+pub(crate) fn connect_to_painter(gate: Gate, painter: PaintProxy) -> CrossProcessPaintApi {
+    let check = GenericCallback::new(move |message| {
+        let Ok(message) = message else {
+            return warn!("A page sent the painter something unreadable");
+        };
+        if let Some(message) = check_drawing(&gate, message) {
+            painter.send(message);
+        }
+    });
+    CrossProcessPaintApi::new(check.expect("Failed to create channel"))
+}
+
+/// Returns what may go on to the painter, or `None` if nothing may.
+///
+/// All tabs share one painter, so without this a page could draw over another one.
+fn check_drawing(gate: &Gate, message: PaintMessage) -> Option<PaintMessage> {
+    use PaintMessage::*;
+    let is_own = |tab: &WebViewId, page: PipelineId| gate.has_tab(*tab) && gate.may_draw(page);
+    let message = match message {
+        SendDisplayList {
+            webview_id,
+            display_list_descriptor,
+            display_list_info_receiver,
+            display_list_data_receiver,
+        } => {
+            // The page that this is a picture of is named in the part that comes separately.
+            let info = display_list_info_receiver.recv().ok()?;
+            if !is_own(&webview_id, info.pipeline_id.into()) {
+                warn!("Refused a picture of a page that runs in another process");
+                return None;
+            }
+            let (sender, display_list_info_receiver) = servo_base::generic_channel::channel()?;
+            sender.send(info).ok()?;
+            return Some(SendDisplayList {
+                webview_id,
+                display_list_descriptor,
+                display_list_info_receiver,
+                display_list_data_receiver,
+            });
+        },
+        other => other,
+    };
+    let allowed = match &message {
+        SendInitialTransaction(tab, page) => is_own(tab, (*page).into()),
+        ScrollNodeByDelta(tab, page, ..) => is_own(tab, (*page).into()),
+        UpdateEpoch {
+            webview_id,
+            pipeline_id,
+            ..
+        } => is_own(webview_id, *pipeline_id),
+        PipelineExited(tab, page, _) |
+        GenerateImageKeysForPipeline(tab, page) |
+        DelayNewFrameForCanvas(tab, page, ..) => is_own(tab, *page),
+        ScrollViewportByDelta(tab, _) | GenerateImageKey(tab, _) | Viewport(tab, _) => {
+            gate.has_tab(*tab)
+        },
+        // These name no page. A page can still swap a single picture or font of another one.
+        GenerateFrame(_) | UpdateImages(..) | AddFont(..) | AddFontInstance(..) |
+        RemoveFonts(..) => true,
+        // Only the browser itself says these, and pictures were checked above.
+        SendDisplayList { .. } |
+        ChangeRunningAnimationsState(..) |
+        SetFrameTreeForWebView(..) |
+        SetThrottled(..) |
+        NewWebRenderFrameReady(..) |
+        GenerateFontKeys(..) |
+        AddSystemFont(..) |
+        CollectMemoryReport(_) |
+        ScreenshotReadinessReponse(..) => false,
+    };
+    if !allowed {
+        warn!("Refused what a page told the painter: {message:?}");
+    }
+    allowed.then_some(message)
 }
 
 /// Makes sure that a page can only say of itself that it asked for another one.

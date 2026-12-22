@@ -29,6 +29,9 @@ const MOST_REDIRECTS: u32 = 20;
 /// The gate of every page that is loading, for the network.
 static LOADING: LazyLock<Mutex<HashMap<PipelineId, Gate>>> = LazyLock::new(Mutex::default);
 
+/// The gate of every page that has a process.
+static PAGES: LazyLock<Mutex<HashMap<PipelineId, Gate>>> = LazyLock::new(Mutex::default);
+
 /// The site that every history entry belongs to, because Servo's names for them are easy to guess.
 static HISTORY: LazyLock<Mutex<HashMap<HistoryStateId, Host>>> = LazyLock::new(Mutex::default);
 
@@ -129,9 +132,21 @@ impl Gate {
         self.pages().tab_names.contains(&name)
     }
 
+    /// Announces that a page runs in this process.
+    pub fn add_page(&self, page: PipelineId) {
+        lock(&PAGES).insert(page, self.clone());
+    }
+
+    /// Whether this process may draw a page. The browser may not have heard of a new page yet,
+    /// so this refuses only pages that run in another process.
+    pub fn may_draw(&self, page: PipelineId) -> bool {
+        lock(&PAGES).get(&page).is_none_or(|owner| Arc::ptr_eq(&owner.0, &self.0))
+    }
+
     /// Announces a page that will load in this process. The process may ask only for pages that
     /// the browser announced.
     pub fn open(&self, page: PipelineId, load: Load) {
+        self.add_page(page);
         self.pages().loading.insert(page, Loading { load, is_asked: false });
         lock(&LOADING).insert(page, self.clone());
     }
@@ -208,6 +223,7 @@ impl Gate {
             }
             let mine = |_: &PipelineId, other: &mut Gate| !Arc::ptr_eq(&other.0, &gate.0);
             lock(&LOADING).retain(mine);
+            lock(&PAGES).retain(mine);
         };
         // A thread for every page process, so that a slow one can't hold up the others.
         thread::Builder::new().name("Gate".into()).spawn(watch).expect("can start a thread");
@@ -790,6 +806,18 @@ mod tests {
         // A real website can't pretend to be one of these.
         let fake = "https://widget.example._in_.news.example/";
         assert_ne!(in_news, stores(&Process::in_tab(fake), fake));
+    }
+
+    #[test]
+    fn a_page_is_drawn_only_by_its_own_process() {
+        let (shop, news) = (Process::in_tab(SHOP), Process::in_tab(NEWS));
+        let page = PipelineId::new();
+        assert!(news.gate.may_draw(page), "the browser hasn't heard of it yet");
+        shop.gate.add_page(page);
+        assert!(shop.gate.may_draw(page) && !news.gate.may_draw(page));
+        // The page moves to another website.
+        news.gate.add_page(page);
+        assert!(!shop.gate.may_draw(page) && news.gate.may_draw(page));
     }
 
     #[test]

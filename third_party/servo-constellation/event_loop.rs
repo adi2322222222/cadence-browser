@@ -28,7 +28,7 @@ use servo_constellation_traits::ServiceWorkerManagerFactory;
 use cadence_gate::Gate;
 
 use crate::Constellation;
-use crate::constellation::page_orders::{FromPages, connect_to_window};
+use crate::constellation::page_orders::{FromPages, connect_to_painter, connect_to_window};
 
 /// <https://html.spec.whatwg.org/multipage/#event-loop>
 pub struct EventLoop {
@@ -107,7 +107,11 @@ impl EventLoop {
             constellation_to_script_sender: script_chan,
             constellation_to_script_receiver: script_port,
             pipeline_namespace_id: constellation.next_pipeline_namespace_id(),
-            cross_process_paint_api: constellation.paint_proxy.cross_process_paint_api.clone(),
+            // Cadence patch 8
+            cross_process_paint_api: connect_to_painter(
+                gate.clone(),
+                constellation.paint_proxy.clone(),
+            ),
             #[cfg(feature = "webgl")]
             webgl_chan: constellation
                 .webgl_threads

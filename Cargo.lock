@@ -1028,10 +1028,12 @@ dependencies = [
  "servo-constellation-traits",
  "servo-embedder-traits",
  "servo-net-traits",
+ "servo-paint-api",
  "servo-script-traits",
  "servo-storage-traits",
  "servo-url",
  "tempfile",
+ "webrender_api",
  "winit",
 ]
 
