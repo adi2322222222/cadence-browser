@@ -5,10 +5,10 @@ $ErrorActionPreference = "Stop"
 $program = Get-Item target/release/cadence.exe
 "Program size: {0:N0} MB" -f ($program.Length / 1MB)
 
-$env:RUST_LOG = "error,constellation=debug"
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $browser = Start-Process $program $Address -PassThru -RedirectStandardError window.log
-while (-not $browser.HasExited -and $browser.MainWindowHandle -eq 0 -and $clock.Elapsed.TotalSeconds -lt 60) {
+# The window counts once it has a title. Before that, Windows may name a hidden helper window.
+while (-not $browser.HasExited -and -not $browser.MainWindowTitle -and $clock.Elapsed.TotalSeconds -lt 60) {
     Start-Sleep -Milliseconds 10
     $browser.Refresh()
 }
@@ -40,13 +40,7 @@ if ($browser.HasExited) {
     if ($browser.WaitForExit(20000)) {
         "Closed in {0:N0} ms with code {1}" -f $clock.Elapsed.TotalMilliseconds, $browser.ExitCode
     } else {
-        "The browser didn't close within 20 seconds. This is what it and its page processes were doing:"
-        $debugger = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
-        "Debugger: $(Test-Path $debugger)"
-        foreach ($process in Get-Process cadence) {
-            "Process $($process.Id)"
-            & $debugger -p $process.Id -c "~*k 40; qd"
-        }
+        "The browser didn't close within 20 seconds."
     }
 }
 Get-Content window.log -Tail 150

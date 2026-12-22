@@ -88,6 +88,11 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           tail -n 30 sites-*.log
+      - name: Find out what keeps the browser from ending
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 8
+        run: tests/try-closing.ps1
       - name: Open the window, measure it and close it
         if: ${{ !cancelled() }}
         continue-on-error: true
