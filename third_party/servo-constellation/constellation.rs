@@ -333,6 +333,9 @@ pub struct Constellation<STF, SWF> {
     /// message which process it is from.
     pub(crate) script_sender: Sender<FromPages>,
 
+    /// Cadence patch 8: which page has to answer each script that the browser asked it to run.
+    evaluations: HashMap<JavaScriptEvaluationId, PipelineId>,
+
     /// A channel for the constellation to receive messages from script threads.
     /// This is the constellation's view of `script_sender`.
     script_receiver: Receiver<FromPages>,
@@ -715,6 +718,7 @@ where
                     background_monitor_register,
                     background_monitor_register_join_handle,
                     background_monitor_control_sender,
+                    evaluations: Default::default(),
                     script_receiver,
                     embedder_to_constellation_receiver,
                     layout_factory,
@@ -1674,6 +1678,7 @@ where
             return;
         };
 
+        self.evaluations.insert(evaluation_id, pipeline.id);
         if pipeline
             .event_loop
             .send(ScriptThreadMessage::EvaluateJavaScript(
@@ -3644,6 +3649,7 @@ where
         evaluation_id: JavaScriptEvaluationId,
         result: Result<JSValue, JavaScriptEvaluationError>,
     ) {
+        self.evaluations.remove(&evaluation_id);
         self.constellation_to_embedder_proxy.send(
             ConstellationToEmbedderMsg::FinishJavaScriptEvaluation(evaluation_id, result),
         );

@@ -136,6 +136,8 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
             ReplaceHistoryState(_, address) => gate.owns(&address.origin()),
             TraverseHistory(request) => request.webview_id == *tab,
             TitleChanged(page, _) | MediaSessionEvent(page, _) => is_own(page),
+            // Without a question, the answer would end the browser or be taken for another tab's.
+            FinishJavaScriptEvaluation(id, _) => self.evaluations.get(id) == Some(page),
             // This would name the addresses in all tabs.
             ReportMemory(_) => false,
             _ => true,

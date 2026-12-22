@@ -97,6 +97,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - What a page tells the window, such as a title or a message box, can only be about its own tab.
   - A process can draw only its own pages. All tabs share one painter, so a hacked page could draw a false page over your bank's.
   - The gate knows which websites a process belongs to: those whose pages the browser opened in it. It gives cookies, stored data and saved history entries only to them.
+  - When the browser runs a script in a page, for example to find text, only that page can answer. A made-up answer ended the browser.
   - A process can load a page only once and only if the browser has announced it, with exactly that address.
   - If the answer to a request leads to another website, the page moves to a process of that website before it learns anything about the answer. Servo loaded it in the process where the visit began.
   - A page can read the clipboard only in the five seconds after the person pastes, and change it only after a click or a key. Servo hands it over whenever a page process asks. This part is in `crates/engine/src/clipboard.rs` and changes nothing in Servo.

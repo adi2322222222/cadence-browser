@@ -1,0 +1,119 @@
+//! Looks for text in a page and checks what the page then selects.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::rc::Rc;
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use cadence_core::{Url, Verdict};
+use cadence_engine::{Engine, EventLoopWaker, Found, Surface};
+use winit::dpi::PhysicalSize;
+
+const TIME_LIMIT: Duration = Duration::from_secs(50);
+const SIZE: PhysicalSize<u32> = PhysicalSize::new(400, 300);
+
+/// The title tells what is selected, and whether that is in sight. The last text changes as soon as
+/// something in it is selected.
+const PAGE: &str =
+    "<!DOCTYPE html><title>start</title><body style='margin: 0; font: 16px/20px monospace'>
+    <p>Say <b>hel</b>lo   World to the world.</p><p hidden>hidden world</p>
+    <script>const world = 1</script><textarea>world</textarea>
+    <p id=long></p><div style='height: 3000px'></div>
+    <div style='height: 100px; overflow: auto'><div style='height: 900px'></div>deep down</div>
+    <div style='height: 3000px'></div><p id=changing>The first text</p>
+    <script>
+        long.textContent = 'many words '.repeat(3000) + 'needle' + ' more words'.repeat(3000);
+        document.addEventListener('selectionchange', () => {
+            const node = getSelection().anchorNode;
+            if (node === changing) return;
+            if (node.parentElement === changing) {
+                document.title = changing.textContent;
+                changing.textContent = `Now ${document.title}`;
+                return;
+            }
+            const { top, bottom } = node.parentElement.getBoundingClientRect();
+            document.title = `${getSelection()} ${top < innerHeight && bottom > 0}`;
+        });
+    </script>";
+
+fn main() {
+    if let Some(token) = cadence_engine::page_process_token(std::env::args()) {
+        cadence_sandbox::enter_page_process(|| cadence_engine::run_page_process(token));
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let lines = BufReader::new(&stream).lines().map_while(Result::ok);
+            lines.take_while(|line| !line.is_empty()).for_each(drop);
+            let length = PAGE.len();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\n\
+                 Connection: close\r\n\r\n{PAGE}"
+            );
+        }
+    });
+
+    let folder = tempfile::tempdir().unwrap();
+    let (sender, wakeups) = sync_channel(1);
+    let engine = Engine::start(Box::new(Waker(sender)), folder.path(), Rc::new(|_| Verdict::Allow));
+    let surface = Surface::offscreen(SIZE).unwrap();
+    let page =
+        engine.open(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap(), &surface, 1.0);
+    page.resize(SIZE);
+    page.show();
+    let wait_until = |what: &str, done: &dyn Fn() -> bool| {
+        let end = Instant::now() + TIME_LIMIT;
+        while !done() {
+            assert!(Instant::now() < end, "{what}: {:?} {:?}", page.found(), page.title());
+            engine.work();
+            page.take_events();
+            let _ = wakeups.recv_timeout(Duration::from_millis(16));
+        }
+    };
+    wait_until("the page loads", &|| page.title().is_some());
+    let expect = |what: &str, current, total, title: &str| {
+        let found = Some(Found { current, total });
+        wait_until(what, &|| page.found() == found && page.title().as_deref() == Some(title));
+    };
+
+    page.find("HELLO world");
+    expect("through pieces", 1, 1, "hello World true");
+    page.find("world");
+    expect("from the same place on", 1, 2, "World true");
+    page.find_next(true);
+    expect("next", 2, 2, "world true");
+    page.find_next(true);
+    expect("around the end", 1, 2, "World true");
+    page.find_next(false);
+    expect("back around the beginning", 2, 2, "world true");
+    page.find("needle");
+    expect("in a long text", 1, 1, "needle true");
+    page.find("deep down");
+    expect("in a part that scrolls", 1, 1, "deep down true");
+    page.find("nowhere");
+    expect("nothing", 0, 0, "deep down true");
+    page.find("first text");
+    expect("before a change", 1, 1, "The first text");
+    page.find_next(true);
+    expect("after a change", 1, 1, "Now The first text");
+    println!("test finds_text ... ok");
+}
+
+#[derive(Clone)]
+struct Waker(SyncSender<()>);
+
+impl EventLoopWaker for Waker {
+    fn clone_box(&self) -> Box<dyn EventLoopWaker> {
+        Box::new(self.clone())
+    }
+
+    fn wake(&self) {
+        let _ = self.0.try_send(());
+    }
+}

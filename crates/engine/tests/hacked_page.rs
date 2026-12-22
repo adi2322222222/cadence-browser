@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use cadence_core::Url;
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
-use embedder_traits::EmbedderMsg;
+use embedder_traits::{EmbedderMsg, JSValue, JavaScriptEvaluationId};
 use http::HeaderMap;
 use ipc_channel::ipc::{self, IpcSender};
 use net_traits::blob_url_store::UrlWithBlobClaim;
@@ -291,6 +291,8 @@ fn orders(victim: PipelineId, own: &ServoUrl) -> Vec<Order> {
         Order::DiscardDocument,
         Order::DiscardTopLevelBrowsingContext,
         Order::PipelineExited,
+        // Nobody asked, so an answer would end the browser.
+        Order::FinishJavaScriptEvaluation(JavaScriptEvaluationId(0), Ok(JSValue::Null)),
     ]
 }
 
