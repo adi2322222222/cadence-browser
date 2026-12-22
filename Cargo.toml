@@ -12,6 +12,7 @@ rust-version = "1.99"
 publish = false
 
 [workspace.dependencies]
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 adblock = "0.14"
 cadence-blocker = { path = "crates/blocker" }
 cadence-core = { path = "crates/core" }
@@ -39,7 +40,6 @@ serde_json = "1"
 servo = { version = "=0.9.0", default-features = false, features = [
     "aws-lc-rs",
     "bundled",
-    "clipboard",
     "harfrust",
     "js_jit",
     "multiprocess",

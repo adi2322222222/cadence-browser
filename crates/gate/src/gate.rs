@@ -165,7 +165,7 @@ impl Gate {
     /// Returns the connections for the page process. They lead through this gate.
     ///
     /// `orders` brings what the process tells the rest of the browser, and `pass_on` gets it.
-    pub fn connect<T: Send + 'static>(
+    pub fn connect<T>(
         &self,
         network: ResourceThreads,
         storage: StorageThreads,
@@ -173,7 +173,7 @@ impl Gate {
         pass_on: impl Fn(T) + Send + 'static,
     ) -> (ResourceThreads, StorageThreads)
     where
-        T: serde::Serialize + for<'de> serde::Deserialize<'de>,
+        T: Send + 'static + serde::Serialize + for<'de> serde::Deserialize<'de>,
     {
         let (to_network, from_network) = new_channel();
         let (to_storage, from_storage) = new_channel();

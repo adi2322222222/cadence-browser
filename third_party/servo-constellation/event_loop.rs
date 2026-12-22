@@ -10,7 +10,6 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 use background_hang_monitor_api::{BackgroundHangMonitorControlMsg, HangAlert};
-use embedder_traits::ScriptToEmbedderChan;
 #[cfg(feature = "multiprocess")]
 use embedder_traits::resources::ResourceBytes;
 use layout_api::ScriptThreadFactory;
@@ -29,7 +28,7 @@ use servo_constellation_traits::ServiceWorkerManagerFactory;
 use cadence_gate::Gate;
 
 use crate::Constellation;
-use crate::constellation::page_orders::FromPages;
+use crate::constellation::page_orders::{FromPages, connect_to_window};
 
 /// <https://html.spec.whatwg.org/multipage/#event-loop>
 pub struct EventLoop {
@@ -65,7 +64,9 @@ impl EventLoop {
 
         let embedder_chan = constellation.embedder_proxy.sender.clone();
         let eventloop_waker = constellation.embedder_proxy.event_loop_waker.clone();
-        let script_to_embedder_sender = ScriptToEmbedderChan::new(embedder_chan, eventloop_waker);
+        // Cadence patch 8
+        let script_to_embedder_sender =
+            connect_to_window(gate.clone(), embedder_chan, eventloop_waker);
 
         let resource_threads = if is_private {
             constellation.private_resource_threads.clone()

@@ -9,6 +9,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+arboard.workspace = true
 cadence-core.workspace = true
 cadence-gate.workspace = true
 euclid.workspace = true
@@ -28,6 +29,7 @@ servo = { workspace = true, features = ["no-wgl"] }
 [dev-dependencies]
 cadence-sandbox.workspace = true
 content-security-policy = { version = "0.9", features = ["serde"] }
+embedder_traits = { package = "servo-embedder-traits", version = "=0.9.0" }
 ipc-channel = "0.23.2"
 net_traits = { package = "servo-net-traits", version = "=0.9.0" }
 script_traits = { package = "servo-script-traits", version = "=0.9.0" }

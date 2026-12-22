@@ -1009,8 +1009,10 @@ dependencies = [
 name = "cadence-engine"
 version = "0.0.1"
 dependencies = [
+ "arboard",
  "cadence-core",
  "cadence-gate",
+ "cadence-sandbox",
  "content-security-policy",
  "euclid",
  "glow",
@@ -1024,6 +1026,7 @@ dependencies = [
  "servo-config",
  "servo-constellation",
  "servo-constellation-traits",
+ "servo-embedder-traits",
  "servo-net-traits",
  "servo-script-traits",
  "servo-storage-traits",
@@ -4898,25 +4901,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ohos-pasteboard"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96ec383566f92ce8534521501d66797e7c9dd5cf0bc967a158884c04a5354a50"
-dependencies = [
- "ohos-pasteboard-sys",
- "udmf",
-]
-
-[[package]]
-name = "ohos-pasteboard-sys"
-version = "0.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6ba1975ddf156b067ead2315dddc6fac697d43b028c457f2ab0b2a408a0d069"
-dependencies = [
- "ohos-sys-opaque-types",
-]
-
-[[package]]
 name = "ohos-sys-opaque-types"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6304,7 +6288,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5de0c1cc3153484a47e50d950e9e03c2b9137e38bb18914005bdb0b141973e4f"
 dependencies = [
  "accesskit",
- "arboard",
  "bitflags 2.13.2",
  "cookie 0.18.4",
  "crossbeam-channel",
@@ -6318,7 +6301,6 @@ dependencies = [
  "keyboard-types",
  "log",
  "mozangle",
- "ohos-pasteboard",
  "parking_lot",
  "rustc-hash",
  "serde",
@@ -8846,26 +8828,6 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
-
-[[package]]
-name = "udmf"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12c8d635b4210133f8b5b5c2c70475326319ee0692756bbf61248574f48c8c0e"
-dependencies = [
- "ohos-sys-opaque-types",
- "thiserror 2.0.21",
- "udmf-sys",
-]
-
-[[package]]
-name = "udmf-sys"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8eaaf96a292e0d747b3b99c9ffdad7cb30bd5fa856a0f236bc71bcb85d9d7d67"
-dependencies = [
- "ohos-sys-opaque-types",
-]
 
 [[package]]
 name = "uds_windows"

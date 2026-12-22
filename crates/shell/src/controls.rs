@@ -64,8 +64,8 @@ fn context_menu(
         }
     });
     if let Some(action) = choice {
-        // Without this, "Open link in new tab" would count as a tab that nobody asked for.
-        page.person_acted();
+        // Without this, a new tab or a paste would count as something that nobody asked for.
+        page.person_chose(action);
         menu.select(action);
         return None;
     }

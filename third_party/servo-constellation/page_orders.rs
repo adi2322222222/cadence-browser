@@ -2,7 +2,7 @@
 //!
 //! Servo believes a page process when it says which page a message is about. A hacked page could
 //! speak for the pages of another website that way, or change them. `cadence_gate` checks what
-//! goes to the network and the storage; this checks what goes to the constellation.
+//! goes to the network and the storage; this checks what goes to the constellation and the window.
 
 use cadence_gate::{Gate, Load, Move};
 use http::header::{
@@ -10,6 +10,7 @@ use http::header::{
     CONTENT_TYPE,
 };
 use http::Method;
+use embedder_traits::{EmbedderMsg, EventLoopWaker, ScriptToEmbedderChan};
 use net_traits::request::Referrer;
 use script_traits::NewPipelineInfo;
 use servo_url::MutableOrigin;
@@ -58,19 +59,33 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
                 .is_none_or(|frame| frame.parent_pipeline_id.as_ref().is_some_and(is_own))
         };
         let (tab, page, message) = order;
-        // Servo asks these in the name of the page that the question is about. The answers only
-        // tell how frames are nested and whose they are, which every page may know.
-        if matches!(
-            message,
-            GetBrowsingContextInfo(..) |
-                GetTopForBrowsingContext(..) |
-                GetChildBrowsingContextCount(..) |
-                GetChildBrowsingContextId(..) |
-                GetDocumentOrigin(..) |
-                GetDocumentOriginDetails(..) |
-                IsCurrentlyFullyActive(..)
-        ) {
-            return true;
+        // Servo asks these in the name of the page that the question is about. Pages may know how
+        // frames are nested and whose they are, but only in their own tab and in tabs that one
+        // opened from the other.
+        let is_near = |tab: WebViewId| {
+            let group = |tab: &ConstellationWebView| tab.browsing_context_group();
+            let Some(asked) = self.webviews.get(&tab).map(group) else {
+                return true;
+            };
+            let is_own = |tab: &(&WebViewId, _)| gate.has_tab(*tab.0);
+            let mut own = self.webviews.iter().filter(is_own);
+            own.any(|(_, own)| Rc::ptr_eq(&group(own), &asked))
+        };
+        match message {
+            GetBrowsingContextInfo(id, _) |
+            GetDocumentOrigin(id, _) |
+            GetDocumentOriginDetails(id, _) |
+            IsCurrentlyFullyActive(id, _) => {
+                let page = self.pipelines.get(id);
+                return page.is_none_or(|page| is_near(page.webview_id));
+            },
+            GetTopForBrowsingContext(id, _) |
+            GetChildBrowsingContextCount(id, _) |
+            GetChildBrowsingContextId(id, ..) => {
+                let frame = self.browsing_contexts.get(id);
+                return frame.is_none_or(|frame| is_near(frame.webview_id));
+            },
+            _ => {},
         }
         if !gate.has_tab(*tab) || !is_own(page) {
             return false;
@@ -153,6 +168,85 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
             redirects,
         }
     }
+}
+
+/// Gives a page process a connection to the window. It leads through a check.
+pub(crate) fn connect_to_window(
+    gate: Gate,
+    window: Sender<EmbedderMsg>,
+    waker: Box<dyn EventLoopWaker>,
+) -> ScriptToEmbedderChan {
+    let (sender, from_pages) = unbounded();
+    let check = Box::new(WindowCheck {
+        gate,
+        from_pages,
+        window,
+        waker,
+    });
+    ScriptToEmbedderChan::new(sender, check)
+}
+
+/// Servo wakes the window after each message, and this looks at the message first.
+#[derive(Clone)]
+struct WindowCheck {
+    gate: Gate,
+    from_pages: Receiver<EmbedderMsg>,
+    window: Sender<EmbedderMsg>,
+    waker: Box<dyn EventLoopWaker>,
+}
+
+impl EventLoopWaker for WindowCheck {
+    fn clone_box(&self) -> Box<dyn EventLoopWaker> {
+        Box::new(self.clone())
+    }
+
+    fn wake(&self) {
+        while let Ok(message) = self.from_pages.try_recv() {
+            if may_tell(&self.gate, &message) {
+                let _ = self.window.send(message);
+            } else {
+                warn!("Refused what a page told the window: {message:?}");
+            }
+        }
+        self.waker.wake();
+    }
+}
+
+/// Whether a page process may say this to the window: only about the tabs that it has pages in.
+fn may_tell(gate: &Gate, message: &EmbedderMsg) -> bool {
+    use EmbedderMsg::*;
+    let tab = match message {
+        Status(tab, _) |
+        ChangePageTitle(tab, _) |
+        MoveTo(tab, _) |
+        ResizeTo(tab, _) |
+        ShowSimpleDialog(tab, _) |
+        AllowProtocolHandlerRequest(tab, ..) |
+        AllowUnload(tab, _) |
+        ClearClipboard(tab) |
+        GetClipboardText(tab, _) |
+        SetClipboardText(tab, _) |
+        SetCursor(tab, _) |
+        SetFavicon(tab, _) |
+        GetWindowRect(tab, _) |
+        GetScreenMetrics(tab, _) |
+        NotifyFullscreenStateChanged(tab, _) |
+        NotifyLoadStatusChanged(tab, _) |
+        GetSelectedBluetoothDevice(tab, ..) |
+        PromptPermission(tab, ..) |
+        RequestPermission(tab, ..) |
+        RequestGeolocationPosition(tab, ..) |
+        InputEventsHandled(tab, _) |
+        AccessibilityTreeUpdate(tab, ..) => Some(tab),
+        #[cfg(feature = "gamepad")]
+        PlayGamepadHapticEffect(tab, ..) | StopGamepadHapticEffect(tab, ..) => Some(tab),
+        ShowNotification(tab, _) | ShowConsoleApiMessage(tab, ..) => tab.as_ref(),
+        ShowEmbedderControl(id, ..) | HideEmbedderControl(id) => Some(&id.webview_id),
+        StartGeolocationWatch(id, ..) | StopGeolocationWatch(id) => Some(&id.webview_id),
+        // Pages don't say these.
+        OnDevtoolsStarted(..) | RequestDevtoolsConnection(_) => return false,
+    };
+    tab.is_none_or(|tab| gate.has_tab(*tab))
 }
 
 /// Makes sure that a page can only say of itself that it asked for another one.

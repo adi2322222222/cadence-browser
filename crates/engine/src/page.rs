@@ -7,17 +7,19 @@ use std::time::{Duration, Instant};
 use cadence_core::{RequestKind, Url};
 use cadence_gate::{Download, Failure, Mailbox, News};
 use servo::{
-    CompositionEvent, CompositionState, CreateNewWebViewRequest, Cursor, DevicePoint,
-    EmbedderControl, EmbedderControlId, ImeEvent, InputEvent, LoadStatus, MouseButtonAction,
-    MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest, RenderingContext,
-    WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate, WheelDelta, WheelEvent, WheelMode,
+    CompositionEvent, CompositionState, ContextMenuAction, CreateNewWebViewRequest, Cursor,
+    DevicePoint, EmbedderControl, EmbedderControlId, ImeEvent, InputEvent, LoadStatus,
+    MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest,
+    RenderingContext, WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate, WheelDelta,
+    WheelEvent, WheelMode,
 };
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton};
-use winit::keyboard::ModifiersState;
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::CursorIcon;
 
 use crate::Surface;
+use crate::clipboard::PageClipboard;
 use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
 use crate::requests::{Outcome, Rules, answer, kind};
 
@@ -87,6 +89,7 @@ impl Page {
             moving_on: Cell::default(),
             stayed: Cell::default(),
             last_input: Cell::default(),
+            clipboard: Rc::default(),
             press: Cell::default(),
             is_pressed: Cell::default(),
             menu: Cell::default(),
@@ -98,6 +101,7 @@ impl Page {
         let view = builder
             .hidpi_scale_factor(euclid::Scale::new(scale))
             .delegate(listener.clone())
+            .clipboard_delegate(listener.clipboard.clone())
             .build();
         let _ = listener.news.set(Mailbox::new(view.id()));
         Self { view, surface: surface.0.clone(), listener }
@@ -257,9 +261,18 @@ impl Page {
     }
 
     /// Tells the page that the person just did something on purpose. For a short time, it may then
-    /// open a tab.
+    /// open a tab and copy something.
     pub fn person_acted(&self) {
         self.listener.last_input.set(Some(Instant::now()));
+        self.listener.clipboard.person_acted();
+    }
+
+    /// Tells the page that the person chose something from its menu.
+    pub fn person_chose(&self, action: ContextMenuAction) {
+        self.person_acted();
+        if action == ContextMenuAction::Paste {
+            self.listener.clipboard.person_pasted();
+        }
     }
 
     /// Scrolls by a number of pixels, with the pointer at the given position.
@@ -274,6 +287,9 @@ impl Page {
     pub fn key(&self, event: &KeyEvent, modifiers: ModifiersState) {
         if event.state == ElementState::Pressed {
             self.person_acted();
+            if is_paste(event, modifiers) {
+                self.listener.clipboard.person_pasted();
+            }
         }
         self.view
             .notify_input_event(InputEvent::Keyboard(keyboard_event_from_winit(event, modifiers)));
@@ -297,6 +313,15 @@ impl Page {
     }
 }
 
+fn is_paste(event: &KeyEvent, modifiers: ModifiersState) -> bool {
+    match &event.logical_key {
+        Key::Character(letter) => modifiers.control_key() && letter.eq_ignore_ascii_case("v"),
+        Key::Named(NamedKey::Insert) => modifiers.shift_key(),
+        Key::Named(NamedKey::Paste) => true,
+        _ => false,
+    }
+}
+
 /// Collects what Servo tells us about a page until the browser asks for it.
 struct Listener {
     events: RefCell<Vec<PageEvent>>,
@@ -312,6 +337,7 @@ struct Listener {
     stayed: Cell<bool>,
     /// When the person last clicked or typed in this page.
     last_input: Cell<Option<Instant>>,
+    clipboard: Rc<PageClipboard>,
     /// When and where the main mouse button last went down, until a press is repeated.
     press: Cell<Option<(Instant, DevicePoint)>>,
     is_pressed: Cell<bool>,

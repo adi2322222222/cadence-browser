@@ -88,6 +88,22 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/sandbox/tests/fonts.rs`, and `crates/typeface/tests/like_windows.rs`, which compares every font that comes with Windows.
 - **Delete it when:** Servo looks up fonts in the browser process on Windows.
 
+## 8. A page process speaks only for its own pages
+
+- **Where:** `page_orders.rs` and small changes in `third_party/servo-constellation`, one call in `third_party/servo-net/fetch/methods.rs`, and `crates/gate`. Changed places are marked "Cadence patch 8".
+- **Why:** Servo believes a page process when it says which page and which website a message is about. A hacked page could ask for the cookies, the stored data and the pages of your bank, and could change what another tab shows. The sandbox doesn't help against that.
+- **What changed:**
+  - Every page process has a channel of its own, so the browser knows who is speaking. It ignores what a process says about a page that runs in another one, and doesn't tell it which websites are open in other tabs.
+  - What a page tells the window, such as a title or a message box, can only be about its own tab.
+  - The gate knows which websites a process belongs to: those whose pages the browser opened in it. It gives cookies, stored data and saved history entries only to them.
+  - A process can load a page only once and only if the browser has announced it, with exactly that address.
+  - If the answer to a request leads to another website, the page moves to a process of that website before it learns anything about the answer. Servo loaded it in the process where the visit began.
+  - A page can read the clipboard only in the five seconds after the person pastes, and change it only after a click or a key. Servo hands it over whenever a page process asks. This part is in `crates/engine/src/clipboard.rs` and changes nothing in Servo.
+  - A request that one website sends to another one inside the same tab brings no cookies, whatever its `SameSite` rule says. The answer would arrive in the process that asked.
+- **A hacked page can still** crash the browser, send requests without cookies to any website, and read what its own website stored. It can also **draw over another tab**: the browser doesn't check yet for which page a process sends a picture. An advertiser that has taken over its process can do the things above to the tab it is in, such as changing the title or reading what is pasted there.
+- **Tests:** `crates/engine/tests/hacked_page.rs` runs a false page process next to a tab with a bank. It fails if any of the guards is taken out: for messages about pages, for the network, for whose data it is, and for which websites are open. `crates/gate` has a test for each rule, and `crates/shell/tests/across_sites.rs` checks redirects.
+- **Delete it when:** Servo checks the same things.
+
 ## 10. The cache is separate for every website
 
 - **Where:** `third_party/servo-net/http_cache.rs`, marked "Cadence patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
@@ -101,10 +117,10 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/shell/tests/across_sites.rs` opens two websites that share a tracker, in the finished program.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4 and 10 to a new Servo release
+### How to move patches 2, 3, 4, 8 and 10 to a new Servo release
 
 1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`.
 2. Replace both folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 
-Look closely at new messages in `CoreResourceMsg` and `WebStorageThreadMsg`. The gate refuses every network message that it doesn't know.
+Look closely at new messages in `CoreResourceMsg`, `WebStorageThreadMsg` and `ScriptToConstellationMessage`. The gate refuses every network message that it doesn't know. `may_order` in `page_orders.rs` has to know every page, frame and website that a message names.
