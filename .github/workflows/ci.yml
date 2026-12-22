@@ -8,10 +8,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   dependencies:
     name: Formatting and dependency checks
@@ -40,6 +36,10 @@ jobs:
     name: Browser (Windows)
     runs-on: windows-2022
     timeout-minutes: 350
+    # Let a running build finish, because the next one starts from its cache.
+    concurrency:
+      group: browser-windows-${{ github.ref }}
+      cancel-in-progress: false
     env:
       # Use the assembler output that ships with aws-lc-sys instead of installing NASM.
       AWS_LC_SYS_PREBUILT_NASM: "1"
@@ -60,3 +60,29 @@ jobs:
         run: cargo build --release --locked --workspace --all-targets
       - name: Test
         run: cargo test --release --locked --workspace -- --nocapture
+      # Real websites can fail for their own reasons, so this step reports and never blocks.
+      - name: Open 20 real sites three times
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          for round in 1 2 3; do
+            tr -d '\r' < tests/sites.txt | xargs target/release/cadence.exe --check > "sites-$round.txt" 2> "sites-$round.log" &
+          done
+          wait
+          {
+            echo '### 20 real sites, three rounds at the same time'
+            echo '```'
+            tail -n +1 sites-*.txt
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          tail -n 30 sites-*.log
+      - name: Keep the program for trying it out
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cadence-windows
+          path: |
+            target/release/cadence.exe
+            target/release/*.dll
+          retention-days: 14
