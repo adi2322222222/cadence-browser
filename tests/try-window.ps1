@@ -7,7 +7,8 @@ $program = Get-Item target/release/cadence.exe
 
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $browser = Start-Process $program $Address -PassThru -RedirectStandardError window.log
-while (-not $browser.HasExited -and $browser.MainWindowHandle -eq 0 -and $clock.Elapsed.TotalSeconds -lt 60) {
+# The window counts once it has a title. Before that, Windows may name a hidden helper window.
+while (-not $browser.HasExited -and -not $browser.MainWindowTitle -and $clock.Elapsed.TotalSeconds -lt 60) {
     Start-Sleep -Milliseconds 10
     $browser.Refresh()
 }
