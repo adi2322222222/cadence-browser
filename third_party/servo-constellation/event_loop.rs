@@ -29,6 +29,7 @@ use servo_constellation_traits::ServiceWorkerManagerFactory;
 use cadence_gate::Gate;
 
 use crate::Constellation;
+use crate::constellation::page_orders::FromPages;
 
 /// <https://html.spec.whatwg.org/multipage/#event-loop>
 pub struct EventLoop {
@@ -76,13 +77,21 @@ impl EventLoop {
         } else {
             constellation.public_storage_threads.clone()
         };
-        // Cadence patch 3
-        let (resource_threads, storage_threads) = gate.connect(resource_threads, storage_threads);
-
         let event_loop_id = ScriptEventLoopId::new();
+        // Cadence patches 3 and 8
+        let (script_to_constellation_sender, orders) =
+            servo_base::generic_channel::channel().expect("Constellation chan");
+        let sender = constellation.script_sender.clone();
+        let sender_gate = gate.clone();
+        let (resource_threads, storage_threads) =
+            gate.connect(resource_threads, storage_threads, orders, move |order| {
+                let order = FromPages::Order(event_loop_id, sender_gate.clone(), order);
+                let _ = sender.send(order);
+            });
+
         let initial_script_state = InitialScriptState {
             id: event_loop_id,
-            script_to_constellation_sender: constellation.script_sender.clone(),
+            script_to_constellation_sender,
             script_to_embedder_sender,
             namespace_request_sender: constellation.namespace_ipc_sender.clone(),
             #[cfg(feature = "devtools")]

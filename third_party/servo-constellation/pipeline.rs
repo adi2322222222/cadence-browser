@@ -83,6 +83,10 @@ pub struct Pipeline {
     /// no active document, the [`Pipeline`] will never be unthrottled. Throttled pipelines do
     /// not update animations and their timers are slowed.
     has_active_document: bool,
+
+    /// Cadence patch 8: how this pipeline was started, and whether it is private. If it turns out
+    /// to belong to another website, it starts again in a process of that website.
+    pub start: Option<(NewPipelineInfo, bool)>,
 }
 
 impl Pipeline {
@@ -145,6 +149,7 @@ impl Pipeline {
             focus_sequence: FocusSequenceNumber::default(),
             // Assume that every new Pipeline has an active document until told otherwise.
             has_active_document: true,
+            start: None,
         };
 
         if webview_hidden {

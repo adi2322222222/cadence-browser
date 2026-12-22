@@ -1,51 +1,120 @@
 //! Stands between a page process and the network and storage.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use crossbeam_channel::{never, select};
+use crossbeam_channel::{Receiver, RecvError, never, select};
+use http::StatusCode;
 use log::warn;
 use net_traits::pub_domains::Site;
 use net_traits::request::{
-    Destination, InsecureRequestsPolicy, Origin, PreloadedResources, RequestBuilder, RequestClient,
+    Destination, InsecureRequestsPolicy, Origin, PreloadedResources, Request, RequestBuilder,
+    RequestClient, RequestMode,
 };
-use net_traits::{CoreResourceMsg, ResourceThreads};
+use net_traits::response::Response;
+use net_traits::{CookieSource, CoreResourceMsg, ReferrerPolicy, ResourceThreads};
 use servo_base::generic_channel::{GenericReceiver, GenericSend, GenericSender, channel};
-use servo_base::id::{PipelineId, WebViewId};
+use servo_base::id::{HistoryStateId, PipelineId, WebViewId};
 use servo_url::{Host, ImmutableOrigin, ServoUrl};
 use storage_traits::StorageThreads;
 use storage_traits::webstorage_thread::WebStorageThreadMsg;
 use uuid::Uuid;
 
-use crate::{host, site};
+use crate::site;
+
+/// Servo's limit for how often an address may lead to another one.
+const MOST_REDIRECTS: u32 = 20;
+
+/// The gate of every page that is loading, for the network.
+static LOADING: LazyLock<Mutex<HashMap<PipelineId, Gate>>> = LazyLock::new(Mutex::default);
+
+/// The site that every history entry belongs to, because Servo's names for them are easy to guess.
+static HISTORY: LazyLock<Mutex<HashMap<HistoryStateId, Host>>> = LazyLock::new(Mutex::default);
 
 /// Decides what one page process may ask the network and the storage for.
+///
+/// All pages in a process belong to the same site. So whatever the process says about itself, it
+/// gets only what belongs to that site.
 #[derive(Clone)]
 pub struct Gate(Arc<Mutex<Pages>>);
 
 /// The pages in one page process.
 struct Pages {
-    /// The sites in the tabs that these pages are in, the latest one last. A process shows one
-    /// site, so there are more only if a page moved on to another site while it was loading.
-    tabs: Vec<Host>,
-    /// Pages that open in a tab, and whether the person asked for them. If not, a website did.
-    opening: HashMap<PipelineId, bool>,
+    /// The site that these pages belong to. Pages without an address, such as `data:` pages,
+    /// have none.
+    own: Option<Host>,
+    /// The site in the tab.
+    tab: Host,
+    /// Stands for a site that has no name. Every process has its own one.
+    nameless: Host,
     /// Servo's names for the tabs that these pages are in.
     tab_names: HashSet<WebViewId>,
-    /// Stands for the site in the tab if that has none, as with a `data:` page.
-    nameless: Host,
+    loading: HashMap<PipelineId, Loading>,
+    /// Runs when a page that is loading turns out to belong to another site.
+    on_move: Arc<dyn Fn(Move) + Send + Sync>,
+}
+
+/// What the browser wants a page process to load.
+#[derive(Clone, Debug)]
+pub struct Load {
+    pub address: ServoUrl,
+    /// Whether the page fills a tab. Otherwise it is part of another page.
+    pub in_tab: bool,
+    /// Whether the person asked for it. If not, a website did.
+    pub asked_by_person: bool,
+    /// How many addresses led to this one.
+    pub redirects: u32,
+}
+
+struct Loading {
+    load: Load,
+    /// Whether the page process has asked for the address.
+    is_asked: bool,
+}
+
+/// A page that has to go on loading in the process of another site.
+#[derive(Debug)]
+pub struct Move {
+    pub page: PipelineId,
+    /// The address that led away.
+    pub from: ServoUrl,
+    pub to: ServoUrl,
+    /// How many addresses led to `to`.
+    pub redirects: u32,
+    pub status: StatusCode,
+    pub referrer: Option<ServoUrl>,
+    pub referrer_policy: ReferrerPolicy,
+}
+
+/// What to do with the answer to a request for a page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// The page may have it.
+    Show,
+    /// The page moves to another process, so this one gets nothing.
+    Move,
+    /// Too many addresses led to each other.
+    GiveUp,
 }
 
 impl Gate {
-    /// For a new page process. `tab` is the site in the tab, or `None` if this process will
-    /// show the page in the tab itself.
-    pub fn new(tab: Option<Host>) -> Self {
+    /// For a new process with pages of the site of `address`. `tab` is the site in the tab, or
+    /// `None` if this process will show the page in the tab itself.
+    pub fn new(
+        address: &ServoUrl,
+        tab: Option<Host>,
+        on_move: impl Fn(Move) + Send + Sync + 'static,
+    ) -> Self {
+        let own = site(&address.origin());
+        let nameless = Host::Domain(Uuid::new_v4().simple().to_string());
         Self(Arc::new(Mutex::new(Pages {
-            tabs: Vec::from_iter(tab),
-            opening: HashMap::new(),
+            tab: tab.or_else(|| own.clone()).unwrap_or_else(|| nameless.clone()),
+            own,
+            nameless,
             tab_names: HashSet::new(),
-            nameless: Host::Domain(Uuid::new_v4().simple().to_string()),
+            loading: HashMap::new(),
+            on_move: Arc::new(on_move),
         })))
     }
 
@@ -55,14 +124,36 @@ impl Gate {
         self.pages().tab_names.insert(name);
     }
 
-    /// Announces a page that opens in a tab.
-    pub fn open_in_tab(&self, page: PipelineId, asked_by_person: bool) {
-        self.pages().opening.insert(page, asked_by_person);
+    /// Whether these pages are in this tab.
+    pub fn has_tab(&self, name: WebViewId) -> bool {
+        self.pages().tab_names.contains(&name)
     }
 
-    /// The site in the tab that shows the page at `address`, which runs in this process.
-    pub fn tab_around(&self, address: &ServoUrl) -> Host {
-        self.pages().tab(site(&address.origin())).clone()
+    /// Announces a page that will load in this process. The process may ask only for pages that
+    /// the browser announced.
+    pub fn open(&self, page: PipelineId, load: Load) {
+        self.pages().loading.insert(page, Loading { load, is_asked: false });
+        lock(&LOADING).insert(page, self.clone());
+    }
+
+    /// The site in the tab that these pages are in.
+    pub fn tab(&self) -> Host {
+        self.pages().tab.clone()
+    }
+
+    /// Whether these pages may say that this is their address or origin.
+    pub fn owns(&self, origin: &ImmutableOrigin) -> bool {
+        // Nobody can guess an origin without a name, and it opens no doors.
+        !origin.is_tuple() || self.pages().owns(origin)
+    }
+
+    /// Whether these pages may say that a page of `origin` asked for a page inside them.
+    ///
+    /// Pages of the site in the tab may say anything. That a page of another site asked gives a
+    /// request fewer rights and not more.
+    pub fn may_pass_on(&self, origin: &ImmutableOrigin) -> bool {
+        let pages = self.pages();
+        pages.is_in_tab() || site(origin).as_ref() != Some(&pages.tab)
     }
 
     /// The origin to use for what a page stores. Every tab site gets its own one for a website
@@ -72,49 +163,56 @@ impl Gate {
     }
 
     /// Returns the connections for the page process. They lead through this gate.
-    pub fn connect(
+    ///
+    /// `orders` brings what the process tells the rest of the browser, and `pass_on` gets it.
+    pub fn connect<T: Send + 'static>(
         &self,
         network: ResourceThreads,
         storage: StorageThreads,
-    ) -> (ResourceThreads, StorageThreads) {
+        orders: GenericReceiver<T>,
+        pass_on: impl Fn(T) + Send + 'static,
+    ) -> (ResourceThreads, StorageThreads)
+    where
+        T: serde::Serialize + for<'de> serde::Deserialize<'de>,
+    {
         let (to_network, from_network) = new_channel();
         let (to_storage, from_storage) = new_channel();
         let gate = self.clone();
-        let from_network = from_network.route_preserving_errors();
-        let from_storage = from_storage.route_preserving_errors();
+        let mut from_network = from_network.route_preserving_errors();
+        let mut from_storage = from_storage.route_preserving_errors();
+        let mut orders = orders.route_preserving_errors();
+        let watch = move || {
+            let mut open = 3;
+            while open > 0 {
+                select! {
+                    recv(from_network) -> message => {
+                        if let Some(message) = read(message, &mut from_network, &mut open)
+                            && let Some(message) = gate.check_network(message)
+                        {
+                            let _ = network.send(message);
+                        }
+                    },
+                    recv(from_storage) -> message => {
+                        if let Some(message) = read(message, &mut from_storage, &mut open)
+                            && let Some(message) = gate.check_storage(message)
+                        {
+                            let _ = storage.send(message);
+                        }
+                    },
+                    recv(orders) -> message => {
+                        if let Some(message) = read(message, &mut orders, &mut open) {
+                            pass_on(message);
+                        }
+                    },
+                }
+            }
+            let mine = |_: &PipelineId, other: &mut Gate| !Arc::ptr_eq(&other.0, &gate.0);
+            lock(&LOADING).retain(mine);
+        };
         // A thread for every page process, so that a slow one can't hold up the others.
-        let watch = move || gate.watch(from_network, from_storage, &network, &storage);
         thread::Builder::new().name("Gate".into()).spawn(watch).expect("can start a thread");
         let storage = StorageThreads::new(nowhere(), nowhere(), to_storage, nowhere());
         (ResourceThreads::new(to_network), storage)
-    }
-
-    fn watch(
-        &self,
-        mut from_network: Routed<CoreResourceMsg>,
-        mut from_storage: Routed<WebStorageThreadMsg>,
-        network: &ResourceThreads,
-        storage: &StorageThreads,
-    ) {
-        let mut open = 2;
-        while open > 0 {
-            select! {
-                recv(from_network) -> message => match message {
-                    Ok(Ok(message)) => if let Some(message) = self.check_network(message) {
-                        let _ = network.send(message);
-                    },
-                    Ok(Err(error)) => warn!("A page sent something unreadable: {error}"),
-                    Err(_) => (from_network, open) = (never(), open - 1),
-                },
-                recv(from_storage) -> message => match message {
-                    Ok(Ok(message)) => if let Some(message) = self.check_storage(message) {
-                        let _ = storage.send(message);
-                    },
-                    Ok(Err(error)) => warn!("A page sent something unreadable: {error}"),
-                    Err(_) => (from_storage, open) = (never(), open - 1),
-                },
-            }
-        }
     }
 
     /// Returns what may go on to the network, or `None` if nothing may.
@@ -126,27 +224,46 @@ impl Gate {
                 self.pages().note_tab(request, &address)
             }
             FetchRedirect(request, answer, _) => match &answer.location_url {
-                Some(Ok(address)) => self.pages().note_tab(request, address),
+                Some(Ok(address)) => {
+                    // Only the network says that one address leads to another.
+                    request.mode == RequestMode::Navigate && self.pages().note_tab(request, address)
+                }
                 _ => false,
             },
             // Scripts read and write the cookies of their own page this way.
-            GetCookieStringForUrl(address, reply, _) => {
-                let allowed = self.pages().is_in_tab(address);
+            GetCookieStringForUrl(address, reply, source) => {
+                *source = CookieSource::NonHTTP;
+                let allowed = self.pages().may_use_cookies(address);
                 if !allowed {
                     let _ = reply.send(None);
                 }
                 // The page got its answer, so there is nothing to warn about.
                 return allowed.then_some(message);
             }
-            SetCookiesForUrl(address, ..) => {
-                return self.pages().is_in_tab(address).then_some(message);
+            SetCookiesForUrl(address, _, source) => {
+                *source = CookieSource::NonHTTP;
+                return self.pages().may_use_cookies(address).then_some(message);
             }
-            Cancel(_)
-            | GetHistoryState(..)
-            | SetHistoryState(..)
-            | RemoveHistoryStates(_)
-            | ToFileManager(_)
-            | TotalSizeOfInFlightKeepAliveRecords(..) => true,
+            SetHistoryState(entry, _) => {
+                let name = self.pages().name();
+                *lock(&HISTORY).entry(*entry).or_insert_with(|| name.clone()) == name
+            }
+            GetHistoryState(entry, reply) => {
+                let name = self.pages().name();
+                let allowed = lock(&HISTORY).get(entry) == Some(&name);
+                if !allowed {
+                    let _ = reply.send(None);
+                }
+                return allowed.then_some(message);
+            }
+            RemoveHistoryStates(entries) => {
+                let name = self.pages().name();
+                let mut history = lock(&HISTORY);
+                entries.retain(|entry| history.get(entry) == Some(&name));
+                history.retain(|entry, _| !entries.contains(entry));
+                true
+            }
+            Cancel(_) | ToFileManager(_) | TotalSizeOfInFlightKeepAliveRecords(..) => true,
             // The rest is for the browser itself or belongs to features that are off.
             _ => false,
         };
@@ -178,19 +295,75 @@ impl Gate {
     }
 
     fn pages(&self) -> MutexGuard<'_, Pages> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.0)
     }
 }
 
+/// Decides what happens with the answer to a request for a page. The network asks this before it
+/// tells the page process anything.
+///
+/// A page that belongs to another site than its process moves to a process of that site. Its
+/// cookies may have been sent along, so the answer is none of the old site's business.
+pub fn after(request: &Request, response: &Response) -> Next {
+    let Some(page) = request.pipeline_id.filter(|_| request.mode == RequestMode::Navigate) else {
+        return Next::Show;
+    };
+    let Some(gate) = lock(&LOADING).get(&page).cloned() else { return Next::Show };
+    let mut pages = gate.pages();
+    let answer = response.actual_response();
+    let to = match &answer.location_url {
+        // The page process goes on only with these.
+        Some(Ok(to)) if matches!(to.scheme(), "http" | "https") => to.clone(),
+        _ => {
+            pages.loading.remove(&page);
+            lock(&LOADING).remove(&page);
+            return Next::Show;
+        }
+    };
+    let Some(loading) = pages.loading.get_mut(&page) else { return Next::Show };
+    loading.load.redirects += 1;
+    let redirects = loading.load.redirects;
+    if redirects > MOST_REDIRECTS {
+        return Next::GiveUp;
+    }
+    loading.load.address = to.clone();
+    loading.is_asked = false;
+    if pages.owns(&to.origin()) {
+        return Next::Show;
+    }
+    pages.loading.remove(&page);
+    lock(&LOADING).remove(&page);
+    let on_move = pages.on_move.clone();
+    drop(pages);
+    on_move(Move {
+        page,
+        from: request.current_url(),
+        to,
+        redirects,
+        status: answer.status.try_code().unwrap_or(StatusCode::FOUND),
+        referrer: answer.referrer.clone(),
+        referrer_policy: answer.referrer_policy,
+    });
+    Next::Move
+}
+
 impl Pages {
-    /// The site in the tab for a page of `site`.
-    fn tab(&self, site: Option<Host>) -> &Host {
-        let own = self.tabs.iter().find(|&tab| Some(tab) == site.as_ref());
-        own.or(self.tabs.last()).unwrap_or(&self.nameless)
+    fn owns(&self, origin: &ImmutableOrigin) -> bool {
+        self.own.is_some() && site(origin) == self.own
     }
 
-    fn is_in_tab(&self, address: &ServoUrl) -> bool {
-        site(&address.origin()).is_some_and(|site| self.tabs.contains(&site))
+    /// Whether these pages belong to the site in the tab.
+    fn is_in_tab(&self) -> bool {
+        self.own.as_ref() == Some(&self.tab)
+    }
+
+    fn may_use_cookies(&self, address: &ServoUrl) -> bool {
+        self.is_in_tab() && self.owns(&address.origin())
+    }
+
+    /// The site, or a name that no other site has.
+    fn name(&self) -> Host {
+        self.own.as_ref().unwrap_or(&self.nameless).clone()
     }
 
     /// Writes on the request what [`Cookies::of`](crate::Cookies::of) and the network cache need
@@ -207,37 +380,57 @@ impl Pages {
             return false;
         }
         let client = request.client.get_or_insert_with(|| client(request.origin.clone()));
-        let asked_by_person = request.pipeline_id.and_then(|page| self.opening.get(&page));
-        if asked_by_person.is_none() && request.destination == Destination::Document {
-            // Servo says this about every frame that moves on to another page by itself.
-            request.destination = Destination::IFrame;
-        }
-        client.network_partition_key = if request.destination == Destination::Document {
-            if let Some(site) = site(&address.origin()) {
-                self.tabs.retain(|tab| *tab != site);
-                self.tabs.push(site);
+        let inside = Site::Tuple { scheme: "https".to_owned(), host: self.tab.clone() };
+
+        if request.mode != RequestMode::Navigate {
+            // A frame could move on with one of these, and it would look like a page.
+            if matches!(
+                request.destination,
+                Destination::Document | Destination::IFrame | Destination::Frame
+            ) {
+                return false;
             }
-            match &client.origin {
-                Origin::Origin(asked_by) if asked_by_person == Some(&false) => {
+            client.network_partition_key = Some(inside);
+            return [&request.origin, &client.origin].into_iter().all(|origin| match origin {
+                Origin::Origin(origin) => !origin.is_tuple() || self.owns(origin),
+                Origin::Client => true,
+            });
+        }
+
+        let Some(loading) = request.pipeline_id.and_then(|page| self.loading.get_mut(&page)) else {
+            return false;
+        };
+        let load = &loading.load;
+        if loading.is_asked || load.address != *address {
+            return false;
+        }
+        loading.is_asked = true;
+        if load.in_tab {
+            request.destination = Destination::Document;
+            client.network_partition_key = match &client.origin {
+                Origin::Origin(asked_by) if !load.asked_by_person => {
                     Some(Site::from_origin(asked_by))
                 }
                 _ => None,
-            }
+            };
         } else {
-            let noted = client.network_partition_key.as_ref().and_then(host).cloned();
-            Some(Site::Tuple { scheme: "https".to_owned(), host: self.tab(noted).clone() })
-        };
+            if request.destination == Destination::Document {
+                // Servo says this about every frame that moves on to another page by itself.
+                request.destination = Destination::IFrame;
+            }
+            client.network_partition_key = Some(inside);
+        }
         true
     }
 
     fn storage_origin(&self, origin: ImmutableOrigin) -> ImmutableOrigin {
-        let own = site(&origin);
-        let tab = self.tab(own.clone());
+        let is_own = self.owns(&origin);
         match origin {
-            ImmutableOrigin::Tuple(scheme, host, port) if own.as_ref() != Some(tab) => {
+            ImmutableOrigin::Tuple(scheme, host, port) if !(is_own && self.is_in_tab()) => {
                 // Nobody can own a website with this scheme.
-                let host = format!("{}._in_.{}", name(&host), name(tab));
-                ImmutableOrigin::Tuple(format!("{scheme}+inside"), Host::Domain(host), port)
+                let kind = if is_own { "inside" } else { "claimed" };
+                let host = format!("{}._in_.{}", name(&host), name(&self.tab));
+                ImmutableOrigin::Tuple(format!("{scheme}+{kind}"), Host::Domain(host), port)
             }
             origin => origin,
         }
@@ -258,7 +451,23 @@ pub(crate) fn client(origin: Origin) -> RequestClient {
     }
 }
 
-type Routed<T> = servo_base::generic_channel::RoutedReceiver<T>;
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Returns the message, or stops listening if there won't be any more.
+fn read<T, E: std::fmt::Display>(
+    message: Result<Result<T, E>, RecvError>,
+    from: &mut Receiver<Result<T, E>>,
+    open: &mut usize,
+) -> Option<T> {
+    match message {
+        Ok(Ok(message)) => return Some(message),
+        Ok(Err(error)) => warn!("A page sent something unreadable: {error}"),
+        Err(_) => (*from, *open) = (never(), *open - 1),
+    }
+    None
+}
 
 /// The host in letters that are allowed in a domain.
 fn name(host: &Host) -> String {
@@ -285,145 +494,323 @@ where
 
 #[cfg(test)]
 mod tests {
-    use net_traits::{CookieSource, FetchChannels};
-    use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::mpsc::{Receiver as Moves, channel as moves};
+
+    use net_traits::response::ResponseInit;
+    use net_traits::{FetchChannels, ResourceTimingType};
+    use servo_base::generic_channel::GenericCallback;
+    use servo_base::id::{PipelineNamespace, PipelineNamespaceId, TEST_WEBVIEW_ID};
     use storage_traits::webstorage_thread::WebStorageType;
 
     use super::*;
+    use crate::Cookies;
     use crate::test_requests::{origin, request, site as noted, url};
 
     const NEWS: &str = "https://www.news.example/";
     const SHOP: &str = "https://shop.example/";
     const WIDGET: &str = "https://widget.example/";
 
-    /// What the gate notes on a request, or `None` if it refuses the request.
-    fn note(gate: &Gate, request: RequestBuilder) -> Option<Option<Site>> {
-        let message = CoreResourceMsg::Fetch(request, FetchChannels::Prefetch);
-        match gate.check_network(message)? {
-            CoreResourceMsg::Fetch(request, _) => Some(request.client?.network_partition_key),
-            other => panic!("the gate turned a request into {other:?}"),
+    /// Lets this test make up names that no other test uses.
+    fn allow_names() {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
+        if !DONE.replace(true) {
+            PipelineNamespace::install(PipelineNamespaceId(NEXT.fetch_add(1, Ordering::Relaxed)));
         }
     }
 
-    fn new_gate(tab: Option<Host>) -> Gate {
-        let gate = Gate::new(tab);
-        gate.add_tab(TEST_WEBVIEW_ID);
-        gate
+    /// A page process, and the pages that moved away from it.
+    struct Process {
+        gate: Gate,
+        moved: Moves<Move>,
     }
 
-    /// A process that shows a page of `address` in the tab.
-    fn in_tab(address: &str) -> Gate {
-        let gate = new_gate(None);
-        gate.open_in_tab(TEST_PIPELINE_ID, true);
-        assert_eq!(note(&gate, request(address, Destination::Document, address)), Some(None));
-        gate
+    impl Process {
+        /// For pages of `own` inside a page of `tab`, or in the tab itself.
+        fn new(own: &str, tab: Option<Host>) -> Self {
+            let (sender, moved) = moves();
+            let on_move = move |page| sender.send(page).unwrap();
+            let gate = Gate::new(&url(own), tab, on_move);
+            gate.add_tab(TEST_WEBVIEW_ID);
+            Self { gate, moved }
+        }
+
+        fn in_tab(own: &str) -> Self {
+            Self::new(own, None)
+        }
+
+        fn inside(own: &str, tab: &str) -> Self {
+            Self::new(own, Some(Self::in_tab(tab).gate.tab()))
+        }
+
+        /// Lets the process load a page of `address`, and returns the page's name.
+        fn open(&self, address: &str, in_tab: bool, asked_by_person: bool) -> PipelineId {
+            allow_names();
+            let page = PipelineId::new();
+            let address = url(address);
+            self.gate.open(page, Load { address, in_tab, asked_by_person, redirects: 0 });
+            page
+        }
+
+        /// What goes on to the network, or `None` if the gate refuses the request.
+        fn ask(&self, request: RequestBuilder) -> Option<RequestBuilder> {
+            let message = CoreResourceMsg::Fetch(request, FetchChannels::Prefetch);
+            match self.gate.check_network(message)? {
+                CoreResourceMsg::Fetch(request, _) => Some(request),
+                other => panic!("the gate turned a request into {other:?}"),
+            }
+        }
+
+        fn note(&self, request: RequestBuilder) -> Option<Option<Site>> {
+            Some(self.ask(request)?.client?.network_partition_key)
+        }
     }
 
-    /// A process that shows a page of the widget inside a page of `tab`.
-    fn widget_in(tab: &str) -> Gate {
-        new_gate(Some(in_tab(tab).tab_around(&url(tab))))
+    /// A request for a page.
+    fn navigate(page: PipelineId, address: &str, asked_by: &str) -> RequestBuilder {
+        let request = request(address, Destination::Document, asked_by);
+        request.mode(RequestMode::Navigate).pipeline_id(Some(page))
+    }
+
+    /// An answer that leads to another address.
+    fn redirect(from: &str, to: &str) -> Response {
+        let answer = ResponseInit {
+            url: url(from),
+            location_url: Some(Ok(url(to))),
+            headers: Default::default(),
+            referrer: None,
+            status_code: 302,
+        };
+        Response::from_init(answer, ResourceTimingType::Navigation)
     }
 
     #[test]
     fn a_page_in_a_tab_is_marked_with_who_asked_for_it() {
-        let gate = new_gate(None);
-        gate.open_in_tab(TEST_PIPELINE_ID, false);
-        let page = request(NEWS, Destination::Document, SHOP);
-        assert_eq!(note(&gate, page), Some(Some(noted(SHOP))));
-        gate.open_in_tab(TEST_PIPELINE_ID, true);
-        assert_eq!(note(&gate, request(NEWS, Destination::Document, SHOP)), Some(None));
+        let process = Process::in_tab(NEWS);
+        let page = process.open(NEWS, true, false);
+        assert_eq!(process.note(navigate(page, NEWS, SHOP)), Some(Some(noted(SHOP))));
+        let page = process.open(NEWS, true, true);
+        assert_eq!(process.note(navigate(page, NEWS, SHOP)), Some(None));
     }
 
     #[test]
     fn everything_else_is_marked_with_the_site_in_the_tab() {
-        let picture = || request(WIDGET, Destination::Image, NEWS);
-        assert_eq!(note(&in_tab(NEWS), picture()), Some(Some(noted(NEWS))));
-        assert_eq!(note(&widget_in(NEWS), picture()), Some(Some(noted(NEWS))));
-        let mut without_client = picture();
+        let picture = |asked_by| request(WIDGET, Destination::Image, asked_by);
+        let news = Process::in_tab(NEWS);
+        let widget = Process::inside(WIDGET, NEWS);
+        assert_eq!(news.note(picture(NEWS)), Some(Some(noted(NEWS))));
+        assert_eq!(widget.note(picture(WIDGET)), Some(Some(noted(NEWS))));
+        let mut without_client = picture(NEWS);
         without_client.client = None;
-        assert_eq!(note(&in_tab(NEWS), without_client.clone()), Some(Some(noted(NEWS))));
+        assert_eq!(news.note(without_client.clone()), Some(Some(noted(NEWS))));
         without_client.origin = Origin::Client;
-        assert_eq!(note(&in_tab(NEWS), without_client), None);
+        assert_eq!(news.note(without_client), None);
         // The page itself has no say in this.
-        let mut lie = picture();
+        let mut lie = picture(WIDGET);
         lie.client.as_mut().unwrap().network_partition_key = Some(noted(WIDGET));
-        assert_eq!(note(&widget_in(NEWS), lie), Some(Some(noted(NEWS))));
+        assert_eq!(widget.note(lie), Some(Some(noted(NEWS))));
     }
 
     #[test]
-    fn only_a_page_in_a_tab_counts_as_one() {
-        let message = CoreResourceMsg::Fetch(
-            request(WIDGET, Destination::Document, WIDGET),
-            FetchChannels::Prefetch,
-        );
-        let Some(CoreResourceMsg::Fetch(request, _)) = widget_in(NEWS).check_network(message)
-        else {
-            panic!("a frame can't move on to another page");
-        };
-        assert_eq!(request.destination, Destination::IFrame);
-        assert_eq!(request.client.unwrap().network_partition_key, Some(noted(NEWS)));
+    fn a_frame_doesnt_count_as_a_page_in_a_tab() {
+        let process = Process::inside(WIDGET, NEWS);
+        let page = process.open(WIDGET, false, false);
+        let frame = process.ask(navigate(page, WIDGET, WIDGET)).unwrap();
+        assert_eq!(frame.destination, Destination::IFrame);
+        assert_eq!(frame.client.unwrap().network_partition_key, Some(noted(NEWS)));
     }
 
     #[test]
     fn a_page_cant_ask_in_the_name_of_another_tab() {
-        let gate = Gate::new(None);
-        gate.open_in_tab(TEST_PIPELINE_ID, true);
-        let page = || request(NEWS, Destination::Document, NEWS);
-        assert_eq!(note(&gate, page()), None);
-        gate.add_tab(TEST_WEBVIEW_ID);
-        assert_eq!(note(&gate, page()), Some(None));
+        let gate = Gate::new(&url(NEWS), None, |_| ());
+        let process = Process { gate, moved: moves().1 };
+        let page = process.open(NEWS, true, true);
+        assert_eq!(process.note(navigate(page, NEWS, NEWS)), None);
+        process.gate.add_tab(TEST_WEBVIEW_ID);
+        assert_eq!(process.note(navigate(page, NEWS, NEWS)), Some(None));
+    }
+
+    #[test]
+    fn a_hacked_page_gets_no_page_that_the_browser_didnt_open() {
+        let process = Process::in_tab(NEWS);
+        let page = process.open(NEWS, true, true);
+        assert!(process.ask(navigate(page, SHOP, NEWS)).is_none());
+        assert!(process.ask(navigate(PipelineId::new(), SHOP, NEWS)).is_none());
+        // Nor one that only looks like something else, or the same one twice.
+        for kind in [Destination::Document, Destination::IFrame, Destination::Frame] {
+            assert!(process.ask(request(SHOP, kind, NEWS).pipeline_id(Some(page))).is_none());
+        }
+        assert!(process.ask(navigate(page, NEWS, NEWS)).is_some());
+        assert!(process.ask(navigate(page, NEWS, NEWS)).is_none());
+    }
+
+    #[test]
+    fn a_hacked_page_cant_say_that_another_site_asks() {
+        let widget = Process::inside(WIDGET, SHOP);
+        assert!(widget.ask(request(SHOP, Destination::None, SHOP)).is_none());
+        let mut half_a_lie = request(SHOP, Destination::None, WIDGET);
+        half_a_lie.client = Some(client(Origin::Origin(origin(SHOP))));
+        assert!(widget.ask(half_a_lie).is_none());
+        // The truth is fine, but brings no cookies.
+        let truth = widget.ask(request(SHOP, Destination::None, WIDGET)).unwrap();
+        assert_eq!(Cookies::of(&truth.build()), Cookies::None);
+
+        for (process, claim, own, pass_on) in [
+            (&widget, SHOP, false, false),
+            (&widget, WIDGET, true, true),
+            (&widget, NEWS, false, true),
+            (&widget, "data:text/html,", true, true),
+            (&Process::in_tab(SHOP), WIDGET, false, true),
+        ] {
+            assert_eq!(process.gate.owns(&origin(claim)), own, "{claim}");
+            assert_eq!(process.gate.may_pass_on(&origin(claim)), pass_on, "{claim}");
+        }
+    }
+
+    #[test]
+    fn a_page_that_leads_to_another_site_moves() {
+        let process = Process::in_tab(NEWS);
+        let page = process.open(NEWS, true, true);
+        let sports = "https://sport.news.example/";
+        let asked = process.ask(navigate(page, NEWS, NEWS)).unwrap().build();
+        assert_eq!(after(&asked, &redirect(NEWS, sports)), Next::Show);
+
+        // Now the process may follow, but only to the address that the network saw.
+        let follow = |to: &str| {
+            let answer = ResponseInit {
+                url: url(NEWS),
+                location_url: Some(Ok(url(to))),
+                headers: Default::default(),
+                referrer: None,
+                status_code: 302,
+            };
+            let nobody = GenericCallback::new(|_| ()).unwrap();
+            let request = navigate(page, NEWS, NEWS);
+            let message = CoreResourceMsg::FetchRedirect(request, answer, nobody);
+            process.gate.check_network(message).is_some()
+        };
+        assert!(!follow(SHOP));
+        assert!(follow(sports));
+        assert!(!follow(sports));
+
+        assert_eq!(after(&asked, &redirect(sports, SHOP)), Next::Move);
+        let moved = process.moved.try_recv().unwrap();
+        assert_eq!((moved.page, moved.to, moved.redirects), (page, url(SHOP), 2));
+        assert!(!follow(SHOP));
+        assert!(process.ask(navigate(page, SHOP, NEWS)).is_none());
+    }
+
+    #[test]
+    fn pages_that_lead_in_circles_end() {
+        let process = Process::in_tab(NEWS);
+        let page = process.open(NEWS, true, true);
+        let asked = navigate(page, NEWS, NEWS).build();
+        for _ in 0..MOST_REDIRECTS {
+            assert_eq!(after(&asked, &redirect(NEWS, NEWS)), Next::Show);
+        }
+        assert_eq!(after(&asked, &redirect(NEWS, NEWS)), Next::GiveUp);
     }
 
     #[test]
     fn scripts_reach_only_the_cookies_of_the_site_in_the_tab() {
-        let ask = |gate: &Gate, address: &str| {
+        let ask = |process: &Process, address: &str| {
             let (reply, answer) = new_channel();
-            let source = CookieSource::NonHTTP;
+            let source = CookieSource::HTTP;
             let question = CoreResourceMsg::GetCookieStringForUrl(url(address), reply, source);
-            let went_on = gate.check_network(question).is_some();
-            // Whoever is refused gets an answer at once, or the page would wait forever.
-            assert!(went_on || answer.recv().unwrap().is_none());
+            let went_on = match process.gate.check_network(question) {
+                // Cookies that are hidden from scripts stay hidden.
+                Some(CoreResourceMsg::GetCookieStringForUrl(_, _, source)) => {
+                    matches!(source, CookieSource::NonHTTP)
+                }
+                _ => {
+                    // Whoever is refused gets an answer at once, or the page would wait forever.
+                    assert!(answer.recv().unwrap().is_none());
+                    false
+                }
+            };
             let new_cookie = CoreResourceMsg::SetCookiesForUrl(url(address), Vec::new(), source);
-            assert_eq!(gate.check_network(new_cookie).is_some(), went_on);
+            assert_eq!(process.gate.check_network(new_cookie).is_some(), went_on);
             went_on
         };
-        assert!(ask(&in_tab(NEWS), NEWS));
-        assert!(ask(&in_tab(NEWS), "https://sport.news.example/"));
-        assert!(!ask(&in_tab(NEWS), SHOP));
-        assert!(!ask(&widget_in(NEWS), WIDGET));
+        assert!(ask(&Process::in_tab(NEWS), NEWS));
+        assert!(ask(&Process::in_tab(NEWS), "https://sport.news.example/"));
+        assert!(!ask(&Process::in_tab(NEWS), SHOP));
+        assert!(!ask(&Process::inside(WIDGET, NEWS), WIDGET));
+        // A hacked advertiser on the page of the shop.
+        assert!(!ask(&Process::inside(WIDGET, SHOP), SHOP));
+    }
+
+    #[test]
+    fn a_page_reads_only_its_own_history() {
+        allow_names();
+        let entry = HistoryStateId::new();
+        let news = Process::in_tab(NEWS);
+        let shop = Process::in_tab(SHOP);
+        let nameless = Process::inside("data:text/html,", NEWS);
+        let read = |process: &Process| {
+            let (reply, _answer) = new_channel();
+            process.gate.check_network(CoreResourceMsg::GetHistoryState(entry, reply)).is_some()
+        };
+        let write = |process: &Process| {
+            let message = CoreResourceMsg::SetHistoryState(entry, Vec::new());
+            process.gate.check_network(message).is_some()
+        };
+        assert!(write(&news) && !write(&shop) && !write(&nameless));
+        // The page may come back in another process of the same site.
+        assert!(read(&news) && read(&Process::in_tab(NEWS)));
+        assert!(!read(&shop) && !read(&nameless));
+    }
+
+    fn stores(process: &Process, address: &str) -> ImmutableOrigin {
+        let (reply, _answer) = new_channel();
+        let kind = WebStorageType::Local;
+        let message = WebStorageThreadMsg::Length(reply, kind, TEST_WEBVIEW_ID, origin(address));
+        match process.gate.check_storage(message) {
+            Some(WebStorageThreadMsg::Length(_, _, _, origin)) => origin,
+            other => panic!("the gate turned a message into {other:?}"),
+        }
     }
 
     #[test]
     fn a_widget_stores_things_separately_on_every_site() {
-        let stores = |gate: &Gate, address: &str| {
-            let (reply, _answer) = new_channel();
-            let kind = WebStorageType::Local;
-            let message =
-                WebStorageThreadMsg::Length(reply, kind, TEST_WEBVIEW_ID, origin(address));
-            match gate.check_storage(message) {
-                Some(WebStorageThreadMsg::Length(_, _, _, origin)) => origin,
-                other => panic!("the gate turned a message into {other:?}"),
-            }
-        };
-        let own = stores(&in_tab(WIDGET), WIDGET);
+        let own = stores(&Process::in_tab(WIDGET), WIDGET);
         assert_eq!(own, origin(WIDGET));
-        let [in_news, in_shop] = [NEWS, SHOP].map(|tab| stores(&widget_in(tab), WIDGET));
-        assert_eq!(in_news, stores(&widget_in("https://sport.news.example/"), WIDGET));
+        let inside = |tab| Process::inside(WIDGET, tab);
+        let [in_news, in_shop] = [NEWS, SHOP].map(|tab| stores(&inside(tab), WIDGET));
+        assert_eq!(in_news, stores(&inside("https://sport.news.example/"), WIDGET));
         assert!(in_news != own && in_shop != own && in_news != in_shop);
         // Different parts of the widget's site stay apart too.
-        assert_ne!(in_news, stores(&widget_in(NEWS), "https://a.widget.example/"));
-        assert_ne!(in_news, stores(&widget_in(NEWS), "https://widget.example:444/"));
+        assert_ne!(in_news, stores(&inside(NEWS), "https://a.widget.example/"));
+        assert_ne!(in_news, stores(&inside(NEWS), "https://widget.example:444/"));
         // A site without a name.
-        let [first, second] = [(); 2].map(|()| stores(&widget_in("data:text/html,"), WIDGET));
+        let [first, second] = [(); 2].map(|()| stores(&inside("data:text/html,"), WIDGET));
         assert!(first != second && first != own);
         // A real website can't pretend to be one of these.
         let fake = "https://widget.example._in_.news.example/";
-        assert_ne!(in_news, stores(&in_tab(fake), fake));
+        assert_ne!(in_news, stores(&Process::in_tab(fake), fake));
+    }
+
+    #[test]
+    fn a_hacked_page_cant_reach_what_other_sites_stored() {
+        let real = [
+            stores(&Process::in_tab(SHOP), SHOP),
+            stores(&Process::inside(SHOP, NEWS), SHOP),
+        ];
+        for process in [
+            Process::in_tab(NEWS),
+            Process::inside(WIDGET, NEWS),
+            Process::inside(WIDGET, SHOP),
+            Process::inside("data:text/html,", SHOP),
+        ] {
+            assert!(!real.contains(&stores(&process, SHOP)));
+        }
     }
 
     #[test]
     fn a_page_cant_give_orders_to_the_whole_browser() {
-        let gate = in_tab(NEWS);
+        let gate = Process::in_tab(NEWS).gate;
         let (reply, _answer) = new_channel();
         assert!(gate.check_network(CoreResourceMsg::ListCookies(reply)).is_none());
         assert!(gate.check_network(CoreResourceMsg::DeleteCookies(None, None)).is_none());

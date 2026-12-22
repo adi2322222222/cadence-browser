@@ -19,9 +19,9 @@ const GRACE: Duration = Duration::from_secs(120);
 /// and also gives websites inside other websites no cookies at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cookies {
-    /// The address belongs to another site than the tab.
+    /// The address belongs to another site than the tab, or another site would get the answer.
     None,
-    /// The address belongs to the site in the tab, but another site inside it asks.
+    /// The address belongs to the site in the tab, but another site inside it leads there.
     AskedByAnother,
     /// Another site sent the person here with a form.
     SentWithForm,
@@ -55,13 +55,16 @@ impl Cookies {
         if noted.and_then(host) != Some(&target) {
             return Self::None;
         }
-        match &request.origin {
-            Origin::Origin(asked_by)
-                if site(asked_by) == Some(target) && stayed_on_site(request, &address) =>
-            {
-                Self::All
-            }
-            _ => Self::AskedByAnother,
+        let asked_by_own =
+            matches!(&request.origin, Origin::Origin(asked_by) if site(asked_by) == Some(target));
+        let is_page = matches!(request.destination, Destination::IFrame | Destination::Frame);
+        if asked_by_own && stayed_on_site(request, &address) {
+            Self::All
+        } else if asked_by_own || is_page {
+            Self::AskedByAnother
+        } else {
+            // The process of the other site gets the whole answer, and it may be a hacked one.
+            Self::None
         }
     }
 
@@ -146,7 +149,10 @@ mod tests {
         assert_eq!(part(&[BANK], BANK, Some(OTHER)), Cookies::None);
         assert_eq!(part(&[BANK], OTHER, Some(OTHER)), Cookies::None);
         // An advertiser on the bank's page asks the bank for something.
-        assert_eq!(part(&[BANK], OTHER, Some(BANK)), Cookies::AskedByAnother);
+        assert_eq!(part(&[BANK], OTHER, Some(BANK)), Cookies::None);
+        // It opens a page of the bank inside the bank's page.
+        let frame = rule(Destination::IFrame, &[BANK], Method::GET, OTHER, Some(BANK));
+        assert_eq!(frame, Cookies::AskedByAnother);
         assert_eq!(part(&[BANK, OTHER, BANK], BANK, Some(BANK)), Cookies::AskedByAnother);
         // Nobody noted whose page it is.
         assert_eq!(part(&[BANK], BANK, None), Cookies::None);

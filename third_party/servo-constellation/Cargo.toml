@@ -67,6 +67,9 @@ path = "../../crates/gate"
 [dependencies.cadence-sandbox]
 path = "../../crates/sandbox"
 
+[dependencies.http]
+version = "1"
+
 [dependencies.crossbeam-channel]
 version = "0.5"
 
