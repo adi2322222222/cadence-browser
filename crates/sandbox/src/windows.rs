@@ -187,7 +187,7 @@ fn start(
     let mut attributes = Attributes::new(6)?;
     attributes.add(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited.as_slice())?;
     attributes.add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job)?;
-    attributes.add(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &MITIGATIONS)?;
+    attributes.add(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &MIT.load(std::sync::atomic::Ordering::SeqCst))?;
     attributes.add(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &children)?;
     attributes.add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities)?;
     attributes.add(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &packages)?;
@@ -320,6 +320,9 @@ impl Attributes {
     /// Adds a wish. `value` has to stay alive until the process has started, because the list only points to it.
     fn add<T: ?Sized>(&mut self, attribute: u32, value: &T) -> io::Result<()> {
         let size = size_of_val(value);
+        if SKIP.load(std::sync::atomic::Ordering::SeqCst) == attribute {
+            return Ok(());
+        }
         let value: *const T = value;
         let list = self.list();
         // SAFETY: the list has room for every attribute, and `value` has the given size.
@@ -347,4 +350,45 @@ impl Drop for Attributes {
         // SAFETY: `new` prepared the list.
         unsafe { DeleteProcThreadAttributeList(self.list()) };
     }
+}
+
+static SKIP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static MIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(MITIGATIONS);
+#[test]
+fn diagnose() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let try_it = |what: String| {
+        let (desk, _counter) = cloakroom::open_desk().unwrap();
+        let job = make_job().unwrap();
+        let result = start(&["--exact", "nothing"], &desk, &job);
+        let result = result.map(|(process, _)| {
+            let page = PageProcess { process, id: 0, job };
+            format!("{:#x}", page.wait().unwrap())
+        });
+        println!("DIAG {what}: {result:?}");
+    };
+    try_it("all".to_owned());
+    for skip in [
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+        PROC_THREAD_ATTRIBUTE_JOB_LIST,
+        PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
+        PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
+        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+        PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+    ] {
+        SKIP.store(skip, SeqCst);
+        try_it(format!("without {skip:#x}"));
+    }
+    SKIP.store(0, SeqCst);
+    for bit in (0..64).step_by(4) {
+        if MITIGATIONS & (1 << bit) != 0 {
+            MIT.store(MITIGATIONS & !(1 << bit), SeqCst);
+            try_it(format!("without mitigation {bit}"));
+        }
+    }
+    SKIP.store(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, SeqCst);
+    MIT.store(1 << 16, SeqCst);
+    try_it("only aslr, no container".to_owned());
+    SKIP.store(0, SeqCst);
+    try_it("only aslr".to_owned());
 }
