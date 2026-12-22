@@ -40,6 +40,8 @@ pub fn run(urls: &[Url], temporary_folder: &Path) -> Result<ExitCode, Box<dyn st
     let engine = Engine::start(Box::new(waker), temporary_folder, rules::rules());
 
     let mut failures = 0;
+    // The page before stays open, like a tab in the background.
+    let mut background = None;
     for url in urls {
         watch.step(url.as_str());
         let started = Instant::now();
@@ -49,6 +51,8 @@ pub fn run(urls: &[Url], temporary_folder: &Path) -> Result<ExitCode, Box<dyn st
         let outcome = wait_until_loaded(&engine, &page, &wakeups, &watch, started + TIME_LIMIT);
         let time = started.elapsed().as_millis();
         let title = page.title().unwrap_or_default();
+        page.hide();
+        background = Some(page);
         match outcome {
             Outcome::Loaded if ERROR_TITLES.contains(&title.as_str()) => {
                 failures += 1;
@@ -65,6 +69,7 @@ pub fn run(urls: &[Url], temporary_folder: &Path) -> Result<ExitCode, Box<dyn st
             }
         }
     }
+    drop(background);
     println!("{} of {} pages loaded", urls.len() - failures, urls.len());
     watch.step("closing");
     Ok(if failures == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })

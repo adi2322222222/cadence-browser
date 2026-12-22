@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use cadence_core::{Request, RequestKind, Url, Verdict};
-use http::header::CONTENT_TYPE;
+use http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue};
 use servo::{ServoDelegate, WebResourceLoad, WebResourceRequest, WebResourceResponse};
 
@@ -45,9 +45,14 @@ pub(crate) fn answer(rules: &Rules, load: WebResourceLoad, page: Option<Url>) ->
             Outcome::Blocked
         }
         Verdict::OpenInstead(address) => {
-            let html =
-                HeaderMap::from_iter([(CONTENT_TYPE, HeaderValue::from_static("text/html"))]);
-            let mut answer = load.intercept(WebResourceResponse::new(request.url).headers(html));
+            let headers = HeaderMap::from_iter([
+                (CONTENT_TYPE, HeaderValue::from_static("text/html")),
+                // Without this, the next address would look as if its own site had asked for it,
+                // and would get cookies that are only meant for that. A sandboxed page can only move
+                // on by itself if scripts are allowed; it has none.
+                (CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox allow-scripts")),
+            ]);
+            let mut answer = load.intercept(WebResourceResponse::new(request.url).headers(headers));
             answer.send_body_data(page_that_opens(&address).into_bytes());
             answer.finish();
             Outcome::Replaced

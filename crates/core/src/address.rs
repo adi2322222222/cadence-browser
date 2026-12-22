@@ -3,6 +3,8 @@ use std::net::Ipv4Addr;
 
 use url::{Host, Url};
 
+use crate::without_tracking_codes;
+
 /// DuckDuckGo's page for browsers without scripts. It is small and doesn't need an account.
 const SEARCH: &str = "https://html.duckduckgo.com/html/";
 
@@ -28,7 +30,8 @@ impl fmt::Display for AddressError {
     }
 }
 
-/// Turns what someone typed into the address to open: either the site they named or a search.
+/// Turns what someone typed into the address to open: either the site they named, without
+/// tracking codes, or a search.
 pub fn parse_address(text: &str) -> Result<Url, AddressError> {
     let text = text.trim();
     if text.is_empty() {
@@ -36,7 +39,7 @@ pub fn parse_address(text: &str) -> Result<Url, AddressError> {
     }
     if let Ok(url) = Url::parse(text) {
         match url.scheme() {
-            "http" | "https" => return Ok(url),
+            "http" | "https" => return Ok(without_tracking_codes(&url).unwrap_or(url)),
             "about" if url.path() == "blank" => return Ok(url),
             // One letter is a Windows drive, as in C:\Users.
             scheme if REFUSED_SCHEMES.contains(&scheme) || scheme.len() == 1 => {
@@ -46,7 +49,8 @@ pub fn parse_address(text: &str) -> Result<Url, AddressError> {
             _ => {}
         }
     }
-    Ok(parse_site(text).unwrap_or_else(|| search(text)))
+    let Some(url) = parse_site(text) else { return Ok(search(text)) };
+    Ok(without_tracking_codes(&url).unwrap_or(url))
 }
 
 /// Reads an address without `https://` in front, such as `example.com/page`.
@@ -108,6 +112,7 @@ mod tests {
         assert_eq!(open("example.com"), "https://example.com/");
         assert_eq!(open("  example.com/a b?q=1 "), "https://example.com/a%20b?q=1");
         assert_eq!(open("example.com:8443"), "https://example.com:8443/");
+        assert_eq!(open("example.com/a?utm_source=mail"), "https://example.com/a");
         assert_eq!(open("192.168.1.1/setup"), "https://192.168.1.1/setup");
         assert_eq!(open("[2001:db8::1]"), "https://[2001:db8::1]/");
         assert_eq!(open("bücher.example"), "https://xn--bcher-kva.example/");

@@ -17,7 +17,7 @@ mod window;
 
 use std::process::ExitCode;
 
-use cadence_core::{TemporaryProfile, Url};
+use cadence_core::{TemporaryProfile, Url, parse_address};
 
 fn main() -> ExitCode {
     if let Some(token) = cadence_engine::page_process_token(std::env::args()) {
@@ -59,7 +59,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
             check::run(&parse(addresses)?, profile.folder())
         }
         address => {
-            let url = address.map(|(address, _)| Url::parse(address)).transpose()?;
+            let url = address.map(|(address, _)| parse_address(address)).transpose()?;
             window::run(url, profile.folder())?;
             Ok(ExitCode::SUCCESS)
         }

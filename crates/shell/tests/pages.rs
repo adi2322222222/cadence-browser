@@ -1,98 +1,22 @@
 //! Opens real pages, served from this computer, in the finished browser program.
 
+mod common;
+
 use std::collections::HashSet;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read};
+use std::net::TcpListener;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::process::{Output, Stdio};
+use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
 
-/// A website on this computer.
-struct Site {
-    port: u16,
-    /// The first line and the headers of every request it got.
-    requests: Receiver<String>,
-}
-
-impl Site {
-    /// Serves `html` at every address. Only `/wait` never answers, and `/until-done` answers
-    /// once someone asks for `/done`.
-    fn new(html: impl Into<String>) -> Self {
-        let html = html.into();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let (sender, requests) = channel();
-        thread::spawn(move || {
-            let mut waiting = Vec::new();
-            let mut until_done = Vec::new();
-            let mut done = false;
-            for stream in listener.incoming() {
-                let stream = stream.unwrap();
-                let lines = BufReader::new(&stream).lines().map_while(Result::ok);
-                let request: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
-                let request = request.join("\n");
-                let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
-                let _ = sender.send(request);
-                match path.as_str() {
-                    "/wait" => waiting.push(stream),
-                    "/until-done" if !done => until_done.push(stream),
-                    "/done" => {
-                        done = true;
-                        until_done.drain(..).chain([stream]).for_each(|to| send(to, &html));
-                    }
-                    _ => send(stream, &html),
-                }
-            }
-        });
-        Self { port, requests }
-    }
-
-    fn address(&self) -> String {
-        format!("http://127.0.0.1:{}/", self.port)
-    }
-
-    /// Returns once a page asked for `path`.
-    fn wait_for(&self, path: &str) {
-        let start = format!("GET {path} ");
-        while !self.requests.recv_timeout(Duration::from_secs(50)).unwrap().starts_with(&start) {}
-    }
-
-    /// The paths that were asked for until now.
-    fn paths(&self) -> Vec<String> {
-        let requests = self.requests.try_iter();
-        requests.map(|request| request.split(' ').nth(1).unwrap().to_owned()).collect()
-    }
-}
-
-fn send(mut stream: TcpStream, html: &str) {
-    let _ = write!(
-        stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
-         Connection: close\r\n\r\n{html}",
-        html.len()
-    );
-}
-
-/// The browser program, set up to use `temporary` for its temporary files.
-fn cadence(address: &str, temporary: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_cadence"));
-    command.args(["--check", address]).env("CADENCE_REPORT_PROCESSES", "1");
-    for name in ["TMPDIR", "TMP", "TEMP"] {
-        command.env(name, temporary);
-    }
-    // Everything these tests open is on this computer.
-    command.env_remove("https_proxy").env_remove("HTTPS_PROXY");
-    command
-}
+use common::{Site, cadence, lead_here, page, path, run, stdout};
 
 fn check(address: &str) -> Output {
     let temporary = tempfile::tempdir().unwrap();
-    let output = cadence(address, temporary.path()).output().unwrap();
-    println!("{}{}", stdout(&output), String::from_utf8_lossy(&output.stderr));
-    output
+    run(cadence(&[address], temporary.path()))
 }
 
 /// Opens a page with this script and returns the title that the script gave it.
@@ -101,10 +25,6 @@ fn title_from(script: &str) -> String {
     let output = check(&site.address());
     assert!(output.status.success());
     stdout(&output).lines().next().unwrap().rsplit('\t').next().unwrap().to_owned()
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 fn page_processes(output: &Output) -> HashSet<String> {
@@ -146,10 +66,9 @@ fn nothing_is_sent_without_encryption() {
     });
 
     let temporary = tempfile::tempdir().unwrap();
-    let hosts = temporary.path().join("hosts");
-    fs::write(&hosts, "127.0.0.1 site.test").unwrap();
-    let mut browser = cadence(&format!("http://site.test:{port}/"), temporary.path());
-    assert!(!browser.env("HOST_FILE", &hosts).output().unwrap().status.success());
+    let mut browser = cadence(&[&format!("http://site.test:{port}/")], temporary.path());
+    lead_here(&mut browser, temporary.path(), &["site.test"]);
+    assert!(!run(browser).status.success());
 
     // An encrypted connection starts with the byte 22, and a plain request with a letter.
     let first_bytes: Vec<_> = first_bytes.try_iter().collect();
@@ -159,11 +78,13 @@ fn nothing_is_sent_without_encryption() {
 
 #[test]
 fn risky_features_are_off() {
-    let script = "document.title = ['WebAssembly', 'RTCPeerConnection', 'Notification', 'GPU']
-        .filter(name => name in window)
-        .concat(['getGamepads', 'xr', 'geolocation', 'bluetooth', 'clipboard']
-            .filter(name => name in navigator))
-        .join(' ') || 'nothing'";
+    let script = "document.title = [
+            'WebAssembly', 'RTCPeerConnection', 'Notification', 'GPU',
+            'indexedDB', 'caches', 'cookieStore',
+        ].filter(name => name in window).concat([
+            'getGamepads', 'xr', 'geolocation', 'bluetooth', 'clipboard',
+            'serviceWorker', 'storage', 'locks',
+        ].filter(name => name in navigator)).join(' ') || 'nothing'";
     assert_eq!(title_from(script), "nothing");
 }
 
@@ -184,6 +105,26 @@ fn trackers_are_never_contacted() {
     let paths = site.paths();
     assert!(paths.contains(&"/story.js".to_owned()), "{paths:?}");
     assert!(!paths.contains(&"/bottomads.js".to_owned()), "{paths:?}");
+    assert!(!paths.contains(&"/topad.html".to_owned()), "{paths:?}");
+}
+
+#[test]
+fn a_frame_that_moves_on_by_itself_is_still_checked() {
+    let site = Site::answering(|request| {
+        page(match path(request) {
+            "/" => {
+                "<img src='/until-done'><iframe src='/to-ads'></iframe>
+                 <iframe src='/to-story'></iframe>"
+            }
+            "/to-ads" => "<script>location = '/topad.html'</script>",
+            "/to-story" => "<script>location = '/story'</script>",
+            "/story" => "<script>new Image().src = '/done'</script>",
+            _ => "",
+        })
+    });
+    assert!(check(&site.address()).status.success());
+    let paths = site.paths();
+    assert!(paths.contains(&"/to-ads".to_owned()), "{paths:?}");
     assert!(!paths.contains(&"/topad.html".to_owned()), "{paths:?}");
 }
 
@@ -253,9 +194,7 @@ fn nothing_stays_on_disk_after_closing() {
     let temporary = tempfile::tempdir().unwrap();
     // The picture keeps the page loading until it stored everything.
     let site = Site::new(format!("{STORE_MARKER}<img src='/until-done'>"));
-    let output = cadence(&site.address(), temporary.path()).output().unwrap();
-    println!("{}{}", stdout(&output), String::from_utf8_lossy(&output.stderr));
-    assert!(output.status.success());
+    assert!(run(cadence(&[&site.address()], temporary.path())).status.success());
     assert_eq!(left_behind(temporary.path()), Vec::<String>::new());
 }
 
@@ -263,7 +202,7 @@ fn nothing_stays_on_disk_after_closing() {
 fn the_next_start_deletes_what_a_killed_browser_left() {
     let temporary = tempfile::tempdir().unwrap();
     let site = Site::new(format!("{STORE_MARKER}<img src='/wait'>"));
-    let mut browser = cadence(&site.address(), temporary.path())
+    let mut browser = cadence(&[&site.address()], temporary.path())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -276,7 +215,7 @@ fn the_next_start_deletes_what_a_killed_browser_left() {
     assert_ne!(left_behind(temporary.path()), Vec::<String>::new());
 
     let next = Site::new("<p>hello</p>");
-    assert!(cadence(&next.address(), temporary.path()).output().unwrap().status.success());
+    assert!(run(cadence(&[&next.address()], temporary.path())).status.success());
     assert_eq!(left_behind(temporary.path()), Vec::<String>::new());
 }
 
@@ -284,7 +223,7 @@ fn the_next_start_deletes_what_a_killed_browser_left() {
 fn page_processes_end_when_the_browser_is_killed() {
     let temporary = tempfile::tempdir().unwrap();
     let site = Site::new("<img src='/wait'>");
-    let mut browser = cadence(&site.address(), temporary.path())
+    let mut browser = cadence(&[&site.address()], temporary.path())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
