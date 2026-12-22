@@ -26,6 +26,8 @@ use servo_config::opts::{self, Opts};
 use servo_config::prefs::{self, Preferences};
 use servo_constellation_traits::ServiceWorkerManagerFactory;
 
+use cadence_gate::Gate;
+
 use crate::Constellation;
 
 /// <https://html.spec.whatwg.org/multipage/#event-loop>
@@ -36,6 +38,8 @@ pub struct EventLoop {
     /// on the other side of the process boundary. When running in the same process, the
     /// BackgroundHangMonitor is shared among all [`EventLoop`]s so this will be `None`.
     background_hang_monitor_sender: Option<GenericSender<BackgroundHangMonitorControlMsg>>,
+    /// Cadence patch 3: decides what these pages may ask the network and the storage for.
+    gate: Gate,
     dont_send_or_sync: PhantomData<Rc<()>>,
 }
 
@@ -53,6 +57,7 @@ impl EventLoop {
     pub(crate) fn spawn<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory>(
         constellation: &mut Constellation<STF, SWF>,
         is_private: bool,
+        gate: Gate,
     ) -> Result<Rc<Self>, SendError> {
         let (script_chan, script_port) =
             servo_base::generic_channel::channel().expect("Pipeline script chan");
@@ -71,6 +76,8 @@ impl EventLoop {
         } else {
             constellation.public_storage_threads.clone()
         };
+        // Cadence patch 3
+        let (resource_threads, storage_threads) = gate.connect(resource_threads, storage_threads);
 
         let event_loop_id = ScriptEventLoopId::new();
         let initial_script_state = InitialScriptState {
@@ -105,12 +112,12 @@ impl EventLoop {
 
         #[cfg(feature = "multiprocess")]
         let event_loop = if opts::get().multiprocess {
-            Self::spawn_in_process(constellation, initial_script_state)?
+            Self::spawn_in_process(constellation, initial_script_state, gate)?
         } else {
-            Self::spawn_in_thread(constellation, initial_script_state)
+            Self::spawn_in_thread(constellation, initial_script_state, gate)
         };
         #[cfg(not(feature = "multiprocess"))]
-        let event_loop = Self::spawn_in_thread(constellation, initial_script_state);
+        let event_loop = Self::spawn_in_thread(constellation, initial_script_state, gate);
 
         let event_loop = Rc::new(event_loop);
         constellation.add_event_loop(&event_loop);
@@ -120,6 +127,7 @@ impl EventLoop {
     fn spawn_in_thread<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory>(
         constellation: &mut Constellation<STF, SWF>,
         initial_script_state: InitialScriptState,
+        gate: Gate,
     ) -> Self {
         let script_chan = initial_script_state.constellation_to_script_sender.clone();
         let id = initial_script_state.id;
@@ -139,6 +147,7 @@ impl EventLoop {
             script_chan,
             id,
             background_hang_monitor_sender: None,
+            gate,
             dont_send_or_sync: PhantomData,
         }
     }
@@ -147,6 +156,7 @@ impl EventLoop {
     fn spawn_in_process<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory>(
         constellation: &mut Constellation<STF, SWF>,
         initial_script_state: InitialScriptState,
+        gate: Gate,
     ) -> Result<Self, SendError> {
         let script_chan = initial_script_state.constellation_to_script_sender.clone();
         let id = initial_script_state.id;
@@ -177,12 +187,18 @@ impl EventLoop {
             script_chan,
             id,
             background_hang_monitor_sender: Some(background_hand_monitor_sender),
+            gate,
             dont_send_or_sync: PhantomData,
         })
     }
 
     pub(crate) fn id(&self) -> ScriptEventLoopId {
         self.id
+    }
+
+    /// Cadence patch 3
+    pub(crate) fn gate(&self) -> &Gate {
+        &self.gate
     }
 
     /// Send a message to the event loop.

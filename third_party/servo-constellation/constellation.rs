@@ -99,6 +99,7 @@ use accesskit::{ActionRequest, TreeId};
 use background_hang_monitor_api::{
     BackgroundHangMonitorControlMsg, BackgroundHangMonitorRegister, HangAlert,
 };
+use cadence_gate::Gate;
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use crossbeam_channel::{Receiver, Select, Sender, unbounded};
 #[cfg(feature = "devtools")]
@@ -164,7 +165,7 @@ use servo_config::{opts, pref};
 use servo_constellation_traits::{
     AuxiliaryWebViewCreationRequest, AuxiliaryWebViewCreationResponse, ConstellationInterest,
     EmbedderToConstellationMessage, HistoryTraversalSource, IFrameLoadInfo, IFrameLoadInfoWithData,
-    IFrameSizeMsg, LoadData, LogEntry, MessagePortMsg, NavigationHistoryBehavior, PaintMetricEvent,
+    IFrameSizeMsg, LoadData, LoadOrigin, LogEntry, MessagePortMsg, NavigationHistoryBehavior, PaintMetricEvent,
     PortMessageTask, PortTransferInfo, RemoteFocusOperation, SWManagerSenders,
     ScreenshotReadinessResponse, ScriptToConstellationMessage, ScrollStateUpdate,
     ServiceWorkerAlgorithm, ServiceWorkerManagerFactory, ServiceWorkerManagerMsg, ServiceWorkerMsg,
@@ -257,7 +258,10 @@ pub(crate) struct BrowsingContextGroup {
     /// who are part of the same browsing-context group
     /// share an event loop, since they can use `document.domain`
     /// to become same-origin, at which point they can share DOM objects.
-    event_loops: HashMap<Host, Weak<EventLoop>>,
+    ///
+    /// Cadence patch 3: a site that is inside another one gets its own event loop there. The
+    /// second part of the key is the site in the tab, if it is another one.
+    event_loops: HashMap<(Host, Option<Host>), Weak<EventLoop>>,
 
     /// The set of all WebGPU channels in this BrowsingContextGroup.
     #[cfg(feature = "webgpu")]
@@ -876,7 +880,7 @@ where
 
     fn get_event_loop(
         &self,
-        host: &Host,
+        host: &(Host, Option<Host>),
         webview_id: &WebViewId,
     ) -> Result<Weak<EventLoop>, &'static str> {
         let Some(browsing_context_group) = self.browsing_context_group_for_webview_id(webview_id)
@@ -891,7 +895,12 @@ where
             .cloned()
     }
 
-    fn set_event_loop(&mut self, event_loop: &Rc<EventLoop>, host: Host, webview_id: &WebViewId) {
+    fn set_event_loop(
+        &mut self,
+        event_loop: &Rc<EventLoop>,
+        host: (Host, Option<Host>),
+        webview_id: &WebViewId,
+    ) {
         let Some(browsing_context_group) = self.browsing_context_group_for_webview_id(webview_id)
         else {
             return warn!("Trying to add an event loop to an unknown WebView ({webview_id})");
@@ -912,7 +921,7 @@ where
         load_data: &LoadData,
         webview_id: WebViewId,
         parent_pipeline_id: Option<PipelineId>,
-        registered_domain_name: &Option<Host>,
+        registered_domain_name: &Option<(Host, Option<Host>)>,
     ) -> Option<Rc<EventLoop>> {
         // Never reuse an existing EventLoop when requesting a sandboxed origin.
         if load_data
@@ -968,6 +977,14 @@ where
         } else {
             registered_domain_name(&load_data.url)
         };
+        // Cadence patch 3: the site in the tab, if this page is part of another one.
+        let tab = parent_pipeline_id
+            .and_then(|pipeline_id| self.pipelines.get(&pipeline_id))
+            .map(|parent| parent.event_loop.gate().tab_around(&parent.url));
+        let registered_domain_name = registered_domain_name.map(|host| {
+            let other_tab = tab.clone().filter(|tab| *tab != host);
+            (host, other_tab)
+        });
 
         if let Some(event_loop) = self.get_event_loop_for_new_pipeline(
             load_data,
@@ -978,7 +995,7 @@ where
             return Ok(event_loop);
         }
 
-        let event_loop = EventLoop::spawn(self, is_private)?;
+        let event_loop = EventLoop::spawn(self, is_private, Gate::new(tab))?;
         if let Some(registered_domain_name) = registered_domain_name {
             self.set_event_loop(&event_loop, registered_domain_name, &webview_id);
         }
@@ -1026,6 +1043,13 @@ where
             Ok(event_loop) => event_loop,
             Err(error) => return self.handle_send_error(new_pipeline_id, error),
         };
+        // Cadence patch 2
+        if parent_pipeline_id.is_none() {
+            let asked_by_person = !matches!(load_data.load_origin, LoadOrigin::Script(_));
+            event_loop
+                .gate()
+                .open_in_tab(new_pipeline_id, asked_by_person);
+        }
 
         let user_content_manager_id = self
             .webviews
@@ -1717,6 +1741,7 @@ where
                 {
                     return warn!("Attempt to add channel name from an unexpected origin.");
                 }
+                let origin = self.storage_origin(source_pipeline_id, origin);
                 self.broadcast_channels
                     .new_broadcast_channel_name_in_router(router_id, channel_name, origin);
             },
@@ -1731,6 +1756,7 @@ where
                 {
                     return warn!("Attempt to remove channel name from an unexpected origin.");
                 }
+                let origin = self.storage_origin(source_pipeline_id, origin);
                 self.broadcast_channels
                     .remove_broadcast_channel_name_in_router(router_id, channel_name, origin);
             },
@@ -1753,8 +1779,9 @@ where
                         "Attempt to schedule broadcast from an origin not matching the origin of the msg."
                     );
                 }
+                let origin = self.storage_origin(source_pipeline_id, message.origin.clone());
                 self.broadcast_channels
-                    .schedule_broadcast(router_id, message);
+                    .schedule_broadcast(router_id, origin, message);
             },
             ScriptToConstellationMessage::PipelineExited => {
                 self.handle_pipeline_exited(source_pipeline_id, PipelineExitSource::Constellation);
@@ -2150,6 +2177,14 @@ where
 
                 upgrade_insecure_navigations_set.insert(tuple);
             },
+        }
+    }
+
+    /// Cadence patch 3: the origin under which this page stores things.
+    fn storage_origin(&self, pipeline_id: PipelineId, origin: ImmutableOrigin) -> ImmutableOrigin {
+        match self.pipelines.get(&pipeline_id) {
+            Some(pipeline) => pipeline.event_loop.gate().storage_origin(origin),
+            None => origin,
         }
     }
 
@@ -2743,6 +2778,12 @@ where
 
         for pipeline in interested {
             if pipeline.id == pipeline_id || pipeline.url.origin() != origin {
+                continue;
+            }
+            // Cadence patch 3
+            if self.storage_origin(pipeline.id, origin.clone()) !=
+                self.storage_origin(pipeline_id, origin.clone())
+            {
                 continue;
             }
 

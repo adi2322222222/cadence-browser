@@ -94,9 +94,11 @@ impl BroadcastChannels {
     pub fn schedule_broadcast(
         &self,
         router_id: BroadcastChannelRouterId,
+        // Cadence patch 3: where the channel was added, which can differ from the message's origin.
+        origin: ImmutableOrigin,
         message: BroadcastChannelMsg,
     ) {
-        if let Some(channels) = self.channels.get(&message.origin) {
+        if let Some(channels) = self.channels.get(&origin) {
             let routers = match channels.get(&message.channel_name) {
                 Some(routers) => routers,
                 None => return warn!("Broadcast to channel name without active routers."),

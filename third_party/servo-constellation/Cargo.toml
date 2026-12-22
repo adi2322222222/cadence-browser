@@ -9,7 +9,8 @@ name = "servo-constellation"
 version = "0.9.0"
 authors = ["The Servo Project Developers"]
 build = false
-publish = true
+# Ours needs a crate that is only in this project.
+publish = false
 autolib = false
 autobins = false
 autoexamples = false
@@ -59,6 +60,9 @@ version = "0.23.0"
 [dependencies.content-security-policy]
 version = "0.9"
 features = ["serde"]
+
+[dependencies.cadence-gate]
+path = "../../crates/gate"
 
 [dependencies.crossbeam-channel]
 version = "0.5"
