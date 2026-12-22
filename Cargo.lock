@@ -1045,6 +1045,7 @@ dependencies = [
 name = "cadence-sandbox"
 version = "0.0.1"
 dependencies = [
+ "dwrote",
  "ipc-channel",
  "libc",
  "serde",
