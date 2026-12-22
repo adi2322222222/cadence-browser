@@ -2821,7 +2821,6 @@ dependencies = [
  "libc",
  "mio",
  "postcard",
- "rand 0.10.5",
  "rustc-hash",
  "serde_core",
  "tempfile",
