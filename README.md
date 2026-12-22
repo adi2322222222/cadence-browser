@@ -2,7 +2,7 @@
 
 A private, lightweight web browser for Windows, written in Rust on the [Servo](https://servo.org) engine.
 
-> **Status: early experiment.** You can build it and look around the web with it. Pages run in their own processes with a few Windows locks, but that is not a full sandbox, so don't use it for banking or important accounts.
+> **Status: early experiment.** You can build it and look around the web with it. Pages run in a sandbox, but nobody outside this project has checked it, so don't use it for banking or important accounts.
 
 ## Goals
 
@@ -20,7 +20,7 @@ These are goals. The list below is what works today, and each line has a test.
 - An advertiser or widget that is part of several websites can't recognise you through cookies, stored data or cached files. Every website gets its own copy, and embedded ones get no cookies at all.
 - A website whose certificate is wrong doesn't open, and there is no way around it.
 - A file is saved only if you say so. Its name can't pretend to be a different kind of file, programs come with a warning, and Windows is told that the file is from the internet.
-- Every website runs in its own process, and a widget inside it in another one.
+- Every website runs in its own process, and a widget inside it in another one. On Windows, each process is in a sandbox: [a test that plays a hacked page](crates/sandbox/tests/escape.rs) can't read or write files, use the network, start a program, reach the browser process, use the clipboard or draw on the screen.
 - Bookmarks and settings are kept in an encrypted file that only your Windows account can open. You can add a passphrase. If the file is damaged, Cadence says so and doesn't use it.
 - Cookies, history and everything else a website stores are thrown away when you close the browser. If the browser is killed, the next start cleans up.
 - The browser sends nothing by itself: no updates, no statistics, no suggestions while you type.
@@ -28,7 +28,7 @@ These are goals. The list below is what works today, and each line has a test.
 ## What is missing
 
 - Websites can still compare details such as your internet address, screen size and fonts to guess that you are the same person.
-- A page process is not fully locked in yet. See phase 4 of the plan.
+- The sandbox has not been checked by outsiders. The browser process still draws pages and reads the fonts they bring along, so a mistake there could let a hacked page out.
 - Choosing a file or a colour, sign-in pop-ups of websites, and screen reader support for page content.
 - If a page process is killed, its page freezes until you reload it.
 

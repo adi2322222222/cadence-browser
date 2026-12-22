@@ -96,6 +96,16 @@ fn risky_features_are_off() {
     assert_eq!(title_from(script), "nothing");
 }
 
+/// A page process can't ask Windows for fonts, so it depends on the browser for them.
+#[test]
+fn a_page_can_use_the_fonts_of_the_computer() {
+    let script = "document.body.innerHTML = ['serif', 'sans-serif', 'monospace']
+            .map(font => `<span style='font: 40px ${font}'>iiiiiWW</span><br>`).join('');
+        const widths = [...document.querySelectorAll('span')].map(span => span.offsetWidth);
+        document.title = widths.every(width => width > 50) && new Set(widths).size";
+    assert_eq!(title_from(script), "3");
+}
+
 #[test]
 fn a_page_cannot_open_tabs_on_its_own() {
     let script = "document.title = window.open('/another') ? 'opened' : 'refused'";

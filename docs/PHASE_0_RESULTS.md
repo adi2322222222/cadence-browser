@@ -36,7 +36,7 @@ Every lock below holds while the 20 sites load, and nothing broke. They only wor
 - It can't pass untrusted fonts to the Windows kernel.
 - It ends at once if it uses a wrong handle.
 
-**A hacked page process can still** write files, open network connections and open the browser process. `crates/sandbox/tests/escape.rs` tries all of this on every change. Phase 4 has to close these three holes, and until then the browser isn't safe enough for banking.
+**A hacked page process can still** write files, open network connections and open the browser process. `crates/sandbox/tests/escape.rs` tries all of this on every change. Phase 4 has to close these three holes, and until then the browser isn't safe enough for banking. (Phase 4 has closed them since.)
 
 ## Faults we found
 
