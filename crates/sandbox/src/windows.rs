@@ -47,9 +47,7 @@ const VARIABLES: [&str; 4] =
 
 /// Windows' protections against programs that get taken over. The names are those of the
 /// `PROCESS_CREATION_MITIGATION_POLICY_*` constants in `winbase.h`.
-const MITIGATIONS: u64 = DEP_ENABLE
-    | SEHOP_ENABLE
-    | always_on(8) // FORCE_RELOCATE_IMAGES
+const MITIGATIONS: u64 = always_on(8) // FORCE_RELOCATE_IMAGES
     | always_on(12) // HEAP_TERMINATE
     | always_on(16) // BOTTOM_UP_ASLR
     | always_on(20) // HIGH_ENTROPY_ASLR
@@ -61,8 +59,6 @@ const MITIGATIONS: u64 = DEP_ENABLE
     | always_on(52) // IMAGE_LOAD_NO_REMOTE
     | always_on(56) // IMAGE_LOAD_NO_LOW_LABEL
     | always_on(60); // IMAGE_LOAD_PREFER_SYSTEM32
-const DEP_ENABLE: u64 = 1;
-const SEHOP_ENABLE: u64 = 4;
 
 const fn always_on(position: u32) -> u64 {
     1 << position
@@ -321,7 +317,7 @@ impl Attributes {
         Ok(Self(list))
     }
 
-    /// `value` has to stay alive until the process has started, because the list only points to it.
+    /// Adds a wish. `value` has to stay alive until the process has started, because the list only points to it.
     fn add<T: ?Sized>(&mut self, attribute: u32, value: &T) -> io::Result<()> {
         let size = size_of_val(value);
         let value: *const T = value;
@@ -338,6 +334,7 @@ impl Attributes {
                 null(),
             )
         })
+        .map_err(|error| io::Error::other(format!("attribute {attribute:#x}: {error}")))
     }
 
     fn list(&mut self) -> *mut c_void {
