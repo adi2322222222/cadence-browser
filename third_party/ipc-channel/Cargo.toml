@@ -1,6 +1,6 @@
-# Cadence patch 6: closing no longer crashes.
+# Cadence patch 6: closing no longer crashes or freezes.
 #
-# The published source of ipc-channel 0.23.2 with one fix in src/platform/windows/mod.rs.
+# The published source of ipc-channel 0.23.2 with small fixes in src/platform.
 # See docs/ENGINE_PATCHES.md.
 
 [package]

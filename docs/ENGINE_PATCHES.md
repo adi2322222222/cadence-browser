@@ -53,13 +53,15 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/gate`, `crates/core/src/files.rs`, and the tests about files and failures in `crates/shell/tests/pages.rs`.
 - **Delete it when:** Servo tells its host about downloads and failed pages.
 
-## 6. A crash when closing
+## 6. A crash and a freeze when closing
 
 - **Where:** `third_party/ipc-channel`, switched on by `[patch.crates-io]` in `Cargo.toml`.
-- **Why:** the browser and its page processes talk through `ipc-channel`. On Windows, version 0.23.2 ends the whole program with an error if it closes while a message has arrived that nobody has read yet. Servo's own tests [run into this too](https://github.com/servo/servo/issues/37187).
-- **What changed:** one `if` in `issue_async_cancel` in `src/platform/windows/mod.rs`, marked "Cadence patch 6". The macOS part, benchmarks and tests are left out. Our own test is `crates/sandbox/tests/closing_channels.rs`.
+- **Why:** the browser and its page processes talk through `ipc-channel`. Version 0.23.2 has two faults:
+  - On Windows it ends the whole program with an error if it closes while a message has arrived that nobody has read yet. Servo's own tests [run into this too](https://github.com/servo/servo/issues/37187).
+  - A big message, such as a drawn page, goes through a pipe of its own. If the browser closes the tab before it reads the message, nobody closes that pipe. The page process then waits forever, and the browser waits forever for the page process. This happens on Linux too.
+- **What changed:** three places in `src/platform`, marked "Cadence patch 6". For the crash, an `if` in `issue_async_cancel` for Windows. For the freeze on Windows, `BigDataSender`, which checks ten times a second whether the other side still listens and gives up if it doesn't. For the freeze on Linux, one line in `send` that closes the sender's own copy of the pipe's receiving end. The macOS part, benchmarks and tests are left out. Our own tests are in `crates/sandbox/tests/closing_channels.rs`.
 - **Still to come:** phase 4 adds safe handle passing to the same copy.
-- **Delete it when:** that test passes on Windows with the published version and safe handle passing is no longer needed.
+- **Delete it when:** those tests pass on Windows with the published version and safe handle passing is no longer needed.
 
 ## 10. The cache is separate for every website
 

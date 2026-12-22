@@ -48,7 +48,7 @@ use windows::{
             },
             Pipes::{
                 ConnectNamedPipe, CreateNamedPipeA, GetNamedPipeServerProcessId,
-                PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+                PeekNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
             },
             Threading::{
                 CreateEventA, GetCurrentProcess, OpenProcess, ResetEvent, INFINITE,
@@ -136,6 +136,25 @@ pub fn channel() -> Result<(OsIpcSender, OsIpcReceiver), WinError> {
     let sender = OsIpcSender::connect_named(&pipe_name)?;
 
     Ok((sender, receiver))
+}
+
+/// Cadence patch 6: like `channel()`, but for the data of one message that is too big for the pipe.
+/// The sender's handle allows `BigDataSender` to stop a write that nobody will ever read.
+fn big_data_channel() -> Result<(BigDataSender, OsIpcReceiver), WinError> {
+    let pipe_name = make_pipe_name(&make_pipe_id());
+    let receiver = OsIpcReceiver::new_named(&pipe_name)?;
+    let handle = unsafe {
+        CreateFileA(
+            PCSTR::from_raw(pipe_name.as_ptr() as *const u8),
+            FILE_GENERIC_WRITE.0 | FILE_GENERIC_READ.0,
+            FILE_SHARE_MODE(0),
+            None, // lpSecurityAttributes
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            None,
+        )?
+    };
+    Ok((BigDataSender(WinHandle::new(handle)), receiver))
 }
 
 /// Unify the creation of sender and receiver duplex pipes to allow for either to be spawned first.
@@ -1091,6 +1110,7 @@ impl MessageReader {
 #[derive(Clone, Copy, Debug)]
 enum AtomicMode {
     Atomic,
+    #[allow(dead_code)] // Cadence patch 6: `BigDataSender` took over its only use.
     Nonatomic,
 }
 
@@ -1129,6 +1149,69 @@ fn write_buf(handle: &WinHandle, bytes: &[u8], atomic: AtomicMode) -> Result<(),
     }
 
     Ok(())
+}
+
+/// Cadence patch 6: the sending end of a pipe that carries the data of one big message.
+///
+/// The receiving end has already been moved into the other process, and the message that tells the
+/// other process about it waits in the main pipe. If the main pipe closes before anyone reads that
+/// message, nobody ever closes the receiving end, and a plain write would wait forever.
+struct BigDataSender(WinHandle);
+
+/// How often a write that waits for the other process checks whether that process still listens.
+const BIG_DATA_CHECK_MS: u32 = 100;
+
+impl BigDataSender {
+    /// Writes all of `data`, or fails once the receiving end of `main_pipe` is closed.
+    fn send(&self, data: &[u8], main_pipe: &WinHandle) -> Result<(), WinError> {
+        let mut sent = 0;
+        while sent < data.len() {
+            sent += self.write(&data[sent..], main_pipe)? as usize;
+        }
+        Ok(())
+    }
+
+    fn write(&self, data: &[u8], main_pipe: &WinHandle) -> Result<u32, WinError> {
+        unsafe {
+            // The kernel uses `ov` and `data` until the write is complete, so every way out of
+            // this function after `WriteFile` first makes sure that it is.
+            let mut ov: OVERLAPPED = mem::zeroed();
+            ov.hEvent = CreateEventA(None, true, false, None)?;
+            let mut ov = AliasedCell::new(Box::new(Overlapped::new(ov)));
+            let ov_ptr: *mut OVERLAPPED = &mut ***ov.alias_mut();
+
+            if let Err(error) = WriteFile(self.0.as_raw(), Some(data), None, Some(ov_ptr)) {
+                if error.code() != ERROR_IO_PENDING.to_hresult() {
+                    ov.into_inner();
+                    return Err(error);
+                }
+            }
+
+            let mut written = 0;
+            let result = loop {
+                let result = GetOverlappedResultEx(
+                    self.0.as_raw(),
+                    ov_ptr,
+                    &mut written,
+                    BIG_DATA_CHECK_MS,
+                    false,
+                );
+                let still_writing = matches!(&result, Err(error)
+                    if error.code() == HRESULT::from_win32(WAIT_TIMEOUT.0)
+                        || error.code() == ERROR_IO_INCOMPLETE.to_hresult());
+                if !still_writing {
+                    break result;
+                }
+                if PeekNamedPipe(main_pipe.as_raw(), None, 0, None, None, None).is_err() {
+                    // This fails if the write has just finished, which is fine too.
+                    let _ = CancelIoEx(self.0.as_raw(), Some(ov_ptr));
+                    break GetOverlappedResult(self.0.as_raw(), ov_ptr, &mut written, true);
+                }
+            };
+            ov.into_inner();
+            result.map(|()| written)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1378,22 +1461,6 @@ impl OsIpcSender {
         data_len >= bytes_left_for_data
     }
 
-    /// An internal-use-only send method that sends just raw data, with no header.
-    fn send_raw(&self, data: &[u8]) -> Result<(), WinError> {
-        win32_trace!(
-            "[c {:?}] writing {} bytes raw to (pid {}->{})",
-            self.handle.as_raw(),
-            data.len(),
-            *CURRENT_PROCESS_ID,
-            self.get_pipe_server_process_id()?
-        );
-
-        // Write doesn't need to be atomic,
-        // since the pipe is exclusive for this message,
-        // so we don't have to fear intermixing with parts of other messages.
-        write_buf(&self.handle, data, AtomicMode::Nonatomic)
-    }
-
     pub fn send(
         &self,
         data: &[u8],
@@ -1441,10 +1508,10 @@ impl OsIpcSender {
         }
 
         // Do we need to fragment?
-        let big_data_sender: Option<OsIpcSender> =
+        let big_data_sender: Option<BigDataSender> =
             if OsIpcSender::needs_fragmentation(data.len(), &oob) {
                 // We need to create a channel for the big data
-                let (sender, receiver) = channel()?;
+                let (sender, receiver) = big_data_channel()?;
 
                 let (server_h, server_pid) = if server_h.is_valid() {
                     (server_h, server_pid)
@@ -1495,7 +1562,7 @@ impl OsIpcSender {
             assert!(full_message.len() == full_in_band_len);
 
             write_buf(&self.handle, &full_message, AtomicMode::Atomic)?;
-            big_data_sender.send_raw(data)?;
+            big_data_sender.send(data, &self.handle)?;
         } else {
             full_message.extend_from_slice(data);
             full_message.extend_from_slice(&oob_data);

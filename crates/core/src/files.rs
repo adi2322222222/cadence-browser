@@ -136,6 +136,8 @@ pub fn is_program(name: &str) -> bool {
 /// Moves a finished file to `folder` and returns where it is. If something there already has the
 /// name, the file gets a number.
 pub fn keep(file: &Path, folder: &Path, name: &str) -> io::Result<PathBuf> {
+    // Marking a file that isn't there would make an empty one.
+    fs::metadata(file)?;
     // The mark comes first, so that the file is never in the folder without it.
     mark_as_downloaded(file);
     fs::create_dir_all(folder)?;
