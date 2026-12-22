@@ -32,8 +32,9 @@ use windows::{
     Win32::{
         Foundation::{
             CloseHandle, CompareObjectHandles, DuplicateHandle, GetLastError,
-            DUPLICATE_SAME_ACCESS, ERROR_BROKEN_PIPE, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING,
-            ERROR_NOT_FOUND, HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
+            DUPLICATE_SAME_ACCESS, ERROR_BROKEN_PIPE, ERROR_INVALID_DATA, ERROR_IO_INCOMPLETE,
+            ERROR_IO_PENDING, ERROR_NOT_FOUND, HANDLE, INVALID_HANDLE_VALUE, STATUS_PENDING,
+            WAIT_TIMEOUT,
         },
         Storage::FileSystem::{
             CreateFileA, ReadFile, WriteFile, FILE_FLAGS_AND_ATTRIBUTES,
@@ -42,8 +43,9 @@ use windows::{
         },
         System::{
             Memory::{
-                CreateFileMappingA, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
-                MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE, SEC_COMMIT,
+                CreateFileMappingA, MapViewOfFile, UnmapViewOfFile, VirtualQuery,
+                FILE_MAP_ALL_ACCESS, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS,
+                MEM_COMMIT, PAGE_READWRITE, SEC_COMMIT,
             },
             Pipes::{
                 CreateNamedPipeA, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
@@ -878,7 +880,7 @@ impl MessageReader {
 
                 for (_, size) in &oob.shmems {
                     let handle = handles.next().unwrap();
-                    shmems.push(OsIpcSharedMemory::from_handle(handle, *size as usize).unwrap());
+                    shmems.push(OsIpcSharedMemory::from_handle(handle, *size as usize)?);
                 }
 
                 if let Some((_, big_data_size)) = oob.big_data_receiver {
@@ -1409,55 +1411,53 @@ impl OsIpcReceiverSet {
         wait: u32,
     ) -> Result<(MessageReader, Result<(), WinIpcError>), WinError> {
         unsafe {
-            let mut nbytes: u32 = 0;
-            let mut completion_key = 0;
-            let mut ov_ptr: *mut OVERLAPPED = ptr::null_mut();
-            // XXX use GetQueuedCompletionStatusEx to dequeue multiple CP at once!
-            // Note: GetQueuedCompletionStatus with a non-zero wait time sometimes
-            // returns a timeout error before the wait time has elapsed.
-            let result = GetQueuedCompletionStatus(
-                self.iocp.as_raw(),
-                &mut nbytes,
-                &mut completion_key,
-                &mut ov_ptr,
-                wait,
-            );
-            win32_trace!(
-                "[# {:?}] GetQueuedCS -> ok:{} nbytes:{} key:{:?}",
-                self.iocp.as_raw(),
-                result.is_ok(),
-                nbytes,
-                completion_key
-            );
-            let io_result = if let Err(err) = result {
-                // If the OVERLAPPED result is NULL, then the
-                // function call itself failed or timed out.
-                // Otherwise, the async IO operation failed, and
-                // we want to hand the error to notify_completion below.
+            let (reader_index, io_result) = loop {
+                let mut nbytes: u32 = 0;
+                let mut completion_key = 0;
+                let mut ov_ptr: *mut OVERLAPPED = ptr::null_mut();
+                // XXX use GetQueuedCompletionStatusEx to dequeue multiple CP at once!
+                // Note: GetQueuedCompletionStatus with a non-zero wait time sometimes
+                // returns a timeout error before the wait time has elapsed.
+                let result = GetQueuedCompletionStatus(
+                    self.iocp.as_raw(),
+                    &mut nbytes,
+                    &mut completion_key,
+                    &mut ov_ptr,
+                    wait,
+                );
+                win32_trace!(
+                    "[# {:?}] GetQueuedCS -> ok:{} nbytes:{} key:{:?}",
+                    self.iocp.as_raw(),
+                    result.is_ok(),
+                    nbytes,
+                    completion_key
+                );
                 if ov_ptr.is_null() {
-                    return Err(err);
+                    // The function call itself failed or timed out. Otherwise, the async IO
+                    // operation failed, and we want to hand the error to notify_completion below.
+                    result?;
+                    continue;
                 }
 
-                Err(err)
-            } else {
-                Ok(())
+                // Find the matching receiver
+                //
+                // Cadence patch 6: the process that sent us a receiver can keep a copy of it. What
+                // it does with that copy is reported here too, and `completion_key` is the same.
+                // Taking that for our own read let Windows write into memory that we had already
+                // given back. So this also checks that the report is about our read, and that our
+                // read is complete. Only Windows can say that, by changing `Internal`.
+                let reader_index = self.readers.iter().position(|reader| {
+                    let data = reader.r#async.as_ref().unwrap().alias();
+                    let ours: *const OVERLAPPED = &***data.ov.deref();
+                    data.handle.as_raw().0 as usize == completion_key
+                        && ptr::eq(ours, ov_ptr)
+                        && ptr::read_volatile(ptr::addr_of!((*ours).Internal))
+                            != STATUS_PENDING.0 as usize
+                });
+                if let Some(reader_index) = reader_index {
+                    break (reader_index, result);
+                }
             };
-
-            assert!(!ov_ptr.is_null());
-            assert!(completion_key != 0);
-
-            // Find the matching receiver
-            let (reader_index, _) = self
-                .readers
-                .iter()
-                .enumerate()
-                .find(|(_, reader)| {
-                    let raw_handle = reader.r#async.as_ref().unwrap().alias().handle.as_raw();
-                    raw_handle.0 as usize == completion_key
-                })
-                .expect(
-                    "Windows IPC ReceiverSet got notification for a receiver it doesn't know about",
-                );
 
             // Remove the entry from the set for now -- we will re-add it later,
             // if we can successfully initiate another async read operation.
@@ -1803,9 +1803,11 @@ impl OsIpcSharedMemory {
         }
     }
 
-    // There is no easy way to query the size of the mapping -- you
-    // can use NtQuerySection, but that's an undocumented NT kernel
-    // API.  Instead we'll just always pass the length along.
+    // The length comes with the message.
+    //
+    // Cadence patch 6: a hacked page can write any length into its message, and the browser
+    // then read and wrote behind the end of the shared memory. So this asks Windows how much
+    // there really is.
     //
     // This function takes ownership of the handle, and will close it
     // when finished.
@@ -1816,11 +1818,20 @@ impl OsIpcSharedMemory {
                 return Err(WinError::from_thread());
             }
 
-            Ok(OsIpcSharedMemory {
+            let memory = OsIpcSharedMemory {
                 handle,
                 view_handle: address,
                 length,
-            })
+            };
+            let mut region = MEMORY_BASIC_INFORMATION::default();
+            let size = mem::size_of_val(&region);
+            if VirtualQuery(Some(address.Value), &mut region, size) != size {
+                return Err(WinError::from_thread());
+            }
+            if region.State != MEM_COMMIT || region.RegionSize < length {
+                return Err(ERROR_INVALID_DATA.into());
+            }
+            Ok(memory)
         }
     }
 

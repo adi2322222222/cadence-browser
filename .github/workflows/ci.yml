@@ -33,6 +33,7 @@ jobs:
           persist-credentials: false
       - run: cargo clippy --locked -p cadence-sandbox -p cadence-typeface -p cadence-vault --all-targets -- -D warnings
       - run: cargo test --locked -p cadence-sandbox -p cadence-typeface -p cadence-vault -- --nocapture
+      - run: cargo test --locked -p ipc-channel --lib
 
   windows:
     name: Browser (Windows)
