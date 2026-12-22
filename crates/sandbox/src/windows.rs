@@ -1,21 +1,25 @@
 //! Starts page processes inside a container that Windows closes off.
 
-use std::env;
 use std::ffi::{OsStr, c_void};
 use std::io::{self, Error};
 use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::sync::Once;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+use std::{env, fs, process, thread};
 
 use ipc_channel::platform::cloakroom;
 use windows_sys::Win32::Foundation::{
-    HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_FAILED, WAIT_TIMEOUT,
+    CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_FAILED, WAIT_TIMEOUT,
 };
-use windows_sys::Win32::Security::{
-    AllocateAndInitializeSid, FreeSid, PSID, SECURITY_APP_PACKAGE_AUTHORITY, SECURITY_CAPABILITIES,
+use windows_sys::Win32::Security::Isolation::{
+    CreateAppContainerProfile, DeleteAppContainerProfile,
 };
+use windows_sys::Win32::Security::{FreeSid, PSID, SECURITY_CAPABILITIES};
 use windows_sys::Win32::System::JobObjects::{
     CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_LIMIT_INFORMATION,
@@ -26,11 +30,12 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
-    PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+    OpenProcess, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
-    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows_sys::Win32::System::WindowsProgramming::{
     PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT, PROCESS_CREATION_CHILD_PROCESS_RESTRICTED,
@@ -71,7 +76,12 @@ pub struct PageProcess {
     process: OwnedHandle,
     id: u32,
     job: OwnedHandle,
+    _container: Container,
 }
+
+// SAFETY: the only field that isn't `Send` by itself is a pointer in `Container`. Nothing else
+// has that pointer, and any thread may use and free what it points to.
+unsafe impl Send for PageProcess {}
 
 impl PageProcess {
     /// Starts this program again with other arguments.
@@ -80,9 +90,10 @@ impl PageProcess {
     pub fn start(arguments: &[&str], token: &str) -> io::Result<Self> {
         let (desk, counter) = cloakroom::open_desk()?;
         let job = make_job()?;
-        let (process, id) = start(arguments, &desk, &job)?;
+        let container = Container::new()?;
+        let (process, id) = start(arguments, &desk, &job, &container)?;
         counter.serve(process.try_clone()?, token)?;
-        Ok(Self { process, id, job })
+        Ok(Self { process, id, job, _container: container })
     }
 
     pub fn id(&self) -> u32 {
@@ -163,6 +174,7 @@ fn start(
     arguments: &[&str],
     desk: &OwnedHandle,
     job: &OwnedHandle,
+    container: &Container,
 ) -> io::Result<(OwnedHandle, u32)> {
     let program = env::current_exe()?;
     let mut command = format!("\"{}\"", program.display());
@@ -177,8 +189,8 @@ fn start(
     let inherited: Vec<HANDLE> =
         [Some(&desk), output.as_ref(), errors.as_ref()].into_iter().flatten().map(raw).collect();
 
-    let container = Container::new()?;
-    let capabilities = SECURITY_CAPABILITIES { AppContainerSid: container.0, ..Default::default() };
+    let capabilities =
+        SECURITY_CAPABILITIES { AppContainerSid: container.sid, ..Default::default() };
     // Without this, the container could still use everything that is open to all containers.
     let packages = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
     let children = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
@@ -187,7 +199,7 @@ fn start(
     let mut attributes = Attributes::new(6)?;
     attributes.add(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited.as_slice())?;
     attributes.add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job)?;
-    attributes.add(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &MIT.load(std::sync::atomic::Ordering::SeqCst))?;
+    attributes.add(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &MITIGATIONS)?;
     attributes.add(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &children)?;
     attributes.add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities)?;
     attributes.add(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &packages)?;
@@ -261,43 +273,75 @@ fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain([0]).collect()
 }
 
-/// The name of a container that no other process has, so page processes can't reach each other.
-struct Container(PSID);
+/// An app container that no other process has, so page processes can't reach each other.
+///
+/// Windows notes every container in the registry and gives it a folder. Both go away with this.
+struct Container {
+    name: Vec<u16>,
+    sid: PSID,
+}
+
+/// All our containers have a name of the form `Cadence.Page.<browser's process id>.<number>`.
+const NAME: &str = "Cadence.Page";
 
 impl Container {
     fn new() -> io::Result<Self> {
-        let mut name = [0_u8; 28];
-        getrandom::fill(&mut name).map_err(io::Error::other)?;
-        let part = |index: usize| {
-            let start = index * 4;
-            u32::from_le_bytes([name[start], name[start + 1], name[start + 2], name[start + 3]])
-        };
+        static NUMBER: AtomicU32 = AtomicU32::new(0);
+        static FIRST: Once = Once::new();
+        FIRST.call_once(|| drop(thread::spawn(delete_leftovers)));
+
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let name = wide(format!("{NAME}.{}.{number}", process::id()).as_ref());
+        // An earlier browser with the same process id can have left this one behind.
+        delete(&name);
         let mut sid = null_mut();
-        // SAFETY: `sid` is a valid place for the result. The 2 says that this is the name of an
-        // app container, which has seven more parts.
-        check(unsafe {
-            AllocateAndInitializeSid(
-                &SECURITY_APP_PACKAGE_AUTHORITY,
-                8,
-                2,
-                part(0),
-                part(1),
-                part(2),
-                part(3),
-                part(4),
-                part(5),
-                part(6),
+        // SAFETY: the strings end with a zero, and `sid` is a valid place for the result.
+        let result = unsafe {
+            CreateAppContainerProfile(
+                name.as_ptr(),
+                name.as_ptr(),
+                name.as_ptr(),
+                null(),
+                0,
                 &mut sid,
             )
-        })?;
-        Ok(Self(sid))
+        };
+        if result < 0 {
+            return Err(io::Error::other(format!("a new app container: {result:#x}")));
+        }
+        Ok(Self { name, sid })
     }
 }
 
 impl Drop for Container {
     fn drop(&mut self) {
-        // SAFETY: AllocateAndInitializeSid made this, and nothing else frees it.
-        unsafe { FreeSid(self.0) };
+        // SAFETY: CreateAppContainerProfile made this, and nothing else frees it.
+        unsafe { FreeSid(self.sid) };
+        delete(&self.name);
+    }
+}
+
+fn delete(name: &[u16]) {
+    // SAFETY: every name in this file ends with a zero. Windows ignores names it doesn't know.
+    unsafe { DeleteAppContainerProfile(name.as_ptr()) };
+}
+
+/// Deletes the containers of browsers that were killed.
+fn delete_leftovers() {
+    let Some(data) = env::var_os("LOCALAPPDATA") else { return };
+    let Ok(folders) = fs::read_dir(PathBuf::from(data).join("Packages")) else { return };
+    for name in folders.filter_map(|folder| folder.ok()?.file_name().into_string().ok()) {
+        let start = name.get(..NAME.len()).unwrap_or_default();
+        let browser = name.get(NAME.len() + 1..).and_then(|rest| rest.split('.').next());
+        let Some(browser) = browser.and_then(|browser| browser.parse().ok()) else { continue };
+        // SAFETY: this only returns a handle, which is closed right away if there is one.
+        let is_running = unsafe {
+            let browser = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, browser);
+            !browser.is_null() && CloseHandle(browser) != 0
+        };
+        if start.eq_ignore_ascii_case(NAME) && !is_running {
+            delete(&wide(name.as_ref()));
+        }
     }
 }
 
@@ -320,9 +364,6 @@ impl Attributes {
     /// Adds a wish. `value` has to stay alive until the process has started, because the list only points to it.
     fn add<T: ?Sized>(&mut self, attribute: u32, value: &T) -> io::Result<()> {
         let size = size_of_val(value);
-        if SKIP.load(std::sync::atomic::Ordering::SeqCst) == attribute {
-            return Ok(());
-        }
         let value: *const T = value;
         let list = self.list();
         // SAFETY: the list has room for every attribute, and `value` has the given size.
@@ -350,45 +391,4 @@ impl Drop for Attributes {
         // SAFETY: `new` prepared the list.
         unsafe { DeleteProcThreadAttributeList(self.list()) };
     }
-}
-
-static SKIP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-static MIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(MITIGATIONS);
-#[test]
-fn diagnose() {
-    use std::sync::atomic::Ordering::SeqCst;
-    let try_it = |what: String| {
-        let (desk, _counter) = cloakroom::open_desk().unwrap();
-        let job = make_job().unwrap();
-        let result = start(&["--exact", "nothing"], &desk, &job);
-        let result = result.map(|(process, _)| {
-            let page = PageProcess { process, id: 0, job };
-            format!("{:#x}", page.wait().unwrap())
-        });
-        println!("DIAG {what}: {result:?}");
-    };
-    try_it("all".to_owned());
-    for skip in [
-        PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-        PROC_THREAD_ATTRIBUTE_JOB_LIST,
-        PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
-        PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
-        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-        PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
-    ] {
-        SKIP.store(skip, SeqCst);
-        try_it(format!("without {skip:#x}"));
-    }
-    SKIP.store(0, SeqCst);
-    for bit in (0..64).step_by(4) {
-        if MITIGATIONS & (1 << bit) != 0 {
-            MIT.store(MITIGATIONS & !(1 << bit), SeqCst);
-            try_it(format!("without mitigation {bit}"));
-        }
-    }
-    SKIP.store(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, SeqCst);
-    MIT.store(1 << 16, SeqCst);
-    try_it("only aslr, no container".to_owned());
-    SKIP.store(0, SeqCst);
-    try_it("only aslr".to_owned());
 }
