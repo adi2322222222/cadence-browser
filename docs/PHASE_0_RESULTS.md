@@ -18,11 +18,11 @@ The sites are in [`tests/sites.txt`](../tests/sites.txt). "Loaded" means that Se
 
 | What | Result |
 |---|---|
-| Build from nothing | 15 to 20 minutes |
+| Build from nothing | 15 to 25 minutes |
 | Size of the program | 108 MB |
-| Time until the window appears | 79 ms |
+| Time until the window appears | about 0.1 seconds |
 | Memory with one page open (rust-lang.org) | 146 MB: 125 MB for the browser, 20 MB for the page process |
-| Time to close | 32 ms |
+| Time to close | less than 0.05 seconds |
 | Page load | half of the 60 loads took about 0.5 seconds or less, the slowest took 4.8 seconds (The Guardian) |
 
 ## How far a page process can lock itself down
