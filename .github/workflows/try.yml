@@ -1,0 +1,10 @@
+name: Try
+on: { push: { branches: [claude/try-ipc] } }
+permissions: { contents: read }
+jobs:
+  try:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: cargo test --locked -p ipc-channel --lib windows::tests -- --nocapture

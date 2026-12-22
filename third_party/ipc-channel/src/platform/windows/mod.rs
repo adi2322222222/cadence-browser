@@ -1432,6 +1432,8 @@ impl OsIpcReceiverSet {
                     nbytes,
                     completion_key
                 );
+                #[cfg(test)]
+                eprintln!("got {result:?} {nbytes} {completion_key:x} {ov_ptr:?}; have {:?}", self.readers.iter().map(|r| { let d = r.r#async.as_ref().unwrap().alias(); let o: *const OVERLAPPED = &***d.ov.deref(); (d.handle.as_raw(), o, unsafe { (*o).Internal }) }).collect::<Vec<_>>());
                 if ov_ptr.is_null() {
                     // The function call itself failed or timed out. Otherwise, the async IO
                     // operation failed, and we want to hand the error to notify_completion below.
