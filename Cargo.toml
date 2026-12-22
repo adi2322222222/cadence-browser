@@ -46,4 +46,5 @@ debug = false
 codegen-units = 16
 
 [patch.crates-io]
+ipc-channel = { path = "third_party/ipc-channel" }
 mozjs = { path = "third_party/mozjs" }

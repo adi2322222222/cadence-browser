@@ -60,6 +60,11 @@ jobs:
         run: cargo build --release --locked --workspace --all-targets
       - name: Test
         run: cargo test --release --locked --workspace -- --nocapture
+      # `cargo test` finds these by itself, but the finished program looks for them next to it.
+      - name: Put the graphics libraries next to the program
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cp -v target/release/build/mozangle-*/out/{libEGL,libGLESv2}.dll target/release/
       # Real websites can fail for their own reasons, so this step reports and never blocks.
       - name: Open 20 real sites three times
         if: ${{ !cancelled() }}

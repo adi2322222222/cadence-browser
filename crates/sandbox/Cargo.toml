@@ -16,6 +16,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
 ] }
 
+[dev-dependencies]
+# Our patched copy. Its test lives here because this crate builds in minutes.
+ipc-channel = "=0.23.2"
+
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Memory"] }
 
