@@ -37,6 +37,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Memory",
 ] }
 
+[[test]]
+name = "first_thread"
+harness = false
+
 # Talking to the Windows API needs `unsafe`, so this crate is exempt from the
 # workspace-wide ban. Every unsafe block has to say why it is sound.
 [lints.clippy]

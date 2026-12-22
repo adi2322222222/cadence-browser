@@ -6,6 +6,10 @@
 //!
 //! Linux is there for development and has no container yet.
 
+use std::io::Error;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::process;
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -15,3 +19,15 @@ pub use windows::{PageProcess, enter_page_process};
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::enter_page_process;
+
+/// Ends the whole process after the work, also if that panics. Otherwise the other threads would
+/// keep it alive.
+fn work_and_end(work: impl FnOnce()) -> ! {
+    let worked = catch_unwind(AssertUnwindSafe(work)).is_ok();
+    process::exit(if worked { 0 } else { 1 })
+}
+
+fn cannot_start(error: &Error) -> ! {
+    eprintln!("cadence: a page process can't start: {error}");
+    process::exit(1)
+}

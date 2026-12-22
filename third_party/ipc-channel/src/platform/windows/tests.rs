@@ -26,6 +26,7 @@ fn reads_of_others_are_not_taken_for_ours() {
     let (mut set, sender, copy) = receiver_with_a_copy();
     let mut buffer = [0; 8];
     let mut theirs = OVERLAPPED::default();
+    theirs.hEvent = unsafe { CreateEventA(None, true, false, None) }.unwrap();
     let result = unsafe { ReadFile(copy.as_raw(), Some(&mut buffer), None, Some(&mut theirs)) };
     assert_eq!(result.unwrap_err().code(), ERROR_IO_PENDING.to_hresult());
     unsafe { CancelIoEx(copy.as_raw(), Some(&theirs)) }.unwrap();

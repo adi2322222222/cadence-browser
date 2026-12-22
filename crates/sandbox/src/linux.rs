@@ -1,8 +1,14 @@
-use std::io::{self, Error};
+use std::io::Error;
 
+use crate::{cannot_start, work_and_end};
+
+/// Ties the page process to the browser and then lets it `work`. Has to run first.
+///
 /// Without this, page processes stay when the browser is killed, with everything they know.
-pub fn enter_page_process() -> io::Result<()> {
+pub fn enter_page_process(work: impl FnOnce() + Send + 'static) -> ! {
     // SAFETY: this only tells Linux which signal to send, and touches no memory of ours.
-    let result = unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) };
-    if result == 0 { Ok(()) } else { Err(Error::last_os_error()) }
+    if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 {
+        cannot_start(&Error::last_os_error());
+    }
+    work_and_end(work)
 }

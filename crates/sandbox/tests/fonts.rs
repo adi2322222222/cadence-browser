@@ -40,10 +40,11 @@ fn look_at_all() -> Vec<Option<String>> {
 #[test]
 fn a_page_process_can_use_font_files() {
     if env::var("CADENCE_DESK").is_ok() {
-        cadence_sandbox::enter_page_process().unwrap();
-        let report = IpcSender::connect(env::args().next_back().unwrap()).unwrap();
-        let families = FontCollection::system().get_font_family_count();
-        return report.send((families, look_at_all())).unwrap();
+        cadence_sandbox::enter_page_process(|| {
+            let report = IpcSender::connect(env::args().next_back().unwrap()).unwrap();
+            let families = FontCollection::system().get_font_family_count();
+            report.send((families, look_at_all())).unwrap();
+        });
     }
     let (server, token) = IpcOneShotServer::<(u32, Vec<Option<String>>)>::new().unwrap();
     let test = "a_page_process_can_use_font_files";

@@ -86,7 +86,6 @@ fn token() -> Option<String> {
 }
 
 fn play_hostile_page(token: String) {
-    cadence_sandbox::enter_page_process().unwrap();
     let (sender, receiver) = ipc::channel::<Targets>().unwrap();
     IpcSender::connect(token).unwrap().send(sender).unwrap();
     let (target, report) = receiver.recv().unwrap();
@@ -98,7 +97,7 @@ fn play_hostile_page(token: String) {
 #[test]
 fn a_hostile_page_process_gets_nowhere() {
     if let Some(token) = token() {
-        return play_hostile_page(token);
+        cadence_sandbox::enter_page_process(|| play_hostile_page(token));
     }
     let folder = tempfile::tempdir().unwrap();
     fs::write(folder.path().join("secret.txt"), "x").unwrap();
