@@ -43,6 +43,6 @@ if ($browser.HasExited) {
         "The browser didn't close within 20 seconds."
     }
 }
-Get-Content window.log -Tail 150
+Get-Content window.log -Tail 20
 Get-Process cadence -ErrorAction SilentlyContinue | Stop-Process
 if ($browser.ExitCode -ne 0) { exit 1 }

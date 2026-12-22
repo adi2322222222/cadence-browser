@@ -1,8 +1,9 @@
 //! The browser window: it passes events to the page or to the browser's own parts.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+use std::{fs, process, thread};
 
 use cadence_core::{Tabs, Url};
 use cadence_engine::{
@@ -27,6 +28,8 @@ use crate::{controls, look, rules};
 /// How far one notch of a mouse wheel scrolls.
 const PIXELS_PER_LINE: f64 = 76.0;
 const ZOOM_STEP: f32 = 1.1;
+/// How long pages may take to end once the window is closed.
+const CLOSING_TIME: Duration = Duration::from_secs(5);
 
 /// Shows the window until the person closes it. Without a `url` it opens the start page.
 pub fn run(url: Option<Url>, temporary_folder: &Path) -> Result<(), EventLoopError> {
@@ -39,7 +42,7 @@ pub fn run(url: Option<Url>, temporary_folder: &Path) -> Result<(), EventLoopErr
 struct App {
     /// The address to open first.
     url: Option<Url>,
-    folder: std::path::PathBuf,
+    folder: PathBuf,
     proxy: EventLoopProxy<Signal>,
     browser: Option<Browser>,
 }
@@ -571,9 +574,25 @@ impl ApplicationHandler<Signal> for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(browser) = &self.browser {
+            browser.window.set_visible(false);
+        }
+        end_soon(self.folder.clone());
         // Close every page before the program goes on to delete the temporary files.
         self.browser = None;
     }
+}
+
+/// Ends the program even if a page never does. The engine waits for every page, however long one
+/// takes, and nobody would notice that the program is still there without its window.
+fn end_soon(temporary_folder: PathBuf) {
+    thread::spawn(move || {
+        thread::sleep(CLOSING_TIME);
+        eprintln!("cadence: a page didn't end, so the browser ends without it");
+        // What can't be deleted now, the next browser deletes when it starts.
+        let _ = fs::remove_dir_all(temporary_folder);
+        process::exit(0);
+    });
 }
 
 /// Wakes the event loop.
