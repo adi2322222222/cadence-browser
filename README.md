@@ -18,7 +18,7 @@ It won't make you anonymous. If your safety depends on anonymity, use [Tor Brows
 
 ## Plan
 
-Read the [build plan](docs/PLAN.md) for the decisions, the phases, the test each phase must pass, and the first ten tasks.
+Read the [build plan](docs/PLAN.md) for the decisions, the phases, the test each phase must pass, and the first ten tasks. Phase 0 is done: these are [its results](docs/PHASE_0_RESULTS.md).
 
 ## Build it on Windows
 
