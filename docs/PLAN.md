@@ -41,9 +41,9 @@
 
 **9. Name: treat "Cadence" as a code name.** A chip-design company holds a [US registration for the plain word CADENCE covering software, dated 4 August 2026](https://www.trademarkelite.com/trademark/trademark-detail/99289738/CADENCE). Pick a different public name before the first release. Don't put "Servo" in it either, though [true statements such as "uses the Servo engine"](https://linuxfoundation.eu/policies/trademark-policy) look fine. This is not legal advice.
 
-## Servo's AI rule makes every engine patch yours forever
+## Servo's AI rule makes AI-written engine patches yours forever
 
-Servo's rules say contributions [must not include AI-generated content](https://book.servo.org/policy/ai-usage.html). That covers code, documentation and issue text, and the only exception is minimised test cases. This project is written with AI help, so **none of its engine code can go upstream**. You may still report bugs if you check them yourself and write the report in your own words.
+Servo's rules say contributions [must not include AI-generated content](https://book.servo.org/policy/ai-usage.html). That covers code, documentation and issue text, and the only exception is minimised test cases. The rule covers the patch itself, not the project it comes from. So **engine patches written with AI help can't go upstream**, and this plan assumes that is all of them. A patch a person writes entirely without AI could still be offered to Servo, which would shorten the list below. You may also report bugs if you check them yourself and write the report in your own words.
 
 That has three costs. You re-apply and re-test every patch each month, against roughly [585 new commits](https://servo.org/blog/2026/12/11/servo-0.9.0-release/). No Servo expert reviews your security code. And the pile only grows unless you prune it. Falling behind is what ended Verso, an earlier Servo browser that [could not keep pace with limited people and money](https://github.com/versotile-org/verso/blob/main/README.md).
 
