@@ -187,7 +187,11 @@ impl EventLoop {
                 bhm_to_constellation_sender: constellation.background_hang_monitor_sender.clone(),
                 lifeline_sender,
                 opts: (*opts::get()).clone(),
-                prefs: Box::new(prefs::get().clone()),
+                // Cadence patch 9
+                prefs: Box::new(Preferences {
+                    js_disable_jit: !gate.has_fast_scripts(),
+                    ..prefs::get().clone()
+                }),
                 broken_image_icon_data: constellation.broken_image_icon_data.clone(),
             }),
         )?;

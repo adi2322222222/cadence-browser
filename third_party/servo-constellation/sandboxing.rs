@@ -144,13 +144,20 @@ pub fn content_process_sandbox_profile() {
 }
 
 /// Cadence patch 5: a page process runs in a container.
+///
+/// Cadence patch 9: only one with a JIT may make machine code.
 #[cfg(target_os = "windows")]
 pub fn spawn_multiprocess(
     content: UnprivilegedContent,
 ) -> Result<crate::process_manager::Process, ipc_channel::IpcError> {
+    use cadence_sandbox::MachineCode;
     use ipc_channel::ipc::{IpcOneShotServer, IpcSender};
     let (server, token) = IpcOneShotServer::<IpcSender<UnprivilegedContent>>::new()?;
-    let process = cadence_sandbox::PageProcess::start(&["--content-process", &token], &token)?;
+    let code = match &content {
+        UnprivilegedContent::ScriptEventLoop(info) if !info.prefs.js_disable_jit => MachineCode::New,
+        _ => MachineCode::OnlyFromFiles,
+    };
+    let process = cadence_sandbox::PageProcess::start(&["--content-process", &token], &token, code)?;
     let (_receiver, sender) = server.accept()?;
     sender.send(content)?;
     Ok(crate::process_manager::Process::Contained(process))

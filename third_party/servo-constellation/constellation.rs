@@ -102,7 +102,7 @@ use accesskit::{ActionRequest, TreeId};
 use background_hang_monitor_api::{
     BackgroundHangMonitorControlMsg, BackgroundHangMonitorRegister, HangAlert,
 };
-use cadence_gate::Gate;
+use cadence_gate::{Gate, Tab};
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use crossbeam_channel::{Receiver, Select, Sender, unbounded};
 #[cfg(feature = "devtools")]
@@ -263,9 +263,10 @@ pub(crate) struct BrowsingContextGroup {
     /// share an event loop, since they can use `document.domain`
     /// to become same-origin, at which point they can share DOM objects.
     ///
-    /// Cadence patch 3: a site that is inside another one gets its own event loop there. The
-    /// second part of the key is the site in the tab, if it is another one.
-    event_loops: HashMap<(Host, Option<Host>), Weak<EventLoop>>,
+    /// Cadence patches 3 and 9: a site that is inside another one gets its own event loop there,
+    /// and so does a site that may or may no longer use the JIT. The second part of the key is
+    /// what the tab shows.
+    event_loops: HashMap<(Host, Tab), Weak<EventLoop>>,
 
     /// The set of all WebGPU channels in this BrowsingContextGroup.
     #[cfg(feature = "webgpu")]
@@ -882,7 +883,7 @@ where
 
     fn get_event_loop(
         &self,
-        host: &(Host, Option<Host>),
+        host: &(Host, Tab),
         webview_id: &WebViewId,
     ) -> Result<Weak<EventLoop>, &'static str> {
         let Some(browsing_context_group) = self.browsing_context_group_for_webview_id(webview_id)
@@ -900,7 +901,7 @@ where
     fn set_event_loop(
         &mut self,
         event_loop: &Rc<EventLoop>,
-        host: (Host, Option<Host>),
+        host: (Host, Tab),
         webview_id: &WebViewId,
     ) {
         let Some(browsing_context_group) = self.browsing_context_group_for_webview_id(webview_id)
@@ -923,7 +924,7 @@ where
         load_data: &LoadData,
         webview_id: WebViewId,
         parent_pipeline_id: Option<PipelineId>,
-        registered_domain_name: &Option<(Host, Option<Host>)>,
+        registered_domain_name: &Option<(Host, Tab)>,
     ) -> Option<Rc<EventLoop>> {
         // Never reuse an existing EventLoop when requesting a sandboxed origin.
         if load_data
@@ -971,7 +972,7 @@ where
         load_data: &LoadData,
         is_private: bool,
     ) -> Result<Rc<EventLoop>, SendError> {
-        let registered_domain_name = if load_data
+        let site = if load_data
             .creation_sandboxing_flag_set
             .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
         {
@@ -979,14 +980,13 @@ where
         } else {
             registered_domain_name(&load_data.url)
         };
-        // Cadence patch 3: the site in the tab, if this page is part of another one.
+        // Cadence patches 3 and 9: what the tab shows. That is this page, unless it is part of
+        // another one.
         let tab = parent_pipeline_id
             .and_then(|pipeline_id| self.pipelines.get(&pipeline_id))
-            .map(|parent| parent.event_loop.gate().tab());
-        let registered_domain_name = registered_domain_name.map(|host| {
-            let other_tab = tab.clone().filter(|tab| *tab != host);
-            (host, other_tab)
-        });
+            .map(|parent| parent.event_loop.gate().tab())
+            .or_else(|| site.clone().map(Tab::new));
+        let registered_domain_name = site.zip(tab.clone());
 
         if let Some(event_loop) = self.get_event_loop_for_new_pipeline(
             load_data,

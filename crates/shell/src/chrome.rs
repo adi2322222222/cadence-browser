@@ -18,7 +18,7 @@ use winit::dpi::PhysicalSize;
 use crate::controls;
 use crate::downloads::{self, Downloads, State};
 use crate::look::{self, BAIZE, BRASS, CHALK, DEEP, FADED, INK, LIFTED, MIST};
-use crate::memory::Memory;
+use crate::memory::{Memory, Preset};
 use crate::start::StartPage;
 use crate::tab::{RequestLog, Tab};
 
@@ -28,6 +28,8 @@ const BUTTON: f32 = 32.0;
 const FIELD_HEIGHT: f32 = 37.0;
 /// Room for about four files. The rest can be scrolled to.
 const FILES_HEIGHT: f32 = 168.0;
+/// The steps of the page's size with the strict preset. They are the ones of Tor Browser.
+const ROUND_SIZE: egui::Vec2 = vec2(200.0, 100.0);
 const TIME_TO_READ: Duration = Duration::from_millis(700);
 
 /// Something the person asked for with the browser's own buttons.
@@ -44,6 +46,8 @@ pub enum Action {
     /// Adds the page to the bookmarks, or removes it.
     Bookmark,
     /// The person is done with the address, so typing goes to the page again.
+    /// Turns faster scripts on or off for the site in the tab.
+    FastScripts(bool),
     LeaveAddress,
     /// The answer to a file that a website offers.
     SaveFile(usize),
@@ -84,7 +88,8 @@ impl Default for Chrome {
             start: StartPage::default(),
             questions: (0, 0),
             asked: Instant::now(),
-            page_area: Rect::NOTHING,
+            // Until the window is drawn, nobody knows the real place.
+            page_area: Rect::from_min_size(Pos2::ZERO, ROUND_SIZE * 5.0),
         }
     }
 }
@@ -92,6 +97,12 @@ impl Default for Chrome {
 impl Chrome {
     pub fn page_area(&self) -> Rect {
         self.page_area
+    }
+
+    /// The size of the page in pixels.
+    pub fn page_size(&self, scale: f32) -> PhysicalSize<u32> {
+        let size = self.page_area.size() * scale;
+        PhysicalSize::new(size.x.round() as u32, size.y.round() as u32)
     }
 
     /// Puts the cursor in the address field the next time the window is drawn.
@@ -227,6 +238,9 @@ impl Chrome {
                                 };
                             if icon_button(ui, name, true, icon).clicked() {
                                 actions.push(Action::Bookmark);
+                            }
+                            if let Some(site) = site(&address) {
+                                fast_scripts(ui, site, memory, actions);
                             }
                             ui.add_space(2.0);
                         }
@@ -377,7 +391,12 @@ impl Chrome {
         surface: &WindowSurface,
         actions: &mut Vec<Action>,
     ) {
+        let scale = root.ctx().pixels_per_point();
         self.page_area = root.available_rect_before_wrap();
+        if memory.contents().preset == Preset::Strict {
+            root.painter().rect_filled(self.page_area, 0.0, DEEP);
+            self.page_area = rounded(self.page_area, scale);
+        }
         if let Some(trouble) = Trouble::with(tab) {
             trouble.show(root, tab, actions);
             return;
@@ -387,9 +406,7 @@ impl Chrome {
             return;
         };
 
-        let scale = root.ctx().pixels_per_point();
-        let size = self.page_area.size() * scale;
-        page.resize(PhysicalSize::new(size.x.round() as u32, size.y.round() as u32));
+        page.resize(self.page_size(scale));
         page.paint();
         if let Some(copy) = surface.copy_page() {
             root.painter().add(egui::PaintCallback {
@@ -473,6 +490,57 @@ fn show_tab(
     } else if response.on_hover_text(label).clicked() {
         actions.push(Action::SelectTab(index));
     }
+}
+
+/// The part of the window that a page gets with the strict preset. Many people have the same one,
+/// whatever the size of their window is.
+fn rounded(area: Rect, scale: f32) -> Rect {
+    let round = |length: f32, step: f32| {
+        // Very small windows need smaller steps.
+        let step = if length < step { step / 10.0 } else { step };
+        (length / step).floor() * step
+    };
+    let size = vec2(round(area.width(), ROUND_SIZE.x), round(area.height(), ROUND_SIZE.y));
+    // Between two pixels, the picture would be blurred.
+    let corner = (area.min + (area.size() - size) / 2.0) * scale;
+    Rect::from_min_size(pos2(corner.x.floor(), corner.y.floor()) / scale, size)
+}
+
+/// The button for the JIT, and what it says about it.
+fn fast_scripts(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut Vec<Action>) {
+    let is_on = memory.contents().has_fast_scripts(site);
+    let (name, icon): (_, fn(&Painter, Pos2, Color32)) = if is_on {
+        ("Faster scripts are on", full_bolt)
+    } else {
+        ("Faster scripts are off", empty_bolt)
+    };
+    let button = icon_button(ui, name, true, icon);
+    let popup = egui::Popup::from_toggle_button_response(&button)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(Frame::popup(ui.style()).inner_margin(14))
+        .gap(6.0)
+        .width(320.0);
+    popup.show(|ui| {
+        let title = if is_on { "on" } else { "off" };
+        let title = format!("Faster scripts are {title} for {site}");
+        ui.label(RichText::new(title).family(look::strong()).color(CHALK));
+        ui.label(
+            "Games, editors and other heavy pages need them to run well, and some don't work \
+             without them. They also give an attacker more to work with, so turn them on only for \
+             sites you trust.",
+        );
+        if memory.contents().preset == Preset::Strict {
+            ui.label(
+                "Strict protection keeps them off everywhere. You can change that in Settings.",
+            );
+            return;
+        }
+        ui.add_space(6.0);
+        if ui.button(if is_on { "Turn off and reload" } else { "Turn on and reload" }).clicked() {
+            actions.push(Action::FastScripts(!is_on));
+            ui.close();
+        }
+    });
 }
 
 /// How many requests of this page were ads or trackers.
@@ -755,6 +823,24 @@ fn full_ribbon(painter: &Painter, center: Pos2, color: Color32) {
     painter.vline(center.x, center.y - 6.5..=center.y + 2.5, Stroke::new(1.6, color));
 }
 
+/// The upper half of a lightning bolt. The lower half is the same, turned around.
+const BOLT: [(f32, f32); 3] = [(2.0, -7.5), (-5.0, 1.2), (-0.6, 1.2)];
+
+fn empty_bolt(painter: &Painter, center: Pos2, color: Color32) {
+    let upper = BOLT.map(|(x, y)| center + vec2(x, y));
+    let lower = BOLT.map(|(x, y)| center - vec2(x, y));
+    painter.add(Shape::closed_line([upper, lower].concat(), Stroke::new(1.4, color)));
+}
+
+fn full_bolt(painter: &Painter, center: Pos2, color: Color32) {
+    for side in [-1.0, 1.0] {
+        let half = [(2.0, -7.5), (-5.0, 1.2), (0.6, 1.2)];
+        let points = half.map(|(x, y)| center + vec2(x, y) * side).to_vec();
+        painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+    }
+    empty_bolt(painter, center, color);
+}
+
 fn reload_icon(painter: &Painter, center: Pos2, color: Color32) {
     let radius = 5.8;
     let point = |angle: f32| center + vec2(angle.cos(), angle.sin()) * radius;
@@ -800,6 +886,20 @@ mod tests {
         let strong = job.sections.iter().find(|part| part.format.color == INK).unwrap();
         let range = &strong.byte_range;
         job.text[range.start.0..range.end.0].to_owned()
+    }
+
+    #[test]
+    fn strict_pages_have_round_sizes() {
+        let size = |width, height, scale| {
+            let area = Rect::from_min_size(pos2(0.0, 86.0), vec2(width, height));
+            let rounded = rounded(area, scale);
+            assert!(area.contains_rect(rounded));
+            (rounded.width().round(), rounded.height().round())
+        };
+        assert_eq!(size(1200.0, 714.0, 1.0), (1200.0, 700.0));
+        assert_eq!(size(1199.0, 699.0, 1.25), (1000.0, 600.0));
+        assert_eq!(size(1536.0, 730.0, 1.5), (1400.0, 700.0));
+        assert_eq!(size(420.0, 77.0, 1.0), (400.0, 70.0));
     }
 
     #[test]

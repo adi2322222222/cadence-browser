@@ -8,7 +8,7 @@ fn main() {}
 fn main() {
     use std::ptr::null_mut;
 
-    use cadence_sandbox::{PageProcess, enter_page_process};
+    use cadence_sandbox::{MachineCode, PageProcess, enter_page_process};
     use ipc_channel::ipc::IpcOneShotServer;
     use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
     use windows_sys::Win32::Graphics::Gdi::GetDC;
@@ -34,6 +34,6 @@ fn main() {
     }
     assert!(sees_the_screen());
     let (_server, token) = IpcOneShotServer::<()>::new().unwrap();
-    let page = PageProcess::start(&[&token], &token).unwrap();
+    let page = PageProcess::start(&[&token], &token, MachineCode::OnlyFromFiles).unwrap();
     assert_eq!(page.wait().unwrap(), 0);
 }

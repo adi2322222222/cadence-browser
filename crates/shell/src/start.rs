@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 
 use crate::chrome::{Action, focus_ring, ticks};
 use crate::look::{self, CHALK, DEEP, INK, LIFTED, MIST};
-use crate::memory::{Bookmark, Memory};
+use crate::memory::{Bookmark, Memory, Preset};
 use crate::tab::RequestLog;
 
 const WIDTH: f32 = 620.0;
@@ -170,6 +170,24 @@ impl StartPage {
         }
 
         ui.add_space(18.0);
+        ui.label(RichText::new("Protection").family(look::strong()).color(CHALK));
+        let mut preset = memory.contents().preset;
+        ui.radio_value(&mut preset, Preset::Standard, "Standard");
+        ui.label(
+            "Blocks ads and trackers, keeps websites apart and forgets them when it closes. You \
+             can turn on faster scripts for a site you trust, with the lightning bolt.",
+        );
+        ui.radio_value(&mut preset, Preset::Strict, "Strict");
+        ui.label(
+            "Also keeps faster scripts off on every site, and rounds the size of the page, so \
+             that the size of your window says less about you. Pages get a margin.",
+        );
+        if preset != memory.contents().preset {
+            memory.set_preset(preset);
+        }
+        self.fast_sites(ui, memory);
+
+        ui.add_space(18.0);
         ui.label(RichText::new("Passphrase").family(look::strong()).color(CHALK));
         ui.label(PROTECTION);
         ui.label(
@@ -204,6 +222,27 @@ impl StartPage {
         if ui.button("Done").clicked() {
             self.forget(ui);
             self.show_settings(false);
+        }
+    }
+
+    /// Where faster scripts are on.
+    fn fast_sites(&self, ui: &mut Ui, memory: &mut Memory) {
+        let sites = memory.contents().fast_sites().to_vec();
+        if sites.is_empty() {
+            return;
+        }
+        ui.add_space(6.0);
+        ui.label("Faster scripts are on for these sites:");
+        for site in sites {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&site).color(CHALK));
+                let button = ui.button("Turn off");
+                let name = format!("Turn off faster scripts for {site}");
+                button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+                if button.clicked() {
+                    memory.set_fast_scripts(&site, false);
+                }
+            });
         }
     }
 

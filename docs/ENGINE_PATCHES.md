@@ -105,6 +105,18 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/engine/tests/hacked_page.rs` runs a false page process next to a tab with a bank. It fails if any of the guards is taken out: for messages about pages, for the network, for whose data it is, for which websites are open, and for drawing. `crates/gate` has a test for each rule, and `crates/shell/tests/across_sites.rs` checks redirects.
 - **Delete it when:** Servo checks the same things.
 
+## 9. The JIT is a setting of each page process
+
+- **Where:** `constellation.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, marked "Cadence patch 9". Which sites get it is decided in `crates/gate`.
+- **Why:** Servo has one JIT setting for the whole browser. We keep the JIT off, but a few pages need it.
+- **What changed:**
+  - A page process gets the JIT and WebAssembly only if the person allowed them for its website, and only if that website is the one in the tab. Another website inside the page never gets them.
+  - Only such a process may create machine code. For all others, Windows forbids it.
+  - Servo uses one process for all pages of a website that belong together. Now it starts a new one if the setting has changed since. Pages that are open, and those that someone goes back to, keep what they had until they load again.
+- **What it is worth:** on the Linux build computer, a page that only calculates went from 947 to 38 ms, one that makes many objects from 104 to 37 ms, and one that changes its own content from 9 to 6 ms. These are single runs of a small test and not a benchmark.
+- **Tests:** `crates/engine/tests/fast_scripts.rs`, and `crates/sandbox/tests/escape.rs`, which checks that a process with the JIT can still do nothing else.
+- **Delete it when:** Servo lets its host choose this for each website.
+
 ## 10. The cache is separate for every website
 
 - **Where:** `third_party/servo-net/http_cache.rs`, marked "Cadence patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
@@ -118,7 +130,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/shell/tests/across_sites.rs` opens two websites that share a tracker, in the finished program.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4, 8 and 10 to a new Servo release
+### How to move patches 2, 3, 4, 8, 9 and 10 to a new Servo release
 
 1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`.
 2. Replace both folders with the new published source, without the tests and dev-dependencies, and commit that alone.

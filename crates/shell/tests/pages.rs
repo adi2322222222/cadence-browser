@@ -88,6 +88,17 @@ fn risky_features_are_off() {
     assert_eq!(title_from(script), "nothing");
 }
 
+#[test]
+fn a_page_learns_nothing_about_the_screen() {
+    let script = "document.title = [
+            screen.width, screen.availWidth, outerWidth, screen.height, screen.availHeight,
+            outerHeight, screenX, screenY,
+        ].join() === [
+            innerWidth, innerWidth, innerWidth, innerHeight, innerHeight, innerHeight, 0, 0,
+        ].join() && innerWidth > 0";
+    assert_eq!(title_from(script), "true");
+}
+
 /// A page process can't ask Windows for fonts, so it depends on the browser for them.
 #[test]
 fn a_page_can_use_the_fonts_of_the_computer() {
