@@ -50,7 +50,7 @@ fn win32k_can_be_switched_off() {
             env::args().any(|word| word == "first"),
         );
     }
-    for first in ["--nocapture", "first"] {
+    for first in ["later", "first"] {
         let (server, token) = IpcOneShotServer::<String>::new().unwrap();
         let test = "win32k_can_be_switched_off";
         let page = PageProcess::start(&["--exact", test, "--nocapture", first, &token], &token);

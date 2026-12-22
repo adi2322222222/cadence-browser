@@ -1054,6 +1054,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadence-typeface"
+version = "0.0.1"
+dependencies = [
+ "dwrote",
+ "skrifa 0.49.0",
+]
+
+[[package]]
 name = "cadence-vault"
 version = "0.0.1"
 dependencies = [

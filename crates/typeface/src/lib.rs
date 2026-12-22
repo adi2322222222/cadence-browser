@@ -1,0 +1,81 @@
+//! Measures fonts the way Windows does, without using Windows.
+//!
+//! Engine patch 7 needs this. Servo asks DirectWrite, the part of Windows that knows fonts. In the
+//! container of a page process, DirectWrite needs up to half a second for each new font, because it
+//! can't reach the Windows service that remembers what it found out before. This crate only reads
+//! the few numbers that Servo needs. `tests/like_windows.rs` compares them with DirectWrite's.
+//!
+//! All lengths are in the units of the font.
+
+use skrifa::GlyphId;
+use skrifa::font::Font;
+
+/// The numbers that are the same for the whole font.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Measures {
+    pub units_per_em: f32,
+    pub ascent: f32,
+    pub descent: f32,
+    pub line_gap: f32,
+    pub x_height: f32,
+    pub underline_position: f32,
+    pub underline_thickness: f32,
+    pub strikethrough_position: f32,
+    pub strikethrough_thickness: f32,
+}
+
+impl Measures {
+    pub fn of(font: &Font) -> Self {
+        let metrics = font.metrics();
+        let style = font.style_metrics();
+        let units_per_em = f32::from(metrics.units_per_em);
+        let hhea = metrics.hhea_line.unwrap_or_default();
+        let (hhea_ascent, hhea_descent, hhea_gap) =
+            (hhea.ascender.to_f32(), hhea.descender.to_f32().abs(), hhea.line_gap.to_f32());
+
+        let (ascent, descent, line_gap) = match (metrics.typo_line, metrics.win_line) {
+            (Some(typo), _) if metrics.use_typo_metrics => {
+                (typo.ascender.to_f32(), -typo.descender.to_f32(), typo.line_gap.to_f32())
+            }
+            (_, Some(win)) => {
+                let (ascent, descent) = (win.ascender.to_f32(), win.descender.to_f32().abs());
+                // What the other table wants for a line, minus what this one already gives it.
+                let gap = hhea_ascent + hhea_descent + hhea_gap - ascent - descent;
+                (ascent, descent, gap.max(0.))
+            }
+            _ => (hhea_ascent, hhea_descent, hhea_gap),
+        };
+        let underline = style.underline.unwrap_or_default();
+        let strikethrough = style.strike_through.unwrap_or_default();
+        Self {
+            units_per_em,
+            ascent,
+            descent,
+            line_gap,
+            x_height: match metrics.x_height.unwrap_or_default().to_f32() {
+                0. => units_per_em / 2.,
+                height => height,
+            },
+            underline_position: underline.position.to_f32(),
+            underline_thickness: underline.thickness.to_f32(),
+            strikethrough_position: strikethrough.position.to_f32(),
+            strikethrough_thickness: strikethrough.thickness.to_f32(),
+        }
+    }
+}
+
+/// The glyph for a character. `None` if the font has none.
+pub fn glyph(font: &Font, character: char) -> Option<u32> {
+    font.charmap().map_unicode(character).map(GlyphId::to_u32).filter(|glyph| *glyph != 0)
+}
+
+/// How far the text moves on after a glyph.
+pub fn advance(font: &Font, glyph: u32) -> Option<f32> {
+    (glyph < font.num_glyphs()).then(|| font.glyph_metrics().h_advance(GlyphId::new(glyph)))
+}
+
+/// The left, bottom, width and height of what a glyph draws.
+pub fn bounds(font: &Font, glyph: u32) -> Option<[f32; 4]> {
+    let ink = font.glyph_metrics().extents(GlyphId::new(glyph))?;
+    Some([ink.x_bearing, ink.y_bearing - ink.height, ink.width, ink.height])
+}
