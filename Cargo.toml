@@ -61,3 +61,5 @@ codegen-units = 16
 [patch.crates-io]
 ipc-channel = { path = "third_party/ipc-channel" }
 mozjs = { path = "third_party/mozjs" }
+servo-constellation = { path = "third_party/servo-constellation" }
+servo-net = { path = "third_party/servo-net" }
