@@ -10,6 +10,7 @@ fn main() {
 
     use cadence_sandbox::{PageProcess, enter_page_process};
     use ipc_channel::ipc::IpcOneShotServer;
+    use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::Graphics::Gdi::GetDC;
     use windows_sys::Win32::System::Threading::{
         GetCurrentThreadId, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
@@ -18,9 +19,12 @@ fn main() {
     // SAFETY: null stands for the whole screen.
     let sees_the_screen = || unsafe { !GetDC(null_mut()).is_null() };
     if std::env::var("CADENCE_DESK").is_ok() {
-        // SAFETY: neither has conditions, and a thread number that no thread has gives null.
-        let is_alive =
-            |id| unsafe { !OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, id).is_null() };
+        // SAFETY: a thread number that no thread has gives null. The handle is closed right away,
+        // because the number stays in use as long as someone has one.
+        let is_alive = |id| unsafe {
+            let thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, id);
+            !thread.is_null() && CloseHandle(thread) != 0
+        };
         // SAFETY: this has no conditions.
         let first = unsafe { GetCurrentThreadId() };
         assert!(is_alive(first));
