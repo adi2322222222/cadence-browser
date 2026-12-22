@@ -94,7 +94,7 @@ fn check(is_bold: bool) {
                 println!("  {line}");
             }
             fonts += 1;
-            assert!(different.len() as u32 <= count, "{name}");
+            assert!(different.len() as u32 <= 1 + count / 50, "{name}");
         }
     }
     assert!(fonts > 50, "only {fonts} fonts");

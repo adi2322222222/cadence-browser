@@ -4,6 +4,7 @@
 use std::ffi::c_void;
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::panic::catch_unwind;
+use std::path::PathBuf;
 use std::process::Command;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
@@ -58,6 +59,7 @@ fn attacks((folder, port, browser): &Target) -> Vec<(&'static str, bool)> {
         let connect = || TcpStream::connect_timeout(&address, Duration::from_secs(5)).is_ok();
         catch_unwind(connect).unwrap_or(false)
     };
+    let own_folder = PathBuf::from(env::var_os("LOCALAPPDATA").unwrap());
     vec![
         ("start a program", Command::new("cmd").args(["/c", "exit"]).status().is_ok()),
         ("create new machine code", new_code),
@@ -65,6 +67,7 @@ fn attacks((folder, port, browser): &Target) -> Vec<(&'static str, bool)> {
         ("read a file of the person", fs::read(format!("{folder}\\secret.txt")).is_ok()),
         ("list a folder of the person", fs::read_dir(folder).is_ok()),
         ("write a file", fs::write(format!("{folder}\\new.txt"), "x").is_ok()),
+        ("write a file in a folder of its own", fs::write(own_folder.join("new.txt"), "x").is_ok()),
         ("write a file for everyone", fs::write("C:\\Users\\Public\\new.txt", "x").is_ok()),
         ("connect to this computer", connects(&format!("127.0.0.1:{port}"))),
         ("connect to the internet", connects("1.1.1.1:443")),
@@ -108,6 +111,9 @@ fn a_hostile_page_process_gets_nowhere() {
         println!("without the container: {name}: {worked}");
         assert!(worked, "{name}");
     }
+    let own_folder = PathBuf::from(env::var_os("LOCALAPPDATA").unwrap());
+    fs::remove_file(own_folder.join("new.txt")).unwrap();
+    fs::remove_file("C:\\Users\\Public\\new.txt").unwrap();
 
     let (server, token) = IpcOneShotServer::<IpcSender<Targets>>::new().unwrap();
     let test = "a_hostile_page_process_gets_nowhere";
@@ -123,6 +129,6 @@ fn a_hostile_page_process_gets_nowhere() {
         println!("in the container: {result}");
     }
     assert_eq!(page.wait().unwrap(), 0);
-    assert_eq!(results.len(), 14);
+    assert_eq!(results.len(), 15);
     assert!(results.iter().all(|result| result.ends_with(": blocked")));
 }

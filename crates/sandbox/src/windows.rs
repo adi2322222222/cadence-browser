@@ -5,16 +5,14 @@ use std::io::{self, Error};
 use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
-use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::sync::Once;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
-use std::{env, fs, process, thread};
+use std::{env, process};
 
 use ipc_channel::platform::cloakroom;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_FAILED, WAIT_TIMEOUT,
+    HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_FAILED, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile,
@@ -33,12 +31,12 @@ use windows_sys::Win32::System::SystemServices::{
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
-    OpenProcess, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+    PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, ProcessSystemCallDisablePolicy, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, SetProcessMitigationPolicy, UpdateProcThreadAttribute, WaitForSingleObject,
+    ProcessSystemCallDisablePolicy, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    SetProcessMitigationPolicy, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows_sys::Win32::System::WindowsProgramming::{
     PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT, PROCESS_CREATION_CHILD_PROCESS_RESTRICTED,
@@ -49,8 +47,8 @@ const DESK: &str = "CADENCE_DESK";
 
 /// The only variables that a page process gets to see. The others tell a lot about the person.
 ///
-/// Windows insists on `LOCALAPPDATA` and changes it to the folder of the container. The name of the
-/// person is part of that folder.
+/// Windows insists on `LOCALAPPDATA` and changes it to the folder of the container, which is gone
+/// by the time the process runs. The name of the person is part of it.
 const VARIABLES: [&str; 5] =
     ["SystemRoot", "LOCALAPPDATA", "RUST_LOG", "RUST_BACKTRACE", "CADENCE_REPORT_PROCESSES"];
 
@@ -81,12 +79,7 @@ pub struct PageProcess {
     process: OwnedHandle,
     id: u32,
     job: OwnedHandle,
-    _container: Container,
 }
-
-// SAFETY: the only field that isn't `Send` by itself is a pointer in `Container`. Nothing else
-// has that pointer, and any thread may use and free what it points to.
-unsafe impl Send for PageProcess {}
 
 impl PageProcess {
     /// Starts this program again with other arguments.
@@ -95,10 +88,9 @@ impl PageProcess {
     pub fn start(arguments: &[&str], token: &str) -> io::Result<Self> {
         let (desk, counter) = cloakroom::open_desk()?;
         let job = make_job()?;
-        let container = Container::new()?;
-        let (process, id) = start(arguments, &desk, &job, &container)?;
+        let (process, id) = start(arguments, &desk, &job, &Container::new()?)?;
         counter.serve(process.try_clone()?, token)?;
-        Ok(Self { process, id, job, _container: container })
+        Ok(Self { process, id, job })
     }
 
     pub fn id(&self) -> u32 {
@@ -300,24 +292,20 @@ fn wide(text: &OsStr) -> Vec<u16> {
 
 /// An app container that no other process has, so page processes can't reach each other.
 ///
-/// Windows notes every container in the registry and gives it a folder. Both go away with this.
+/// Windows notes every container in the registry and gives it a folder, which its process may write
+/// to. Both are only needed to start the process and go away with this.
 struct Container {
     name: Vec<u16>,
     sid: PSID,
 }
 
-/// All our containers have a name of the form `Cadence.Page.<browser's process id>.<number>`.
-const NAME: &str = "Cadence.Page";
-
 impl Container {
     fn new() -> io::Result<Self> {
         static NUMBER: AtomicU32 = AtomicU32::new(0);
-        static FIRST: Once = Once::new();
-        FIRST.call_once(|| drop(thread::spawn(delete_leftovers)));
-
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-        let name = wide(format!("{NAME}.{}.{number}", process::id()).as_ref());
-        // An earlier browser with the same process id can have left this one behind.
+        let name = wide(format!("Cadence.Page.{}.{number}", process::id()).as_ref());
+        // An earlier browser with the same process id can have left this one behind if it was killed
+        // at this very point.
         delete(&name);
         let mut sid = null_mut();
         // SAFETY: the strings end with a zero, and `sid` is a valid place for the result.
@@ -349,25 +337,6 @@ impl Drop for Container {
 fn delete(name: &[u16]) {
     // SAFETY: every name in this file ends with a zero. Windows ignores names it doesn't know.
     unsafe { DeleteAppContainerProfile(name.as_ptr()) };
-}
-
-/// Deletes the containers of browsers that were killed.
-fn delete_leftovers() {
-    let Some(data) = env::var_os("LOCALAPPDATA") else { return };
-    let Ok(folders) = fs::read_dir(PathBuf::from(data).join("Packages")) else { return };
-    for name in folders.filter_map(|folder| folder.ok()?.file_name().into_string().ok()) {
-        let start = name.get(..NAME.len()).unwrap_or_default();
-        let browser = name.get(NAME.len() + 1..).and_then(|rest| rest.split('.').next());
-        let Some(browser) = browser.and_then(|browser| browser.parse().ok()) else { continue };
-        // SAFETY: this only returns a handle, which is closed right away if there is one.
-        let is_running = unsafe {
-            let browser = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, browser);
-            !browser.is_null() && CloseHandle(browser) != 0
-        };
-        if start.eq_ignore_ascii_case(NAME) && !is_running {
-            delete(&wide(name.as_ref()));
-        }
-    }
 }
 
 /// A list of extra wishes for a new process.
