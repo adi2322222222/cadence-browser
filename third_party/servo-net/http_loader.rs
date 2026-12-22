@@ -77,6 +77,8 @@ use tokio_stream::wrappers::ReceiverStream;
 use tracing::Instrument;
 use uuid::Uuid;
 
+use cadence_gate::Cookies;
+
 use crate::async_runtime::spawn_task;
 use crate::connector::{
     CertificateErrorOverrideManager, ServoClient, TlsHandshakeInfo, create_tls_config,
@@ -362,21 +364,29 @@ fn set_request_cookies(
     url: &ServoUrl,
     headers: &mut HeaderMap,
     cookie_jar: &RwLock<CookieStorage>,
+    cookies: Cookies,
 ) {
     let mut cookie_jar = cookie_jar.write();
     cookie_jar.remove_expired_cookies_for_url(url);
-    if let Some(cookie_list) = cookie_jar.cookies_for_url(url, CookieSource::HTTP) &&
+    if let Some(cookie_list) = cookie_jar.cookies_for_url(url, CookieSource::HTTP, cookies) &&
         let Ok(cookie_list_header_value) = HeaderValue::from_bytes(cookie_list.as_bytes())
     {
         headers.insert(header::COOKIE, cookie_list_header_value);
     }
 }
 
-fn set_cookie_for_url(cookie_jar: &RwLock<CookieStorage>, request: &ServoUrl, cookie_val: &str) {
+fn set_cookie_for_url(
+    cookie_jar: &RwLock<CookieStorage>,
+    request: &ServoUrl,
+    cookie_val: &str,
+    cookies: Cookies,
+) {
     let mut cookie_jar = cookie_jar.write();
     let source = CookieSource::HTTP;
 
-    if let Some(cookie) = ServoCookie::from_cookie_string(cookie_val, request, source) {
+    if let Some(cookie) = ServoCookie::from_cookie_string(cookie_val, request, source) &&
+        cookies.may_store(cookie.cookie.same_site())
+    {
         cookie_jar.push(cookie, request, source);
     }
 }
@@ -385,6 +395,7 @@ fn set_cookies_from_headers(
     url: &ServoUrl,
     headers: &HeaderMap,
     cookie_jar: &RwLock<CookieStorage>,
+    cookies: Cookies,
 ) {
     for cookie in headers.get_all(header::SET_COOKIE) {
         let cookie_bytes = cookie.as_bytes();
@@ -392,7 +403,7 @@ fn set_cookies_from_headers(
             continue;
         }
         if let Ok(cookie_str) = std::str::from_utf8(cookie_bytes) {
-            set_cookie_for_url(cookie_jar, url, cookie_str);
+            set_cookie_for_url(cookie_jar, url, cookie_str, cookies);
         }
     }
 }
@@ -1436,6 +1447,9 @@ async fn http_network_or_cache_fetch(
         },
         _ => false,
     };
+    // Cadence patch 2: a site inside another one gets no cookies and no sign-in.
+    let cookies = Cookies::of(http_request);
+    let include_credentials = include_credentials && cookies != Cookies::None;
 
     // Step 8.4: If Cross-Origin-Embedder-Policy allows credentials with request returns false, then
     // set includeCredentials to false.
@@ -1583,6 +1597,7 @@ async fn http_network_or_cache_fetch(
             &current_url,
             &mut http_request.headers,
             &context.state.cookie_jar,
+            cookies,
         );
         // Substep 2
         if !http_request.headers.contains_key(header::AUTHORIZATION) {
@@ -2507,7 +2522,12 @@ async fn http_network_fetch(
     // TODO this step isn't possible yet
     // Step 15
     if credentials_flag {
-        set_cookies_from_headers(&url, &response.headers, &context.state.cookie_jar);
+        set_cookies_from_headers(
+            &url,
+            &response.headers,
+            &context.state.cookie_jar,
+            Cookies::of(request),
+        );
     }
     context
         .state

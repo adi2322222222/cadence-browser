@@ -11,6 +11,7 @@ use std::collections::hash_map::Entry;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
+use cadence_gate::Cookies;
 use cookie::Cookie;
 use hyper_serde::Serde;
 use itertools::Itertools;
@@ -350,9 +351,15 @@ impl CookieStorage {
     }
 
     // http://tools.ietf.org/html/rfc6265#section-5.4
-    pub fn cookies_for_url(&mut self, url: &ServoUrl, source: CookieSource) -> Option<String> {
+    pub fn cookies_for_url(
+        &mut self,
+        url: &ServoUrl,
+        source: CookieSource,
+        // Cadence patch 2
+        cookies: Cookies,
+    ) -> Option<String> {
         // Let cookie-list be the set of cookies from the cookie store
-        let cookie_list = self.cookies_data_for_url(url, source);
+        let cookie_list = self.allowed_cookies_data_for_url(url, source, cookies);
 
         let reducer = |acc: String, cookie: Cookie<'static>| -> String {
             // Serialize the cookie-list into a cookie-string by processing each cookie in the cookie-list in order:
@@ -405,12 +412,26 @@ impl CookieStorage {
         url: &'a ServoUrl,
         source: CookieSource,
     ) -> impl Iterator<Item = cookie::Cookie<'static>> + 'a {
+        self.allowed_cookies_data_for_url(url, source, Cookies::All)
+    }
+
+    /// Cadence patch 2: leaves out the cookies that `allowed` doesn't let through.
+    fn allowed_cookies_data_for_url<'a>(
+        &'a mut self,
+        url: &'a ServoUrl,
+        source: CookieSource,
+        allowed: Cookies,
+    ) -> impl Iterator<Item = cookie::Cookie<'static>> + 'a {
         let domain = reg_host(url.host_str().unwrap_or(""));
         let cookies = self.cookies_map.entry(domain).or_default();
 
         cookies
             .iter_mut()
             .filter(move |c| c.appropriate_for_url(url, source))
+            .filter(move |c| {
+                let age = c.creation_time.elapsed().unwrap_or_default();
+                allowed.may_send(c.cookie.same_site(), age)
+            })
             .sorted_by(|a: &&mut ServoCookie, b: &&mut ServoCookie| {
                 // The user agent SHOULD sort the cookie-list
                 CookieStorage::cookie_comparator(a, b)

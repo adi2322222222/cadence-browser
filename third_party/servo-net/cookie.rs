@@ -9,7 +9,7 @@ use std::borrow::ToOwned;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::SystemTime;
 
-use cookie::Cookie;
+use cookie::{Cookie, SameSite};
 use log::{Level, debug, log_enabled};
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::pub_domains::is_pub_domain;
@@ -221,6 +221,10 @@ impl ServoCookie {
         // TODO: Step 16, Ignore cookies from insecure request uris based on existing cookies
 
         // TODO: Steps 17-19, same-site-flag
+        // Cadence patch 2: `SameSite=None` counts only together with `Secure`.
+        if cookie.same_site() == Some(SameSite::None) && !secure_only {
+            return None;
+        }
 
         // Step 20. If the cookie-name begins with a case-insensitive match for the string "__Secure-",
         // abort these steps and ignore the cookie entirely unless the cookie's secure-only-flag is true.

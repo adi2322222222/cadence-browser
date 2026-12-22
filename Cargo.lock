@@ -985,6 +985,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadence-gate"
+version = "0.0.1"
+dependencies = [
+ "cookie 0.18.4",
+ "crossbeam-channel",
+ "http",
+ "log",
+ "serde",
+ "servo-base",
+ "servo-default-resources",
+ "servo-net-traits",
+ "servo-storage-traits",
+ "servo-url",
+ "uuid",
+]
+
+[[package]]
 name = "cadence-sandbox"
 version = "0.0.1"
 dependencies = [
@@ -6342,12 +6359,11 @@ dependencies = [
 [[package]]
 name = "servo-constellation"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6adad68f2692691a0e4ac3db314c3b9128aa7db3d9720974bb192d7582589323"
 dependencies = [
  "accesskit",
  "backtrace",
  "base64 0.23.1",
+ "cadence-gate",
  "content-security-policy",
  "crossbeam-channel",
  "euclid",
@@ -6952,8 +6968,6 @@ dependencies = [
 [[package]]
 name = "servo-net"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e4a81cdfd98a2462d0aa61223048c4a33cced3839b14f63034b988c8173456f"
 dependencies = [
  "async-compression",
  "async-recursion",
@@ -6961,6 +6975,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "bytes",
+ "cadence-gate",
  "content-security-policy",
  "cookie 0.18.4",
  "crossbeam-channel",

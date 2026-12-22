@@ -37,6 +37,8 @@ use tungstenite::handshake::client::Response;
 use tungstenite::protocol::CloseFrame;
 use tungstenite::{ClientRequestBuilder, Message};
 
+use cadence_gate::Cookies;
+
 use crate::async_runtime::spawn_task;
 use crate::connector::TlsConfig;
 use crate::cookie::ServoCookie;
@@ -50,7 +52,6 @@ use crate::http_loader::HttpState;
 /// the desired request.
 pub fn create_handshake_request(
     request: RequestBuilder,
-    http_state: Arc<HttpState>,
 ) -> Result<net_traits::request::Request, Error> {
     let origin = request.url.origin();
 
@@ -101,11 +102,7 @@ pub fn create_handshake_request(
         headers.insert("Sec-WebSocket-Protocol", HeaderValue::from_str(&protocols)?);
     }
 
-    let mut cookie_jar = http_state.cookie_jar.write();
-    cookie_jar.remove_expired_cookies_for_url(&request.url);
-    if let Some(cookie_list) = cookie_jar.cookies_for_url(&request.url, CookieSource::HTTP) {
-        headers.insert("Cookie", HeaderValue::from_str(&cookie_list)?);
-    }
+    // Cadence patch 2: the fetch that sends this request adds the cookies that are allowed.
 
     if request.url.password().is_some() || request.url.username() != "" {
         headers.typed_insert(Authorization::basic(
@@ -125,6 +122,8 @@ fn process_ws_response(
     response: &Response,
     resource_url: &ServoUrl,
     protocols: &[String],
+    // Cadence patch 2
+    cookies: Cookies,
 ) -> Result<Option<String>, Error> {
     trace!("processing websocket http response for {}", resource_url);
     let mut protocol_in_use = None;
@@ -147,7 +146,8 @@ fn process_ws_response(
         }
         if let Ok(s) = std::str::from_utf8(cookie_bytes) &&
             let Some(cookie) =
-                ServoCookie::from_cookie_string(s, resource_url, CookieSource::HTTP)
+                ServoCookie::from_cookie_string(s, resource_url, CookieSource::HTTP) &&
+            cookies.may_store(cookie.cookie.same_site())
         {
             jar.push(cookie, resource_url, CookieSource::HTTP);
         }
@@ -368,7 +368,13 @@ pub(crate) async fn start_websocket(
         result = connection => result?,
     };
 
-    let protocol_in_use = process_ws_response(&http_state, &response, &url, protocols)?;
+    let protocol_in_use = process_ws_response(
+        &http_state,
+        &response,
+        &url,
+        protocols,
+        Cookies::of(client),
+    )?;
 
     if !initiated_close.load(Ordering::SeqCst) {
         if resource_event_sender
