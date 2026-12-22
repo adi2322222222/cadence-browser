@@ -5,48 +5,53 @@ use std::env;
 use std::sync::Arc;
 
 use cadence_sandbox::PageProcess;
-use dwrote::{DWRITE_FONT_SIMULATIONS_NONE, FontCollection, FontDescriptor, FontFile};
-use dwrote::{FontStretch, FontStyle, FontWeight};
+use dwrote::{
+    DWRITE_FONT_AXIS_VALUE, DWRITE_FONT_SIMULATIONS_BOLD, DWRITE_FONT_SIMULATIONS_NONE, FontFile,
+};
 use ipc_channel::ipc::{self, IpcOneShotServer, IpcSender};
 
 type Work = (Vec<u8>, IpcSender<String>);
 
 fn probe(bytes: Vec<u8>, say: &dyn Fn(String)) {
-    say(format!(
-        "arial.ttf in the container: {:?}",
-        std::fs::read("C:\\Windows\\Fonts\\arial.ttf").map(|file| file.len())
-    ));
-    match FontFile::new_from_buffer(Arc::new(bytes)) {
-        None => say("no font file from bytes".into()),
-        Some(file) => match file.create_face(0, DWRITE_FONT_SIMULATIONS_NONE) {
-            Ok(face) => say(format!(
-                "face from bytes: {:?} ascent {}",
-                face.glyph_indices(&[65]),
-                face.metrics().metrics0().ascent
-            )),
-            Err(error) => say(format!("no face from bytes: {error:#x}")),
-        },
-    }
-    let system = FontCollection::system();
-    say(format!("families: {}", system.get_font_family_count()));
-    for family in ["Arial", "Segoe UI", "Times New Roman"] {
-        let descriptor = FontDescriptor {
-            family_name: family.into(),
-            weight: FontWeight::Regular,
-            stretch: FontStretch::Normal,
-            style: FontStyle::Normal,
-        };
-        match system.font_from_descriptor(&descriptor) {
-            Ok(Some(font)) => {
-                say(format!("{family}: found"));
-                let face = font.create_font_face();
-                let file = face.files().unwrap()[0].font_file_bytes().map(|bytes| bytes.len());
-                say(format!("{family}: {:?} {file:?}", face.glyph_indices(&[65])));
+    let measure = |name: &str, file: &dyn Fn() -> Option<FontFile>| {
+        let start = std::time::Instant::now();
+        for turn in 0..200 {
+            let Some(file) = file() else { return say(format!("{name}: no file")) };
+            let face = match file.create_face(0, DWRITE_FONT_SIMULATIONS_NONE) {
+                Ok(face) => face,
+                Err(error) => return say(format!("{name}: no face {error:#x}")),
+            };
+            drop(file);
+            let glyphs = face.glyph_indices(&[65]);
+            if turn == 0 || turn == 199 {
+                say(format!("{name}: {glyphs:?} after {:?}", start.elapsed()));
             }
-            Ok(None) => say(format!("{family}: not there")),
-            Err(error) => say(format!("{family}: {error:#x}")),
+            if turn == 199 {
+                let bold = face.create_font_face_with_simulations(DWRITE_FONT_SIMULATIONS_BOLD);
+                say(format!("{name}: bold {:?}", bold.glyph_indices(&[65])));
+                let varied = face.create_font_face_with_variations(
+                    DWRITE_FONT_SIMULATIONS_NONE,
+                    &[DWRITE_FONT_AXIS_VALUE {
+                        axisTag: u32::from_le_bytes(*b"wght"),
+                        value: 700.,
+                    }],
+                );
+                say(format!(
+                    "{name}: varied {:?}",
+                    varied.map(|face| face.variations().map(|all| all.len()))
+                ));
+            }
         }
+    };
+    for name in ["arial.ttf", "bahnschrift.ttf", "cambria.ttc", "segoeui.ttf"] {
+        let path = format!("C:\\Windows\\Fonts\\{name}");
+        measure(&format!("{name} by path"), &|| FontFile::new_from_path(&path));
+        measure(&format!("{name} read"), &|| {
+            FontFile::new_from_buffer(Arc::new(std::fs::read(&path).ok()?))
+        });
     }
+    let bytes = Arc::new(bytes);
+    measure("bytes", &|| FontFile::new_from_buffer(bytes.clone()));
 }
 
 #[test]
