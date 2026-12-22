@@ -8,7 +8,9 @@
 //! [`Gate`] in the browser process, so a page process that was taken over can't skip them.
 
 mod cookies;
+mod download;
 mod gate;
+mod news;
 #[cfg(test)]
 mod test_requests;
 
@@ -17,7 +19,9 @@ use net_traits::request::{Destination, Request};
 use servo_url::{Host, ImmutableOrigin};
 
 pub use cookies::Cookies;
+pub use download::{Arriving, Download, Progress, show_text};
 pub use gate::Gate;
+pub use news::{Failure, Mailbox, News, listen, report_failure};
 
 /// The part of an origin that belongs to one owner: `example.co.uk` for
 /// `https://shop.example.co.uk`. Pages without an address, such as `data:` pages, have none.

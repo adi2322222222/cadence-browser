@@ -1,20 +1,22 @@
 //! The browser's own parts of the window: tabs, buttons, the address, and the start page.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use cadence_core::{AddressError, Tabs, Url, parse_address, site};
-use cadence_engine::WindowSurface;
+use cadence_core::{AddressError, Tabs, Url, is_program, parse_address, site};
+use cadence_engine::{Download, Failure, WindowSurface};
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use egui::text_edit::TextEditState;
 use egui::{
-    Align, CentralPanel, Color32, Context, CornerRadius, FontId, Frame, Id, Key, Margin, Painter,
-    Panel, Pos2, Rect, Response, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui,
+    Align, Button, CentralPanel, Color32, Context, CornerRadius, FontId, Frame, Id, Key, Margin,
+    Painter, Panel, Pos2, Rect, Response, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui,
     WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_glow::CallbackFn;
 use winit::dpi::PhysicalSize;
 
 use crate::controls;
+use crate::downloads::{self, Downloads, State};
 use crate::look::{self, BAIZE, BRASS, CHALK, DEEP, FADED, INK, LIFTED, MIST};
 use crate::tab::{RequestLog, Tab};
 
@@ -22,6 +24,9 @@ const TAB_HEIGHT: f32 = 34.0;
 const TAB_WIDTH: std::ops::RangeInclusive<f32> = 84.0..=220.0;
 const BUTTON: f32 = 32.0;
 const FIELD_HEIGHT: f32 = 37.0;
+/// Room for about four files. The rest can be scrolled to.
+const FILES_HEIGHT: f32 = 168.0;
+const TIME_TO_READ: Duration = Duration::from_millis(700);
 
 /// Something the person asked for with the browser's own buttons.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +41,15 @@ pub enum Action {
     OpenInSystemBrowser,
     /// The person is done with the address, so typing goes to the page again.
     LeaveAddress,
+    /// The answer to a file that a website offers.
+    SaveFile(usize),
+    RefuseFile(usize),
+    /// Takes a file off the list, or stops it.
+    DropFile(usize),
+    ShowFile(usize),
+    /// The answer when closing would lose files.
+    CloseNow,
+    KeepOpen,
 }
 
 /// What the browser's own parts need to remember between two pictures.
@@ -45,6 +59,9 @@ pub struct Chrome {
     error: Option<AddressError>,
     wants_address: bool,
     letters: look::MoreLetters,
+    /// The tab in front and how many files it offers, and since when.
+    questions: (usize, usize),
+    asked: Instant,
     /// Where the page goes, in egui's units.
     page_area: Rect,
 }
@@ -56,6 +73,8 @@ impl Default for Chrome {
             error: None,
             wants_address: false,
             letters: look::MoreLetters::default(),
+            questions: (0, 0),
+            asked: Instant::now(),
             page_area: Rect::NOTHING,
         }
     }
@@ -77,12 +96,16 @@ impl Chrome {
         root: &mut Ui,
         tabs: &mut Tabs<Tab>,
         session: &RequestLog,
+        downloads: &Downloads,
+        wants_to_close: bool,
         surface: &WindowSurface,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
         self.tab_strip(root, tabs, &mut actions);
+        let front = tabs.front_index();
         if let Some(tab) = tabs.front_mut() {
             self.toolbar(root, tab, &mut actions);
+            self.files(root, front, tab, downloads, wants_to_close, &mut actions);
             self.page(root, tab, session, surface, &mut actions);
         }
         actions
@@ -191,6 +214,68 @@ impl Chrome {
         );
     }
 
+    /// Whether the questions about files are there long enough to answer. Otherwise a page could
+    /// make someone click in a place where a question then appears. `questions` tells whether
+    /// they are still the same ones.
+    fn can_answer(&mut self, ctx: &Context, questions: (usize, usize)) -> bool {
+        if self.questions != questions {
+            self.questions = questions;
+            self.asked = Instant::now();
+        }
+        let wait = TIME_TO_READ.saturating_sub(self.asked.elapsed());
+        if !wait.is_zero() {
+            ctx.request_repaint_after(wait);
+        }
+        wait.is_zero()
+    }
+
+    /// One row for every file: what the person can decide, and how far it is.
+    fn files(
+        &mut self,
+        root: &mut Ui,
+        front: usize,
+        tab: &Tab,
+        downloads: &Downloads,
+        wants_to_close: bool,
+        actions: &mut Vec<Action>,
+    ) {
+        if tab.offers.is_empty() && downloads.items().is_empty() {
+            return;
+        }
+        let can_answer = self.can_answer(root.ctx(), (front, tab.offers.len()));
+        let frame = Frame::new().fill(DEEP).inner_margin(Margin::symmetric(16, 8));
+        Panel::top("files").frame(frame).show_separator_line(true).resizable(false).show(
+            root,
+            |ui| {
+                if wants_to_close {
+                    let text = match downloads.unfinished() {
+                        1 => "Cadence closes as soon as this file is here.".to_owned(),
+                        count => format!("Cadence closes as soon as these {count} files are here."),
+                    };
+                    file_row(ui, &[RichText::new(text).color(CHALK)], |ui| {
+                        if ui.button("Close now").clicked() {
+                            actions.push(Action::CloseNow);
+                        }
+                        if ui.button("Keep open").clicked() {
+                            actions.push(Action::KeepOpen);
+                        }
+                    });
+                }
+                let list = ScrollArea::vertical().max_height(FILES_HEIGHT);
+                list.min_scrolled_height(FILES_HEIGHT).show(ui, |ui| {
+                    for (index, offer) in tab.offers.iter().enumerate() {
+                        self.letters.load_for(ui.ctx(), &offer.name);
+                        show_offer(ui, index, offer, can_answer, actions);
+                    }
+                    for (index, item) in downloads.items().iter().enumerate() {
+                        self.letters.load_for(ui.ctx(), &item.name);
+                        show_file(ui, index, item, actions);
+                    }
+                });
+            },
+        );
+    }
+
     fn address_field(&mut self, ui: &mut Ui, tab: &Tab, actions: &mut Vec<Action>) {
         let id = Id::new("address");
         let editing = ui.memory(|memory| memory.has_focus(id));
@@ -266,8 +351,8 @@ impl Chrome {
         actions: &mut Vec<Action>,
     ) {
         self.page_area = root.available_rect_before_wrap();
-        if tab.crashed {
-            crashed(root, actions);
+        if let Some(trouble) = Trouble::with(tab) {
+            trouble.show(root, tab, actions);
             return;
         }
         let Some(page) = &tab.page else {
@@ -440,22 +525,160 @@ fn session_summary(session: &RequestLog) -> String {
     }
 }
 
-fn crashed(root: &mut Ui, actions: &mut Vec<Action>) {
-    CentralPanel::default().frame(Frame::new().fill(DEEP).inner_margin(48)).show(root, |ui| {
-        ui.heading("This page crashed");
-        ui.label(
-            "Your other tabs still work. Reload to try again, or open the page in another browser.",
-        );
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            if ui.button("Reload").clicked() {
-                actions.push(Action::Reload);
-            }
-            if ui.button("Open in system browser").clicked() {
-                actions.push(Action::OpenInSystemBrowser);
-            }
+/// A row with text on the left and buttons on the right.
+fn file_row(ui: &mut Ui, text: &[RichText], buttons: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+            buttons(ui);
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for part in text {
+                    ui.label(part.clone());
+                }
+            });
         });
     });
+}
+
+/// Asks whether to keep a file that a website sent.
+fn show_offer(
+    ui: &mut Ui,
+    index: usize,
+    offer: &Download,
+    can_answer: bool,
+    actions: &mut Vec<Action>,
+) {
+    let sender = downloads::sender(offer).unwrap_or_else(|| "This page".to_owned());
+    let sender = downloads::short(&sender);
+    let size = offer.size.map_or_else(String::new, |size| format!("({})", downloads::size(size)));
+    let text = [
+        RichText::new(format!("{sender} wants to give you the file")).color(MIST),
+        RichText::new(downloads::short(&offer.name)).family(look::strong()).color(CHALK),
+        RichText::new(size).color(MIST),
+    ];
+    let is_program = is_program(&offer.name);
+    file_row(ui, &text, |ui| {
+        if ui.add_enabled(can_answer, Button::new("Don't save")).clicked() {
+            actions.push(Action::RefuseFile(index));
+        }
+        let save = if is_program { "Save program" } else { "Save" };
+        if ui.add_enabled(can_answer, Button::new(save)).clicked() {
+            actions.push(Action::SaveFile(index));
+        }
+    });
+    if is_program {
+        let warning = format!(
+            "This is a program. Once you open it, it can do anything on this computer, so save it \
+             only if you trust {sender}."
+        );
+        ui.label(RichText::new(warning).color(CHALK));
+        ui.add_space(4.0);
+    }
+}
+
+fn show_file(ui: &mut Ui, index: usize, item: &downloads::Item, actions: &mut Vec<Action>) {
+    let state = match &item.state {
+        State::Arriving(download) => {
+            // Nothing else tells the window that more of the file is here.
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+            let (_, length) = download.progress();
+            match download.size {
+                Some(size) => {
+                    format!("is arriving: {} of {}", downloads::size(length), downloads::size(size))
+                }
+                None => format!("is arriving: {} so far", downloads::size(length)),
+            }
+        }
+        State::Moving => "is on its way to your Downloads folder.".to_owned(),
+        State::Saved(_) => "is in your Downloads folder.".to_owned(),
+        State::Failed(why) => format!("isn't saved. {why}"),
+    };
+    let text = [
+        RichText::new(downloads::short(&item.name)).family(look::strong()).color(CHALK),
+        RichText::new(state).color(MIST),
+    ];
+    file_row(ui, &text, |ui| match &item.state {
+        State::Arriving(_) => {
+            if ui.button("Stop").clicked() {
+                actions.push(Action::DropFile(index));
+            }
+        }
+        State::Moving => {}
+        State::Saved(_) | State::Failed(_) => {
+            if ui.button("Clear").clicked() {
+                actions.push(Action::DropFile(index));
+            }
+            if matches!(item.state, State::Saved(_)) && ui.button("Show folder").clicked() {
+                actions.push(Action::ShowFile(index));
+            }
+        }
+    });
+}
+
+/// Why a tab shows a message from the browser and not a page.
+enum Trouble {
+    Crashed,
+    Failed(Failure),
+}
+
+impl Trouble {
+    fn with(tab: &Tab) -> Option<Self> {
+        if tab.crashed { Some(Self::Crashed) } else { tab.failure().map(Self::Failed) }
+    }
+
+    fn show(&self, root: &mut Ui, tab: &Tab, actions: &mut Vec<Action>) {
+        let address = tab.address();
+        let site = address.as_ref().and_then(site).unwrap_or("The site");
+        let (title, text) = match self {
+            Self::Crashed => (
+                "This page crashed".to_owned(),
+                "Your other tabs still work. Reload to try again, or open the page in another \
+                 browser."
+                    .to_owned(),
+            ),
+            // There is no way around this one, because people take it when they are in a hurry.
+            Self::Failed(Failure::Certificate) => (
+                format!("{site} can't prove who it is"),
+                "Someone could be pretending to be this site to read what you type, or its owner \
+                 let its certificate run out. Cadence can't tell which, so it doesn't open the \
+                 page. Try again later, or from another network."
+                    .to_owned(),
+            ),
+            Self::Failed(Failure::Circles) => (
+                format!("{site} leads nowhere"),
+                "The site keeps sending Cadence from one address to the next, and none of them \
+                 has a page."
+                    .to_owned(),
+            ),
+            Self::Failed(Failure::NoAnswer) => (
+                format!("{site} didn't answer"),
+                "Check the address and your internet connection. The site may also be down, or \
+                 not encrypt its connections, which Cadence insists on."
+                    .to_owned(),
+            ),
+        };
+        CentralPanel::default().frame(Frame::new().fill(DEEP).inner_margin(48)).show(root, |ui| {
+            ui.vertical(|ui| {
+                ui.set_max_width(620.0);
+                ui.heading(title);
+                ui.label(text);
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Reload").clicked() {
+                    actions.push(Action::Reload);
+                }
+                let can_go_back = tab.page.as_ref().is_some_and(|page| page.can_go_back());
+                if can_go_back && ui.button("Go back").clicked() {
+                    actions.push(Action::Back);
+                }
+                if matches!(self, Self::Crashed) && ui.button("Open in system browser").clicked() {
+                    actions.push(Action::OpenInSystemBrowser);
+                }
+            });
+        });
+    }
 }
 
 /// Shows where a link leads, in the corner of the page.
@@ -557,7 +780,7 @@ fn leave_icon(painter: &Painter, center: Pos2, color: Color32) {
 
 /// Whether the browser's own parts need the pointer at `position`, rather than the page.
 pub fn wants_pointer(ctx: &Context, chrome: &Chrome, tab: Option<&Tab>, position: Pos2) -> bool {
-    let page_shown = tab.is_some_and(|tab| tab.page.is_some() && !tab.crashed);
+    let page_shown = tab.is_some_and(Tab::shows_page);
     let covered = tab.is_some_and(|tab| !tab.controls.is_empty()) || ctx.any_popup_open();
     !page_shown || covered || !chrome.page_area.contains(position)
 }

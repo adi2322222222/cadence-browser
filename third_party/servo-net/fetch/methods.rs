@@ -2,13 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::{io, mem, str};
 
 use base64::Engine as _;
 use base64::engine::general_purpose;
 use bytes::Bytes;
+use cadence_gate::Arriving;
 use content_security_policy as csp;
 use embedder_traits::resources::{self, Resource};
 use headers::{AccessControlExposeHeaders, ContentType, HeaderMapExt};
@@ -117,11 +118,22 @@ pub struct FetchContext {
 #[derive(Default)]
 pub struct CancellationListener {
     cancelled: AtomicBool,
+    /// Cadence patch 4: once this is set, the person decides and not the page.
+    file: OnceLock<Arriving>,
 }
 
 impl CancellationListener {
     pub(crate) fn cancelled(&self) -> bool {
+        // Cadence patch 4
+        if let Some(file) = self.file.get() {
+            return !file.is_wanted();
+        }
         self.cancelled.load(Ordering::Relaxed)
+    }
+
+    /// Cadence patch 4
+    fn take_over(&self, file: Arriving) {
+        let _ = self.file.set(file);
     }
 
     pub(crate) fn cancel(&self) {
@@ -869,6 +881,23 @@ pub async fn main_fetch(
         target.process_request_body(request);
     }
 
+    // Cadence patch 4: a file goes to the person and not to the page.
+    if let Some(file) = Arriving::start(request, &response) {
+        let answer = file.answer_for_page(request, &response);
+        target.process_response(request, &answer);
+        target.process_response_eof(request, &answer);
+        context.cancellation_listener.take_over(file.clone());
+        save(file, &response, done_chan).await;
+        context
+            .state
+            .http_cache
+            .update_awaiting_consumers(request, &response)
+            .await;
+        return answer;
+    }
+    cadence_gate::show_text(request, &mut response);
+    cadence_gate::report_failure(request, &response);
+
     // Step 22.
     target.process_response(request, &response);
     // Send Response to Devtools
@@ -896,6 +925,35 @@ pub async fn main_fetch(
     // Steps 25-27.
     // TODO: remove this line when only asynchronous fetches are used
     response
+}
+
+/// Cadence patch 4: writes the rest of the answer to a file.
+async fn save(file: Arriving, response: &Response, done_chan: &mut DoneChannel) {
+    let response = response.actual_response();
+    let is_complete = if let Some(channel) = done_chan {
+        loop {
+            match channel.1.recv().await {
+                Some(Data::ContentLength(_)) => {},
+                Some(Data::Payload(bytes)) => {
+                    // Servo keeps everything in memory too. Large files may not fit there.
+                    if let ResponseBody::Receiving(kept) = &mut *response.body.lock() {
+                        *kept = Vec::new();
+                    }
+                    file.write(&bytes);
+                },
+                Some(Data::Done) => break true,
+                Some(Data::Error(_) | Data::Cancelled) | None => break false,
+            }
+        }
+    } else {
+        if let ResponseBody::Done(bytes) = &*response.body.lock() {
+            file.write(bytes);
+        }
+        true
+    };
+    file.end(is_complete);
+    // What is left in memory is not the whole file, so the cache must not use it.
+    response.aborted.store(true, Ordering::Release);
 }
 
 async fn wait_for_response(

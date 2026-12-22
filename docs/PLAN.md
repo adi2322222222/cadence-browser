@@ -54,7 +54,7 @@ So the rules are: one commit per patch; put a small hook in Servo and the real l
 | 1 | Newer JavaScript engine | `mozjs` package | 0 |
 | 2 | Block third-party cookies, enforce SameSite | `net` | 2 |
 | 3 | Block third-party storage | `constellation` | 2 |
-| 4 | Download and load-error hooks | `net`, `servo` | 2 |
+| 4 | Download and load-error hooks | `net`, `constellation` | 2 |
 | 5 | Hook for launching page processes | `constellation` | 4 |
 | 6 | Safe handle passing | `ipc-channel` | 4 |
 | 7 | Fonts from inside the sandbox | `fonts` | 4 |

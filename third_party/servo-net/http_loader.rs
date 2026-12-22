@@ -2491,6 +2491,9 @@ async fn http_network_fetch(
                     let mut body = response_body2.lock();
 
                     *body = ResponseBody::Done(vec![]);
+                } else {
+                    // Cadence patch 4: the connection broke, so a part is missing.
+                    let _ = done_sender3.send(Data::Cancelled);
                 }
                 debug!("finished response for {:?}", url2);
                 let mut body = response_body2.lock();

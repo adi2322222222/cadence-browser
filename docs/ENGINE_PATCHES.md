@@ -38,6 +38,21 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Off for now:** IndexedDB, the cache for service workers and `cookieStore`. Servo switches them off itself, and the gate leads them nowhere.
 - **Delete it when:** Servo separates storage by the website in the tab. The gate has to stay for patch 8.
 
+## 4. Files go to the person, and errors get their own page
+
+- **Where:** `third_party/servo-net`, one call in `third_party/servo-constellation`, and `download.rs` and `news.rs` in `crates/gate`. Changed places are marked "Cadence patch 4".
+- **Why:** Servo has no downloads. It showed a file as text or as a broken page. It also gave us no way to know that a page failed to load, except by the title of its own error page, and that page has a button to go on in spite of a wrong certificate.
+- **What changed:**
+  - An answer that is a file goes to a temporary folder instead of the page. The page can't read it, stop it or learn what happens to it. It is deleted unless the person saves it.
+  - The browser hears why a page in a tab didn't load: a wrong certificate, a site that leads in circles, or no answer.
+  - Text that Servo can't show, such as `text/markdown`, is passed on as plain text.
+  - A broken connection now counts as an error. Servo took the part that had arrived for the whole file.
+  - If Servo refuses to follow a redirect, for example the 21st in a row, the page hears about it. It waited forever.
+  - The gate refuses a request in the name of a tab that the page process has no part in. Otherwise a hacked page could show a file or an error in another tab.
+- **Not there yet:** the `download` attribute of links (its name is ignored, and a file that a tab can show opens in the tab), "Save link as", and going on after a broken connection.
+- **Tests:** `crates/gate`, `crates/core/src/files.rs`, and the tests about files and failures in `crates/shell/tests/pages.rs`.
+- **Delete it when:** Servo tells its host about downloads and failed pages.
+
 ## 6. A crash when closing
 
 - **Where:** `third_party/ipc-channel`, switched on by `[patch.crates-io]` in `Cargo.toml`.
@@ -59,10 +74,10 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/shell/tests/across_sites.rs` opens two websites that share a tracker, in the finished program.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3 and 10 to a new Servo release
+### How to move patches 2, 3, 4 and 10 to a new Servo release
 
 1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`.
 2. Replace both folders with the new published source, without the tests and dev-dependencies, and commit that alone.
-3. Run `git apply --3way ours.patch`, then the three tests above.
+3. Run `git apply --3way ours.patch`, then the tests named here.
 
 Look closely at new messages in `CoreResourceMsg` and `WebStorageThreadMsg`. The gate refuses every network message that it doesn't know.

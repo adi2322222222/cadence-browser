@@ -61,7 +61,3 @@
 /webstorage/localstorage-basic-partitioned.sub.html	TIMEOUT	Simple test for partitioned localStorage
 /webstorage/sessionStorage-basic-partitioned.sub.html	ERROR	2
 /webstorage/sessionStorage-basic-partitioned.sub.html	TIMEOUT	Simple test for partitioned sessionStorage
-
-# An empty window keeps the stored data of the widget that opened it, which is separate for every
-# site. The standard gives it the data the widget has on its own site.
-/webstorage/localstorage-about-blank-3P-iframe-opens-3P-window.partitioned.html	FAIL	StorageKey: test 3P about:blank window opened from a 3P iframe

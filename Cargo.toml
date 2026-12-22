@@ -16,7 +16,9 @@ adblock = "0.14"
 cadence-blocker = { path = "crates/blocker" }
 cadence-core = { path = "crates/core" }
 cadence-engine = { path = "crates/engine" }
+cadence-gate = { path = "crates/gate" }
 cadence-sandbox = { path = "crates/sandbox" }
+dirs = "6"
 # 0.36 is the last line that shares its accessibility library with Servo 0.9.0.
 egui = { version = "0.36.2", default-features = false }
 egui_glow = { version = "0.36.2", features = ["winit"] }
@@ -26,6 +28,7 @@ glow = "0.17"
 http = "1"
 log = "0.4"
 open = { version = "5.4", features = ["shellexecute-on-windows"] }
+percent-encoding = "2.3"
 # The public suffix list, which says that example.co.uk is a site and co.uk is not.
 psl = "2.1"
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }

@@ -1,10 +1,11 @@
 //! One open page: what it tells the browser and what the browser can do with it.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cadence_core::{RequestKind, Url};
+use cadence_gate::{Download, Failure, Mailbox, News};
 use servo::{
     CompositionEvent, CompositionState, CreateNewWebViewRequest, Cursor, DevicePoint,
     EmbedderControl, EmbedderControlId, ImeEvent, InputEvent, LoadStatus, MouseButtonAction,
@@ -39,7 +40,17 @@ pub enum PageEvent {
     Loaded,
     Crashed(String),
     /// The page starts to load another address.
-    Leaving,
+    Leaving(Url),
+    /// The page at this address couldn't be loaded, so Servo shows an error page there.
+    Failed {
+        address: Url,
+        why: Failure,
+    },
+    /// A website sent a file. If it came in place of a page, the tab stays where it was.
+    File {
+        download: Download,
+        in_tab: bool,
+    },
     /// The page asked for something from the internet.
     Requested {
         url: Url,
@@ -70,8 +81,11 @@ impl Page {
     ) -> Self {
         let listener = Rc::new(Listener {
             events: RefCell::default(),
+            news: OnceCell::new(),
+            shown: RefCell::default(),
             address: RefCell::default(),
             moving_on: Cell::default(),
+            stayed: Cell::default(),
             last_input: Cell::default(),
             press: Cell::default(),
             is_pressed: Cell::default(),
@@ -85,6 +99,7 @@ impl Page {
             .hidpi_scale_factor(euclid::Scale::new(scale))
             .delegate(listener.clone())
             .build();
+        let _ = listener.news.set(Mailbox::new(view.id()));
         Self { view, surface: surface.0.clone(), listener }
     }
 
@@ -96,6 +111,7 @@ impl Page {
                 self.primary_button(MouseButtonAction::Up, point);
             }
         }
+        self.listener.read_news();
         self.listener.events.take()
     }
 
@@ -118,7 +134,9 @@ impl Page {
     }
 
     pub fn is_loading(&self) -> bool {
-        matches!(self.view.load_status(), LoadStatus::Started | LoadStatus::HeadParsed)
+        // Servo doesn't notice when a file comes in place of a page.
+        !self.listener.stayed.get()
+            && matches!(self.view.load_status(), LoadStatus::Started | LoadStatus::HeadParsed)
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -282,10 +300,16 @@ impl Page {
 /// Collects what Servo tells us about a page until the browser asks for it.
 struct Listener {
     events: RefCell<Vec<PageEvent>>,
+    /// What the network says about this tab.
+    news: OnceCell<Mailbox>,
+    /// The address of the page in the tab.
+    shown: RefCell<Option<Url>>,
     /// The address the tab is at or on its way to.
     address: RefCell<Option<Url>>,
     /// Whether the tab holds only the tiny page that leads to an address without tracking codes.
     moving_on: Cell<bool>,
+    /// Whether a file came in place of the page that the tab was on its way to.
+    stayed: Cell<bool>,
     /// When the person last clicked or typed in this page.
     last_input: Cell<Option<Instant>>,
     /// When and where the main mouse button last went down, until a press is repeated.
@@ -302,7 +326,27 @@ struct Listener {
 
 impl Listener {
     fn push(&self, event: PageEvent) {
+        // The network was first, because Servo waits for it before it tells us anything.
+        self.read_news();
         self.events.borrow_mut().push(event);
+    }
+
+    fn read_news(&self) {
+        for news in self.news.get().map(Mailbox::take).unwrap_or_default() {
+            let event = match news {
+                News::Failed { address, why } => {
+                    PageEvent::Failed { address: address.into_url(), why }
+                }
+                News::File { download, in_tab } => {
+                    if in_tab {
+                        self.stayed.set(true);
+                        self.address.replace(self.shown.borrow().clone());
+                    }
+                    PageEvent::File { download, in_tab }
+                }
+            };
+            self.events.borrow_mut().push(event);
+        }
     }
 }
 
@@ -315,7 +359,8 @@ impl WebViewDelegate for Listener {
         self.push(PageEvent::Changed);
     }
 
-    fn notify_url_changed(&self, _: WebView, _: Url) {
+    fn notify_url_changed(&self, _: WebView, url: Url) {
+        self.shown.replace(Some(url));
         self.push(PageEvent::Changed);
     }
 
@@ -366,10 +411,12 @@ impl WebViewDelegate for Listener {
     fn load_web_resource(&self, _: WebView, load: WebResourceLoad) {
         let is_page = kind(load.request()) == RequestKind::Page;
         if is_page {
+            let address = load.request().url.clone().into_url();
             if !load.request().is_redirect {
-                self.push(PageEvent::Leaving);
+                self.push(PageEvent::Leaving(address.clone()));
             }
-            *self.address.borrow_mut() = Some(load.request().url.clone().into_url());
+            self.stayed.set(false);
+            *self.address.borrow_mut() = Some(address);
         }
         let page = self.address.borrow().clone();
         let url = load.request().url.clone().into_url();

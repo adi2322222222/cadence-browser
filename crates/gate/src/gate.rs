@@ -12,7 +12,7 @@ use net_traits::request::{
 };
 use net_traits::{CoreResourceMsg, ResourceThreads};
 use servo_base::generic_channel::{GenericReceiver, GenericSend, GenericSender, channel};
-use servo_base::id::PipelineId;
+use servo_base::id::{PipelineId, WebViewId};
 use servo_url::{Host, ImmutableOrigin, ServoUrl};
 use storage_traits::StorageThreads;
 use storage_traits::webstorage_thread::WebStorageThreadMsg;
@@ -31,6 +31,8 @@ struct Pages {
     tabs: Vec<Host>,
     /// Pages that open in a tab, and whether the person asked for them. If not, a website did.
     opening: HashMap<PipelineId, bool>,
+    /// Servo's names for the tabs that these pages are in.
+    tab_names: HashSet<WebViewId>,
     /// Stands for the site in the tab if that has none, as with a `data:` page.
     nameless: Host,
 }
@@ -42,8 +44,15 @@ impl Gate {
         Self(Arc::new(Mutex::new(Pages {
             tabs: Vec::from_iter(tab),
             opening: HashMap::new(),
+            tab_names: HashSet::new(),
             nameless: Host::Domain(Uuid::new_v4().simple().to_string()),
         })))
+    }
+
+    /// Announces that a page in this process belongs to a tab. The browser shows what comes of
+    /// a request in the tab that the request names, so a page may only name its own.
+    pub fn add_tab(&self, name: WebViewId) {
+        self.pages().tab_names.insert(name);
     }
 
     /// Announces a page that opens in a tab.
@@ -190,6 +199,9 @@ impl Pages {
     /// For a page in a tab, that is the site that asked for it, or nothing if the person did. For
     /// anything else, it is the site in the tab.
     fn note_tab(&mut self, request: &mut RequestBuilder, address: &ServoUrl) -> bool {
+        if request.target_webview_id.is_some_and(|tab| !self.tab_names.contains(&tab)) {
+            return false;
+        }
         // Servo leaves out the client for a few requests, such as the one for `/favicon.ico`.
         if request.client.is_none() && matches!(request.origin, Origin::Client) {
             return false;
@@ -293,9 +305,15 @@ mod tests {
         }
     }
 
+    fn new_gate(tab: Option<Host>) -> Gate {
+        let gate = Gate::new(tab);
+        gate.add_tab(TEST_WEBVIEW_ID);
+        gate
+    }
+
     /// A process that shows a page of `address` in the tab.
     fn in_tab(address: &str) -> Gate {
-        let gate = Gate::new(None);
+        let gate = new_gate(None);
         gate.open_in_tab(TEST_PIPELINE_ID, true);
         assert_eq!(note(&gate, request(address, Destination::Document, address)), Some(None));
         gate
@@ -303,12 +321,12 @@ mod tests {
 
     /// A process that shows a page of the widget inside a page of `tab`.
     fn widget_in(tab: &str) -> Gate {
-        Gate::new(Some(in_tab(tab).tab_around(&url(tab))))
+        new_gate(Some(in_tab(tab).tab_around(&url(tab))))
     }
 
     #[test]
     fn a_page_in_a_tab_is_marked_with_who_asked_for_it() {
-        let gate = Gate::new(None);
+        let gate = new_gate(None);
         gate.open_in_tab(TEST_PIPELINE_ID, false);
         let page = request(NEWS, Destination::Document, SHOP);
         assert_eq!(note(&gate, page), Some(Some(noted(SHOP))));
@@ -344,6 +362,16 @@ mod tests {
         };
         assert_eq!(request.destination, Destination::IFrame);
         assert_eq!(request.client.unwrap().network_partition_key, Some(noted(NEWS)));
+    }
+
+    #[test]
+    fn a_page_cant_ask_in_the_name_of_another_tab() {
+        let gate = Gate::new(None);
+        gate.open_in_tab(TEST_PIPELINE_ID, true);
+        let page = || request(NEWS, Destination::Document, NEWS);
+        assert_eq!(note(&gate, page()), None);
+        gate.add_tab(TEST_WEBVIEW_ID);
+        assert_eq!(note(&gate, page()), Some(None));
     }
 
     #[test]

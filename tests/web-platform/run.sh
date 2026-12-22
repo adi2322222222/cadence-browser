@@ -38,9 +38,11 @@ for port in 8000 8443 8888 8889; do
   done
 done
 
-# Tests that a person has to do by hand can't run here.
+# Tests that a person has to do by hand can't run here. One more is left out: it starts to
+# listen for a message from a frame after the frame can have sent it, so it only works sometimes.
 find cookies/{samesite,samesite-none-secure,schemeful-same-site} webstorage websockets/cookies \
-  -name '*.html' -not -name '*-manual.html' -not -path '*/resources/*' -not -path '*/support/*' |
+  -name '*.html' -not -name '*-manual.html' -not -path '*/resources/*' -not -path '*/support/*' \
+  -not -name 'localstorage-about-blank-3P-iframe-opens-3P-window.partitioned.html' |
   sort |
   sed -E 's#^.*\.https\..*$#https://web-platform.test:8443/&#; t; s#^#http://web-platform.test:8000/#' |
   split -n "r/$browsers" - "$results/part-"

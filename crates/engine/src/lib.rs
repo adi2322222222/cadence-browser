@@ -14,6 +14,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use cadence_core::Url;
+pub use cadence_gate::{Download, Failure, Progress};
 pub use page::{Control, ControlId, Page, PageEvent};
 pub use page_process::{page_process_token, run_page_process};
 pub use requests::Rules;
@@ -36,6 +37,8 @@ impl Engine {
     /// `waker` has to make the event loop call [`Engine::work`] soon. Everything the engine
     /// writes to disk goes to `temporary_folder`, and `rules` decides about every request.
     pub fn start(waker: Box<dyn EventLoopWaker>, temporary_folder: &Path, rules: Rules) -> Self {
+        let wake = waker.clone_box();
+        cadence_gate::listen(temporary_folder, move || wake.wake());
         // This fails only if a provider is already set, and we never set another one.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         page_process::report_panics();

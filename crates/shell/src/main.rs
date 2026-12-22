@@ -10,6 +10,7 @@
 mod check;
 mod chrome;
 mod controls;
+mod downloads;
 mod look;
 mod rules;
 mod tab;

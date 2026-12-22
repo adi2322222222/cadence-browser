@@ -1043,6 +1043,8 @@ where
             Ok(event_loop) => event_loop,
             Err(error) => return self.handle_send_error(new_pipeline_id, error),
         };
+        // Cadence patch 4
+        event_loop.gate().add_tab(webview_id);
         // Cadence patch 2
         if parent_pipeline_id.is_none() {
             let asked_by_person = !matches!(load_data.load_origin, LoadOrigin::Script(_));
@@ -3927,6 +3929,8 @@ where
                     );
                 },
             };
+        // Cadence patch 4
+        script_sender.gate().add_tab(new_webview_id);
         let new_pipeline_id = PipelineId::new();
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,

@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cadence_core::Url;
-use cadence_engine::{Engine, EventLoopWaker, PageEvent, Surface};
+use cadence_engine::{Download, Engine, EventLoopWaker, Failure, PageEvent, Progress, Surface};
 use winit::dpi::PhysicalSize;
 
 use crate::rules;
@@ -21,12 +21,11 @@ const TIME_LIMIT: Duration = Duration::from_secs(60);
 const FREEZE_LIMIT: Duration = Duration::from_secs(60);
 const SIZE: PhysicalSize<u32> = PhysicalSize::new(1280, 800);
 
-/// The titles of Servo's own error pages. Servo 0.9.0 has no other way to tell us that a
-/// page failed to load.
-const ERROR_TITLES: [&str; 2] = ["Error loading page", "Certificate error"];
-
 enum Outcome {
     Loaded,
+    Failed(Failure),
+    /// The answer was a file and not a page.
+    File,
     Crashed(String),
     TimedOut,
 }
@@ -48,16 +47,24 @@ pub fn run(urls: &[Url], temporary_folder: &Path) -> Result<ExitCode, Box<dyn st
         let page = engine.open(url.clone(), &surface, 1.0);
         page.resize(SIZE);
         page.show();
-        let outcome = wait_until_loaded(&engine, &page, &wakeups, &watch, started + TIME_LIMIT);
+        let mut files = Vec::new();
+        let deadline = started + TIME_LIMIT;
+        let outcome = wait_until_loaded(&engine, &page, &mut files, &wakeups, &watch, deadline);
         let time = started.elapsed().as_millis();
         let title = page.title().unwrap_or_default();
         page.hide();
         background = Some(page);
+        for file in files {
+            let (progress, length) = file.progress();
+            println!("file\t{time} ms\t{url}\t{}\t{length} bytes\t{progress:?}", file.name);
+        }
         match outcome {
-            Outcome::Loaded if ERROR_TITLES.contains(&title.as_str()) => {
+            Outcome::Failed(why) => {
                 failures += 1;
-                println!("failed\t{time} ms\t{url}\t{title}");
+                println!("failed\t{time} ms\t{url}\t{why:?}");
             }
+            // The page from before is still there, if there was one.
+            Outcome::File => println!("stayed\t{time} ms\t{url}\t{title}"),
             Outcome::Loaded => println!("loaded\t{time} ms\t{url}\t{title}"),
             Outcome::Crashed(reason) => {
                 failures += 1;
@@ -78,10 +85,12 @@ pub fn run(urls: &[Url], temporary_folder: &Path) -> Result<ExitCode, Box<dyn st
 fn wait_until_loaded(
     engine: &Engine,
     page: &cadence_engine::Page,
+    files: &mut Vec<Download>,
     wakeups: &Receiver<()>,
     watch: &Watch,
     deadline: Instant,
 ) -> Outcome {
+    let mut result = None;
     loop {
         watch.still_going();
         engine.work();
@@ -89,10 +98,23 @@ fn wait_until_loaded(
         for event in page.take_events() {
             match event {
                 PageEvent::NewFrame => new_frame = true,
-                PageEvent::Loaded => return Outcome::Loaded,
+                PageEvent::Loaded => result = result.or(Some(Outcome::Loaded)),
+                PageEvent::Failed { why, .. } => result = Some(Outcome::Failed(why)),
                 PageEvent::Crashed(reason) => return Outcome::Crashed(reason),
+                PageEvent::File { download, in_tab } => {
+                    files.push(download);
+                    if in_tab {
+                        result = Some(Outcome::File);
+                    }
+                }
                 _ => {}
             }
+        }
+        let is_arriving = |file: &Download| file.progress().0 == Progress::Arriving;
+        if !files.iter().any(is_arriving)
+            && let Some(result) = result.take()
+        {
+            return result;
         }
         if new_frame {
             page.paint();

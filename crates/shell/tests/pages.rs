@@ -8,11 +8,16 @@ use std::io::{BufRead, BufReader, Read};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Output, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
 
-use common::{Site, cadence, lead_here, page, path, run, stdout};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
+
+use common::{Site, answer, cadence, lead_here, page, path, run, stdout};
 
 fn check(address: &str) -> Output {
     let temporary = tempfile::tempdir().unwrap();
@@ -49,6 +54,7 @@ fn an_unreachable_page_counts_as_a_failure() {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let output = check(&format!("http://127.0.0.1:{port}/"));
     assert!(!output.status.success());
+    assert!(stdout(&output).contains("NoAnswer"));
     assert!(stdout(&output).contains("0 of 1 pages loaded"));
 }
 
@@ -135,6 +141,132 @@ fn tracking_codes_never_reach_the_site() {
     let requests: Vec<_> = site.requests.try_iter().collect();
     assert!(requests.iter().any(|request| request.starts_with("GET /story?id=7 ")));
     assert!(requests.iter().all(|request| !request.contains("utm_source")), "{requests:?}");
+}
+
+/// What the browser says about the files it got from `address`, apart from the time.
+fn files_from(address: &str) -> Vec<String> {
+    let temporary = tempfile::tempdir().unwrap();
+    let output = run(cadence(&[address], temporary.path()));
+    // Nobody wanted to keep them.
+    assert_eq!(left_behind(temporary.path()), Vec::<String>::new());
+    let output = stdout(&output);
+    let lines = output.lines().filter(|line| line.starts_with("file\t"));
+    lines.map(|line| line.splitn(4, '\t').last().unwrap().replace('\t', ", ")).collect()
+}
+
+#[test]
+fn files_go_to_the_person_and_not_to_the_page() {
+    let site = Site::answering(|request| match path(request) {
+        "/text" => answer(&["Content-Type: text/markdown", "Content-Disposition: inline"], "# Hi"),
+        "/page" => {
+            // Even a page is only a file if the site says so.
+            let script = "<script>new Image().src = '/ran'</script>";
+            answer(&["Content-Type: text/html", "Content-Disposition: attachment"], script)
+        }
+        "/report" => answer(
+            &[
+                "Content-Type: application/octet-stream",
+                "Content-Disposition: attachment; filename=\"../../r\u{e9}port.pdf\"",
+            ],
+            "12345",
+        ),
+        "/film.mp4" => answer(&["Content-Type: video/mp4"], &"x".repeat(3_000_000)),
+        "/unknown" => answer(&["Content-Type: application/x-something"], "123"),
+        "/missing" => "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\
+                       Content-Disposition: attachment\r\n\r\nno"
+            .to_owned(),
+        "/cut" => "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nConnection: close\r\n\
+                   Content-Length: 100\r\n\r\nonly this"
+            .to_owned(),
+        _ => page(""),
+    });
+    let files = |path: &str| files_from(&format!("{}{path}", site.address()));
+    assert_eq!(files("report"), ["r\u{e9}port.pdf, 5 bytes, Complete"]);
+    assert_eq!(files("film.mp4"), ["film.mp4, 3000000 bytes, Complete"]);
+    assert_eq!(files("unknown"), ["unknown, 3 bytes, Complete"]);
+    assert_eq!(files("page"), ["page, 41 bytes, Complete"]);
+    assert_eq!(files("cut"), ["cut.zip, 9 bytes, Broken"]);
+    for shown in ["text", "missing"] {
+        assert_eq!(files(shown), Vec::<String>::new());
+    }
+    assert!(!site.paths().contains(&"/ran".to_owned()));
+}
+
+#[test]
+fn a_page_goes_on_after_it_sent_files() {
+    // The picture keeps the page loading until it asked for everything.
+    let site = Site::answering(|request| match path(request) {
+        "/" => page(
+            "<img src='/until-done'><iframe src='/a.zip'></iframe><script>
+                const made = new Blob(['a,b'], { type: 'text/csv' });
+                const frame = document.createElement('iframe');
+                frame.src = URL.createObjectURL(made);
+                document.body.append(frame);
+                setTimeout(() => new Image().src = '/done', 500);
+            </script>",
+        ),
+        path if path.ends_with(".zip") => answer(&["Content-Type: application/zip"], "1234"),
+        _ => page(""),
+    });
+    let mut files = files_from(&site.address());
+    files.sort();
+    assert_eq!(files, ["a.zip, 4 bytes, Complete", "download.csv, 3 bytes, Complete"]);
+}
+
+#[test]
+fn a_link_to_a_file_leaves_the_page_in_the_tab() {
+    let site = Site::answering(|request| match path(request) {
+        "/" => page(
+            "<title>still here</title><img src='/wait'>
+             <script>setTimeout(() => location = '/a.zip', 200)</script>",
+        ),
+        _ => answer(&["Content-Type: application/zip"], "1234"),
+    });
+    let output = stdout(&check(&site.address()));
+    assert!(output.contains("a.zip\t4 bytes") && output.contains("\tstill here"), "{output}");
+}
+
+#[test]
+fn a_site_that_cant_prove_who_it_is_gets_no_request() {
+    let file = include_bytes!("certificate/untrusted.pem");
+    let certificate = CertificateDer::from_pem_slice(file).unwrap();
+    let key = PrivateKeyDer::from_pem_slice(file).unwrap();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate], key)
+        .unwrap();
+    let config = Arc::new(config);
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (sender, results) = channel();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let connection = ServerConnection::new(config.clone()).unwrap();
+            let mut stream = StreamOwned::new(connection, stream.unwrap());
+            let _ = sender.send(stream.read(&mut [0]).unwrap_or(0));
+        }
+    });
+
+    let output = check(&format!("https://127.0.0.1:{port}/"));
+    assert!(!output.status.success());
+    assert!(stdout(&output).contains("Certificate"));
+    let results: Vec<_> = results.try_iter().collect();
+    assert!(!results.is_empty() && results.iter().all(|&length| length == 0), "{results:?}");
+}
+
+#[test]
+fn a_site_that_leads_in_circles_is_a_failure() {
+    let site = Site::answering(|_| {
+        "HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            .to_owned()
+    });
+    let output = check(&site.address());
+    assert!(!output.status.success());
+    assert!(stdout(&output).contains("Circles"));
 }
 
 /// Puts a marker word everywhere a page can store something, then waits for `/done`.

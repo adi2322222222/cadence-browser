@@ -865,6 +865,7 @@ impl CoreResourceManager {
                     let mut fetch_params = FetchParams::new(request, timing);
                     let mut request_body_stream_closer =
                         AutoRequestBodyStreamCloser::new(fetch_params.request.body.as_ref());
+                    let addresses = fetch_params.request.url_list.len();
                     let response = http_redirect_fetch(
                         &mut fetch_params,
                         response,
@@ -874,6 +875,14 @@ impl CoreResourceManager {
                         &context,
                     )
                     .await;
+                    // Cadence patch 4: if Servo didn't follow the redirect, nobody told the page,
+                    // which would wait forever.
+                    let request = &fetch_params.request;
+                    if request.url_list.len() == addresses {
+                        cadence_gate::report_failure(request, &response);
+                        sender.process_response(request, &response);
+                        sender.process_response_eof(request, &response);
+                    }
                     if transfers_request_body_stream_to_later_manual_redirect(
                         &fetch_params.request,
                         &response,
