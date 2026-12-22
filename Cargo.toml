@@ -22,6 +22,7 @@ servo = { version = "=0.9.0", default-features = false, features = [
     "aws-lc-rs",
     "bundled",
     "clipboard",
+    "harfrust",
     "js_jit",
     "multiprocess",
 ] }

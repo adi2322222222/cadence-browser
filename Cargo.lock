@@ -635,7 +635,6 @@ version = "0.0.1"
 dependencies = [
  "cadence-engine",
  "cadence-sandbox",
- "log",
  "winit",
 ]
 
@@ -648,11 +647,15 @@ dependencies = [
  "rustls",
  "servo",
  "url",
+ "winit",
 ]
 
 [[package]]
 name = "cadence-sandbox"
 version = "0.0.1"
+dependencies = [
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "calendrical_calculations"
@@ -5766,6 +5769,7 @@ dependencies = [
  "font-types",
  "fontsan",
  "freetype-sys",
+ "harfrust",
  "hashlink",
  "icu_locale_core",
  "icu_properties",
@@ -5818,6 +5822,7 @@ checksum = "3f8a7c001c743744f7a25f81cafbf0dea8848bb4fdbb6c4101ac8c30a0d87495"
 dependencies = [
  "atomic_refcell",
  "dwrote",
+ "harfrust",
  "log",
  "malloc_size_of_derive",
  "memmap2",
