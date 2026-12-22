@@ -1,7 +1,9 @@
 //! Opens pages without a window and reports how each one went.
 
-use std::process::ExitCode;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::process::{self, ExitCode};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use cadence_engine::{Engine, EventLoopWaker, PageEvent, Surface, Url};
@@ -11,6 +13,8 @@ use winit::dpi::PhysicalSize;
 pub const REPORT_PROCESSES: &str = "CADENCE_REPORT_PROCESSES";
 
 const TIME_LIMIT: Duration = Duration::from_secs(60);
+/// A browser that does nothing for this long is not coming back.
+const FREEZE_LIMIT: Duration = Duration::from_secs(60);
 const SIZE: PhysicalSize<u32> = PhysicalSize::new(1280, 800);
 
 /// The titles of Servo's own error pages. Servo 0.9.0 has no other way to tell us that a
@@ -25,15 +29,18 @@ enum Outcome {
 
 /// Succeeds only if every page finished loading and none crashed.
 pub fn run(urls: &[Url]) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    // This has to be the first, so that it is the last to go and also watches the closing.
+    let watch = Watch::start();
     let (waker, wakeups) = Waker::new();
     let surface = Surface::offscreen(SIZE)?;
     let engine = Engine::start(Box::new(waker));
 
     let mut failures = 0;
     for url in urls {
+        watch.step(url.as_str());
         let started = Instant::now();
         let page = engine.open(url.clone(), &surface, 1.0);
-        let outcome = wait_until_loaded(&engine, &page, &wakeups, started + TIME_LIMIT);
+        let outcome = wait_until_loaded(&engine, &page, &wakeups, &watch, started + TIME_LIMIT);
         let time = started.elapsed().as_millis();
         let title = page.title().unwrap_or_default();
         match outcome {
@@ -53,6 +60,7 @@ pub fn run(urls: &[Url]) -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
     }
     println!("{} of {} pages loaded", urls.len() - failures, urls.len());
+    watch.step("closing");
     Ok(if failures == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
@@ -60,23 +68,67 @@ fn wait_until_loaded(
     engine: &Engine,
     page: &cadence_engine::Page,
     wakeups: &Receiver<()>,
+    watch: &Watch,
     deadline: Instant,
 ) -> Outcome {
     loop {
+        watch.still_going();
         engine.work();
+        let mut new_frame = false;
         for event in page.take_events() {
             match event {
-                PageEvent::NewFrame => page.paint(),
+                PageEvent::NewFrame => new_frame = true,
                 PageEvent::Loaded => return Outcome::Loaded,
                 PageEvent::Crashed(reason) => return Outcome::Crashed(reason),
                 PageEvent::TitleChanged(_) => {}
             }
+        }
+        if new_frame {
+            page.paint();
         }
         let Some(left) = deadline.checked_duration_since(Instant::now()) else {
             return Outcome::TimedOut;
         };
         // Wake up now and then even without a signal, so animations keep moving.
         let _ = wakeups.recv_timeout(left.min(Duration::from_millis(16)));
+    }
+}
+
+/// Ends the program if the browser itself freezes, and says where. A page that hangs only
+/// counts as timed out.
+struct Watch {
+    step: Arc<Mutex<String>>,
+    signs_of_life: SyncSender<()>,
+}
+
+impl Watch {
+    fn start() -> Self {
+        let step = Arc::new(Mutex::new("starting".to_owned()));
+        let (signs_of_life, receiver) = sync_channel(1);
+        let current_step = step.clone();
+        thread::spawn(move || {
+            loop {
+                match receiver.recv_timeout(FREEZE_LIMIT) {
+                    Ok(()) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Timeout) => {
+                        println!("froze\t{}", current_step.lock().unwrap());
+                        process::exit(1);
+                    }
+                }
+            }
+        });
+        Self { step, signs_of_life }
+    }
+
+    fn step(&self, step: &str) {
+        *self.step.lock().unwrap() = step.to_owned();
+        self.still_going();
+    }
+
+    fn still_going(&self) {
+        // A full channel means the last sign was not read yet, which is just as good.
+        let _ = self.signs_of_life.try_send(());
     }
 }
 
