@@ -43,7 +43,6 @@ fn token() -> Option<String> {
 }
 
 fn play_page(token: String) {
-    enter_page_process().unwrap();
     let bootstrap = IpcSender::<Hello>::connect(token).unwrap();
     let (to_page, orders) = ipc::channel().unwrap();
     let (answers, from_page) = ipc::channel().unwrap();
@@ -65,7 +64,7 @@ fn play_page(token: String) {
 #[test]
 fn channels_reach_a_page_process_and_come_back() {
     if let Some(token) = token() {
-        return play_page(token);
+        enter_page_process(|| play_page(token));
     }
 
     let (server, token) = IpcOneShotServer::<Hello>::new().unwrap();

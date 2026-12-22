@@ -8,11 +8,12 @@ use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle,
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
-use std::{env, process};
+use std::{env, process, thread};
 
+use crate::{cannot_start, work_and_end};
 use ipc_channel::platform::cloakroom;
 use windows_sys::Win32::Foundation::{
-    HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_FAILED, WAIT_TIMEOUT,
+    HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile,
@@ -30,8 +31,8 @@ use windows_sys::Win32::System::SystemServices::{
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
-    PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+    EXTENDED_STARTUPINFO_PRESENT, ExitThread, GetCurrentThread, GetExitCodeProcess, INFINITE,
+    InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
@@ -117,12 +118,30 @@ impl PageProcess {
     }
 }
 
-/// Has to run first in a page process.
-pub fn enter_page_process() -> io::Result<()> {
+/// Closes the last doors of a page process and then lets it `work`. Has to run first.
+///
+/// `work` runs on a new thread, and the calling thread ends. Loading the program has made that one
+/// a thread that uses win32k, and Windows never takes win32k away from such a thread.
+pub fn enter_page_process(work: impl FnOnce() + Send + 'static) -> ! {
+    // SAFETY: this stands for the calling thread, which is alive.
+    let first = unsafe { BorrowedHandle::borrow_raw(GetCurrentThread()) }.try_clone_to_owned();
+    thread::spawn(move || match first.and_then(|first| close_last_doors(&first)) {
+        Ok(()) => work_and_end(work),
+        Err(error) => cannot_start(&error),
+    });
+    // SAFETY: nothing on this thread's stack is used by another thread.
+    unsafe { ExitThread(0) }
+}
+
+fn close_last_doors(first: &OwnedHandle) -> io::Result<()> {
     let desk = env::var(DESK).map_err(io::Error::other)?;
     let desk: usize = desk.parse().map_err(io::Error::other)?;
     // SAFETY: the browser made this handle for us alone, and this runs only once.
     cloakroom::use_desk(unsafe { OwnedHandle::from_raw_handle(desk as _) });
+    // SAFETY: `first` is open.
+    if unsafe { WaitForSingleObject(first.as_raw_handle(), INFINITE) } != WAIT_OBJECT_0 {
+        return Err(Error::last_os_error());
+    }
     give_up_windows()
 }
 
@@ -130,7 +149,7 @@ pub fn enter_page_process() -> io::Result<()> {
 /// and a page process has no window.
 ///
 /// This can't be part of `MITIGATIONS`, because then the libraries that belong to win32k fail to
-/// load and the process doesn't start. Windows refuses it once a thread has used win32k.
+/// load and the process doesn't start. Windows refuses it on a thread that has used win32k.
 fn give_up_windows() -> io::Result<()> {
     let no_win32k = PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY {
         Anonymous: PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY_0 { Flags: 1 },
