@@ -17,12 +17,14 @@ These are goals. The list below is what works today, and each line has a test.
 - Ads and trackers on [EasyList and EasyPrivacy](crates/blocker/lists/README.md) are blocked before they load, and the number next to the address counts them.
 - Tracking codes such as `fbclid` and `utm_source` are cut out of the links you open.
 - Every website opens over HTTPS. A site that can't do that doesn't open.
+- An advertiser or widget that is part of several websites can't recognise you through cookies, stored data or cached files. Every website gets its own copy, and embedded ones get no cookies at all.
+- Every website runs in its own process, and a widget inside it in another one.
 - Cookies, history and everything else a website stores are thrown away when you close the browser. If the browser is killed, the next start cleans up.
 - The browser sends nothing by itself: no updates, no statistics, no suggestions while you type.
 
 ## What is missing
 
-- Websites can still recognise you across other websites through cookies, until you close the browser. This is the next thing on the plan.
+- Websites can still compare details such as your internet address, screen size and fonts to guess that you are the same person.
 - A page process is not fully locked in yet. See phase 4 of the plan.
 - Downloads, bookmarks, choosing a file or a colour, sign-in pop-ups of websites, and screen reader support for page content.
 - If a page process is killed, its page freezes until you reload it.

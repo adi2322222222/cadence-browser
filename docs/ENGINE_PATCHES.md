@@ -23,6 +23,21 @@ This is also the routine for an emergency security fix.
 
 If Servo no longer compiles against the new source, the engine's interface changed. Keep the old `src` folder and change only the `mozjs_sys` version.
 
+## 2. Cookies stay with their website
+
+- **Where:** `third_party/servo-net`, a copy of the published `servo-net` 0.9.0. The rules are in our own crate, `crates/gate`. Changed places are marked "Cadence patch 2".
+- **Why:** Servo sends every website its cookies wherever it is embedded, so an advertiser recognises you on every page it is part of. Servo also ignores `SameSite`, the rule that stops one website from acting as you on another.
+- **What changed:** a website inside another one neither gets nor sets cookies, and gets no saved sign-in. All other requests follow the [cookie standard](https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-20.html). WebSockets no longer add cookies on their own.
+- **Delete it when:** Servo has third-party cookie blocking and `SameSite`.
+
+## 3. Stored data stays with the website in the tab
+
+- **Where:** `third_party/servo-constellation`, a copy of the published `servo-constellation` 0.9.0, and `crates/gate`. Changed places are marked "Cadence patch 3".
+- **Why:** a widget that is part of two websites found the same `localStorage` on both, and could also send messages from one to the other.
+- **What changed:** every page process reaches the network and the storage only through a gate in the browser process, which notes the website in the tab on every request. Stored data, `BroadcastChannel` and storage events are separate for every website in the tab. A widget also gets a page process of its own for each. The gate refuses orders that a page has no reason to give, such as listing all cookies.
+- **Off for now:** IndexedDB, the cache for service workers and `cookieStore`. Servo switches them off itself, and the gate leads them nowhere.
+- **Delete it when:** Servo separates storage by the website in the tab. The gate has to stay for patch 8.
+
 ## 6. A crash when closing
 
 - **Where:** `third_party/ipc-channel`, switched on by `[patch.crates-io]` in `Cargo.toml`.
@@ -30,3 +45,24 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **What changed:** one `if` in `issue_async_cancel` in `src/platform/windows/mod.rs`, marked "Cadence patch 6". The macOS part, benchmarks and tests are left out. Our own test is `crates/sandbox/tests/closing_channels.rs`.
 - **Still to come:** phase 4 adds safe handle passing to the same copy.
 - **Delete it when:** that test passes on Windows with the published version and safe handle passing is no longer needed.
+
+## 10. The cache is separate for every website
+
+- **Where:** `third_party/servo-net/http_cache.rs`, marked "Cadence patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
+- **Why:** a widget could give every visitor a slightly different file, and recognise them by the copy in the cache.
+- **What changed:** the website in the tab is part of the key. The list of permitted cross-site requests has a place for the same note, so it is separate too. Servo's cache on disk ignores the note, so it stays off.
+- **Delete it when:** Servo does the same.
+
+### How patches 2, 3 and 10 were tested
+
+- `crates/gate` has a test for each rule.
+- `crates/shell/tests/across_sites.rs` opens two websites that share a tracker, in the finished program.
+- `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
+
+### How to move patches 2, 3 and 10 to a new Servo release
+
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`.
+2. Replace both folders with the new published source, without the tests and dev-dependencies, and commit that alone.
+3. Run `git apply --3way ours.patch`, then the three tests above.
+
+Look closely at new messages in `CoreResourceMsg` and `WebStorageThreadMsg`. The gate refuses every network message that it doesn't know.
