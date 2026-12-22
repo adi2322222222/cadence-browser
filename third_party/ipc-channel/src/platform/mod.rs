@@ -45,6 +45,8 @@ mod windows;
 mod os {
     pub use super::windows::*;
 }
+#[cfg(all(not(feature = "force-inprocess"), target_os = "windows"))]
+pub use windows::cloakroom;
 
 #[cfg(any(
     feature = "force-inprocess",

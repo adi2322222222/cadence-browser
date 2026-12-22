@@ -1045,8 +1045,11 @@ dependencies = [
 name = "cadence-sandbox"
 version = "0.0.1"
 dependencies = [
+ "getrandom 0.4.4",
  "ipc-channel",
  "libc",
+ "serde",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 
@@ -6487,6 +6490,7 @@ dependencies = [
  "backtrace",
  "base64 0.23.1",
  "cadence-gate",
+ "cadence-sandbox",
  "content-security-policy",
  "crossbeam-channel",
  "euclid",

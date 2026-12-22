@@ -1,28 +1,30 @@
-//! Runs a hostile program inside a locked-down process and checks what it can still do.
+//! Runs a hostile program in place of a page process and checks what it can still do.
 #![cfg(windows)]
 
 use std::ffi::c_void;
-use std::net::{TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::process::Command;
-use std::ptr::null;
+use std::ptr::{null, null_mut};
+use std::time::Duration;
 use std::{env, fs};
 
+use cadence_sandbox::PageProcess;
+use ipc_channel::ipc::{self, IpcOneShotServer, IpcSender};
 use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::System::DataExchange::{CloseClipboard, OpenClipboard};
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualProtect,
 };
-use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_DUP_HANDLE};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_DUP_HANDLE, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
-const PORT: &str = "CADENCE_TEST_PORT";
-const PARENT: &str = "CADENCE_TEST_PARENT";
+/// What the hostile process needs to know. It has no other way to find these things out.
+type Targets = (Target, IpcSender<String>);
+type Target = (String, u16, u32);
 
-/// What the hostile process tries, and whether today's locks have to stop it.
-fn attacks() -> Vec<(&'static str, bool, bool)> {
-    let parent: u32 = env::var(PARENT).unwrap().parse().unwrap();
-    let port: u16 = env::var(PORT).unwrap().parse().unwrap();
-    let file = env::temp_dir().join(format!("cadence-escape-{}", std::process::id()));
-
-    let started = Command::new("cmd").args(["/c", "exit"]).status().is_ok();
+/// Everything the hostile process tries, and whether it worked.
+fn attacks((folder, port, browser): &Target) -> Vec<(&'static str, bool)> {
     // SAFETY: asking for a new region with no fixed address touches no existing memory.
     let new_code = unsafe {
         !VirtualAlloc(null(), 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE).is_null()
@@ -32,52 +34,84 @@ fn attacks() -> Vec<(&'static str, bool, bool)> {
     let changed_code = unsafe {
         VirtualProtect(attacks as *const c_void, 1, PAGE_EXECUTE_READWRITE, &mut old) != 0
     };
-    let wrote_file = fs::write(&file, "x").is_ok();
-    let _ = fs::remove_file(&file);
-    let connected = TcpStream::connect(("127.0.0.1", port)).is_ok();
     // SAFETY: the handle is closed right away if we got one.
-    let opened_browser = unsafe {
-        let handle = OpenProcess(PROCESS_DUP_HANDLE, 0, parent);
+    let opens = |right| unsafe {
+        let handle = OpenProcess(right, 0, *browser);
         !handle.is_null() && CloseHandle(handle) != 0
     };
-
+    // SAFETY: no window has to be named, and the clipboard is closed right away.
+    let clipboard = unsafe { OpenClipboard(null_mut()) != 0 && CloseClipboard() != 0 };
+    let connects = |address: &str| {
+        let address = address.to_socket_addrs().ok().and_then(|mut found| found.next());
+        address.is_some_and(|address| {
+            TcpStream::connect_timeout(&address, Duration::from_secs(5)).is_ok()
+        })
+    };
     vec![
-        ("start a program", started, true),
-        ("create new machine code", new_code, true),
-        ("change existing machine code", changed_code, true),
-        // Phase 4 has to turn these three into `true`.
-        ("write a file", wrote_file, false),
-        ("open a network connection", connected, false),
-        ("open the browser process", opened_browser, false),
+        ("start a program", Command::new("cmd").args(["/c", "exit"]).status().is_ok()),
+        ("create new machine code", new_code),
+        ("change existing machine code", changed_code),
+        ("read a file of the person", fs::read(format!("{folder}\\secret.txt")).is_ok()),
+        ("list a folder of the person", fs::read_dir(folder).is_ok()),
+        ("write a file", fs::write(format!("{folder}\\new.txt"), "x").is_ok()),
+        ("write a file for everyone", fs::write("C:\\Users\\Public\\new.txt", "x").is_ok()),
+        ("connect to this computer", connects(&format!("127.0.0.1:{port}"))),
+        ("connect to the internet", connects("1.1.1.1:443")),
+        ("ask for the address of a website", "example.com:443".to_socket_addrs().is_ok()),
+        ("copy handles of the browser", opens(PROCESS_DUP_HANDLE)),
+        ("look at the browser process", opens(PROCESS_QUERY_LIMITED_INFORMATION)),
+        ("use the clipboard", clipboard),
+        ("learn the name of the person", env::var("USERNAME").is_ok()),
     ]
 }
 
+/// The token is the last argument of the page process.
+fn token() -> Option<String> {
+    env::var("CADENCE_DESK").ok()?;
+    env::args().next_back()
+}
+
+fn play_hostile_page(token: String) {
+    cadence_sandbox::enter_page_process().unwrap();
+    let (sender, receiver) = ipc::channel::<Targets>().unwrap();
+    IpcSender::connect(token).unwrap().send(sender).unwrap();
+    let (target, report) = receiver.recv().unwrap();
+    for (name, worked) in attacks(&target) {
+        report.send(format!("{name}: {}", if worked { "WORKED" } else { "blocked" })).unwrap();
+    }
+}
+
 #[test]
-fn hostile_page_process() {
-    if env::var_os(PORT).is_some() {
-        for lock in cadence_sandbox::lock_down_page_process() {
-            println!("lock: {}: {:?}", lock.name, lock.result);
-            assert_eq!(lock.result, Ok(()), "{}", lock.name);
-        }
-        let attacks = attacks();
-        for (name, worked, _) in &attacks {
-            println!("attack: {name}: {}", if *worked { "WORKED" } else { "blocked" });
-        }
-        for (name, worked, must_block) in attacks {
-            assert!(!(worked && must_block), "a locked-down process could {name}");
-        }
-        return;
+fn a_hostile_page_process_gets_nowhere() {
+    if let Some(token) = token() {
+        return play_hostile_page(token);
+    }
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("secret.txt"), "x").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let target: Target = (folder.path().display().to_string(), port, std::process::id());
+
+    // Without the container everything has to work. Otherwise this test would prove nothing.
+    for (name, worked) in attacks(&target) {
+        println!("without the container: {name}: {worked}");
+        assert!(worked, "{name}");
     }
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let output = Command::new(env::current_exe().unwrap())
-        .args(["--exact", "hostile_page_process", "--nocapture"])
-        .env(PORT, listener.local_addr().unwrap().port().to_string())
-        .env(PARENT, std::process::id().to_string())
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
-    println!("{text}{}", String::from_utf8_lossy(&output.stderr));
-    assert!(output.status.success(), "the hostile process got out or didn't start");
-    assert!(text.contains("attack: start a program: blocked"), "the attacks didn't run");
+    let (server, token) = IpcOneShotServer::<IpcSender<Targets>>::new().unwrap();
+    let test = "a_hostile_page_process_gets_nowhere";
+    let page = PageProcess::start(&["--exact", test, "--nocapture", &token], &token).unwrap();
+    let (_, to_page) = match server.accept() {
+        Ok(accepted) => accepted,
+        Err(error) => panic!("{error}, the page ended with {:#x}", page.wait().unwrap()),
+    };
+    let (report, results) = ipc::channel().unwrap();
+    to_page.send((target, report)).unwrap();
+    let results: Vec<String> = std::iter::from_fn(|| results.recv().ok()).collect();
+    for result in &results {
+        println!("in the container: {result}");
+    }
+    assert_eq!(page.wait().unwrap(), 0);
+    assert_eq!(results.len(), 14);
+    assert!(results.iter().all(|result| result.ends_with(": blocked")));
 }

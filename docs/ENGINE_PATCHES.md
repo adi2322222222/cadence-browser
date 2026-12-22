@@ -53,15 +53,26 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/gate`, `crates/core/src/files.rs`, and the tests about files and failures in `crates/shell/tests/pages.rs`.
 - **Delete it when:** Servo tells its host about downloads and failed pages.
 
-## 6. A crash and a freeze when closing
+## 5. Page processes start in a container
 
-- **Where:** `third_party/ipc-channel`, switched on by `[patch.crates-io]` in `Cargo.toml`.
-- **Why:** the browser and its page processes talk through `ipc-channel`. Version 0.23.2 has two faults:
+- **Where:** two places in `third_party/servo-constellation` (`sandboxing.rs` and `process_manager.rs`), marked "Cadence patch 5". The container itself is `crates/sandbox/src/windows.rs`.
+- **Why:** on Windows, Servo starts page processes with all the rights of the person.
+- **What changed:** Servo asks our crate to start the process. If a page process ends before it has said hello, that tab fails and not the whole browser. If one doesn't end when it should, it is ended after five seconds.
+- **Delete it when:** Servo lets its host start page processes.
+
+## 6. Safe pipes
+
+- **Where:** `third_party/ipc-channel`, switched on by `[patch.crates-io]` in `Cargo.toml`. Changed places are marked "Cadence patch 6".
+- **Why:** the browser and its page processes talk through `ipc-channel`. Version 0.23.2 has three faults:
+  - On Windows, every process opens the others with the right to copy handles. With that right, a hacked page can [take over the browser](https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights).
   - On Windows it ends the whole program with an error if it closes while a message has arrived that nobody has read yet. Servo's own tests [run into this too](https://github.com/servo/servo/issues/37187).
-  - A big message, such as a drawn page, goes through a pipe of its own. If the browser closes the tab before it reads the message, nobody closes that pipe. The page process then waits forever, and the browser waits forever for the page process. This happens on Linux too.
-- **What changed:** three places in `src/platform`, marked "Cadence patch 6". For the crash, an `if` in `issue_async_cancel` for Windows. For the freeze on Windows, `BigDataSender`, which checks ten times a second whether the other side still listens and gives up if it doesn't. For the freeze on Linux, one line in `send` that closes the sender's own copy of the pipe's receiving end. The macOS part, benchmarks and tests are left out. Our own tests are in `crates/sandbox/tests/closing_channels.rs`.
-- **Still to come:** on Windows, a pipe that is itself part of an unread message still stays open, so `cadence --check` can freeze after it has reported its results. Phase 4 replaces the way pipes are passed on, which also ends this.
-- **Delete it when:** those tests pass on Windows with the published version and safe handle passing is no longer needed.
+  - A process that sends a big message, such as a drawn page, waits forever if the other side closes without reading it. The browser then waits forever for that process.
+- **What changed:**
+  - Only the browser copies handles now. `cloakroom.rs` explains how. It also closes handles in messages that nobody can read any more.
+  - An `if` in `issue_async_cancel` ends the crash.
+  - `write_all` on Windows checks ten times a second whether the other side still listens. On Linux, `send` closes its own copy of the receiving end.
+  - The macOS part, benchmarks and tests are left out. Our own tests are in `crates/sandbox/tests`.
+- **Delete it when:** those tests pass on Windows with the published version.
 
 ## 10. The cache is separate for every website
 

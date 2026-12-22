@@ -1,6 +1,6 @@
 [package]
 name = "cadence-sandbox"
-description = "Locks down Cadence page processes."
+description = "Starts Cadence page processes in a container."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,23 +9,31 @@ rust-version.workspace = true
 publish.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+getrandom = "0.4"
+ipc-channel = "=0.23.2"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
-    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
+    "Win32_System_SystemServices",
     "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
-# Our patched copy. Its test lives here because this crate builds in minutes.
+# Our patched copy. Its tests live here because this crate builds in minutes.
 ipc-channel = "=0.23.2"
+serde.workspace = true
+tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Memory"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+] }
 
 # Talking to the Windows API needs `unsafe`, so this crate is exempt from the
 # workspace-wide ban. Every unsafe block has to say why it is sound.

@@ -143,14 +143,31 @@ pub fn content_process_sandbox_profile() {
     process::exit(1);
 }
 
+/// Cadence patch 5: a page process runs in a container.
+#[cfg(target_os = "windows")]
+pub fn spawn_multiprocess(
+    content: UnprivilegedContent,
+) -> Result<crate::process_manager::Process, ipc_channel::IpcError> {
+    use ipc_channel::ipc::{IpcOneShotServer, IpcSender};
+    let (server, token) = IpcOneShotServer::<IpcSender<UnprivilegedContent>>::new()?;
+    let process = cadence_sandbox::PageProcess::start(&["--content-process", &token], &token)?;
+    let (_receiver, sender) = server.accept()?;
+    sender.send(content)?;
+    Ok(crate::process_manager::Process::Contained(process))
+}
+
 #[cfg(any(
-    target_os = "windows",
     target_os = "android",
     target_env = "ohos",
-    target_arch = "arm",
-    target_arch = "aarch64",
-    target_arch = "riscv32",
-    target_arch = "riscv64"
+    all(
+        not(target_os = "windows"),
+        any(
+            target_arch = "arm",
+            target_arch = "aarch64",
+            target_arch = "riscv32",
+            target_arch = "riscv64"
+        )
+    )
 ))]
 pub fn spawn_multiprocess(
     content: UnprivilegedContent,

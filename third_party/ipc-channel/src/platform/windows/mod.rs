@@ -32,14 +32,13 @@ use windows::{
     Win32::{
         Foundation::{
             CloseHandle, CompareObjectHandles, DuplicateHandle, GetLastError,
-            DUPLICATE_CLOSE_SOURCE, DUPLICATE_HANDLE_OPTIONS, DUPLICATE_SAME_ACCESS,
-            ERROR_BROKEN_PIPE, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_NOT_FOUND,
-            ERROR_NO_DATA, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
+            DUPLICATE_SAME_ACCESS, ERROR_BROKEN_PIPE, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING,
+            ERROR_NOT_FOUND, HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
         },
         Storage::FileSystem::{
-            CreateFileA, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED,
-            FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_MODE, OPEN_EXISTING,
-            PIPE_ACCESS_DUPLEX,
+            CreateFileA, ReadFile, WriteFile, FILE_FLAGS_AND_ATTRIBUTES,
+            FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ,
+            FILE_GENERIC_WRITE, FILE_SHARE_MODE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
         },
         System::{
             Memory::{
@@ -47,13 +46,9 @@ use windows::{
                 MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE, SEC_COMMIT,
             },
             Pipes::{
-                ConnectNamedPipe, CreateNamedPipeA, GetNamedPipeServerProcessId,
-                PeekNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+                CreateNamedPipeA, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
             },
-            Threading::{
-                CreateEventA, GetCurrentProcess, OpenProcess, ResetEvent, INFINITE,
-                PROCESS_DUP_HANDLE,
-            },
+            Threading::{CreateEventA, GetCurrentProcess, ResetEvent, INFINITE},
             IO::{
                 CancelIoEx, CreateIoCompletionPort, GetOverlappedResult, GetOverlappedResultEx,
                 GetQueuedCompletionStatus, OVERLAPPED,
@@ -63,8 +58,10 @@ use windows::{
 };
 
 mod aliased_cell;
+pub mod cloakroom;
 
 use self::aliased_cell::AliasedCell;
+use self::cloakroom::Ticket;
 
 #[cfg(test)]
 mod tests;
@@ -77,7 +74,6 @@ pub enum OsTrySelectError {
     Empty,
 }
 
-static CURRENT_PROCESS_ID: LazyLock<u32> = LazyLock::new(std::process::id);
 static CURRENT_PROCESS_HANDLE: LazyLock<WinHandle> =
     LazyLock::new(|| WinHandle::new(unsafe { GetCurrentProcess() }));
 
@@ -129,50 +125,27 @@ const MAX_FRAGMENT_SIZE: usize = 64 * 1024;
 const PIPE_BUFFER_SIZE: usize = MAX_FRAGMENT_SIZE + 4 * 1024;
 
 pub fn channel() -> Result<(OsIpcSender, OsIpcReceiver), WinError> {
-    let pipe_id = make_pipe_id();
-    let pipe_name = make_pipe_name(&pipe_id);
-
-    let receiver = OsIpcReceiver::new_named(&pipe_name)?;
-    let sender = OsIpcSender::connect_named(&pipe_name)?;
-
-    Ok((sender, receiver))
-}
-
-/// Cadence patch 6: like `channel()`, but for the data of one message that is too big for the pipe.
-/// The sender's handle allows `BigDataSender` to stop a write that nobody will ever read.
-fn big_data_channel() -> Result<(BigDataSender, OsIpcReceiver), WinError> {
     let pipe_name = make_pipe_name(&make_pipe_id());
-    let receiver = OsIpcReceiver::new_named(&pipe_name)?;
-    let handle = unsafe {
-        CreateFileA(
-            PCSTR::from_raw(pipe_name.as_ptr() as *const u8),
-            FILE_GENERIC_WRITE.0 | FILE_GENERIC_READ.0,
-            FILE_SHARE_MODE(0),
-            None, // lpSecurityAttributes
-            OPEN_EXISTING,
-            FILE_FLAG_OVERLAPPED,
-            None,
-        )?
-    };
-    Ok((BigDataSender(WinHandle::new(handle)), receiver))
+
+    // Cadence patch 6: both ends allow overlapped operations. See `write_all`.
+    let receiver = open_pipe_receiver(&pipe_name, FILE_FLAG_OVERLAPPED)?;
+    let sender = open_pipe_sender(&pipe_name, FILE_FLAG_OVERLAPPED)?;
+
+    Ok((
+        OsIpcSender::from_handle(sender),
+        OsIpcReceiver::from_handle(receiver),
+    ))
 }
 
-/// Unify the creation of sender and receiver duplex pipes to allow for either to be spawned first.
-/// Requires the use of a duplex and therefore lets both sides read and write.
-unsafe fn create_duplex(pipe_name: &CString) -> Result<HANDLE, WinError> {
-    CreateFileA(
-        PCSTR::from_raw(pipe_name.as_ptr() as *const u8),
-        FILE_GENERIC_WRITE.0 | FILE_GENERIC_READ.0,
-        FILE_SHARE_MODE(0),
-        None, // lpSecurityAttributes
-        OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL,
-        None,
-    )
-    .or_else(|_| {
+/// Cadence patch 6: makes the receiving end of a pipe.
+fn open_pipe_receiver(
+    pipe_name: &CString,
+    flags: FILE_FLAGS_AND_ATTRIBUTES,
+) -> Result<WinHandle, WinError> {
+    let handle = unsafe {
         CreateNamedPipeA(
             PCSTR::from_raw(pipe_name.as_ptr() as *const u8),
-            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | flags,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_REJECT_REMOTE_CLIENTS,
             // 1 max instance of this pipe
             1,
@@ -181,8 +154,28 @@ unsafe fn create_duplex(pipe_name: &CString) -> Result<HANDLE, WinError> {
             PIPE_BUFFER_SIZE as u32,
             0, // default timeout for WaitNamedPipe (0 == 50ms as default)
             None,
-        )
-    })
+        )?
+    };
+    Ok(WinHandle::new(handle))
+}
+
+/// Cadence patch 6: makes the sending end of a pipe.
+fn open_pipe_sender(
+    pipe_name: &CString,
+    flags: FILE_FLAGS_AND_ATTRIBUTES,
+) -> Result<WinHandle, WinError> {
+    let handle = unsafe {
+        CreateFileA(
+            PCSTR::from_raw(pipe_name.as_ptr() as *const u8),
+            FILE_GENERIC_WRITE.0 | FILE_GENERIC_READ.0,
+            FILE_SHARE_MODE(0),
+            None, // lpSecurityAttributes
+            OPEN_EXISTING,
+            flags,
+            None,
+        )?
+    };
+    Ok(WinHandle::new(handle))
 }
 
 struct MessageHeader {
@@ -232,17 +225,9 @@ impl<'data> Message<'data> {
     }
 
     fn oob_data(&self) -> Option<OutOfBandMessage> {
-        if self.oob_len > 0 {
-            let mut oob = postcard::from_bytes::<OutOfBandMessage>(self.oob_bytes())
-                .expect("Failed to deserialize OOB data");
-            if let Err(e) = oob.recover_handles() {
-                win32_trace!("Failed to recover handles: {:?}", e);
-                return None;
-            }
-            Some(oob)
-        } else {
-            None
-        }
+        (self.oob_len > 0).then(|| {
+            postcard::from_bytes(self.oob_bytes()).expect("Failed to deserialize OOB data")
+        })
     }
 
     fn size(&self) -> usize {
@@ -253,98 +238,31 @@ impl<'data> Message<'data> {
 /// If we have any channel handles or shmem segments, then we'll send an
 /// OutOfBandMessage after the data message.
 ///
-/// This includes the receiver's process ID, which the receiver checks to
-/// make sure that the message was originally sent to it, and was not sitting
-/// in another channel's buffer when that channel got transferred to another
-/// process.  On Windows, we duplicate handles on the sender side to a specific
-/// receiver.  If the wrong receiver gets it, those handles are not valid.
-/// These handles are recovered by the `recover_handles` method.
-#[derive(Debug)]
+/// Cadence patch 6: it contains tickets for the cloakroom instead of handles.
+#[derive(Debug, Default)]
 struct OutOfBandMessage {
-    target_process_id: u32,
-    channel_handles: Vec<isize>,
-    shmem_handles: Vec<(isize, u64)>, // handle and size
-    big_data_receiver_handle: Option<(isize, u64)>, // handle and size
+    channels: Vec<Ticket>,
+    shmems: Vec<(Ticket, u64)>,                // ticket and size
+    big_data_receiver: Option<(Ticket, u64)>, // ticket and size
 }
 
 impl OutOfBandMessage {
-    fn new(target_id: u32) -> OutOfBandMessage {
-        OutOfBandMessage {
-            target_process_id: target_id,
-            channel_handles: vec![],
-            shmem_handles: vec![],
-            big_data_receiver_handle: None,
-        }
-    }
-
     fn needs_to_be_sent(&self) -> bool {
-        !self.channel_handles.is_empty()
-            || !self.shmem_handles.is_empty()
-            || self.big_data_receiver_handle.is_some()
+        !self.channels.is_empty() || !self.shmems.is_empty() || self.big_data_receiver.is_some()
     }
 
-    /// Recover handles that are no longer valid in the current process via duplication.
-    /// Duplicates the handle from the target process to the current process.
-    fn recover_handles(&mut self) -> Result<(), WinError> {
-        // get current process id and target process.
-        let current_process = unsafe { GetCurrentProcess() };
-        let target_process =
-            unsafe { OpenProcess(PROCESS_DUP_HANDLE, false, self.target_process_id)? };
-
-        // Duplicate channel handles.
-        for handle in &mut self.channel_handles {
-            let mut new_handle = INVALID_HANDLE_VALUE;
-            unsafe {
-                DuplicateHandle(
-                    target_process,
-                    HANDLE(*handle as _),
-                    current_process,
-                    &mut new_handle,
-                    0,
-                    false,
-                    DUPLICATE_SAME_ACCESS,
-                )?;
-            }
-            *handle = new_handle.0 as isize;
-        }
-
-        // Duplicate any shmem handles.
-        for (handle, _) in &mut self.shmem_handles {
-            let mut new_handle = INVALID_HANDLE_VALUE;
-            unsafe {
-                DuplicateHandle(
-                    target_process,
-                    HANDLE(*handle as _),
-                    current_process,
-                    &mut new_handle,
-                    0,
-                    false,
-                    DUPLICATE_SAME_ACCESS,
-                )?;
-            }
-            *handle = new_handle.0 as isize;
-        }
-
-        // Duplicate any big data receivers.
-        if let Some((handle, _)) = &mut self.big_data_receiver_handle {
-            let mut new_handle = INVALID_HANDLE_VALUE;
-            unsafe {
-                DuplicateHandle(
-                    target_process,
-                    HANDLE(*handle as _),
-                    current_process,
-                    &mut new_handle,
-                    0,
-                    false,
-                    DUPLICATE_SAME_ACCESS,
-                )?;
-            }
-            *handle = new_handle.0 as isize;
-        }
-
-        // Close process handle.
-        unsafe { CloseHandle(target_process)? };
-        Ok(())
+    /// Trades all tickets for handles, in the order of the fields.
+    fn collect(&self) -> Result<impl Iterator<Item = WinHandle>, WinError> {
+        let shmems = self.shmems.iter().map(|(ticket, _)| *ticket);
+        let big_data = self.big_data_receiver.iter().map(|(ticket, _)| *ticket);
+        let tickets: Vec<_> = self
+            .channels
+            .iter()
+            .copied()
+            .chain(shmems)
+            .chain(big_data)
+            .collect();
+        Ok(cloakroom::collect(&tickets)?.into_iter())
     }
 }
 
@@ -353,13 +271,7 @@ impl serde_core::Serialize for OutOfBandMessage {
     where
         S: serde_core::Serializer,
     {
-        (
-            self.target_process_id,
-            &self.channel_handles,
-            &self.shmem_handles,
-            &self.big_data_receiver_handle,
-        )
-            .serialize(serializer)
+        (&self.channels, &self.shmems, &self.big_data_receiver).serialize(serializer)
     }
 }
 
@@ -368,13 +280,12 @@ impl<'de> serde_core::Deserialize<'de> for OutOfBandMessage {
     where
         D: serde_core::Deserializer<'de>,
     {
-        let (target_process_id, channel_handles, shmem_handles, big_data_receiver_handle) =
+        let (channels, shmems, big_data_receiver) =
             serde_core::Deserialize::deserialize(deserializer)?;
         Ok(OutOfBandMessage {
-            target_process_id,
-            channel_handles,
-            shmem_handles,
-            big_data_receiver_handle,
+            channels,
+            shmems,
+            big_data_receiver,
         })
     }
 }
@@ -384,19 +295,20 @@ fn make_pipe_id() -> Uuid {
 }
 
 fn make_pipe_name(pipe_id: &Uuid) -> CString {
-    CString::new(format!("\\\\.\\pipe\\rust-ipc-{}", pipe_id)).unwrap()
+    // Cadence patch 6: Windows lets a page process make pipes only in a place of its own.
+    let place = if cloakroom::is_page_process() {
+        "LOCAL\\"
+    } else {
+        ""
+    };
+    CString::new(format!("\\\\.\\pipe\\{place}rust-ipc-{pipe_id}")).unwrap()
 }
 
-/// Duplicate a given handle from this process to the target one, passing the
-/// given flags to DuplicateHandle.
+/// Duplicate a handle in the current process.
 ///
 /// Unlike win32 DuplicateHandle, this will preserve INVALID_HANDLE_VALUE (which is
 /// also the pseudohandle for the current process).
-fn dup_handle_to_process_with_flags(
-    handle: &WinHandle,
-    other_process: &WinHandle,
-    flags: DUPLICATE_HANDLE_OPTIONS,
-) -> Result<WinHandle, WinError> {
+fn dup_handle(handle: &WinHandle) -> Result<WinHandle, WinError> {
     if !handle.is_valid() {
         return Ok(WinHandle::invalid());
     }
@@ -406,43 +318,14 @@ fn dup_handle_to_process_with_flags(
         DuplicateHandle(
             CURRENT_PROCESS_HANDLE.as_raw(),
             handle.as_raw(),
-            other_process.as_raw(),
+            CURRENT_PROCESS_HANDLE.as_raw(),
             &mut new_handle,
             0,
             false,
-            flags,
+            DUPLICATE_SAME_ACCESS,
         )
         .map(|()| WinHandle::new(new_handle))
     }
-}
-
-/// Duplicate a handle in the current process.
-fn dup_handle(handle: &WinHandle) -> Result<WinHandle, WinError> {
-    dup_handle_to_process(handle, &WinHandle::new(CURRENT_PROCESS_HANDLE.as_raw()))
-}
-
-/// Duplicate a handle to the target process.
-fn dup_handle_to_process(
-    handle: &WinHandle,
-    other_process: &WinHandle,
-) -> Result<WinHandle, WinError> {
-    dup_handle_to_process_with_flags(handle, other_process, DUPLICATE_SAME_ACCESS)
-}
-
-/// Duplicate a handle to the target process, closing the source handle.
-fn move_handle_to_process(
-    handle: WinHandle,
-    other_process: &WinHandle,
-) -> Result<WinHandle, WinError> {
-    let result = dup_handle_to_process_with_flags(
-        &handle,
-        other_process,
-        DUPLICATE_CLOSE_SOURCE | DUPLICATE_SAME_ACCESS,
-    );
-    // Since the handle was moved to another process, the original is no longer valid;
-    // so we probably shouldn't try to close it explicitly?
-    mem::forget(handle);
-    result
 }
 
 #[derive(Debug)]
@@ -986,27 +869,20 @@ impl MessageReader {
             let mut big_data = None;
 
             if let Some(oob) = message.oob_data() {
-                win32_trace!("[$ {:?}] msg with total {} bytes, {} channels, {} shmems, big data handle {:?}",
-                     self.handle, message.data_len, oob.channel_handles.len(), oob.shmem_handles.len(),
-                     oob.big_data_receiver_handle);
+                win32_trace!("[$ {:?}] msg with total {} bytes: {:?}", self.handle, message.data_len, oob);
+                let mut handles = oob.collect()?;
 
-                for handle in oob.channel_handles {
-                    channels.push(OsOpaqueIpcChannel::new(WinHandle::new(HANDLE(handle as _))));
+                for handle in handles.by_ref().take(oob.channels.len()) {
+                    channels.push(OsOpaqueIpcChannel::new(handle));
                 }
 
-                for (handle, size) in oob.shmem_handles {
-                    shmems.push(
-                        OsIpcSharedMemory::from_handle(
-                            WinHandle::new(HANDLE(handle as _)),
-                            size as usize,
-                        )
-                        .unwrap(),
-                    );
+                for (_, size) in &oob.shmems {
+                    let handle = handles.next().unwrap();
+                    shmems.push(OsIpcSharedMemory::from_handle(handle, *size as usize).unwrap());
                 }
 
-                if oob.big_data_receiver_handle.is_some() {
-                    let (handle, big_data_size) = oob.big_data_receiver_handle.unwrap();
-                    let receiver = OsIpcReceiver::from_handle(WinHandle::new(HANDLE(handle as _)));
+                if let Some((_, big_data_size)) = oob.big_data_receiver {
+                    let receiver = OsIpcReceiver::from_handle(handles.next().unwrap());
                     big_data = Some(receiver.recv_raw(big_data_size as usize)?);
                 }
             }
@@ -1107,111 +983,60 @@ impl MessageReader {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum AtomicMode {
-    Atomic,
-    #[allow(dead_code)] // Cadence patch 6: `BigDataSender` took over its only use.
-    Nonatomic,
-}
-
-/// Write data to a handle.
-///
-/// In `Atomic` mode, this panics if the data can't be written in a single system call.
-fn write_buf(handle: &WinHandle, bytes: &[u8], atomic: AtomicMode) -> Result<(), WinError> {
-    let total = bytes.len();
-    if total == 0 {
-        return Ok(());
-    }
-
-    let mut written = 0;
-    while written < total {
-        let mut sz: u32 = 0;
-        let bytes_to_write = &bytes[written..];
-        unsafe { WriteFile(handle.as_raw(), Some(bytes_to_write), Some(&mut sz), None)? }
-        written += sz as usize;
-        match atomic {
-            AtomicMode::Atomic => {
-                if written != total {
-                    panic!("Windows IPC write_buf expected to write full buffer, but only wrote partial (wrote {} out of {} bytes)", written, total);
-                }
-            },
-            AtomicMode::Nonatomic => {
-                win32_trace!(
-                    "[c {:?}] ... wrote {} bytes, total {}/{} err {}",
-                    handle.as_raw(),
-                    sz,
-                    written,
-                    total,
-                    WinError::from_thread()
-                );
-            },
-        }
-    }
-
-    Ok(())
-}
-
-/// Cadence patch 6: the sending end of a pipe that carries the data of one big message.
-///
-/// The receiving end has already been moved into the other process, and the message that tells the
-/// other process about it waits in the main pipe. If the main pipe closes before anyone reads that
-/// message, nobody ever closes the receiving end, and a plain write would wait forever.
-struct BigDataSender(WinHandle);
-
 /// How often a write that waits for the other process checks whether that process still listens.
-const BIG_DATA_CHECK_MS: u32 = 100;
+const CHECK_MS: u32 = 100;
 
-impl BigDataSender {
-    /// Writes all of `data`, or fails once the receiving end of `main_pipe` is closed.
-    fn send(&self, data: &[u8], main_pipe: &WinHandle) -> Result<(), WinError> {
-        let mut sent = 0;
-        while sent < data.len() {
-            sent += self.write(&data[sent..], main_pipe)? as usize;
-        }
-        Ok(())
-    }
+/// Cadence patch 6: writes all of `data` to a pipe.
+///
+/// Nothing gets in between the parts of `data`, even if others write to the same pipe.
+///
+/// The data of a big message has a pipe of its own, and then `announced_in` is the pipe that
+/// brings its receiving end to the other process. If that pipe closes before anyone has read the
+/// announcement, nobody will ever read `data`, and this fails instead of waiting forever.
+fn write_all(
+    pipe: &WinHandle,
+    data: &[u8],
+    announced_in: Option<&WinHandle>,
+) -> Result<(), WinError> {
+    let mut written = 0;
+    unsafe {
+        // The kernel uses `ov` and `data` until the write is complete, so every way out of
+        // this function after `WriteFile` first makes sure that it is.
+        let mut ov: OVERLAPPED = mem::zeroed();
+        ov.hEvent = CreateEventA(None, true, false, None)?;
+        let mut ov = AliasedCell::new(Box::new(Overlapped::new(ov)));
+        let ov_ptr: *mut OVERLAPPED = &mut ***ov.alias_mut();
 
-    fn write(&self, data: &[u8], main_pipe: &WinHandle) -> Result<u32, WinError> {
-        unsafe {
-            // The kernel uses `ov` and `data` until the write is complete, so every way out of
-            // this function after `WriteFile` first makes sure that it is.
-            let mut ov: OVERLAPPED = mem::zeroed();
-            ov.hEvent = CreateEventA(None, true, false, None)?;
-            let mut ov = AliasedCell::new(Box::new(Overlapped::new(ov)));
-            let ov_ptr: *mut OVERLAPPED = &mut ***ov.alias_mut();
-
-            if let Err(error) = WriteFile(self.0.as_raw(), Some(data), None, Some(ov_ptr)) {
-                if error.code() != ERROR_IO_PENDING.to_hresult() {
-                    ov.into_inner();
-                    return Err(error);
-                }
+        if let Err(error) = WriteFile(pipe.as_raw(), Some(data), None, Some(ov_ptr)) {
+            if error.code() != ERROR_IO_PENDING.to_hresult() {
+                ov.into_inner();
+                return Err(error);
             }
-
-            let mut written = 0;
-            let result = loop {
-                let result = GetOverlappedResultEx(
-                    self.0.as_raw(),
-                    ov_ptr,
-                    &mut written,
-                    BIG_DATA_CHECK_MS,
-                    false,
-                );
-                let still_writing = matches!(&result, Err(error)
-                    if error.code() == HRESULT::from_win32(WAIT_TIMEOUT.0)
-                        || error.code() == ERROR_IO_INCOMPLETE.to_hresult());
-                if !still_writing {
-                    break result;
-                }
-                if PeekNamedPipe(main_pipe.as_raw(), None, 0, None, None, None).is_err() {
-                    // This fails if the write has just finished, which is fine too.
-                    let _ = CancelIoEx(self.0.as_raw(), Some(ov_ptr));
-                    break GetOverlappedResult(self.0.as_raw(), ov_ptr, &mut written, true);
-                }
-            };
-            ov.into_inner();
-            result.map(|()| written)
         }
+
+        let result = loop {
+            let Some(announced_in) = announced_in else {
+                break GetOverlappedResult(pipe.as_raw(), ov_ptr, &mut written, true);
+            };
+            let result =
+                GetOverlappedResultEx(pipe.as_raw(), ov_ptr, &mut written, CHECK_MS, false);
+            let still_writing = matches!(&result, Err(error)
+                if error.code() == HRESULT::from_win32(WAIT_TIMEOUT.0)
+                    || error.code() == ERROR_IO_INCOMPLETE.to_hresult());
+            if !still_writing {
+                break result;
+            }
+            if !cloakroom::someone_can_read(announced_in) {
+                // This fails if the write has just finished, which is fine too.
+                let _ = CancelIoEx(pipe.as_raw(), Some(ov_ptr));
+                break GetOverlappedResult(pipe.as_raw(), ov_ptr, &mut written, true);
+            }
+        };
+        ov.into_inner();
+        result?;
     }
+    assert_eq!(written as usize, data.len(), "a pipe took only a part");
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1246,17 +1071,6 @@ impl OsIpcReceiver {
     fn from_handle(handle: WinHandle) -> OsIpcReceiver {
         OsIpcReceiver {
             reader: RefCell::new(MessageReader::new(handle)),
-        }
-    }
-
-    fn new_named(pipe_name: &CString) -> Result<OsIpcReceiver, WinError> {
-        unsafe {
-            // create the pipe server
-            let handle = create_duplex(pipe_name)?;
-
-            Ok(OsIpcReceiver {
-                reader: RefCell::new(MessageReader::new(WinHandle::new(handle))),
-            })
         }
     }
 
@@ -1324,60 +1138,6 @@ impl OsIpcReceiver {
         self.receive_message(BlockingMode::Timeout(duration))
     }
 
-    /// Do a pipe connect.
-    ///
-    /// Only used for one-shot servers.
-    fn accept(&self) -> Result<(), WinError> {
-        unsafe {
-            let reader_borrow = self.reader.borrow();
-            let handle = &reader_borrow.handle;
-            // Boxing this to get a stable address is not strictly necesssary here,
-            // since we are not moving the local variable around -- but better safe than sorry...
-            let mut ov = AliasedCell::new(Box::new(mem::zeroed::<OVERLAPPED>()));
-            let result = ConnectNamedPipe(handle.as_raw(), Some(ov.alias_mut().deref_mut()));
-
-            // we should always get false with async IO
-            assert!(result.is_err());
-            let result = match GetLastError() {
-                // did we successfully connect? (it's reported as an error [ok==false])
-                ERROR_PIPE_CONNECTED => {
-                    win32_trace!("[$ {:?}] accept (PIPE_CONNECTED)", handle.as_raw());
-                    Ok(())
-                },
-
-                // This is a weird one -- if we create a named pipe (like we do
-                // in new() ), the client connects, sends data, then drops its handle,
-                // a Connect here will get ERROR_NO_DATA -- but there may be data in
-                // the pipe that we'll be able to read.  So we need to go do some reads
-                // like normal and wait until ReadFile gives us ERROR_NO_DATA.
-                ERROR_NO_DATA => {
-                    win32_trace!("[$ {:?}] accept (ERROR_NO_DATA)", handle.as_raw());
-                    Ok(())
-                },
-
-                // the connect is pending; wait for it to complete
-                ERROR_IO_PENDING => {
-                    let mut nbytes: u32 = 0;
-                    GetOverlappedResult(
-                        handle.as_raw(),
-                        ov.alias_mut().deref_mut(),
-                        &mut nbytes,
-                        true,
-                    )
-                },
-
-                // Anything else signifies some actual I/O error.
-                err => {
-                    win32_trace!("[$ {:?}] accept error -> {:?}", handle.as_raw(), err);
-                    Err(WinError::new(err.to_hresult(), "ConnectNamedPipe"))
-                },
-            };
-
-            ov.into_inner();
-            result
-        }
-    }
-
     /// Does a single explicitly-sized recv from the handle,
     /// consuming the receiver in the process.
     ///
@@ -1400,8 +1160,10 @@ impl Clone for OsIpcSender {
 
 impl OsIpcSender {
     pub fn connect(name: String) -> Result<OsIpcSender, WinError> {
-        let pipe_name = make_pipe_name(&Uuid::parse_str(&name).unwrap());
-        OsIpcSender::connect_named(&pipe_name)
+        // Cadence patch 6: the name is a ticket. See `OsIpcOneShotServer::new`.
+        let ticket = Uuid::parse_str(&name).unwrap().as_u128();
+        let mut handles = cloakroom::collect(&[ticket])?;
+        Ok(OsIpcSender::from_handle(handles.remove(0)))
     }
 
     pub fn get_max_fragment_size() -> usize {
@@ -1410,37 +1172,6 @@ impl OsIpcSender {
 
     fn from_handle(handle: WinHandle) -> OsIpcSender {
         OsIpcSender { handle }
-    }
-
-    /// Connect to a pipe server.
-    fn connect_named(pipe_name: &CString) -> Result<OsIpcSender, WinError> {
-        unsafe {
-            let handle = create_duplex(pipe_name)?;
-
-            win32_trace!("[c {:?}] connect_to_server success", handle);
-
-            Ok(OsIpcSender::from_handle(WinHandle::new(handle)))
-        }
-    }
-
-    fn get_pipe_server_process_id(&self) -> Result<u32, WinError> {
-        unsafe {
-            let mut server_pid = 0;
-            GetNamedPipeServerProcessId(self.handle.as_raw(), &mut server_pid).map(|()| server_pid)
-        }
-    }
-
-    fn get_pipe_server_process_handle_and_pid(&self) -> Result<(WinHandle, u32), WinError> {
-        unsafe {
-            let server_pid = self.get_pipe_server_process_id()?;
-            if server_pid == *CURRENT_PROCESS_ID {
-                return Ok((WinHandle::new(CURRENT_PROCESS_HANDLE.as_raw()), server_pid));
-            }
-
-            let raw_handle = OpenProcess(PROCESS_DUP_HANDLE, false, server_pid)?;
-
-            Ok((WinHandle::new(raw_handle), server_pid))
-        }
     }
 
     fn needs_fragmentation(data_len: usize, oob: &OutOfBandMessage) -> bool {
@@ -1472,59 +1203,44 @@ impl OsIpcSender {
         // to.
         assert!(data.len() <= u32::MAX as usize);
 
-        let (server_h, server_pid) = if !shared_memory_regions.is_empty() || !ports.is_empty() {
-            self.get_pipe_server_process_handle_and_pid()?
-        } else {
-            (WinHandle::invalid(), 0)
-        };
-
-        let mut oob = OutOfBandMessage::new(server_pid);
-
-        for ref shmem in shared_memory_regions {
-            // shmem.handle, shmem.length
-            let mut remote_handle = dup_handle_to_process(&shmem.handle, &server_h)?;
-            oob.shmem_handles
-                .push((remote_handle.take_raw().0 as _, shmem.length as u64));
-        }
-
+        // Cadence patch 6: the handles go to the cloakroom, and the message gets the tickets.
+        let mut handles: Vec<WinHandle> = Vec::with_capacity(ports.len());
         for port in ports {
-            match port {
-                OsIpcChannel::Sender(s) => {
-                    let mut raw_remote_handle = move_handle_to_process(s.handle, &server_h)?;
-                    oob.channel_handles
-                        .push(raw_remote_handle.take_raw().0 as _);
-                },
+            handles.push(match port {
+                OsIpcChannel::Sender(s) => s.handle,
                 OsIpcChannel::Receiver(r) => {
                     if !(r.prepare_for_transfer()?) {
                         panic!("Sending receiver with outstanding partial read buffer, noooooo!  What should even happen?");
                     }
-
-                    let handle = r.reader.into_inner().handle.take();
-                    let mut raw_remote_handle = move_handle_to_process(handle, &server_h)?;
-                    oob.channel_handles
-                        .push(raw_remote_handle.take_raw().0 as _);
+                    r.reader.into_inner().handle.take()
                 },
-            }
+            });
         }
+        let mut oob = OutOfBandMessage {
+            channels: cloakroom::leave(handles, &self.handle)?,
+            ..Default::default()
+        };
+        let lengths: Vec<_> = shared_memory_regions
+            .iter()
+            .map(|shmem| shmem.length as u64)
+            .collect();
+        let handles = shared_memory_regions
+            .iter()
+            .map(|shmem| dup_handle(&shmem.handle))
+            .collect::<Result<_, _>>()?;
+        let tickets = cloakroom::leave(handles, &self.handle)?;
+        oob.shmems = tickets.into_iter().zip(lengths).collect();
 
         // Do we need to fragment?
-        let big_data_sender: Option<BigDataSender> =
+        let big_data_sender: Option<OsIpcSender> =
             if OsIpcSender::needs_fragmentation(data.len(), &oob) {
                 // We need to create a channel for the big data
-                let (sender, receiver) = big_data_channel()?;
-
-                let (server_h, server_pid) = if server_h.is_valid() {
-                    (server_h, server_pid)
-                } else {
-                    self.get_pipe_server_process_handle_and_pid()?
-                };
+                let (sender, receiver) = channel()?;
 
                 // Put the receiver in the OOB data
                 let handle = receiver.reader.into_inner().handle.take();
-                let mut raw_receiver_handle = move_handle_to_process(handle, &server_h)?;
-                oob.big_data_receiver_handle =
-                    Some((raw_receiver_handle.take_raw().0 as _, data.len() as u64));
-                oob.target_process_id = server_pid;
+                let tickets = cloakroom::leave(vec![handle], &self.handle)?;
+                oob.big_data_receiver = Some((tickets[0], data.len() as u64));
 
                 Some(sender)
             } else {
@@ -1561,8 +1277,8 @@ impl OsIpcSender {
             full_message.extend_from_slice(&oob_data);
             assert!(full_message.len() == full_in_band_len);
 
-            write_buf(&self.handle, &full_message, AtomicMode::Atomic)?;
-            big_data_sender.send(data, &self.handle)?;
+            write_all(&self.handle, &full_message, None)?;
+            write_all(&big_data_sender.handle, data, Some(&self.handle))?;
         } else {
             full_message.extend_from_slice(data);
             full_message.extend_from_slice(&oob_data);
@@ -1571,7 +1287,7 @@ impl OsIpcSender {
             // Write needs to be atomic, since otherwise concurrent sending
             // could result in parts of different messages getting intermixed,
             // and the receiver would not be able to extract the individual messages.
-            write_buf(&self.handle, &full_message, AtomicMode::Atomic)?;
+            write_all(&self.handle, &full_message, None)?;
         }
 
         Ok(())
@@ -2135,15 +1851,17 @@ pub struct OsIpcOneShotServer {
 
 impl OsIpcOneShotServer {
     pub fn new() -> Result<(OsIpcOneShotServer, String), WinError> {
-        let pipe_id = make_pipe_id();
-        let pipe_name = make_pipe_name(&pipe_id);
-        let receiver = OsIpcReceiver::new_named(&pipe_name)?;
-        Ok((OsIpcOneShotServer { receiver }, pipe_id.to_string()))
+        // Cadence patch 6: a page process can't open a pipe of the browser by its name. So the
+        // sending end waits in the cloakroom, and the ticket for it is the name of the server.
+        let (sender, receiver) = channel()?;
+        let pipe = dup_handle(&sender.handle)?;
+        let tickets = cloakroom::leave(vec![sender.handle], &pipe)?;
+        let name = Uuid::from_u128(tickets[0]).to_string();
+        Ok((OsIpcOneShotServer { receiver }, name))
     }
 
     pub fn accept(self) -> Result<(OsIpcReceiver, IpcMessage), WinIpcError> {
         let receiver = self.receiver;
-        receiver.accept()?;
         let ipc_message = receiver.recv()?;
         Ok((receiver, ipc_message))
     }
