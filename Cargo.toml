@@ -69,4 +69,6 @@ codegen-units = 16
 ipc-channel = { path = "third_party/ipc-channel" }
 mozjs = { path = "third_party/mozjs" }
 servo-constellation = { path = "third_party/servo-constellation" }
+servo-fonts = { path = "third_party/servo-fonts" }
+servo-fonts-traits = { path = "third_party/servo-fonts-traits" }
 servo-net = { path = "third_party/servo-net" }
