@@ -1,0 +1,23 @@
+[package]
+name = "cadence-engine"
+description = "The only Cadence crate that talks to Servo."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+euclid.workspace = true
+log.workspace = true
+rustls.workspace = true
+servo.workspace = true
+url.workspace = true
+
+# ANGLE turns Servo's OpenGL calls into Direct3D.
+[target.'cfg(windows)'.dependencies]
+servo = { workspace = true, features = ["no-wgl"] }
+
+[lints]
+workspace = true

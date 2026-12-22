@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["third_party"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "MPL-2.0"
+repository = "https://github.com/adi2322222222/cadence-browser"
+rust-version = "1.99"
+publish = false
+
+[workspace.dependencies]
+cadence-engine = { path = "crates/engine" }
+cadence-sandbox = { path = "crates/sandbox" }
+euclid = "0.22"
+log = "0.4"
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
+# Pinned exactly: every monthly Servo release has breaking changes.
+servo = { version = "=0.9.0", default-features = false, features = [
+    "aws-lc-rs",
+    "bundled",
+    "clipboard",
+    "js_jit",
+    "multiprocess",
+] }
+url = "2.5"
+winit = "0.30.13"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[profile.release]
+debug = false
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Without this, debug builds of servo-script can exceed a 4 GB limit on Windows.
+[profile.dev.package.servo-script]
+codegen-units = 16
+
+[patch.crates-io]
+mozjs = { path = "third_party/mozjs" }
