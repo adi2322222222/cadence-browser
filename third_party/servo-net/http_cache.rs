@@ -31,7 +31,7 @@ use quick_cache::{DefaultHashBuilder, Lifecycle, UnitWeighter};
 use serde::{Deserialize, Serialize};
 use servo_arc::Arc;
 use servo_config::pref;
-use servo_url::ServoUrl;
+use servo_url::{Host, ServoUrl};
 use tokio::sync::mpsc::{UnboundedSender as TokioSender, unbounded_channel as unbounded};
 use tokio::sync::{OwnedRwLockWriteGuard, RwLock as TokioRwLock};
 
@@ -108,6 +108,9 @@ impl std::ops::Div<u64> for ApproxDuration {
 #[derive(Clone, Debug, Eq, Hash, MallocSizeOf, PartialEq)]
 pub struct CacheKey {
     url: ServoUrl,
+    /// Cadence patch 10: the site in the tab. A site that is inside several others would
+    /// otherwise find its own marked files again. The disk cache ignores this, so keep it off.
+    tab: Option<Host>,
 }
 
 impl AsRef<str> for CacheKey {
@@ -121,12 +124,13 @@ impl CacheKey {
     pub fn new(request: &Request) -> CacheKey {
         CacheKey {
             url: request.current_url(),
+            tab: cadence_gate::tab(request),
         }
     }
 
     /// Create a cache-key from a resolved URL.
     pub fn from_url(url: ServoUrl) -> CacheKey {
-        CacheKey { url }
+        CacheKey { url, tab: None }
     }
 }
 
@@ -1131,7 +1135,10 @@ impl HttpCache {
         for header_name in &[header::LOCATION, header::CONTENT_LOCATION] {
             if let Some(location_url) = resolve_location_url(request, response, header_name.clone())
             {
-                let location_key = CacheKey::from_url(location_url);
+                let location_key = CacheKey {
+                    url: location_url,
+                    tab: skip_key.tab.clone(),
+                };
                 if &location_key != skip_key {
                     self.invalidate_entry(&location_key).await;
                 }
