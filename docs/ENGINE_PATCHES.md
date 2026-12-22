@@ -60,7 +60,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - On Windows it ends the whole program with an error if it closes while a message has arrived that nobody has read yet. Servo's own tests [run into this too](https://github.com/servo/servo/issues/37187).
   - A big message, such as a drawn page, goes through a pipe of its own. If the browser closes the tab before it reads the message, nobody closes that pipe. The page process then waits forever, and the browser waits forever for the page process. This happens on Linux too.
 - **What changed:** three places in `src/platform`, marked "Cadence patch 6". For the crash, an `if` in `issue_async_cancel` for Windows. For the freeze on Windows, `BigDataSender`, which checks ten times a second whether the other side still listens and gives up if it doesn't. For the freeze on Linux, one line in `send` that closes the sender's own copy of the pipe's receiving end. The macOS part, benchmarks and tests are left out. Our own tests are in `crates/sandbox/tests/closing_channels.rs`.
-- **Still to come:** phase 4 adds safe handle passing to the same copy.
+- **Still to come:** on Windows, a pipe that is itself part of an unread message still stays open, so `cadence --check` can freeze after it has reported its results. Phase 4 replaces the way pipes are passed on, which also ends this.
 - **Delete it when:** those tests pass on Windows with the published version and safe handle passing is no longer needed.
 
 ## 10. The cache is separate for every website

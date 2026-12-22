@@ -66,8 +66,10 @@ fn nothing_is_sent_without_encryption() {
     thread::spawn(move || {
         for stream in listener.incoming() {
             let mut first = [0];
-            let _ = stream.unwrap().read_exact(&mut first);
-            let _ = sender.send(first[0]);
+            // The browser can also give up a connection without sending anything.
+            if stream.unwrap().read_exact(&mut first).is_ok() {
+                let _ = sender.send(first[0]);
+            }
         }
     });
 
