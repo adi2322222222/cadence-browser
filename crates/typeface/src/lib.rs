@@ -66,14 +66,10 @@ impl Measures {
 }
 
 fn height_of_x(font: &Font) -> Option<f32> {
-    let [_, bottom, _, height] = bounds(font, glyph(font, 'x')?)?;
+    // A font of symbols has something else in the place of the x.
+    let x = glyph(font, 'x').filter(|_| !font.charmap().unicode_is_symbol())?;
+    let [_, bottom, _, height] = bounds(font, x, false)?;
     Some(bottom + height)
-}
-
-/// How much wider and higher a glyph gets if a program makes it bold, because the font has no bold
-/// version.
-pub fn bold_extra(font: &Font) -> f32 {
-    (f32::from(font.units_per_em()) / 50.).ceil()
 }
 
 /// The glyph for a character. `None` if the font has none.
@@ -82,12 +78,29 @@ pub fn glyph(font: &Font, character: char) -> Option<u32> {
 }
 
 /// How far the text moves on after a glyph.
-pub fn advance(font: &Font, glyph: u32) -> Option<f32> {
-    (glyph < font.num_glyphs()).then(|| font.glyph_metrics().h_advance(GlyphId::new(glyph)))
+///
+/// `made_bold` is for a font without a bold version, whose glyphs are made thicker.
+pub fn advance(font: &Font, glyph: u32, made_bold: bool) -> Option<f32> {
+    let advance =
+        (glyph < font.num_glyphs()).then(|| font.glyph_metrics().h_advance(GlyphId::new(glyph)))?;
+    let grows = made_bold && advance != 0. && ink(font, glyph).is_some();
+    Some(if grows { advance + bold_extra(font) } else { advance })
 }
 
-/// The left, bottom, width and height of what a glyph draws.
-pub fn bounds(font: &Font, glyph: u32) -> Option<[f32; 4]> {
+/// The left, bottom, width and height of what a glyph draws. `None` if it draws nothing.
+pub fn bounds(font: &Font, glyph: u32, made_bold: bool) -> Option<[f32; 4]> {
+    let [left, bottom, width, height] = ink(font, glyph)?;
+    let extra = if made_bold { bold_extra(font) } else { 0. };
+    Some([left, bottom, width + extra, height + extra])
+}
+
+/// How much wider and higher a glyph gets when it is made bold.
+fn bold_extra(font: &Font) -> f32 {
+    (f32::from(font.units_per_em()) / 50.).ceil()
+}
+
+fn ink(font: &Font, glyph: u32) -> Option<[f32; 4]> {
     let ink = font.glyph_metrics().extents(GlyphId::new(glyph))?;
-    Some([ink.x_bearing, ink.y_bearing - ink.height, ink.width, ink.height])
+    let is_visible = ink.width != 0. || ink.height != 0.;
+    is_visible.then_some([ink.x_bearing, ink.y_bearing - ink.height, ink.width, ink.height])
 }

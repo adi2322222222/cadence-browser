@@ -74,14 +74,6 @@ impl PlatformFont {
     fn scale(&self) -> f32 {
         self.size.to_f32_px() / f32::from(self.font.units_per_em())
     }
-
-    fn bold_extra(&self) -> f32 {
-        if self.synthetic_bold {
-            cadence_typeface::bold_extra(&self.font)
-        } else {
-            0.
-        }
-    }
 }
 
 impl PlatformFontMethods for PlatformFont {
@@ -141,8 +133,8 @@ impl PlatformFontMethods for PlatformFont {
     }
 
     fn glyph_h_advance(&self, glyph: GlyphId) -> Option<FractionalPixel> {
-        let advance = cadence_typeface::advance(&self.font, glyph)?;
-        Some(((advance + self.bold_extra()) * self.scale()) as FractionalPixel)
+        let advance = cadence_typeface::advance(&self.font, glyph, self.synthetic_bold)?;
+        Some((advance * self.scale()) as FractionalPixel)
     }
 
     fn metrics(&self) -> FontMetrics {
@@ -189,12 +181,11 @@ impl PlatformFontMethods for PlatformFont {
     }
 
     fn typographic_bounds(&self, glyph: GlyphId) -> Rect<f32> {
-        let Some([left, bottom, width, height]) = cadence_typeface::bounds(&self.font, glyph)
-        else {
+        let bounds = cadence_typeface::bounds(&self.font, glyph, self.synthetic_bold);
+        let Some([left, bottom, width, height]) = bounds else {
             return Rect::zero();
         };
-        let size = Size2D::new(width + self.bold_extra(), height + self.bold_extra());
-        Rect::new(Point2D::new(left, bottom), size) * self.scale()
+        Rect::new(Point2D::new(left, bottom), Size2D::new(width, height)) * self.scale()
     }
 
     fn variations(&self) -> &[FontVariation] {

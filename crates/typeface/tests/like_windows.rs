@@ -4,7 +4,7 @@
 use std::fs;
 use std::sync::Arc;
 
-use cadence_typeface::{Measures, advance, bold_extra, bounds, glyph};
+use cadence_typeface::{Measures, advance, bounds, glyph};
 use dwrote::{DWRITE_FONT_SIMULATIONS_BOLD, DWRITE_FONT_SIMULATIONS_NONE, FontFace, FontFile};
 use skrifa::font::{Blob, Font};
 
@@ -13,10 +13,9 @@ const CHARACTERS: &str = "Aaxg0 ,€éßЖאع水😀\u{ad}\u{a0}";
 /// The numbers of one glyph: its width, then its ink.
 type Glyph = [f32; 5];
 
-fn ours(font: &Font, id: u32, is_bold: bool) -> Glyph {
-    let extra = if is_bold { bold_extra(font) } else { 0. };
-    let [left, bottom, width, height] = bounds(font, id).unwrap_or_default();
-    [advance(font, id).unwrap() + extra, left, bottom, width + extra, height + extra]
+fn ours(font: &Font, id: u32, made_bold: bool) -> Glyph {
+    let [left, bottom, width, height] = bounds(font, id, made_bold).unwrap_or_default();
+    [advance(font, id, made_bold).unwrap(), left, bottom, width, height]
 }
 
 fn theirs(face: &FontFace, id: u32) -> Glyph {
@@ -33,7 +32,7 @@ fn theirs(face: &FontFace, id: u32) -> Glyph {
 }
 
 /// Compares one font. Returns how many glyphs were compared and which ones differ.
-fn compare(font: &Font, face: &FontFace, name: &str, is_bold: bool) -> (u32, Vec<String>) {
+fn compare(font: &Font, face: &FontFace, name: &str, made_bold: bool) -> (u32, Vec<String>) {
     let measures = face.metrics().metrics0();
     let measures = Measures {
         units_per_em: measures.designUnitsPerEm.into(),
@@ -60,7 +59,7 @@ fn compare(font: &Font, face: &FontFace, name: &str, is_bold: bool) -> (u32, Vec
     let glyphs = (0..face.get_glyph_count().into()).step_by(7);
     let mut count = 0;
     for id in glyphs {
-        let (ours, theirs) = (ours(font, id, is_bold), theirs(face, id));
+        let (ours, theirs) = (ours(font, id, made_bold), theirs(face, id));
         count += 1;
         // Windows rounds the corners of a glyph differently.
         if ours.iter().zip(theirs).any(|(ours, theirs)| (ours - theirs).abs() > 1.) {
@@ -71,9 +70,9 @@ fn compare(font: &Font, face: &FontFace, name: &str, is_bold: bool) -> (u32, Vec
     (count, different)
 }
 
-fn check(is_bold: bool) {
+fn check(made_bold: bool) {
     let simulations =
-        if is_bold { DWRITE_FONT_SIMULATIONS_BOLD } else { DWRITE_FONT_SIMULATIONS_NONE };
+        if made_bold { DWRITE_FONT_SIMULATIONS_BOLD } else { DWRITE_FONT_SIMULATIONS_NONE };
     let folder = fs::read_dir("C:\\Windows\\Fonts").unwrap();
     let mut paths: Vec<_> = folder.map(|file| file.unwrap().path()).collect();
     paths.sort();
@@ -89,7 +88,7 @@ fn check(is_bold: bool) {
         for index in 0.. {
             let Ok(face) = file.create_face(index, simulations) else { break };
             let font = Font::new(Blob::Shared(data.clone()), index).expect(&name);
-            let (count, different) = compare(&font, &face, &format!("{name} {index}"), is_bold);
+            let (count, different) = compare(&font, &face, &format!("{name} {index}"), made_bold);
             for line in different.iter().take(5) {
                 println!("  {line}");
             }
