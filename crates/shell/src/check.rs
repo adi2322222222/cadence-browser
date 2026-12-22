@@ -13,6 +13,10 @@ pub const REPORT_PROCESSES: &str = "CADENCE_REPORT_PROCESSES";
 const TIME_LIMIT: Duration = Duration::from_secs(60);
 const SIZE: PhysicalSize<u32> = PhysicalSize::new(1280, 800);
 
+/// The titles of Servo's own error pages. Servo 0.9.0 has no other way to tell us that a
+/// page failed to load.
+const ERROR_TITLES: [&str; 2] = ["Error loading page", "Certificate error"];
+
 enum Outcome {
     Loaded,
     Crashed(String),
@@ -33,6 +37,10 @@ pub fn run(urls: &[Url]) -> Result<ExitCode, Box<dyn std::error::Error>> {
         let time = started.elapsed().as_millis();
         let title = page.title().unwrap_or_default();
         match outcome {
+            Outcome::Loaded if ERROR_TITLES.contains(&title.as_str()) => {
+                failures += 1;
+                println!("failed\t{time} ms\t{url}\t{title}");
+            }
             Outcome::Loaded => println!("loaded\t{time} ms\t{url}\t{title}"),
             Outcome::Crashed(reason) => {
                 failures += 1;

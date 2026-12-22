@@ -64,3 +64,12 @@ fn each_site_gets_its_own_process() {
     assert!(output.status.success());
     assert_eq!(page_processes(&output).len(), 2);
 }
+
+#[test]
+fn an_unreachable_page_counts_as_a_failure() {
+    // Nothing listens on this port once the listener is dropped.
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let output = check(&format!("http://127.0.0.1:{port}/"));
+    assert!(!output.status.success());
+    assert!(stdout(&output).contains("0 of 1 pages loaded"));
+}

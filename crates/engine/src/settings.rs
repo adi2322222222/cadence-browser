@@ -9,9 +9,10 @@ pub(crate) fn options() -> Opts {
         multiprocess: true,
         // A page that crashes must not take the whole browser with it.
         hard_fail: false,
-        // `None` means a temporary folder that is deleted when the browser closes.
-        storage_directory: None,
-        cache_directory: None,
+        // Without a folder, Servo keeps site data in memory or in a temporary folder that it
+        // deletes when the browser closes.
+        config_dir: None,
+        temporary_storage: true,
         ..Opts::default()
     }
 }
