@@ -44,10 +44,12 @@ use windows_sys::Win32::System::WindowsProgramming::{
 /// Tells a page process which of its handles is the desk.
 const DESK: &str = "CADENCE_DESK";
 
-/// The only variables that a page process gets to see. The others tell a lot about the person,
-/// such as their name.
-const VARIABLES: [&str; 4] =
-    ["SystemRoot", "RUST_LOG", "RUST_BACKTRACE", "CADENCE_REPORT_PROCESSES"];
+/// The only variables that a page process gets to see. The others tell a lot about the person.
+///
+/// Windows insists on `LOCALAPPDATA` and changes it to the folder of the container. The name of the
+/// person is part of that folder.
+const VARIABLES: [&str; 5] =
+    ["SystemRoot", "LOCALAPPDATA", "RUST_LOG", "RUST_BACKTRACE", "CADENCE_REPORT_PROCESSES"];
 
 /// Windows' protections against programs that get taken over. The names are those of the
 /// `PROCESS_CREATION_MITIGATION_POLICY_*` constants in `winbase.h`.
