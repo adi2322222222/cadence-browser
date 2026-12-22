@@ -2,7 +2,8 @@
 #![cfg(windows)]
 
 use std::ffi::c_void;
-use std::net::{TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::panic::catch_unwind;
 use std::process::Command;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
@@ -41,11 +42,15 @@ fn attacks((folder, port, browser): &Target) -> Vec<(&'static str, bool)> {
     };
     // SAFETY: no window has to be named, and the clipboard is closed right away.
     let clipboard = unsafe { OpenClipboard(null_mut()) != 0 && CloseClipboard() != 0 };
+    // Inside the container Windows doesn't even start its network library, and Rust panics.
+    let finds = |address: &str| {
+        let found = catch_unwind(|| address.to_socket_addrs().ok().and_then(|mut all| all.next()));
+        found.ok().flatten()
+    };
     let connects = |address: &str| {
-        let address = address.to_socket_addrs().ok().and_then(|mut found| found.next());
-        address.is_some_and(|address| {
-            TcpStream::connect_timeout(&address, Duration::from_secs(5)).is_ok()
-        })
+        let address: SocketAddr = address.parse().unwrap();
+        let connect = || TcpStream::connect_timeout(&address, Duration::from_secs(5)).is_ok();
+        catch_unwind(connect).unwrap_or(false)
     };
     vec![
         ("start a program", Command::new("cmd").args(["/c", "exit"]).status().is_ok()),
@@ -57,7 +62,7 @@ fn attacks((folder, port, browser): &Target) -> Vec<(&'static str, bool)> {
         ("write a file for everyone", fs::write("C:\\Users\\Public\\new.txt", "x").is_ok()),
         ("connect to this computer", connects(&format!("127.0.0.1:{port}"))),
         ("connect to the internet", connects("1.1.1.1:443")),
-        ("ask for the address of a website", "example.com:443".to_socket_addrs().is_ok()),
+        ("ask for the address of a website", finds("example.com:443").is_some()),
         ("copy handles of the browser", opens(PROCESS_DUP_HANDLE)),
         ("look at the browser process", opens(PROCESS_QUERY_LIMITED_INFORMATION)),
         ("use the clipboard", clipboard),
