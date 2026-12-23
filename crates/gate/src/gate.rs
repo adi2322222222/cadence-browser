@@ -18,11 +18,11 @@ use servo_base::generic_channel::{GenericReceiver, GenericSend, GenericSender, c
 use servo_base::id::{HistoryStateId, PipelineId, WebViewId};
 use servo_url::{Host, ImmutableOrigin, ServoUrl};
 use storage_traits::StorageThreads;
-use storage_traits::webstorage_thread::WebStorageThreadMsg;
+use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
 
 use crate::home::is_at_home;
-use crate::site;
+use crate::{kept, site};
 
 /// Servo's limit for how often an address may lead to another one.
 const MOST_REDIRECTS: u32 = 20;
@@ -188,6 +188,12 @@ impl Gate {
         self.pages().tab.clone()
     }
 
+    /// The site of these pages, unless they are inside a tab of another one.
+    fn own_tab(&self) -> Option<Host> {
+        let pages = self.pages();
+        pages.own.clone().filter(|_| pages.is_in_tab())
+    }
+
     /// Whether scripts in this process may become machine code. Pages of another site inside the
     /// tab never get this.
     pub fn has_fast_scripts(&self) -> bool {
@@ -234,6 +240,10 @@ impl Gate {
     where
         T: Send + 'static + serde::Serialize + for<'de> serde::Deserialize<'de>,
     {
+        let own_tab = self.own_tab();
+        if let Some(site) = &own_tab {
+            kept::bring_back(site, &storage);
+        }
         let (to_network, from_network) = new_channel();
         let (to_storage, from_storage) = new_channel();
         let gate = self.clone();
@@ -255,7 +265,11 @@ impl Gate {
                         if let Some(message) = read(message, &mut from_storage, &mut open)
                             && let Some(message) = gate.check_storage(message)
                         {
+                            let changed = own_tab.as_ref().filter(|_| changes(&message));
                             let _ = storage.send(message);
+                            if let Some(site) = changed {
+                                kept::storage_changed(site);
+                            }
                         }
                     },
                     recv(orders) -> message => {
@@ -281,9 +295,6 @@ impl Gate {
         let allowed = match &mut message {
             Fetch(request, _) => {
                 let address = request.url.url();
-                if is_guessed_icon(request, &address) {
-                    return None;
-                }
                 self.pages().note_tab(request, &address)
             }
             FetchRedirect(request, answer, _) => match &answer.location_url {
@@ -362,6 +373,15 @@ impl Gate {
     }
 }
 
+/// Whether this changes something that outlasts the tab.
+fn changes(message: &WebStorageThreadMsg) -> bool {
+    use WebStorageThreadMsg::*;
+    let (SetItem(_, kind, ..) | RemoveItem(_, kind, ..) | Clear(_, kind, ..)) = message else {
+        return false;
+    };
+    *kind == WebStorageType::Local
+}
+
 /// Decides what happens with the answer to a request for a page. The network asks this before it
 /// tells the page process anything.
 ///
@@ -421,15 +441,6 @@ pub(crate) fn is_led_from_outside(request: &Request) -> bool {
             let page = request.pipeline_id.expect("has a gate");
             gate.pages().loading.get(&page).is_some_and(|page| page.load.way.is_from_outside)
         })
-}
-
-/// Whether this asks for `/favicon.ico` because the page named no icon. Servo leaves out the client
-/// then. The sidebar shows a letter for such a page. Even the empty page in place of a blocked one
-/// would ask, and tell the site which page it is for.
-fn is_guessed_icon(request: &RequestBuilder, address: &ServoUrl) -> bool {
-    request.client.is_none()
-        && request.destination == Destination::Image
-        && address.path() == "/favicon.ico"
 }
 
 impl Pages {
@@ -697,10 +708,10 @@ mod tests {
         assert_eq!(news.note(without_client.clone()), Some(Some(noted(NEWS))));
         without_client.origin = Origin::Client;
         assert_eq!(news.note(without_client), None);
+        // Servo asks for the icon like this if a page names none.
         let mut icon = request("https://news.example/favicon.ico", Destination::Image, NEWS);
-        assert!(news.note(icon.clone()).is_some());
         icon.client = None;
-        assert_eq!(news.note(icon), None);
+        assert_eq!(news.note(icon), Some(Some(noted(NEWS))));
         // The page itself has no say in this.
         let mut lie = picture(WIDGET);
         lie.client.as_mut().unwrap().network_partition_key = Some(noted(WIDGET));

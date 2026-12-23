@@ -10,8 +10,9 @@ use servo::{
     CompositionEvent, CompositionState, ContextMenuAction, CreateNewWebViewRequest, Cursor,
     DeviceIntPoint, DeviceIntRect, DevicePoint, EmbedderControl, EmbedderControlId, ImeEvent,
     InputEvent, LoadStatus, MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent,
-    MouseMoveEvent, NavigationRequest, RenderingContext, ScreenGeometry, WebResourceLoad, WebView,
-    WebViewBuilder, WebViewDelegate, WheelDelta, WheelEvent, WheelMode,
+    MouseMoveEvent, NavigationRequest, RenderingContext, ScreenGeometry, WebResourceLoad,
+    WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate, WheelDelta, WheelEvent,
+    WheelMode,
 };
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton};
@@ -102,6 +103,7 @@ impl Page {
             address: RefCell::default(),
             allowed: RefCell::default(),
             moving_on: Cell::default(),
+            is_empty: Cell::default(),
             stayed: Cell::default(),
             last_input: Cell::default(),
             clipboard: Rc::default(),
@@ -409,6 +411,8 @@ struct Listener {
     allowed: RefCell<Option<(Url, Asker)>>,
     /// Whether the tab holds only the tiny page that leads to an address without tracking codes.
     moving_on: Cell<bool>,
+    /// Whether an empty page is in place of the one that was asked for.
+    is_empty: Cell<bool>,
     /// Whether a file came in place of the page that the tab was on its way to.
     stayed: Cell<bool>,
     /// When the person last clicked or typed in this page.
@@ -539,11 +543,21 @@ impl WebViewDelegate for Listener {
         }
         let page = self.address.borrow().clone();
         let url = load.request().url.clone().into_url();
+        // Servo asks for this icon if a page names none. The site must not hear that from a page
+        // that was blocked.
+        if self.is_empty.get()
+            && url.path() == "/favicon.ico"
+            && kind(load.request()) == RequestKind::Image
+        {
+            load.intercept(WebResourceResponse::new(url)).cancel();
+            return;
+        }
         let allowed = if is_page { self.allowed.take() } else { None };
         let asker = allowed.filter(|(allowed, _)| *allowed == url).map(|(_, asker)| asker);
         let outcome = answer(&self.rules, load, page, asker);
         if is_page {
             self.moving_on.set(matches!(outcome, Outcome::Replaced { .. }));
+            self.is_empty.set(!matches!(outcome, Outcome::Sent));
         }
         match outcome {
             Outcome::Sent => self.push(PageEvent::Requested { url, blocked: false, is_page }),

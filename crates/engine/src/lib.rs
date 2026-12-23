@@ -17,10 +17,11 @@ mod surface;
 
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub use find::Found;
 use hedgewren_core::Url;
-pub use hedgewren_gate::{Download, Failure, Progress, leads_home};
+pub use hedgewren_gate::{Download, Failure, Progress, SiteStore, gather, leads_home};
 pub use icon::ICON_SIZE;
 pub use page::{Control, ControlId, Page, PageEvent};
 pub use page_process::{page_process_token, run_page_process};
@@ -70,6 +71,19 @@ impl Engine {
     /// it has until it loads again. Another site inside such a page never gets this.
     pub fn allow_fast_scripts<'a>(&self, sites: impl IntoIterator<Item = &'a str>) {
         hedgewren_gate::allow_fast_scripts(sites);
+    }
+
+    /// Sets where to keep the cookies and the stored data of websites. Without a place, they are gone
+    /// once the browser closes. See [`gather`].
+    pub fn keep_sites(&self, store: Option<Arc<dyn SiteStore>>) {
+        hedgewren_gate::keep_sites(store);
+    }
+
+    /// Deletes the cookies, the stored data and the cached files of all websites. The [`SiteStore`]
+    /// has to delete what it has by itself.
+    pub fn forget_sites(&self) {
+        hedgewren_gate::forget_sites();
+        self.servo.network_manager().clear_cache();
     }
 
     /// Closes the person's own computer and home network to everyone, also to whoever uses the browser.

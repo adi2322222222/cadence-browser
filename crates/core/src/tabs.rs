@@ -76,15 +76,13 @@ impl<T> Tabs<T> {
         }
     }
 
-    /// Brings the next tab of this space to the front.
-    pub fn select_next(&mut self) {
-        let next = self.places().find(|&index| index > self.front);
-        self.select(next.or_else(|| self.places().next()).unwrap_or(0));
-    }
-
-    pub fn select_previous(&mut self) {
-        let previous = self.places().take_while(|&index| index < self.front).last();
-        self.select(previous.or_else(|| self.places().last()).unwrap_or(0));
+    /// Closes the empty tabs, except for the one in front.
+    pub fn close_empty(&mut self, is_empty: impl Fn(&T) -> bool) {
+        for index in (0..self.items.len()).rev() {
+            if index != self.front && is_empty(&self.items[index].tab) {
+                self.close(index);
+            }
+        }
     }
 
     /// The places of the tabs in this space.
@@ -134,12 +132,16 @@ impl<T> Tabs<T> {
         self.items.get(index).map(|item| &item.tab)
     }
 
+    pub fn get_mut(&mut self, index: usize) -> Option<&mut T> {
+        self.items.get_mut(index).map(|item| &mut item.tab)
+    }
+
     pub fn front(&self) -> Option<&T> {
         self.get(self.front)
     }
 
     pub fn front_mut(&mut self) -> Option<&mut T> {
-        self.items.get_mut(self.front).map(|item| &mut item.tab)
+        self.get_mut(self.front)
     }
 
     /// The tabs of all spaces.
@@ -203,19 +205,8 @@ mod tests {
         assert_eq!(tabs.close(0), Some('a'));
         assert!(tabs.is_empty());
         assert_eq!(tabs.front(), None);
-        tabs.select_next();
-        tabs.select_previous();
         tabs.open('b');
         assert_eq!(tabs.front(), Some(&'b'));
-    }
-
-    #[test]
-    fn next_and_previous_wrap_around() {
-        let mut tabs = tabs("abc", 'c');
-        tabs.select_next();
-        assert_eq!(tabs.front(), Some(&'a'));
-        tabs.select_previous();
-        assert_eq!(tabs.front(), Some(&'c'));
     }
 
     /// The tabs a and b in the space 0, and x and y in the space 7. The last one is in front.
@@ -239,12 +230,16 @@ mod tests {
     }
 
     #[test]
-    fn next_and_previous_stay_in_the_space() {
-        let mut tabs = two_spaces();
-        tabs.select_next();
-        assert_eq!(tabs.front(), Some(&'x'));
-        tabs.select_previous();
-        assert_eq!(tabs.front(), Some(&'y'));
+    fn empty_tabs_close_unless_one_is_in_front() {
+        let mut tabs = tabs("a-b--c-", 'b');
+        tabs.close_empty(|tab| *tab == '-');
+        assert_eq!((tabs.iter().collect::<String>(), tabs.front()), ("abc".to_owned(), Some(&'b')));
+        tabs.open('-');
+        tabs.close_empty(|tab| *tab == '-');
+        assert_eq!(
+            (tabs.iter().collect::<String>(), tabs.front()),
+            ("ab-c".to_owned(), Some(&'-'))
+        );
     }
 
     #[test]

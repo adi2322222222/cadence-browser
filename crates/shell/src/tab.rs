@@ -2,10 +2,12 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::time::{Duration, Instant};
 
 use hedgewren_core::{Position, Url, site};
 use hedgewren_engine::{Control, Download, Failure, Page};
 
+use crate::history::Visit;
 use crate::icon::Icon;
 
 /// How many of the latest requests the row of ticks can show.
@@ -15,6 +17,8 @@ const REMEMBERED: usize = 2000;
 const MOST_ADDRESSES: usize = 5000;
 /// For how many pages in a tab that someone can go back to the browser remembers the requests.
 const MOST_EARLIER: usize = 20;
+/// How long a page may still change its title in the history. Some use theirs as a clock.
+const TITLE_TIME: Duration = Duration::from_secs(10);
 
 /// Every address that was asked for, in order.
 #[derive(Default)]
@@ -184,7 +188,8 @@ pub struct Tab {
     pub crashed: bool,
     /// The icon that the page in the tab has now.
     pub icon: Option<Icon>,
-    /// The bookmark that opened this tab, until the person types another address.
+    /// The bookmark that this tab belongs to, because it opened the tab or someone made it from
+    /// the page there. The tab leaves it when the person types another address.
     pub opened_by: Option<Url>,
     /// The addresses in this tab that couldn't be loaded the last time.
     failures: HashMap<Url, Failure>,
@@ -194,6 +199,8 @@ pub struct Tab {
     pub controls: Vec<Control>,
     /// The address someone just asked for, and the one the page was at when they did.
     asked_for: Option<(Url, Option<Url>)>,
+    /// The page that the history knows about, its title, and since when it is there.
+    visited: Option<(Url, String, Instant)>,
 }
 
 impl Tab {
@@ -234,6 +241,31 @@ impl Tab {
     pub fn arrived(&mut self) {
         self.asked_for = None;
         self.logs.is_new = false;
+        // Loading a page again is another visit.
+        self.visited = None;
+    }
+
+    /// Returns the page in the tab, if there is something about it that the history doesn't know.
+    pub fn new_visit(&mut self) -> Option<Visit> {
+        if !self.shows_page() {
+            return None;
+        }
+        let address = self.page_address()?;
+        // Until the new page is there, the title is still the one of the page before.
+        let is_loading = self.is_loading();
+        let title = self.page.as_ref().filter(|_| !is_loading).and_then(Page::title);
+        let title = title.unwrap_or_default();
+        let since = match &self.visited {
+            Some((known, old_title, since)) if *known == address => {
+                if is_loading || *old_title == title || since.elapsed() > TITLE_TIME {
+                    return None;
+                }
+                *since
+            }
+            _ => Instant::now(),
+        };
+        self.visited = Some((address.clone(), title.clone(), since));
+        Visit::new(address, &title)
     }
 
     pub fn leave(&mut self, address: &Url) {
@@ -264,11 +296,6 @@ impl Tab {
     /// The icon, unless the browser shows a message in place of the page.
     pub fn icon(&self) -> Option<&Icon> {
         self.icon.as_ref().filter(|_| self.shows_page())
-    }
-
-    /// Whether this is the tab for a bookmark.
-    pub fn belongs_to(&self, bookmark: &Url) -> bool {
-        self.opened_by.as_ref() == Some(bookmark) || self.address().as_ref() == Some(bookmark)
     }
 
     /// Whether the tab is still waiting for its first page.

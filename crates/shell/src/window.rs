@@ -25,10 +25,13 @@ use winit::window::{Theme, Window, WindowId};
 use crate::chrome::{Action, Chrome, Sources, wants_pointer};
 use crate::downloads::{Downloads, State};
 use crate::icon::Icon;
+use crate::keeper::Keeper;
 use crate::memory::{Light, Memory};
+use crate::recent::is_same;
+use crate::start::Front;
 use crate::tab::{Counted, RequestLog, Tab};
 use crate::updates::Updates;
-use crate::{controls, look, rules};
+use crate::{controls, look, rules, sidebar};
 
 /// How far one notch of a mouse wheel scrolls.
 const PIXELS_PER_LINE: f64 = 76.0;
@@ -86,6 +89,7 @@ struct Browser {
     session: RequestLog,
     downloads: Downloads,
     memory: Memory,
+    keeper: Keeper,
     updates: Updates,
     /// Whether the window closes as soon as possible.
     closes: bool,
@@ -159,6 +163,7 @@ impl Browser {
             session: RequestLog::default(),
             downloads: Downloads::new(Box::new(Waker(proxy.clone()))),
             memory,
+            keeper: Keeper::new(),
             updates: Updates::new(Box::new(Waker(proxy.clone()))),
             closes: false,
             starts_again: false,
@@ -170,6 +175,7 @@ impl Browser {
             text_field: None,
             next_drawing,
         };
+        browser.engine.keep_sites(Some(browser.keeper.store()));
         // The first page opens before the window is drawn.
         browser.apply_settings();
         Ok(browser)
@@ -197,6 +203,8 @@ impl Browser {
             tab.page = Some(page);
         }
         self.page_has_keyboard = true;
+        // A new tab asks for the keyboard before it gets this page.
+        self.chrome.stay_out_of_address();
         self.request_redraw();
     }
 
@@ -211,10 +219,32 @@ impl Browser {
     fn select_tab(&mut self, choose: impl FnOnce(&mut Tabs<Tab>)) {
         self.leave_front_tab();
         choose(&mut self.tabs);
+        // A start page is there only as long as someone looks at it.
+        self.tabs.close_empty(|tab| tab.page.is_none());
         self.show_front_tab();
     }
 
+    /// Goes to the tab that is `steps` further down in the sidebar.
+    fn move_through_tabs(&mut self, steps: isize) {
+        let order = sidebar::order(&self.tabs, self.memory.contents());
+        let front = order.iter().position(|&index| index == self.tabs.front_index());
+        // From the start page, it goes to the first tab, or back to the last one.
+        let next = match front {
+            Some(front) => front as isize + steps,
+            None => steps.min(0),
+        };
+        if !order.is_empty() {
+            let index = order[next.rem_euclid(order.len() as isize) as usize];
+            self.select_tab(|tabs| tabs.select(index));
+        }
+    }
+
     fn close_tab(&mut self, index: usize) {
+        let is_last = self.tabs.places().eq([index]);
+        if is_last && self.tabs.get(index).is_some_and(|tab| tab.page.is_some()) {
+            // The window stays, and so does the space.
+            self.act(Action::NewTab);
+        }
         self.select_tab(|tabs| drop(tabs.close(index)));
     }
 
@@ -265,14 +295,20 @@ impl Browser {
         match action {
             Action::Open(url) => self.go_to(url),
             Action::NewTab => {
-                self.chrome.show_settings(false);
+                self.chrome.bring_to_front(Front::Start);
                 self.select_tab(|tabs| tabs.open_last(Tab::default()));
             }
             Action::OpenBookmark(url) => {
-                let is_there = |tab: &Tab| tab.belongs_to(&url);
-                let place = self.tabs.places().find(|&i| self.tabs.get(i).is_some_and(is_there));
+                let find = |is_it: &dyn Fn(&Tab) -> bool| {
+                    self.tabs.places().find(|&index| self.tabs.get(index).is_some_and(is_it))
+                };
+                let place = find(&|tab| tab.opened_by.as_ref() == Some(&url))
+                    .or_else(|| find(&|tab| tab.address().as_ref() == Some(&url)));
                 if let Some(index) = place {
                     self.select_tab(|tabs| tabs.select(index));
+                    if let Some(tab) = self.tabs.front_mut() {
+                        tab.opened_by = Some(url);
+                    }
                 } else if self.tabs.front().is_some_and(|tab| tab.page.is_some()) {
                     self.act(Action::OpenInNewTab(url));
                 } else {
@@ -280,10 +316,34 @@ impl Browser {
                 }
             }
             Action::OpenInNewTab(url) => {
-                self.act(Action::NewTab);
+                self.select_tab(|tabs| tabs.open_last(Tab::default()));
                 self.open_bookmark(url);
             }
+            Action::OpenRecent(url) => {
+                let is_there = |tab: &Tab| tab.address().is_some_and(|other| is_same(&other, &url));
+                let front = Some(self.tabs.front_index());
+                let mut places = front.into_iter().chain(self.tabs.places());
+                let place = places.find(|&index| self.tabs.get(index).is_some_and(is_there));
+                drop(places);
+                if let Some(index) = place {
+                    self.select_tab(|tabs| tabs.select(index));
+                } else {
+                    if self.tabs.front().is_some_and(|tab| tab.page.is_some()) {
+                        self.act(Action::NewTab);
+                    }
+                    self.go_to(url);
+                }
+            }
+            Action::ForgetRecent(url) => self.keeper.forget_recent(&url),
+            Action::Keep { page, folder, tab } => {
+                self.memory.keep(self.tabs.space(), &page, &folder);
+                // From now on, the tab belongs to the bookmark.
+                if let Some(tab) = tab.and_then(|index| self.tabs.get_mut(index)) {
+                    tab.opened_by = Some(page.address);
+                }
+            }
             Action::GoToSpace(space) => {
+                self.chrome.bring_to_front(Front::Start);
                 self.select_tab(|tabs| tabs.go_to_space(space, Tab::default));
             }
             Action::NewSpace => {
@@ -296,12 +356,13 @@ impl Browser {
                 let width = self.window.inner_size().to_logical(self.window.scale_factor()).width;
                 self.chrome.toggle_sidebar(width);
             }
-            Action::Settings => {
-                if self.tabs.front().is_some_and(|tab| tab.page.is_some()) {
-                    self.act(Action::NewTab);
-                }
-                self.chrome.show_settings(true);
+            Action::Settings => self.bring_to_front(Front::settings()),
+            Action::History if self.memory.is_open() => {
+                self.bring_to_front(Front::history(&self.keeper));
             }
+            // The start page asks for the passphrase.
+            Action::History => self.act(Action::NewTab),
+            Action::ForgetSites => self.keeper.forget_sites(&self.engine),
             Action::SelectTab(index) => self.select_tab(|tabs| tabs.select(index)),
             Action::CloseTab(index) => self.close_tab(index),
             Action::Back => self.move_in_tab(Page::go_back),
@@ -322,6 +383,9 @@ impl Browser {
                 {
                     let icon = tab.icon().cloned();
                     self.memory.toggle_bookmark(self.tabs.space(), &tab.label(), &address, icon);
+                    if let Some(tab) = self.tabs.front_mut() {
+                        tab.opened_by = Some(address);
+                    }
                 }
             }
             Action::Find(text) => self.with_page(|page| page.find(&text)),
@@ -370,6 +434,14 @@ impl Browser {
         self.request_redraw();
     }
 
+    /// Shows something of the browser's own in a tab without a page.
+    fn bring_to_front(&mut self, front: Front) {
+        if self.tabs.front().is_some_and(|tab| tab.page.is_some()) {
+            self.act(Action::NewTab);
+        }
+        self.chrome.bring_to_front(front);
+    }
+
     fn start_finding(&mut self) {
         if self.page().is_none() {
             return;
@@ -389,6 +461,10 @@ impl Browser {
 
     /// Does what the person allows.
     fn apply_settings(&mut self) {
+        if self.keeper.set(self.memory.place(), self.memory.mode()) {
+            // Websites may have stored something there before.
+            self.engine.keep_sites(Some(self.keeper.store()));
+        }
         let contents = self.memory.contents();
         let spaces: Vec<_> = contents.spaces().iter().map(|space| space.id).collect();
         if self.tabs.keep_spaces(&spaces) {
@@ -477,6 +553,7 @@ impl Browser {
             for event in events {
                 // These two come all the time and matter only if someone can see them.
                 redraw |= !matches!(event, PageEvent::NewFrame | PageEvent::Requested { .. });
+                let has_moved = matches!(event, PageEvent::Changed | PageEvent::Loaded);
                 match event {
                     PageEvent::NewFrame => redraw |= index == front,
                     PageEvent::Changed => tab.page_changed(),
@@ -484,6 +561,7 @@ impl Browser {
                         tab.icon = icon.and_then(Icon::new);
                         if let (Some(address), Some(icon)) = (address, &tab.icon) {
                             self.memory.add_icon(&address, icon);
+                            self.keeper.add_icon(&address, icon);
                         }
                     }
                     PageEvent::Loaded => tab.arrived(),
@@ -548,6 +626,9 @@ impl Browser {
                         }
                     }
                 }
+                if has_moved && let Some(visit) = tab.new_visit() {
+                    self.keeper.visit(visit);
+                }
             }
         }
         if has_left {
@@ -579,7 +660,8 @@ impl Browser {
             self.title = title;
         }
 
-        self.chrome.set_colours(&self.ui.egui_ctx, &self.memory, self.is_dark());
+        let space = self.tabs.space();
+        self.chrome.set_colours(&self.ui.egui_ctx, &self.memory, space, self.is_dark());
         #[cfg(windows)]
         self.colour_title_bar();
 
@@ -589,6 +671,7 @@ impl Browser {
             session: &self.session,
             downloads: &self.downloads,
             updates: &self.updates,
+            keeper: &self.keeper,
             copy_page: &|| self.surface.copy_page(),
         };
         self.ui.run(&self.window, |root| {
@@ -778,8 +861,8 @@ impl Browser {
         let plain = self.modifiers.is_empty();
         let front = self.tabs.front_index();
         match &event.logical_key {
-            Key::Named(NamedKey::Tab) if control => self.select_tab(Tabs::select_next),
-            Key::Named(NamedKey::Tab) if control_shift => self.select_tab(Tabs::select_previous),
+            Key::Named(NamedKey::Tab) if control => self.move_through_tabs(1),
+            Key::Named(NamedKey::Tab) if control_shift => self.move_through_tabs(-1),
             Key::Named(NamedKey::ArrowLeft) if alt => self.act(Action::Back),
             Key::Named(NamedKey::ArrowRight) if alt => self.act(Action::Forward),
             Key::Named(NamedKey::BrowserBack) => self.act(Action::Back),
@@ -801,20 +884,22 @@ impl Browser {
                     "l" if control => self.edit_address(),
                     "f" if control => self.start_finding(),
                     "d" if control => self.act(Action::Bookmark),
+                    "h" if control => self.act(Action::History),
                     "," if control => self.act(Action::Settings),
                     "r" => self.act(Action::Reload),
                     "+" | "=" => self.zoom(|zoom| zoom * ZOOM_STEP),
                     "-" => self.zoom(|zoom| zoom / ZOOM_STEP),
                     "0" if control => self.zoom(|_| 1.0),
                     "9" if control => {
-                        if let Some(last) = self.tabs.places().last() {
+                        let order = sidebar::order(&self.tabs, self.memory.contents());
+                        if let Some(&last) = order.last() {
                             self.act(Action::SelectTab(last));
                         }
                     }
                     _ => match digit(event.physical_key).filter(|_| control) {
                         Some(number) => {
-                            let place = self.tabs.places().nth(number - 1);
-                            if let Some(index) = place {
+                            let order = sidebar::order(&self.tabs, self.memory.contents());
+                            if let Some(&index) = order.get(number - 1) {
                                 self.act(Action::SelectTab(index));
                             }
                         }
@@ -834,7 +919,7 @@ impl Browser {
     fn edit_address(&mut self) {
         self.page_has_keyboard = false;
         // On an empty tab, the field is on the start page.
-        self.chrome.show_settings(false);
+        self.chrome.bring_to_front(Front::Start);
         self.chrome.go_to_address();
         self.request_redraw();
     }
@@ -952,9 +1037,14 @@ impl ApplicationHandler<Signal> for App {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         if let Some(browser) = &self.browser {
             browser.window.set_visible(false);
-            browser.updates.install(browser.starts_again);
         }
         end_soon(self.folder.clone());
+        if let Some(browser) = &mut self.browser {
+            // The engine still knows what websites stored.
+            browser.keeper.finish();
+            browser.memory.end();
+            browser.updates.install(browser.starts_again);
+        }
         // Close every page before the program goes on to delete the temporary files.
         self.browser = None;
     }

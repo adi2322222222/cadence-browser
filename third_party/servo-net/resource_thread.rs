@@ -186,6 +186,28 @@ pub fn new_core_resource_thread(
     (public_setup_chan, private_setup_chan)
 }
 
+/// Hedgewren patch 2: lets the browser keep cookies for the next time.
+struct Jar(Weak<HttpState>);
+
+impl hedgewren_gate::CookieJar for Jar {
+    fn lasting(&self, site: &str) -> Vec<String> {
+        let state = self.0.upgrade();
+        state.map_or_else(Vec::new, |state| state.cookie_jar.read().lasting(site))
+    }
+
+    fn put_back(&self, site: &str, cookies: Vec<String>) {
+        if let Some(state) = self.0.upgrade() {
+            state.cookie_jar.write().put_back(site, cookies);
+        }
+    }
+
+    fn empty(&self) {
+        if let Some(state) = self.0.upgrade() {
+            state.cookie_jar.write().clear_storage(None);
+        }
+    }
+}
+
 struct ResourceChannelManager {
     resource_manager: CoreResourceManager,
     config_dir: Option<PathBuf>,
@@ -266,6 +288,8 @@ impl ResourceChannelManager {
             self.ignore_certificate_errors,
             embedder_proxy,
         );
+        // Hedgewren patch 2
+        hedgewren_gate::use_jar(Arc::new(Jar(Arc::downgrade(&public_http_state))));
 
         let mut rx_set = GenericReceiverSet::new();
         let private_id = rx_set.add(private_receiver);

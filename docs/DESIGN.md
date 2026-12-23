@@ -19,11 +19,11 @@ A person chooses one of six sets, by day or by night. Each set is one row of ink
 | Name | Use it for |
 | --- | --- |
 | ground | Behind everything that isn't a page. |
-| shade | Buttons, bookmarks, and what is under the pointer. |
+| shade | Buttons, icons of websites, and what is under the pointer. |
 | paper | What can be written in, menus, and the one thing in front, such as the open tab. |
 | ink | Text and icons. A button that is chosen is filled with it. |
 | faded | Quiet text, and the lines around fields. |
-| picked | Behind selected text, and a button that is being pressed. |
+| picked | Behind selected text, a button that is being pressed, and the front of a folio. |
 | accent | Blocked requests. |
 
 | Set | ground | shade | paper | ink | faded | picked | accent |
@@ -49,12 +49,13 @@ Text on any of the first three has a contrast of at least 5 to 1, and tests chec
 | --- | --- | --- |
 | Name or clock on the start page, title of a whole page | Redaction 35 Bold, `title(text, 2.0)` | 57 |
 | Title of a panel | Redaction 35 Bold, `title(text, 1.0)` | 28.5 |
+| Name of a space, in the sidebar | Redaction 35 Bold, `printed_name()` | 28.5 |
 | Heading | Atkinson Hyperlegible Next, bold, `heading()` | 14.5 |
 | Everything that someone reads | Atkinson Hyperlegible Next, `body()` | 14.5 |
 | Rows, such as tabs | Atkinson Hyperlegible Next, `row()` | 13.5 |
 | Notes on the picture, keys | Atkinson Hyperlegible Next, `small()` | 12.5 |
 
-Redaction is printed in dots. At its two sizes, one of its dots is exactly 1 or 2 units wide, so it has no other sizes. Use it only for words that Hedgewren chooses. Addresses and names of websites are always in Atkinson Hyperlegible, because it shows the difference between I, l and 1, and that is how someone notices a fake address.
+Redaction is printed in dots. At its two sizes, one of its dots is exactly 1 or 2 units wide, so it has no other sizes. Use it only for words that Hedgewren or the person chooses, and never for one that a website chooses. Addresses and names of websites are always in Atkinson Hyperlegible, because it shows the difference between I, l and 1, and that is how someone notices a fake address.
 
 ## Shapes and distances
 
@@ -78,13 +79,31 @@ Redaction is printed in dots. At its two sizes, one of its dots is exactly 1 or 
 | `row` | For a list of things to go to. The one in front is paper. |
 | `chip`, `note` | For a button or a text that lies on the picture. |
 | `secret` | For a passphrase. |
+| `deletes` | For a button that deletes something nobody can bring back. It asks first. |
 | `keys` | For a keyboard shortcut. |
 
 Everything that can be pressed gets a line in ink when it has the keyboard, and a name for screen readers. Every change shows at once, so there is no button to save settings.
 
+## The sidebar
+
+A space is a place, and the sidebar shows what that means. At its top is a view of the scene that the space has on the start page. The next space has another scene and other colours, so someone knows where they are without reading. On the start page itself, the large picture goes on behind the top of the sidebar.
+
+From top to bottom, and each thing is in only one of these places:
+
+1. **The picture and the name of the space.** The picture ends in dots that get fewer, from `dots::rise`. In a low window it makes room for the rest. The name has the menu of the space.
+2. **The search bar**, if someone chose to have it here, on a card of paper with the buttons for the page. It shows whose page it is. While someone types, it grows over the page as far as the text needs.
+3. **The trail**: the icons of the six websites that were opened last, with dots between them. A new one comes first, and the others keep their order, because nobody finds an icon that moves.
+4. **Tabs**, on the bare ground, because they come and go.
+5. **What someone keeps**, on sheets of paper with a folded corner: one for the bookmarks, and one for each folio. They are at the bottom and grow upwards. A closed folio shows the icons of its first four pages, and has the edges of more sheets below it if there are more pages. While a bookmark is open, its row is also the row of its tab.
+6. **New tab**, the history and the settings.
+
+The wren of the app icon sits on the row of the page in front. The start page is no tab, so there it sits on "New tab". It is the only one in the window, and it never moves by itself.
+
+An icon looks the way its website drew it. If it can't be seen on the ground, such as a black one at night, it gets a tile in ink behind it. A website without an icon gets the first letter of its name.
+
 ## Pictures
 
-The pictures show famous places and fish. They are drawn in [`tools/scenes`](../tools/scenes) as 3D scenes with light, shadow and water, and then printed in the 12 inks of a set, with 640 by 400 dots. A photo can be a model for one, but is never used itself. The upper middle stays calm, because the name and the address are there.
+The pictures show famous places and fish. They are drawn in [`tools/scenes`](../tools/scenes) as 3D scenes with light, shadow and water, and then printed in the 12 inks of a set, with 640 by 400 dots. A photo can be a model for one, but is never used itself. The upper middle stays calm, because the name and the address are there. The views in the sidebar are parts of the same pictures, with fewer dots, from `strips.py`.
 
 The app icon is a wren in a hedge, from [`tools/icon`](../tools/icon). It has the same dots and inks.
 
@@ -95,6 +114,7 @@ The app icon is a wren in a hedge, from [`tools/icon`](../tools/icon). It has th
 - Only the first word gets a capital letter. No word is all capitals.
 - A message about a problem says what is wrong and what to do. It doesn't say sorry.
 - Say what Hedgewren can't do as clearly as what it can.
+- What someone puts pages into is a folio, and never a folder. It is an old word for a folded sheet of paper, and it leaves "folder" to the files on the computer. Only the code says `folder`.
 
 ## A new version
 

@@ -78,9 +78,16 @@ impl Site {
         while path(&self.requests.recv_timeout(Duration::from_secs(50)).unwrap()) != wanted {}
     }
 
-    /// The paths that were asked for until now.
+    /// The paths that were asked for until now, except for the icon of pages that name none. When
+    /// that comes is up to Servo.
     pub fn paths(&self) -> Vec<String> {
-        self.requests.try_iter().map(|request| path(&request).to_owned()).collect()
+        self.all_paths().into_iter().filter(|path| path != "/favicon.ico").collect()
+    }
+
+    pub fn all_paths(&self) -> Vec<String> {
+        let paths = self.requests.try_iter().map(|request| path(&request).to_owned());
+        // The browser may close while it connects for the icon. Then nothing arrives.
+        paths.filter(|path| !path.is_empty()).collect()
     }
 }
 

@@ -174,6 +174,18 @@ pub fn contrast(one: Color32, other: Color32) -> f32 {
     one.max(other) / one.min(other)
 }
 
+/// How light a colour looks, from 0 to 1.
+pub fn light(color: Color32) -> f32 {
+    lab(color).0[0]
+}
+
+/// Whether a drawing in one colour can be seen on another one: it is lighter, darker or has
+/// another colour. Texts need more than that.
+pub fn stands_out(one: Color32, other: Color32) -> bool {
+    let (Lab([_, a, b]), Lab([_, other_a, other_b])) = (lab(one), lab(other));
+    contrast(one, other) >= 2.0 || (a - other_a).hypot(b - other_b) >= 0.1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -43,6 +43,44 @@ use crate::image_cache::KeyCacheState::PipelineClosed;
 
 const MAX_SVG_DEPTH: u32 = 500;
 
+/// Hedgewren patch 4: the size in which Servo asks for the icon of a page, in `favicon.rs`.
+const ICON_SIZE: DeviceIntSize = DeviceIntSize::new(250, 250);
+
+/// Hedgewren patch 4: draws an image of that size at once.
+fn draw_icon(image: &VectorImageData) -> Option<RasterImage> {
+    let natural_size = image.svg_tree.size();
+    let (width, height) = (ICON_SIZE.width as u32, ICON_SIZE.height as u32);
+    let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
+    let transform = tiny_skia::Transform::from_scale(
+        width as f32 / natural_size.width(),
+        height as f32 / natural_size.height(),
+    );
+    // As below, a broken file can make this panic.
+    SUPPRESS_ABORT_IN_PANIC_HOOK.set(true);
+    let drawn = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        resvg::render(&image.svg_tree, transform, &mut pixmap.as_mut());
+    }));
+    SUPPRESS_ABORT_IN_PANIC_HOOK.set(false);
+    drawn.ok()?;
+    let bytes = pixmap.take();
+    Some(RasterImage {
+        metadata: ImageMetadata { width, height },
+        format: PixelFormat::RGBA8,
+        frames: vec![ImageFrame {
+            delay: None,
+            byte_range: 0..bytes.len(),
+            width,
+            height,
+        }],
+        bytes: Arc::new(bytes),
+        id: None,
+        cors_status: image.cors_status,
+        load_time: None,
+        is_opaque: false,
+        loop_count: None,
+    })
+}
+
 thread_local! {
     pub static SUPPRESS_ABORT_IN_PANIC_HOOK: Cell<bool> = const { Cell::new(false) };
 }
@@ -1077,6 +1115,28 @@ impl ImageCache for ImageCacheImpl {
             .or_default();
         if let Some(result) = entry.result.as_ref() {
             return RasterizationResult::Image(result.clone());
+        }
+
+        // Hedgewren patch 4: Servo wants to use an icon as soon as it is drawn, but nothing tells it
+        // when that is. So a website whose icon is an SVG had none. A picture in a page can have the
+        // same size, so this one gets a key too.
+        if requested_size == ICON_SIZE && svg_id.is_none() {
+            drop(store);
+            let icon = draw_icon(&vector_image);
+            let mut store = self.store.lock();
+            let key = store
+                .paint_api
+                .generate_image_key_blocking(store.webview_id);
+            let (Some(mut icon), Some(key)) = (icon, key) else {
+                store
+                    .rasterized_vector_images
+                    .remove(&(image_id, requested_size));
+                store.vector_images.remove(&image_id);
+                return RasterizationResult::InvalidSvgParameters;
+            };
+            set_webrender_image_key(&store.paint_api, &mut icon, key);
+            store.complete_load_svg(icon.clone(), image_id, requested_size);
+            return RasterizationResult::Image(icon);
         }
 
         if let Some(svg_id) = svg_id &&

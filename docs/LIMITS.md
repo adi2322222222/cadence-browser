@@ -42,9 +42,18 @@ If a name led to the internet and later leads to a device in your network, for e
 
 If you [let an AI agent use Hedgewren](AGENTS.md), a website can try to talk it into something. Hedgewren marks what comes from a website and leaves out most of what a person wouldn't see, but no AI resists every trick. The agent can't reach your cookies, bookmarks, clipboard or home network through the browser. What it knows from elsewhere, such as your files, it could still give away: opening an address is enough for that.
 
+## What Hedgewren deletes
+
+- **Files that you saved** stay in your Downloads folder, whatever you choose.
+- **Short memory** deletes the list of pages that you visited, but websites that you used can still have cookies here. Someone who can open Hedgewren on your computer sees where you are signed in.
+- **Deleted files** can sometimes be found on a disk with special tools. The ones of Hedgewren are encrypted. In Clean slate, the key is deleted too, but the same tools might find it, and then only your Windows account or your passphrase protects the rest.
+- **Two windows at once:** if you start Hedgewren twice and use the same website in both, what the last one saved counts.
+- **Windows and others** keep notes of their own, for example about which names of websites it looked up, and your internet provider can too.
+- **Sign-ins that end with the browser** end with it in every choice, as in other browsers. The website decides that.
+
 ## Your own computer
 
-A harmful program that you run can read your bookmarks and settings, because Windows opens the encrypted file for every program of yours. A passphrase helps only while Hedgewren is closed. Such a program can also change Hedgewren itself, because it is installed in your own folder. Files that you download stay on the disk, and Hedgewren doesn't scan them for viruses.
+A harmful program that you run can read your bookmarks, settings, history and sign-ins, because Windows opens the encrypted files for every program of yours. A passphrase helps only while Hedgewren is closed. Such a program can also change Hedgewren itself, because it is installed in your own folder. Files that you download stay on the disk, and Hedgewren doesn't scan them for viruses.
 
 ## What doesn't work yet
 
