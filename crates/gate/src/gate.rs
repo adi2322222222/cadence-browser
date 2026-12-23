@@ -810,6 +810,7 @@ mod tests {
 
     #[test]
     fn a_page_is_drawn_only_by_its_own_process() {
+        allow_names();
         let (shop, news) = (Process::in_tab(SHOP), Process::in_tab(NEWS));
         let page = PipelineId::new();
         assert!(news.gate.may_draw(page), "the browser hasn't heard of it yet");
