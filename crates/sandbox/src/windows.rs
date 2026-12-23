@@ -26,13 +26,11 @@ use windows_sys::Win32::System::JobObjects::{
     JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, SetInformationJobObject,
     TerminateJobObject,
 };
-use windows_sys::Win32::System::SystemServices::{
-    PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY, PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY_0,
-};
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, ExitThread, GetCurrentThread, GetExitCodeProcess, INFINITE,
-    InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+    EXTENDED_STARTUPINFO_PRESENT, ExitThread, GetCurrentProcess, GetCurrentThread,
+    GetExitCodeProcess, GetProcessMitigationPolicy, INFINITE, InitializeProcThreadAttributeList,
+    PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
@@ -73,6 +71,9 @@ const NO_NEW_MACHINE_CODE: u64 = always_on(36);
 const fn always_on(position: u32) -> u64 {
     1 << position
 }
+
+/// `DisallowWin32kSystemCalls` in `PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY`.
+const DISALLOW_WIN32K: u32 = 1;
 
 /// How long a page process may take to end before we end it.
 const ENDING_TIME: Duration = Duration::from_secs(5);
@@ -169,16 +170,26 @@ fn close_last_doors(first: &OwnedHandle) -> io::Result<()> {
 /// This can't be part of `MITIGATIONS`, because then the libraries that belong to win32k fail to
 /// load and the process doesn't start. Windows refuses it on a thread that has used win32k.
 fn give_up_windows() -> io::Result<()> {
-    let no_win32k = PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY {
-        Anonymous: PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY_0 { Flags: 1 },
-    };
-    let policy: *const PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY = &no_win32k;
-    // SAFETY: the pointer and the size describe `no_win32k`, which is the structure for this policy.
+    // The structure for this policy, PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY, is one number.
+    let mut flags = 0_u32;
+    // Windows 11 24H2 closes some other system calls in such a container from the start. Asking for
+    // win32k alone would mean to open those again, and Windows refuses that.
+    // SAFETY: the pointer and the size describe `flags`.
+    check(unsafe {
+        GetProcessMitigationPolicy(
+            GetCurrentProcess(),
+            ProcessSystemCallDisablePolicy,
+            (&raw mut flags).cast(),
+            size_of_val(&flags),
+        )
+    })?;
+    flags |= DISALLOW_WIN32K;
+    // SAFETY: as above.
     check(unsafe {
         SetProcessMitigationPolicy(
             ProcessSystemCallDisablePolicy,
-            policy.cast(),
-            size_of_val(&no_win32k),
+            (&raw const flags).cast(),
+            size_of_val(&flags),
         )
     })
 }
