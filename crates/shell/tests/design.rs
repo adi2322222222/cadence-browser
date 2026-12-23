@@ -26,7 +26,8 @@ fn only_a_few_files_decide_how_things_look() {
     for file in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
         let path = file.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap().to_owned();
-        let text = fs::read_to_string(&path).unwrap();
+        // Git may give the lines other ends on Windows.
+        let text = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
         // Tests can use what they want.
         let code = text.split("\n#[cfg(test)]\nmod tests").next().unwrap();
         for (line, code) in code.lines().enumerate() {
