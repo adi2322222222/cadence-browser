@@ -1,0 +1,35 @@
+# Cadence patch 1: SpiderMonkey 153.9.
+#
+# servo 0.9.0 requires mozjs =0.28.0, which is tied to SpiderMonkey 153.8. This is
+# the source of mozjs 0.29.1 (SpiderMonkey 153.9) with only the version number
+# changed, so Cargo accepts it. See docs/ENGINE_PATCHES.md.
+[package]
+name = "mozjs"
+version = "0.28.0"
+authors = ["The Servo Project Developers"]
+description = "Rust bindings to the Mozilla SpiderMonkey JavaScript engine."
+repository = "https://github.com/servo/mozjs/"
+license = "MPL-2.0"
+edition = "2021"
+publish = false
+
+[lib]
+doctest = false
+
+[features]
+default = ["jit", "libz-sys", "intl"]
+debugmozjs = ["mozjs_sys/debugmozjs"]
+profilemozjs = ["mozjs_sys/profilemozjs"]
+jit = ["mozjs_sys/jit"]
+jitspew = ["mozjs_sys/jitspew"]
+libz-sys = ["mozjs_sys/libz-sys"]
+libz-rs = ["mozjs_sys/libz-rs"]
+intl = ["mozjs_sys/intl"]
+crown = ["mozjs_sys/crown"]
+
+[dependencies]
+encoding_rs = "0.8.35"
+libc = "0.2"
+log = "0.4"
+mozjs_sys = "=153.9.0-0"
+num-traits = "0.2"

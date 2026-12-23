@@ -1,0 +1,17 @@
+[package]
+name = "cadence"
+description = "The Cadence browser window."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+cadence-engine.workspace = true
+cadence-sandbox.workspace = true
+winit.workspace = true
+
+[lints]
+workspace = true

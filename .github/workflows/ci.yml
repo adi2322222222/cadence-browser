@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [Cadence]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    name: Formatting and dependency checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --all --check
+      - uses: EmbarkStudios/cargo-deny-action@bf6969bd3a28ab1842040f7b8c52369e73543eba # v2.1.5
+
+  # Doesn't need Servo, so it finishes in minutes.
+  sandbox:
+    name: Page process lock-down (Windows)
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo clippy --locked -p cadence-sandbox --all-targets -- -D warnings
+      - run: cargo test --locked -p cadence-sandbox -- --nocapture
+
+  windows:
+    name: Browser (Windows)
+    runs-on: windows-2022
+    timeout-minutes: 350
+    # Let a running build finish, because the next one starts from its cache.
+    concurrency:
+      group: browser-windows-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      # Use the assembler output that ships with aws-lc-sys instead of installing NASM.
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show tool versions
+        run: |
+          rustup show active-toolchain
+          clang-cl --version
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          # A cold build takes a long time, so keep what finished even if a later step fails.
+          cache-on-failure: true
+      - name: Build
+        run: cargo build --release --locked --workspace --all-targets
+      - name: Test
+        run: cargo test --release --locked --workspace -- --nocapture
+      # `cargo test` finds these by itself, but the finished program looks for them next to it.
+      - name: Put the graphics libraries next to the program
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cp -v target/release/build/mozangle-*/out/{libEGL,libGLESv2}.dll target/release/
+      # Real websites can fail for their own reasons, so this step reports and never blocks.
+      - name: Open 20 real sites three times
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          for round in 1 2 3; do
+            tr -d '\r' < tests/sites.txt | xargs target/release/cadence.exe --check > "sites-$round.txt" 2> "sites-$round.log" &
+          done
+          # If a browser is stuck, show how far it got instead of waiting forever.
+          for wait in {1..150}; do
+            [ -n "$(jobs -r)" ] || break
+            sleep 10
+          done
+          taskkill //F //IM cadence.exe || true
+          {
+            echo '### 20 real sites, three rounds at the same time'
+            echo '```'
+            tail -n +1 sites-*.txt
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          tail -n 30 sites-*.log
+      - name: Open the window, measure it and close it
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: tests/try-window.ps1
+      - name: Keep the program for trying it out
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cadence-windows
+          path: |
+            target/release/cadence.exe
+            target/release/*.dll
+          retention-days: 14

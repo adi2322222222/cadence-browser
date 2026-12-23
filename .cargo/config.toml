@@ -1,0 +1,9 @@
+[env]
+# Match the stack size Servo uses in its own builds, so deeply nested pages don't crash.
+SERVO_STYLE_THREAD_STACK_SIZE_KB = "8192"
+# SpiderMonkey has to be built with clang on Windows.
+CC_x86_64_pc_windows_msvc = "clang-cl.exe"
+CXX_x86_64_pc_windows_msvc = "clang-cl.exe"
+
+[target.x86_64-pc-windows-msvc]
+linker = "lld-link.exe"
