@@ -112,7 +112,7 @@ impl Browser {
     ) -> Result<Self, SurfaceError> {
         // Screen readers have to be connected before the window appears.
         let attributes = Window::default_attributes()
-            .with_title("Hedgewren")
+            .with_title(hedgewren_core::NAME)
             // This leaves 1000 by 700 for the page, which the strict preset doesn't have to round.
             .with_inner_size(LogicalSize::new(1240.0, 765.0))
             .with_min_inner_size(LogicalSize::new(420.0, 320.0))
@@ -573,7 +573,7 @@ impl Browser {
     fn draw(&mut self) {
         *self.next_drawing.lock().unwrap_or_else(|error| error.into_inner()) = None;
         let title = self.tabs.front().filter(|tab| tab.page.is_some()).map(Tab::label);
-        let title = title.unwrap_or_else(|| "Hedgewren".to_owned());
+        let title = title.unwrap_or_else(|| hedgewren_core::NAME.to_owned());
         if self.title != title {
             self.window.set_title(&title);
             self.title = title;

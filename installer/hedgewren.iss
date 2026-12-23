@@ -1,22 +1,35 @@
 ; Makes the setup program, for a person who installs Hedgewren and for updates:
 ;
-;   ISCC /DVersion=0.1.0 /DProgram=C:\path\to\folder installer\hedgewren.iss
+;   ISCC /DVersion=0.1.0 /DNumber=0.1.0 /DProgram=C:\path\to\folder installer\hedgewren.iss
 ;
+; /DDev makes the one of Hedgewren Dev, which can be installed next to Hedgewren. `Number` is the
+; version without words, because Windows wants only numbers in the details of a file.
 ; installer/build.ps1 fills the folder `Program` and calls this. Hedgewren goes into the person's own
 ; folder, so neither the setup nor an update needs administrator rights.
 ;
 ; A person sees one page with one button, and then the browser. The license asks nothing of someone
 ; who only uses the program, so there is no page to agree to.
 
-#define Name "Hedgewren"
+; Windows recognises an installed copy by its `Id`, so that never changes. The program itself knows
+; its name from crates/core/src/edition.rs.
+#ifdef Dev
+  #define Name "Hedgewren Dev"
+  #define Id "{{D90F4E1B-3C57-4B0A-8E52-6A7C1F9B2D48}"
+  #define Picture "hedgewren-dev"
+  #define About "The newest work on Hedgewren, to try it out"
+#else
+  #define Name "Hedgewren"
+  #define Id "{{7C0C8A52-5B0E-4B0F-9C6B-2F1D9B1B6E37}"
+  #define Picture "hedgewren"
+  #define About "A private web browser"
+#endif
 
 [Setup]
-; Windows recognises the installed copy by this, so it never changes.
-AppId={{7C0C8A52-5B0E-4B0F-9C6B-2F1D9B1B6E37}
+AppId={#Id}
 AppName={#Name}
 AppVersion={#Version}
 AppPublisherURL=https://github.com/adi2322222222/cadence-browser
-VersionInfoVersion={#Version}
+VersionInfoVersion={#Number}
 DefaultDirName={userpf}\{#Name}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
@@ -27,10 +40,10 @@ DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
 DisableFinishedPage=yes
-SetupIconFile=hedgewren.ico
+SetupIconFile={#Picture}.ico
 UninstallDisplayIcon={app}\hedgewren.exe
 WizardStyle=modern
-WizardSmallImageFile=hedgewren.bmp
+WizardSmallImageFile={#Picture}.bmp
 Compression=lzma2/max
 SolidCompression=yes
 ; Restarting programs by itself could close windows of Hedgewren that someone is using.
@@ -40,7 +53,7 @@ OutputBaseFilename=hedgewren-setup
 [Messages]
 SetupWindowTitle=Install {#Name}
 WizardSelectTasks=Install {#Name}
-SelectTasksDesc=A private web browser
+SelectTasksDesc={#About}
 SelectTasksLabel2={#Name} goes into your own folder and opens as soon as it is installed.
 
 [Files]

@@ -1,4 +1,5 @@
 # Builds a release and leaves it as a draft. docs/RELEASING.md says what a person does then.
+# The main branch gives Hedgewren, and the branch `dev` gives Hedgewren Dev.
 name: Release
 
 on:
@@ -9,7 +10,7 @@ permissions: {}
 jobs:
   build:
     name: Build (Windows)
-    if: github.ref == 'refs/heads/Cadence'
+    if: github.ref == 'refs/heads/Cadence' || github.ref == 'refs/heads/dev'
     runs-on: windows-2022
     timeout-minutes: 350
     permissions:
@@ -20,7 +21,7 @@ jobs:
     env:
       AWS_LC_SYS_PREBUILT_NASM: "1"
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
-      HEDGEWREN_UPDATE_ADDRESS: https://github.com/${{ github.repository }}/releases/latest/download
+      NAME: ${{ github.ref == 'refs/heads/dev' && 'Hedgewren Dev' || 'Hedgewren' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,7 +37,20 @@ jobs:
             "updates=true" >> $env:GITHUB_OUTPUT
           }
           $package = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq hedgewren
-          "version=$($package.version)" >> $env:GITHUB_OUTPUT
+          $version = $package.version
+          $address = "https://github.com/$env:GITHUB_REPOSITORY/releases"
+          if ($env:NAME -eq "Hedgewren Dev") {
+            # Many builds of Hedgewren Dev have the same number in Cargo.toml.
+            $version += "-dev.$env:GITHUB_RUN_NUMBER"
+            "HEDGEWREN_DEV=1" >> $env:GITHUB_ENV
+            "HEDGEWREN_VERSION=$version" >> $env:GITHUB_ENV
+            # GitHub's "latest" is always Hedgewren, so the newest one of Dev has a fixed place.
+            $address += "/download/hedgewren-dev"
+          } else {
+            $address += "/latest/download"
+          }
+          "HEDGEWREN_UPDATE_ADDRESS=$address" >> $env:GITHUB_ENV
+          "version=$version" >> $env:GITHUB_OUTPUT
       # No cache here: a pull request could have put something into it.
       - run: cargo build --release --locked --workspace
       - run: cargo test --release --locked --workspace
@@ -49,12 +63,12 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           installer/build.ps1 -Version $env:VERSION -Out release
-          cargo run --release --locked -p hedgewren-updater --example release -- note $env:VERSION release
+          cargo run --release --locked -p hedgewren-updater --example release -- $($env:HEDGEWREN_DEV ? "note-dev" : "note") $env:VERSION release
           cargo install --locked cargo-cyclonedx@0.5.10
           cargo cyclonedx --manifest-path crates/shell/Cargo.toml --format json --target x86_64-pc-windows-msvc --override-filename hedgewren-parts.cdx
           Copy-Item crates/shell/hedgewren-parts.cdx.json release/
           Get-ChildItem release
-          tests/install.ps1 -Setup release/hedgewren-setup.exe
+          tests/install.ps1 -Setup release/hedgewren-setup.exe -Name $env:NAME
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release
@@ -89,5 +103,11 @@ jobs:
           if [ "$UPDATES" != true ]; then
             notes+=$'\n\n'"This is a test version. It doesn't update itself, so come back here for the next one."
           fi
+          name="Hedgewren $VERSION"
+          options=()
+          if [ "$GITHUB_REF" = refs/heads/dev ]; then
+            name="Hedgewren Dev ${VERSION}"
+            options=(--prerelease)
+          fi
           gh release create "v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --draft --title "Hedgewren $VERSION" --notes "$notes" --generate-notes
+            --draft "${options[@]}" --title "$name" --notes "$notes" --generate-notes
