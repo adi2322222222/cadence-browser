@@ -3,31 +3,29 @@ on: {push: {branches: [claude/try-window]}}
 permissions: {actions: read, contents: read}
 jobs:
   t:
-    strategy: {fail-fast: false, matrix: {os: [windows-2022, windows-2025], run: ["51407180354 hedgewren-setup-dev", "51394678504 hedgewren-setup-preview"]}}
+    strategy: {fail-fast: false, matrix: {os: [windows-2022, windows-2025], name: ["Hedgewren", "Hedgewren Dev"]}}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
+    env: {GH_TOKEN: "${{ github.token }}", NAME: "${{ matrix.name }}"}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      # The program from an earlier build, in a setup program with the new script.
       - run: |
-          $id, $name = "${{ matrix.run }}" -split " "
-          gh run download $id --repo ${{ github.repository }} --name $name --dir s
-          Start-Process s/hedgewren-setup.exe "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
-          $exe = (Get-Item "$env:LOCALAPPDATA\Programs\Hedgewren*\hedgewren.exe").FullName
-          function Open($share) { try { [IO.File]::Open($exe, "Open", "ReadWrite", $share).Dispose(); "free" } catch { $_.Exception.InnerException.Message -replace "'.*'" } }
-          function Look($what) {
-            $start = Get-Date
-            for ($i = 0; $i -lt 60; $i++) {
-              $alone = Open None; $shared = Open ReadWrite
-              $left = @(Get-Process hedgewren -ErrorAction SilentlyContinue).Id -join ","
-              $line = "alone: $alone | shared: $shared | left: $left"
-              if ($line -ne $last) { "$what +$([int]((Get-Date) - $start).TotalMilliseconds) ms $line"; $last = $line }
-              if ($alone -eq "free" -and $i -gt 10) { break }
-              Start-Sleep -Milliseconds 250
-            }
-          }
-          foreach ($n in 1..4) {
-            $w = Start-Process $exe -PassThru; Start-Sleep 5; [void]$w.CloseMainWindow(); [void]$w.WaitForExit(20000); Look "window $n"
-            Start-Process $exe "--check","https://www.wikipedia.org/","https://github.com/" -Wait; Look "check $n"
-          }
-          Start-Process (Join-Path (Split-Path $exe) unins000.exe) "/VERYSILENT","/SUPPRESSMSGBOXES","/LOG=$PWD\log.txt" -Wait; Start-Sleep 5
-          "still there: $(Test-Path $exe)"; Get-Content log.txt -ErrorAction SilentlyContinue | Select-Object -First 40
-        env: {GH_TOKEN: "${{ github.token }}"}
+          gh run download 51407180354 --repo ${{ github.repository }} --name hedgewren-setup-dev --dir old
+          Start-Process old/hedgewren-setup.exe "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          $from = "$env:LOCALAPPDATA\Programs\Hedgewren Dev"; $program = New-Item -ItemType Directory program
+          Copy-Item "$from\*.exe","$from\*.dll" $program -Exclude unins*
+          Start-Process "$from\unins000.exe" "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait; Start-Sleep 6; Remove-Item -Recurse -Force $from -ErrorAction SilentlyContinue
+          $options = @("/DVersion=0.0.3-dev.1", "/DNumber=0.0.3", "/DProgram=$program", "/O$PWD\setup"); if ($env:NAME -ne "Hedgewren") { $options += "/DDev" }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q @options installer\hedgewren.iss
+          if ($LASTEXITCODE) { throw "It doesn't compile." }
+          tests/install.ps1 -Setup setup/hedgewren-setup.exe -Name $env:NAME | Where-Object { $_ -notlike "PICTURE installed*" }
+      - if: ${{ !cancelled() }}
+        run: |
+          Start-Process setup/hedgewren-setup.exe "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          $folder = "$env:LOCALAPPDATA\Programs\$env:NAME"
+          $window = Start-Process "$folder\hedgewren.exe" -PassThru; Start-Sleep 5
+          Start-Process "$folder\unins000.exe" "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait; Start-Sleep 3
+          if (-not (Test-Path "$folder\hedgewren.exe") -or $window.HasExited) { throw "It was removed while it ran." }
+          "ok: nothing removes it while it runs"

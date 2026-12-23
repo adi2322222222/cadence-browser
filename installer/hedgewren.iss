@@ -101,19 +101,37 @@ begin
       Result := True;
 end;
 
-// Windows doesn't let anyone write to a program that is running.
-function IsRunning: Boolean;
+function CanOpen(Share: Word): Boolean;
 var
   Browser: String;
 begin
   Browser := ExpandConstant('{app}\hedgewren.exe');
-  Result := False;
+  Result := True;
   if FileExists(Browser) then
     try
-      TFileStream.Create(Browser, fmOpenReadWrite).Free;
+      TFileStream.Create(Browser, fmOpenReadWrite or Share).Free;
     except
-      Result := True;
+      Result := False;
     end;
+end;
+
+// Windows doesn't let anyone write to a program that is running.
+function IsRunning: Boolean;
+begin
+  Result := not CanOpen(fmShareDenyNone);
+end;
+
+// Windows itself, such as its virus scanner, often reads a program for some seconds after it ended.
+procedure WaitForReaders;
+var
+  Waited: Integer;
+begin
+  Waited := 0;
+  while not IsRunning and not CanOpen(fmShareExclusive) and (Waited < LongestWait) do
+  begin
+    Sleep(200);
+    Waited := Waited + 1;
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -134,6 +152,7 @@ end;
 
 function InitializeUninstall: Boolean;
 begin
+  WaitForReaders;
   Result := not IsRunning;
   if not Result then
     SuppressibleMsgBox('{#Name} is open. Close all its windows first.', mbError, MB_OK, IDOK);
@@ -142,7 +161,7 @@ end;
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 begin
   if (Step = usPostUninstall) and
-    (SuppressibleMsgBox('Do you also want to delete your bookmarks, history, sign-ins and settings?',
+    (SuppressibleMsgBox('Do you also want to delete your bookmarks and settings?',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES) then
     DelTree(ExpandConstant('{localappdata}\{#Name}'), True, True, True);
 end;
