@@ -404,8 +404,8 @@ impl Browser {
                             tab.offers.push(download);
                         }
                     }
-                    PageEvent::Requested { url, blocked } => {
-                        if tab.add_request(url, blocked) {
+                    PageEvent::Requested { url, blocked, is_page } => {
+                        if tab.add_request(url, blocked, is_page) {
                             self.session.add(blocked);
                         }
                     }

@@ -52,8 +52,8 @@ pub struct ServoHttpConnector {
     inner: HyperHttpConnector<Lookup>,
 }
 
-/// Cadence patch 4: looks up names, and tells the gate where they lead. This is the lookup whose
-/// answer the browser connects to, so no website can show the gate another one.
+/// Cadence patch 4: looks up names, tells the gate where they lead, and connects only to the
+/// addresses that the gate leaves.
 #[derive(Clone)]
 struct Lookup;
 
@@ -71,11 +71,9 @@ impl Service<Name> for Lookup {
     }
 }
 
-async fn look_up(name: &str) -> io::Result<Vec<SocketAddr>> {
-    let addresses: Vec<_> = tokio::net::lookup_host((name, 0)).await?.collect();
-    let ips: Vec<_> = addresses.iter().map(SocketAddr::ip).collect();
-    cadence_gate::learn(name, &ips);
-    Ok(addresses)
+pub(crate) async fn look_up(name: &str) -> io::Result<Vec<SocketAddr>> {
+    let found = tokio::net::lookup_host((name, 0)).await?.collect();
+    Ok(cadence_gate::learn(name, found))
 }
 
 /// Cadence patch 4: finds out where a name leads. A name in the list of hosts for tests counts as

@@ -27,7 +27,7 @@ use net_traits::request::{RequestBuilder, RequestMode};
 use net_traits::{CookieSource, MessageData, WebSocketDomAction, WebSocketNetworkEvent};
 use profile_traits::generic_callback::GenericCallback as ProfileGenericCallback;
 use servo_base::generic_channel::CallbackSetter;
-use servo_url::ServoUrl;
+use servo_url::{Host, ServoUrl};
 use tokio::net::TcpStream;
 use tokio::select;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -40,7 +40,7 @@ use tungstenite::{ClientRequestBuilder, Message};
 use cadence_gate::Cookies;
 
 use crate::async_runtime::spawn_task;
-use crate::connector::TlsConfig;
+use crate::connector::{TlsConfig, look_up};
 use crate::cookie::ServoCookie;
 use crate::hosts::replace_host;
 use crate::http_loader::HttpState;
@@ -338,7 +338,14 @@ pub(crate) async fn start_websocket(
     // Race the entire connection attempt (including DNS, TCP and TLS) against
     // cancellation, so a stalled handshake cannot retain the DOM callback.
     let connection = async {
-        let try_socket = TcpStream::connect((&*domain.to_string(), port)).await;
+        // Cadence patch 4: the same rules about names as for any other connection.
+        let mut addresses = match domain {
+            Host::Domain(name) => look_up(name).await.map_err(Error::Io)?,
+            Host::Ipv4(address) => vec![(address, port).into()],
+            Host::Ipv6(address) => vec![(address, port).into()],
+        };
+        addresses.iter_mut().for_each(|address| address.set_port(port));
+        let try_socket = TcpStream::connect(&*addresses).await;
         let socket = try_socket.map_err(Error::Io)?;
         let connector = TlsConnector::from(Arc::new(tls_config));
 

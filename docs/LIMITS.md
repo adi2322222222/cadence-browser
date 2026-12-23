@@ -34,6 +34,10 @@ There is no sandbox on Linux. We only use Linux for testing.
 
 **Faster scripts:** the lightning bolt gives a website the JIT and WebAssembly, the parts that attackers use most. The sandbox stays on. A page that is already open keeps its setting until it loads again.
 
+## Devices at home and at work
+
+If a name led to the internet and later leads to a device in your network, for example because you joined the network of your office, it doesn't open until you restart Cadence. Without this rule, a website could lead its own name to one of your devices and send something there.
+
 ## Your own computer
 
 A harmful program that you run can read your bookmarks and settings, because Windows opens the encrypted file for every program of yours. A passphrase helps only while Cadence is closed. Such a program can also change Cadence itself, because it is installed in your own folder. Files that you download stay on the disk, and Cadence doesn't scan them for viruses.

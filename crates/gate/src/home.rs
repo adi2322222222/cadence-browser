@@ -2,16 +2,20 @@
 //!
 //! For most, the address says it. But anyone can give a name on the internet to a device at home,
 //! as many storage boxes do, so the browser also remembers where names led.
+//!
+//! The owner of a name can lead it somewhere else at any time. So a name that ever led to the
+//! internet leads nowhere else until the browser restarts. Otherwise a website could be looked up
+//! once for the rules, and lead to a device at home a moment later.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use net_traits::request::Request;
 use servo_url::Host;
 
-/// How long the browser trusts what it knows about a name before it looks again. A laptop can move
+/// How long the browser believes that a name leads home before it looks again. A laptop can move
 /// to another network, and a hotel may lead every name to its own sign-in page at first.
 const FRESH: Duration = Duration::from_secs(60);
 
@@ -20,23 +24,25 @@ static NAMES: LazyLock<Mutex<Names>> = LazyLock::new(Mutex::default);
 #[derive(Default)]
 struct Names(HashMap<String, Name>);
 
-struct Name {
-    leads_home: bool,
-    /// Whether it ever led to the internet. A page from there may still be open, and its owner
-    /// could now lead the name to a device at home to get the rights of that device.
-    was_outside: bool,
-    looked_up: Instant,
+enum Name {
+    Outside,
+    AtHome { since: Instant },
 }
 
 impl Names {
-    fn learn(&mut self, name: &str, addresses: &[IpAddr], now: Instant) {
-        if addresses.is_empty() {
-            return;
+    /// Remembers where a name leads, and returns the addresses that the browser may connect to.
+    fn learn(&mut self, name: &str, found: Vec<SocketAddr>, now: Instant) -> Vec<SocketAddr> {
+        if found.is_empty() || is_nearby(&Host::Domain(name.to_owned())) {
+            return found;
         }
-        let leads_home = addresses.iter().all(|address| is_nearby(&host(*address)));
-        let was_outside = self.0.get(key(name)).is_some_and(|name| name.was_outside);
-        let name_now = Name { leads_home, was_outside: was_outside || !leads_home, looked_up: now };
-        self.0.insert(key(name).to_owned(), name_now);
+        let is_at_home = |address: &SocketAddr| is_nearby(&host(address.ip()));
+        let was_outside = matches!(self.0.get(key(name)), Some(Name::Outside));
+        if !was_outside && found.iter().all(is_at_home) {
+            self.0.insert(key(name).to_owned(), Name::AtHome { since: now });
+            return found;
+        }
+        self.0.insert(key(name).to_owned(), Name::Outside);
+        found.into_iter().filter(|address| !is_at_home(address)).collect()
     }
 
     fn is_known(&self, name: &str) -> bool {
@@ -44,21 +50,19 @@ impl Names {
     }
 
     fn is_outdated(&self, name: &str, now: Instant) -> bool {
-        self.0.get(key(name)).is_some_and(|name| now.duration_since(name.looked_up) >= FRESH)
+        matches!(self.0.get(key(name)), Some(Name::AtHome { since })
+            if now.duration_since(*since) >= FRESH)
     }
 
-    fn leads_home(&self, name: &str) -> bool {
-        self.0.get(key(name)).is_some_and(|name| name.leads_home)
-    }
-
-    fn is_from_home(&self, name: &str) -> bool {
-        self.0.get(key(name)).is_some_and(|name| name.leads_home && !name.was_outside)
+    fn is_at_home(&self, name: &str) -> bool {
+        matches!(self.0.get(key(name)), Some(Name::AtHome { .. }))
     }
 }
 
-/// Tells the browser where a name leads. The network calls this for every name it looks up.
-pub fn learn(name: &str, addresses: &[IpAddr]) {
-    names(|names| names.learn(name, addresses, Instant::now()));
+/// Tells the browser where a name leads, and returns the addresses that it may connect to. The
+/// network calls this for every name it looks up.
+pub fn learn(name: &str, found: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    names(|names| names.learn(name, found, Instant::now()))
 }
 
 /// The name in the address of `request`, if the browser never looked it up. Until it does, nobody
@@ -67,7 +71,8 @@ pub fn unknown_name(request: &Request) -> Option<String> {
     name(request).filter(|name| !names(|names| names.is_known(name)))
 }
 
-/// The name in the address of `request`, if the browser looked it up too long ago.
+/// The name in the address of `request`, if it led home when the browser looked it up, but that
+/// was a while ago.
 pub fn outdated_name(request: &Request) -> Option<String> {
     name(request).filter(|name| names(|names| names.is_outdated(name, Instant::now())))
 }
@@ -84,14 +89,9 @@ fn name(request: &Request) -> Option<String> {
     }
 }
 
-/// Whether a request for this host reaches something at home, as far as the browser knows.
-pub(crate) fn leads_home(host: &Host) -> bool {
-    is_nearby(host) || matches!(host, Host::Domain(name) if names(|names| names.leads_home(name)))
-}
-
-/// Whether a page of this host came from home.
-pub(crate) fn is_from_home(host: &Host) -> bool {
-    is_nearby(host) || matches!(host, Host::Domain(name) if names(|names| names.is_from_home(name)))
+/// Whether this is something at home, as far as the browser knows.
+pub(crate) fn is_at_home(host: &Host) -> bool {
+    is_nearby(host) || matches!(host, Host::Domain(name) if names(|names| names.is_at_home(name)))
 }
 
 fn names<T>(ask: impl FnOnce(&mut Names) -> T) -> T {
@@ -150,8 +150,8 @@ fn is_shared(address: Ipv4Addr) -> bool {
 mod tests {
     use super::*;
 
-    const ROUTER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 0, 1));
-    const OUTSIDE: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
+    const ROUTER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 0, 1)), 0);
+    const OUTSIDE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)), 0);
 
     #[test]
     fn addresses_of_private_networks_are_at_home() {
@@ -170,22 +170,23 @@ mod tests {
     fn a_name_is_at_home_only_if_all_of_its_addresses_are() {
         let mut names = Names::default();
         let now = Instant::now();
-        names.learn("nas.example.", &[], now);
+        let private = "[fd00::1]:0".parse().unwrap();
+        assert_eq!(names.learn("nas.example.", vec![], now), []);
         assert!(!names.is_known("nas.example"));
-        names.learn("nas.example.", &[ROUTER, IpAddr::V6("fd00::1".parse().unwrap())], now);
-        assert!(names.leads_home("nas.example") && names.is_from_home("nas.example"));
-        names.learn("nas.example", &[ROUTER, OUTSIDE], now);
-        assert!(names.is_known("nas.example") && !names.leads_home("nas.example"));
+        assert_eq!(names.learn("nas.example.", vec![ROUTER, private], now), [ROUTER, private]);
+        assert!(names.is_at_home("nas.example"));
+        assert_eq!(names.learn("nas.example", vec![ROUTER, OUTSIDE], now), [OUTSIDE]);
+        assert!(names.is_known("nas.example") && !names.is_at_home("nas.example"));
     }
 
     #[test]
-    fn a_website_cant_get_the_rights_of_a_device_by_leading_its_name_there() {
+    fn a_website_cant_lead_its_name_to_a_device_later() {
         let mut names = Names::default();
         let now = Instant::now();
-        names.learn("evil.example", &[ROUTER], now);
-        names.learn("evil.example", &[OUTSIDE], now);
-        names.learn("evil.example", &[ROUTER], now);
-        assert!(names.leads_home("evil.example") && !names.is_from_home("evil.example"));
+        names.learn("evil.example", vec![ROUTER], now);
+        names.learn("evil.example", vec![OUTSIDE], now);
+        assert_eq!(names.learn("evil.example", vec![ROUTER], now), []);
+        assert!(!names.is_at_home("evil.example"));
     }
 
     #[test]
@@ -193,9 +194,16 @@ mod tests {
         let mut names = Names::default();
         let now = Instant::now();
         assert!(!names.is_outdated("nas.example", now));
-        names.learn("nas.example", &[ROUTER], now);
+        names.learn("nas.example", vec![ROUTER], now);
         assert!(!names.is_outdated("nas.example", now));
         // What it knows counts until the new answer is here, so there is no moment without a rule.
-        assert!(names.is_outdated("nas.example", now + FRESH) && names.leads_home("nas.example"));
+        assert!(names.is_outdated("nas.example", now + FRESH) && names.is_at_home("nas.example"));
+    }
+
+    #[test]
+    fn a_name_that_says_where_it_leads_needs_no_rule() {
+        let mut names = Names::default();
+        assert_eq!(names.learn("printer", vec![OUTSIDE], Instant::now()), [OUTSIDE]);
+        assert!(!names.is_known("printer") && is_at_home(&Host::Domain("printer".to_owned())));
     }
 }

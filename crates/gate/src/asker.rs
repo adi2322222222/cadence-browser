@@ -3,7 +3,7 @@
 use http::{HeaderMap, HeaderName, HeaderValue};
 use net_traits::request::{Destination, Origin, Request};
 
-use crate::home::{is_from_home, leads_home};
+use crate::home::is_at_home;
 use crate::{site, tab};
 
 /// Only the browser's copy of a request has this. It never goes to a website.
@@ -29,8 +29,8 @@ impl Asker {
             Origin::Origin(origin) => Some(origin),
             Origin::Client => None,
         });
-        let is_page_from_home = page.and_then(|page| page.host()).is_some_and(is_from_home);
-        let to_home = request.current_url().host().is_some_and(|host| leads_home(&host.to_owned()));
+        let is_page_from_home = page.and_then(|page| page.host()).is_some_and(is_at_home);
+        let to_home = request.current_url().host().is_some_and(|host| is_at_home(&host.to_owned()));
 
         if request.destination == Destination::Document {
             // The gate writes down which site asked for a page, unless the person did.
@@ -48,7 +48,7 @@ impl Asker {
         }
         // The page around it has to be from home too, or belong to the same owner.
         let is_tab_from_home =
-            tab(request).is_some_and(|tab| is_from_home(&tab) || page.and_then(site) == Some(tab));
+            tab(request).is_some_and(|tab| is_at_home(&tab) || page.and_then(site) == Some(tab));
         if to_home && !(is_page_from_home && is_tab_from_home) {
             Self::Stranger
         } else {
@@ -141,8 +141,8 @@ mod tests {
             unknown_name(&request(NAS, Destination::Image, NEWS).build()).as_deref(),
             Some("nas.family.example")
         );
-        learn("nas.family.example", &["192.168.0.7".parse().unwrap()]);
-        learn("www.family.example", &["203.0.113.7".parse().unwrap()]);
+        learn("nas.family.example", vec!["192.168.0.7:0".parse().unwrap()]);
+        learn("www.family.example", vec!["203.0.113.7:0".parse().unwrap()]);
         assert_eq!(unknown_name(&request(NAS, Destination::Image, NEWS).build()), None);
 
         for kind in [Destination::None, Destination::Image, Destination::IFrame] {

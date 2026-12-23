@@ -58,6 +58,8 @@ pub enum PageEvent {
     Requested {
         url: Url,
         blocked: bool,
+        /// Whether this is the page itself and not a part of it.
+        is_page: bool,
     },
     /// The page opened another page, which needs a tab of its own.
     Opened(Page),
@@ -497,13 +499,13 @@ impl WebViewDelegate for Listener {
             self.moving_on.set(matches!(outcome, Outcome::Replaced { .. }));
         }
         match outcome {
-            Outcome::Sent => self.push(PageEvent::Requested { url, blocked: false }),
+            Outcome::Sent => self.push(PageEvent::Requested { url, blocked: false, is_page }),
             Outcome::Blocked => {
                 if is_page {
                     let why = Failure::Blocked;
                     self.push(PageEvent::Failed { address: url.clone(), why });
                 }
-                self.push(PageEvent::Requested { url, blocked: true });
+                self.push(PageEvent::Requested { url, blocked: true, is_page });
             }
             Outcome::Replaced { by, asked_by_person } => {
                 if asked_by_person {
