@@ -173,6 +173,26 @@ fn what(step: &str, error: &Error) -> Error {
 /// This can't be part of `MITIGATIONS`, because then the libraries that belong to win32k fail to
 /// load and the process doesn't start. Windows refuses it on a thread that has used win32k.
 fn give_up_windows() -> io::Result<()> {
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtSetInformationProcess(process: isize, class: i32, data: *const [u32; 2], size: u32) -> i32;
+        fn NtQueryInformationProcess(process: isize, class: i32, data: *mut [u32; 2], size: u32, got: *mut u32) -> i32;
+    }
+    // SAFETY: a try.
+    unsafe {
+        let mut now = [4, 0];
+        let q = NtQueryInformationProcess(-1, 52, &mut now, 8, null_mut());
+        println!("  before: {q:x} {now:?}");
+        let how = env::var("RUST_LOG").unwrap_or_default();
+        if how == "nt" {
+            println!("  direct: {:x}", NtSetInformationProcess(-1, 52, &[4, 1], 8));
+        }
+        if how == "parent" {
+            thread::sleep(Duration::from_millis(800));
+        }
+        let q = NtQueryInformationProcess(-1, 52, &mut now, 8, null_mut());
+        println!("  after: {q:x} {now:?}");
+    }
     let no_win32k = PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY {
         Anonymous: PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY_0 { Flags: 1 },
     };
@@ -304,6 +324,15 @@ fn start(
             &mut started,
         )
     })?;
+    if env::var("RUST_LOG").is_ok_and(|how| how == "parent") {
+        #[link(name = "ntdll")]
+        unsafe extern "system" {
+            fn NtSetInformationProcess(process: HANDLE, class: i32, data: *const [u32; 2], size: u32) -> i32;
+        }
+        thread::sleep(Duration::from_millis(400));
+        // SAFETY: a try.
+        println!("  by the browser: {:x}", unsafe { NtSetInformationProcess(started.hProcess, 52, &[4, 1], 8) });
+    }
     // SAFETY: Windows just gave us these two handles.
     unsafe {
         drop(OwnedHandle::from_raw_handle(started.hThread));

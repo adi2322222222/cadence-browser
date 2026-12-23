@@ -17,15 +17,9 @@ fn main() {
         }
         return;
     }
-    let all = "m8,m12,m16,m20,m24,m32,m36,m44,m48,m52,m56,m60";
-    let mut tries: Vec<(String, &str)> = ["", "job", "child", "container,lpac", "lpac", "mitigations", "+m28", all]
-        .into_iter().chain(all.split(',')).map(|off| (off.to_owned(), "255")).collect();
-    tries.push(("job,child,container,lpac,mitigations".into(), "255"));
-    tries.push(("job,child,mitigations".into(), "255"));
-    tries.push(("job,child,container,lpac".into(), "255"));
-    tries.push(("".into(), "0"));
-    for (off, ui) in tries {
-        let output = Command::new(std::env::current_exe().unwrap()).env("TRY_OFF", off).env("TRY_UI", ui).output().unwrap();
+    for (how, off, ui) in [("api", "", "255"), ("nt", "", "255"), ("parent", "", "255"), ("nt", "+m28", "255"), ("parent", "lpac", "255"), ("nt", "lpac", "255")] {
+        println!("--- {how}");
+        let output = Command::new(std::env::current_exe().unwrap()).env("TRY_OFF", off).env("TRY_UI", ui).env("RUST_LOG", how).output().unwrap();
         print!("{}{}", String::from_utf8_lossy(&output.stderr), String::from_utf8_lossy(&output.stdout));
     }
 }
