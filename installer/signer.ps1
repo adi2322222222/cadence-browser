@@ -16,6 +16,17 @@ function Invoke-Signer([string]$Passphrase) {
     if ($LASTEXITCODE -ne 0) { throw "The signer didn't work." }
 }
 
+# Says in a window how it went, because the console can be hidden.
+# With -Ask it has the buttons Yes and No, and returns whether someone pressed Yes.
+function Show-Message([string]$Text, [switch]$Ask) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $front = New-Object Windows.Forms.Form -Property @{ TopMost = $true }
+    $buttons = if ($Ask) { "YesNo" } else { "OK" }
+    $answer = [Windows.Forms.MessageBox]::Show($front, $Text, "Hedgewren key", $buttons)
+    $front.Dispose()
+    if ($Ask) { $answer -eq "Yes" }
+}
+
 # Asks for the passphrase in a window. Returns nothing if someone closes it.
 function Read-Passphrase([switch]$New) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
