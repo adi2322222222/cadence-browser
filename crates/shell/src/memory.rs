@@ -210,7 +210,7 @@ impl Memory {
         Self::open_at(folder.join("Hedgewren").join("vault"))
     }
 
-    fn open_at(path: PathBuf) -> Self {
+    pub fn open_at(path: PathBuf) -> Self {
         let mut memory = Self { path, vault: None, contents: Contents::default(), problem: None };
         memory.load(None);
         memory
