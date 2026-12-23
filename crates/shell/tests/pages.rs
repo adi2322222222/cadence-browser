@@ -220,11 +220,10 @@ fn a_blocked_page_asks_for_nothing() {
     let addresses = [site.address(), format!("{}later", site.address())];
     let output = run(hedgewren(&addresses.each_ref().map(String::as_str), temporary.path()));
     assert!(stdout(&output).contains("Blocked"));
-    let mut paths = site.all_paths();
+    let mut paths = site.paths();
     paths.sort();
-    paths.dedup();
-    assert_eq!(paths, ["/", "/done", "/favicon.ico", "/later", "/until-done"]);
-    assert!(tracker.all_paths().is_empty());
+    assert_eq!(paths, ["/", "/done", "/later", "/until-done"]);
+    assert_eq!(tracker.all_paths(), [""; 0]);
 }
 
 #[test]
