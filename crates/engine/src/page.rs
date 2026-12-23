@@ -238,6 +238,8 @@ impl Page {
         }
         if let Err(error) = self.surface.make_current() {
             log::error!("can't draw the page: {error:?}");
+            // It has to try again the next time.
+            self.is_outdated.set(true);
             return;
         }
         self.view.paint();
