@@ -13,7 +13,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 90
     env:
-      HEDGEWREN_VERSION: 0.0.2-preview.1
+      HEDGEWREN_VERSION: 0.0.2-preview.2
       HEDGEWREN_UPDATE_ADDRESS: https://github.com/${{ github.repository }}/releases/latest/download
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -89,7 +89,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           cargo build --release --locked --workspace --examples
-          $test = (Get-Content -Raw tests/update.ps1) -replace "0\.0\.9", "0.0.1" -replace "0\\\.0\\\.9", "0\.0\.1" -replace "0\.1\.0", "0.0.2-preview.1" -replace "0\.2\.0", "0.0.2"
+          $test = (Get-Content -Raw tests/update.ps1) -replace "0\.0\.9", "0.0.1" -replace "0\\\.0\\\.9", "0\.0\.1" -replace "0\.1\.0", "0.0.2-preview.2" -replace "0\.2\.0", "0.0.2"
           $test = $test.Replace("build.ps1 -Version `$Version", "build.ps1 -Version (`$Version -replace '-.*')")
           Set-Content tests/try-update.ps1 $test
           Select-String "0\.0\.|build.ps1" tests/try-update.ps1
