@@ -26,9 +26,12 @@ use crate::memory::Memory;
 
 fn main() -> ExitCode {
     if let Some(token) = cadence_engine::page_process_token(std::env::args()) {
-        lock_down();
-        cadence_engine::run_page_process(token);
-        return ExitCode::SUCCESS;
+        cadence_sandbox::enter_page_process(|| {
+            if std::env::var_os(check::REPORT_PROCESSES).is_some() {
+                eprintln!("page process {}", std::process::id());
+            }
+            cadence_engine::run_page_process(token);
+        });
     }
 
     match run(std::env::args().skip(1).collect()) {
@@ -37,22 +40,6 @@ fn main() -> ExitCode {
             eprintln!("cadence: {error}");
             ExitCode::FAILURE
         }
-    }
-}
-
-/// Gives up as many rights as possible before this process sees any page content.
-fn lock_down() {
-    for lock in cadence_sandbox::lock_down_page_process() {
-        if let Err(error) = lock.result {
-            eprintln!(
-                "cadence: page process {}: {} failed: {error}",
-                std::process::id(),
-                lock.name
-            );
-        }
-    }
-    if std::env::var_os(check::REPORT_PROCESSES).is_some() {
-        eprintln!("page process {}", std::process::id());
     }
 }
 

@@ -1,32 +1,33 @@
-//! Locks down the processes that run web pages.
+//! The container for the processes that run web pages.
 //!
-//! This is only the first layer. A page process applies these locks to itself
-//! before any page code runs. It can then no longer start programs or create new
-//! machine code, but it can still read files and use the network. The full
-//! sandbox (phase 4 in `docs/PLAN.md`) has to be set up by the browser process.
+//! On Windows the browser starts each page process in an app container of its own, which can't
+//! open files, use the network, start programs or reach other processes. The page process gets
+//! nothing but the pipes to the browser. See phase 4 in `docs/PLAN.md`.
+//!
+//! Linux is there for development and has no container yet.
+
+use std::io::Error;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::process;
 
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use windows::{PageProcess, enter_page_process};
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::enter_page_process;
 
-/// One lock, and whether the operating system accepted it.
-#[derive(Debug)]
-pub struct Lock {
-    pub name: &'static str,
-    pub result: Result<(), String>,
+/// Ends the whole process after the work, also if that panics. Otherwise the other threads would
+/// keep it alive.
+fn work_and_end(work: impl FnOnce()) -> ! {
+    let worked = catch_unwind(AssertUnwindSafe(work)).is_ok();
+    process::exit(if worked { 0 } else { 1 })
 }
 
-/// Applies every lock to the current process and reports each result.
-///
-/// The locks can't be undone, so call this only in a page process. Linux has only the first
-/// lock, because it is there for development.
-pub fn lock_down_page_process() -> Vec<Lock> {
-    #[cfg(windows)]
-    return windows::lock_down_page_process();
-    #[cfg(target_os = "linux")]
-    return linux::lock_down_page_process();
-    #[cfg(not(any(windows, target_os = "linux")))]
-    return Vec::new();
+fn cannot_start(error: &Error) -> ! {
+    eprintln!("cadence: a page process can't start: {error}");
+    process::exit(1)
 }

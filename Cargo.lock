@@ -1045,9 +1045,20 @@ dependencies = [
 name = "cadence-sandbox"
 version = "0.0.1"
 dependencies = [
+ "dwrote",
  "ipc-channel",
  "libc",
+ "serde",
+ "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "cadence-typeface"
+version = "0.0.1"
+dependencies = [
+ "dwrote",
+ "skrifa 0.49.0",
 ]
 
 [[package]]
@@ -6487,6 +6498,7 @@ dependencies = [
  "backtrace",
  "base64 0.23.1",
  "cadence-gate",
+ "cadence-sandbox",
  "content-security-policy",
  "crossbeam-channel",
  "euclid",
@@ -6627,12 +6639,11 @@ dependencies = [
 [[package]]
 name = "servo-fonts"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6f04078b19855639a8226ebf47d02966f39e240f6c765941f68391872794763"
 dependencies = [
  "app_units",
  "atomic_refcell",
  "bitflags 2.13.2",
+ "cadence-typeface",
  "content-security-policy",
  "dwrote",
  "euclid",
@@ -6680,6 +6691,7 @@ dependencies = [
  "uuid",
  "webrender_api",
  "winapi",
+ "wio",
  "xml",
  "yeslogic-fontconfig-sys",
 ]
@@ -6687,8 +6699,6 @@ dependencies = [
 [[package]]
 name = "servo-fonts-traits"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f8a7c001c743744f7a25f81cafbf0dea8848bb4fdbb6c4101ac8c30a0d87495"
 dependencies = [
  "atomic_refcell",
  "dwrote",

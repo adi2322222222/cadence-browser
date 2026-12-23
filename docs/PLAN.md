@@ -133,9 +133,11 @@ Finish each exit test before starting the next phase. Sizes compare the phases w
 3. Add supply-chain checks to every build: `cargo-deny`, `cargo-audit` and `cargo-vet`. Publish a parts list with each release. Servo's lock file has [1,151 packages](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/Cargo.lock).
 4. Write a security contact page and the "limits" page.
 
-**Pass:** version N updates itself to N+1, refuses a tampered update, and refuses an older version. The Phase 1 idle test is run again: the only traffic is the update and block-list check to our own server, it carries no ID or browsing data, and a setting turns it off. In a real drill, a Mozilla engine fix reaches an installed copy within 72 hours of the advisory. **Then release the preview**, with a first-run warning: not sandboxed, don't use it for banking or important accounts.
+**Pass:** version N updates itself to N+1, refuses a tampered update, and refuses an older version. The Phase 1 idle test is run again: the only traffic is the update and block-list check to our own server, it carries no ID or browsing data, and a setting turns it off. In a real drill, a Mozilla engine fix reaches an installed copy within 72 hours of the advisory. **Then release the preview**, with a first-run warning: experimental, not checked by outsiders, don't use it for banking or important accounts.
 
 ### Phase 4: the Windows sandbox (very large)
+
+*Built before phase 3, because a sandbox protects people from the first day and an installer can wait. The preview therefore comes with a sandbox.*
 
 1. **Cheap locks.** Put page processes in a job object (a Windows container that can block new programs), at low integrity, with Windows' built-in exploit protections on.
 2. **Safe handle passing.** Servo's message library makes each process [open the other with the right to copy its handles](https://github.com/servo/ipc-channel/blob/main/src/platform/windows/mod.rs). Microsoft warns that this right can lead to [full access to that process](https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights). The browser process must do all the copying instead.

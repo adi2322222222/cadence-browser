@@ -31,8 +31,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo clippy --locked -p cadence-sandbox -p cadence-vault --all-targets -- -D warnings
-      - run: cargo test --locked -p cadence-sandbox -p cadence-vault -- --nocapture
+      - run: cargo clippy --locked -p cadence-sandbox -p cadence-typeface -p cadence-vault --all-targets -- -D warnings
+      - run: cargo test --locked -p cadence-sandbox -p cadence-typeface -p cadence-vault -- --nocapture
+      - run: cargo test --locked -p ipc-channel --lib
 
   windows:
     name: Browser (Windows)

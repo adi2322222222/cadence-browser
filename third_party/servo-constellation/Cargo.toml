@@ -64,6 +64,9 @@ features = ["serde"]
 [dependencies.cadence-gate]
 path = "../../crates/gate"
 
+[dependencies.cadence-sandbox]
+path = "../../crates/sandbox"
+
 [dependencies.crossbeam-channel]
 version = "0.5"
 

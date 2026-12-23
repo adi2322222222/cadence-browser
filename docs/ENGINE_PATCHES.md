@@ -53,15 +53,40 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/gate`, `crates/core/src/files.rs`, and the tests about files and failures in `crates/shell/tests/pages.rs`.
 - **Delete it when:** Servo tells its host about downloads and failed pages.
 
-## 6. A crash and a freeze when closing
+## 5. Page processes start in a container
 
-- **Where:** `third_party/ipc-channel`, switched on by `[patch.crates-io]` in `Cargo.toml`.
-- **Why:** the browser and its page processes talk through `ipc-channel`. Version 0.23.2 has two faults:
+- **Where:** two places in `third_party/servo-constellation` (`sandboxing.rs` and `process_manager.rs`), marked "Cadence patch 5". The container itself is `crates/sandbox/src/windows.rs`.
+- **Why:** on Windows, Servo starts page processes with all the rights of the person.
+- **What changed:** Servo asks our crate to start the process. If a page process ends before it has said hello, that tab fails and not the whole browser. If one doesn't end when it should, it is ended after five seconds.
+- **Delete it when:** Servo lets its host start page processes.
+
+## 6. Safe pipes
+
+- **Where:** `third_party/ipc-channel`, switched on by `[patch.crates-io]` in `Cargo.toml`. Changed places are marked "Cadence patch 6".
+- **Why:** the browser and its page processes talk through `ipc-channel`. Version 0.23.2 has five faults:
+  - On Windows, every process opens the others with the right to copy handles. With that right, a hacked page can [take over the browser](https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights).
+  - On Windows it believes the size that a message gives for shared memory. A hacked page could give a bigger one, and the browser then read and wrote in its own memory behind it.
+  - On Windows a page can keep a copy of a receiver that it sends to the browser. What it did with that copy looked like a finished read of the browser. Windows could then write into memory that the browser had already given back.
   - On Windows it ends the whole program with an error if it closes while a message has arrived that nobody has read yet. Servo's own tests [run into this too](https://github.com/servo/servo/issues/37187).
-  - A big message, such as a drawn page, goes through a pipe of its own. If the browser closes the tab before it reads the message, nobody closes that pipe. The page process then waits forever, and the browser waits forever for the page process. This happens on Linux too.
-- **What changed:** three places in `src/platform`, marked "Cadence patch 6". For the crash, an `if` in `issue_async_cancel` for Windows. For the freeze on Windows, `BigDataSender`, which checks ten times a second whether the other side still listens and gives up if it doesn't. For the freeze on Linux, one line in `send` that closes the sender's own copy of the pipe's receiving end. The macOS part, benchmarks and tests are left out. Our own tests are in `crates/sandbox/tests/closing_channels.rs`.
-- **Still to come:** on Windows, a pipe that is itself part of an unread message still stays open, so `cadence --check` can freeze after it has reported its results. Phase 4 replaces the way pipes are passed on, which also ends this.
-- **Delete it when:** those tests pass on Windows with the published version and safe handle passing is no longer needed.
+  - A process that sends a big message, such as a drawn page, waits forever if the other side closes without reading it. The browser then waits forever for that process.
+- **What changed:**
+  - Only the browser copies handles now. `cloakroom.rs` explains how. It also closes handles in messages that nobody can read any more.
+  - `from_handle` asks Windows for the real size of shared memory, and `fetch_iocp_result` accepts only reports about its own reads.
+  - An `if` in `issue_async_cancel` ends the crash.
+  - `write_all` on Windows checks ten times a second whether the other side still listens. On Linux, `send` closes its own copy of the receiving end.
+  - The macOS part, benchmarks and tests are left out. Our own tests are in `crates/sandbox/tests` and `src/platform/windows/tests.rs`.
+- **Delete it when:** those tests pass on Windows with the published version.
+
+## 7. Fonts from inside the container
+
+- **Where:** `font_identifier.rs` in `third_party/servo-fonts-traits`, two files in `platform/windows` in `third_party/servo-fonts` (copies of the published 0.9.0), and `crates/typeface`. Changed places are marked "Cadence patch 7".
+- **Why:** Servo's page processes ask Windows for a font by its name. In the container, Windows answers that there are no fonts, so pages had no text. Its font library is slow there too: up to 0.7 seconds for each new font on the build server.
+- **What changed:**
+  - The browser looks up the file of each font, and the page process opens that file itself. It can only read the shared fonts folder. Fonts that a person installed only for themselves are left out: the container can't read them, and websites could recognise the person by them.
+  - Page processes measure fonts with `skrifa`, a library written in Rust that Servo already uses. `crates/typeface` follows the rules of Windows, so pages look the same.
+- **A hacked page** can put another file name in its answer. The browser then opens a different font from the shared folder and nothing else.
+- **Tests:** `crates/sandbox/tests/fonts.rs`, and `crates/typeface/tests/like_windows.rs`, which compares every font that comes with Windows.
+- **Delete it when:** Servo looks up fonts in the browser process on Windows.
 
 ## 10. The cache is separate for every website
 

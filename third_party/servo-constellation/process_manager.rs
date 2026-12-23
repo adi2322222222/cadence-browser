@@ -12,6 +12,9 @@ use servo_base::generic_channel::SendError;
 pub enum Process {
     Unsandboxed(Child),
     Sandboxed(u32),
+    /// Cadence patch 5
+    #[cfg(target_os = "windows")]
+    Contained(cadence_sandbox::PageProcess),
 }
 
 impl Process {
@@ -19,6 +22,8 @@ impl Process {
         match self {
             Self::Unsandboxed(child) => child.id(),
             Self::Sandboxed(pid) => *pid,
+            #[cfg(target_os = "windows")]
+            Self::Contained(process) => process.id(),
         }
     }
 
@@ -30,6 +35,12 @@ impl Process {
             Self::Sandboxed(_pid) => {
                 // TODO: use nix::waitpid() on supported platforms.
                 warn!("wait() is not yet implemented for sandboxed processes.");
+            },
+            #[cfg(target_os = "windows")]
+            Self::Contained(process) => {
+                if let Err(error) = process.wait() {
+                    warn!("Waiting for a page process failed: {error}");
+                }
             },
         }
     }
