@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cadence_core::{Url, site};
-use cadence_engine::{Control, Page};
+use cadence_engine::{Control, Download, Failure, Page};
 
 /// How many of the latest requests the row of ticks can show.
 const REMEMBERED: usize = 2000;
@@ -70,6 +70,17 @@ impl PageLogs {
         self.is_new = true;
     }
 
+    /// The new page turned out to be a file, so the one before stays.
+    fn stay(&mut self) {
+        let before = self.address.as_ref().and_then(|address| self.earlier.remove(address));
+        if self.is_new
+            && let Some(before) = before
+        {
+            self.current = before;
+            self.is_new = false;
+        }
+    }
+
     /// The address of the page changed. Going back or forward brings the old page back without
     /// asking for it again, so its requests have to come back too.
     fn move_to(&mut self, address: Option<Url>) {
@@ -95,6 +106,10 @@ pub struct Tab {
     pub page: Option<Page>,
     logs: PageLogs,
     pub crashed: bool,
+    /// The addresses in this tab that couldn't be loaded the last time.
+    failures: HashMap<Url, Failure>,
+    /// Files that websites sent and that the person hasn't decided about yet.
+    pub offers: Vec<Download>,
     /// Menus and messages that the page is showing. The last one is on top.
     pub controls: Vec<Control>,
     /// The address someone just asked for, and the one the page was at when they did.
@@ -118,8 +133,34 @@ impl Tab {
         self.logs.is_new = false;
     }
 
-    pub fn leave(&mut self) {
+    pub fn leave(&mut self, address: &Url) {
         self.logs.leave();
+        self.failures.remove(address);
+    }
+
+    /// A file came in place of the page that the tab was on its way to.
+    pub fn stay(&mut self) {
+        self.logs.stay();
+        self.asked_for = None;
+    }
+
+    pub fn failed(&mut self, address: Url, why: Failure) {
+        self.failures.insert(address, why);
+    }
+
+    /// Why there is nothing to see at the address of this tab.
+    pub fn failure(&self) -> Option<Failure> {
+        self.failures.get(&self.page_address()?).copied()
+    }
+
+    /// Whether the page is in the tab for everyone to see and use.
+    pub fn shows_page(&self) -> bool {
+        self.page.is_some() && !self.crashed && self.failure().is_none()
+    }
+
+    /// Whether the tab is still waiting for its first page.
+    pub fn is_empty(&self) -> bool {
+        self.page_address().is_none()
     }
 
     pub fn page_changed(&mut self) {
@@ -153,7 +194,10 @@ impl Tab {
         if self.page.is_none() {
             return "New tab".to_owned();
         }
-        if let Some(title) = self.page.as_ref().and_then(Page::title) {
+        // Servo's own error page has a title too.
+        if self.failure().is_none()
+            && let Some(title) = self.page.as_ref().and_then(Page::title)
+        {
             return title;
         }
         let address = self.address();
@@ -204,6 +248,24 @@ mod tests {
         assert_eq!(logs.current.log.blocked, 3);
         move_to(&mut logs, "https://a.example/");
         assert_eq!(logs.current.log.blocked, 3);
+    }
+
+    #[test]
+    fn a_file_leaves_the_requests_of_the_page_alone() {
+        let mut logs = PageLogs::default();
+        visit(&mut logs, "https://a.example/", 3);
+        logs.leave();
+        logs.stay();
+        assert_eq!(logs.current.log.blocked, 3);
+        visit(&mut logs, "https://b.example/", 1);
+        move_to(&mut logs, "https://a.example/");
+        assert_eq!(logs.current.log.blocked, 3);
+        // In a new tab there is no page to stay on.
+        let mut logs = PageLogs::default();
+        logs.leave();
+        logs.stay();
+        visit(&mut logs, "https://a.example/", 2);
+        assert_eq!(logs.current.log.blocked, 2);
     }
 
     #[test]

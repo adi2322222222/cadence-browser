@@ -10,14 +10,19 @@
 mod check;
 mod chrome;
 mod controls;
+mod downloads;
 mod look;
+mod memory;
 mod rules;
+mod start;
 mod tab;
 mod window;
 
 use std::process::ExitCode;
 
-use cadence_core::{TemporaryProfile, Url};
+use cadence_core::{TemporaryProfile, Url, parse_address};
+
+use crate::memory::Memory;
 
 fn main() -> ExitCode {
     if let Some(token) = cadence_engine::page_process_token(std::env::args()) {
@@ -59,8 +64,10 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
             check::run(&parse(addresses)?, profile.folder())
         }
         address => {
-            let url = address.map(|(address, _)| Url::parse(address)).transpose()?;
-            window::run(url, profile.folder())?;
+            let memory = Memory::open();
+            let search = memory.contents().search;
+            let url = address.map(|(address, _)| parse_address(address, search)).transpose()?;
+            window::run(url, memory, profile.folder())?;
             Ok(ExitCode::SUCCESS)
         }
     }

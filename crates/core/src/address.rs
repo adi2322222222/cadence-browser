@@ -1,10 +1,46 @@
 use std::fmt;
 use std::net::Ipv4Addr;
 
+use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
-/// DuckDuckGo's page for browsers without scripts. It is small and doesn't need an account.
-const SEARCH: &str = "https://html.duckduckgo.com/html/";
+use crate::without_tracking_codes;
+
+/// The website that answers a search from the address bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Search {
+    #[default]
+    DuckDuckGo,
+    Brave,
+    Mojeek,
+    Startpage,
+}
+
+impl Search {
+    pub const ALL: [Self; 4] = [Self::DuckDuckGo, Self::Brave, Self::Mojeek, Self::Startpage];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::DuckDuckGo => "DuckDuckGo",
+            Self::Brave => "Brave Search",
+            Self::Mojeek => "Mojeek",
+            Self::Startpage => "Startpage",
+        }
+    }
+
+    fn address(self, text: &str) -> Url {
+        let (address, name) = match self {
+            // The page for browsers without scripts. It is small and quick.
+            Self::DuckDuckGo => ("https://html.duckduckgo.com/html/", "q"),
+            Self::Brave => ("https://search.brave.com/search", "q"),
+            Self::Mojeek => ("https://www.mojeek.com/search", "q"),
+            Self::Startpage => ("https://www.startpage.com/sp/search", "query"),
+        };
+        let mut url = Url::parse(address).expect("the search addresses are valid");
+        url.query_pairs_mut().append_pair(name, text);
+        url
+    }
+}
 
 /// Kinds of address that must never open from the address bar. They read local files or run
 /// code inside the current page, and scammers ask people to paste them.
@@ -28,15 +64,16 @@ impl fmt::Display for AddressError {
     }
 }
 
-/// Turns what someone typed into the address to open: either the site they named or a search.
-pub fn parse_address(text: &str) -> Result<Url, AddressError> {
+/// Turns what someone typed into the address to open: either the site they named, without
+/// tracking codes, or a search.
+pub fn parse_address(text: &str, search: Search) -> Result<Url, AddressError> {
     let text = text.trim();
     if text.is_empty() {
         return Err(AddressError::Empty);
     }
     if let Ok(url) = Url::parse(text) {
         match url.scheme() {
-            "http" | "https" => return Ok(url),
+            "http" | "https" => return Ok(without_tracking_codes(&url).unwrap_or(url)),
             "about" if url.path() == "blank" => return Ok(url),
             // One letter is a Windows drive, as in C:\Users.
             scheme if REFUSED_SCHEMES.contains(&scheme) || scheme.len() == 1 => {
@@ -46,7 +83,8 @@ pub fn parse_address(text: &str) -> Result<Url, AddressError> {
             _ => {}
         }
     }
-    Ok(parse_site(text).unwrap_or_else(|| search(text)))
+    let Some(url) = parse_site(text) else { return Ok(search.address(text)) };
+    Ok(without_tracking_codes(&url).unwrap_or(url))
 }
 
 /// Reads an address without `https://` in front, such as `example.com/page`.
@@ -80,12 +118,6 @@ fn parse_site(text: &str) -> Option<Url> {
     Some(url)
 }
 
-fn search(text: &str) -> Url {
-    let mut url = Url::parse(SEARCH).expect("the search address is valid");
-    url.query_pairs_mut().append_pair("q", text);
-    url
-}
-
 /// The part of an address that says whose site it is, such as `example.co.uk` in
 /// `https://login.example.co.uk/`. Everything before it can be chosen freely by that site.
 pub fn site(url: &Url) -> Option<&str> {
@@ -100,7 +132,7 @@ mod tests {
     use super::*;
 
     fn open(text: &str) -> String {
-        parse_address(text).unwrap().into()
+        parse_address(text, Search::default()).unwrap().into()
     }
 
     #[test]
@@ -108,6 +140,7 @@ mod tests {
         assert_eq!(open("example.com"), "https://example.com/");
         assert_eq!(open("  example.com/a b?q=1 "), "https://example.com/a%20b?q=1");
         assert_eq!(open("example.com:8443"), "https://example.com:8443/");
+        assert_eq!(open("example.com/a?utm_source=mail"), "https://example.com/a");
         assert_eq!(open("192.168.1.1/setup"), "https://192.168.1.1/setup");
         assert_eq!(open("[2001:db8::1]"), "https://[2001:db8::1]/");
         assert_eq!(open("bücher.example"), "https://xn--bcher-kva.example/");
@@ -125,10 +158,15 @@ mod tests {
     fn everything_else_is_a_search() {
         for text in ["rust", "what is 1.5", "42", "3.14", "me@example.com", "note:this", "c++ &?#"]
         {
-            let url = parse_address(text).unwrap();
+            let url = parse_address(text, Search::DuckDuckGo).unwrap();
             assert_eq!(url.host_str(), Some("html.duckduckgo.com"), "{text}");
             let pairs: Vec<_> = url.query_pairs().into_owned().collect();
             assert_eq!(pairs, [("q".to_owned(), text.to_owned())]);
+        }
+        for search in Search::ALL {
+            let url = parse_address("two words", search).unwrap();
+            assert_eq!(url.scheme(), "https");
+            assert!(url.query().unwrap().ends_with("=two+words"), "{url}");
         }
     }
 
@@ -142,10 +180,15 @@ mod tests {
             r"C:\Users\me\secret.txt",
             "ftp://example.com",
         ] {
-            assert_eq!(parse_address(text), Err(AddressError::Refused), "{text}");
+            assert_eq!(
+                parse_address(text, Search::default()),
+                Err(AddressError::Refused),
+                "{text}"
+            );
         }
-        assert_eq!(parse_address("  "), Err(AddressError::Empty));
+        assert_eq!(parse_address("  ", Search::default()), Err(AddressError::Empty));
     }
+
     #[test]
     fn the_site_is_the_part_a_scammer_cannot_choose() {
         for (address, expected) in [

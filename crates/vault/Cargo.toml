@@ -1,0 +1,28 @@
+[package]
+name = "cadence-vault"
+description = "The encrypted file with what Cadence remembers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
+zeroize.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# Asking Windows to protect the key needs `unsafe`, so this crate is exempt from the
+# workspace-wide ban. Every unsafe block has to say why it is sound.
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

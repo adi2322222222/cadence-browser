@@ -7,7 +7,8 @@ use std::{fs, process, thread};
 
 use cadence_core::{Tabs, Url};
 use cadence_engine::{
-    Control, ControlId, Engine, EventLoopWaker, Page, PageEvent, SurfaceError, WindowSurface,
+    Control, ControlId, Download, Engine, EventLoopWaker, Page, PageEvent, SurfaceError,
+    WindowSurface,
 };
 use egui_glow::EguiGlow;
 use egui_winit::accesskit_winit;
@@ -22,26 +23,36 @@ use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::chrome::{Action, Chrome, wants_pointer};
+use crate::downloads::{Downloads, State};
+use crate::memory::Memory;
 use crate::tab::{RequestLog, Tab};
 use crate::{controls, look, rules};
 
 /// How far one notch of a mouse wheel scrolls.
 const PIXELS_PER_LINE: f64 = 76.0;
 const ZOOM_STEP: f32 = 1.1;
+/// How many files a tab may offer at the same time. Without a limit, a page could fill the
+/// window with questions and the disk with files.
+const MOST_OFFERS: usize = 5;
 /// How long pages may take to end once the window is closed.
 const CLOSING_TIME: Duration = Duration::from_secs(5);
 
 /// Shows the window until the person closes it. Without a `url` it opens the start page.
-pub fn run(url: Option<Url>, temporary_folder: &Path) -> Result<(), EventLoopError> {
+pub fn run(
+    url: Option<Url>,
+    memory: Memory,
+    temporary_folder: &Path,
+) -> Result<(), EventLoopError> {
     let event_loop = EventLoop::<Signal>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let folder = temporary_folder.to_owned();
-    event_loop.run_app(&mut App { url, folder, proxy, browser: None })
+    event_loop.run_app(&mut App { url, memory: Some(memory), folder, proxy, browser: None })
 }
 
 struct App {
     /// The address to open first.
     url: Option<Url>,
+    memory: Option<Memory>,
     folder: PathBuf,
     proxy: EventLoopProxy<Signal>,
     browser: Option<Browser>,
@@ -60,6 +71,10 @@ struct Browser {
     chrome: Chrome,
     /// All requests since the browser opened.
     session: RequestLog,
+    downloads: Downloads,
+    memory: Memory,
+    /// Whether the window closes as soon as possible.
+    closes: bool,
     pointer: PhysicalPosition<f64>,
     modifiers: ModifiersState,
     /// Whether typing goes to the page or to the browser's own parts.
@@ -77,6 +92,7 @@ impl Browser {
         event_loop: &ActiveEventLoop,
         proxy: &EventLoopProxy<Signal>,
         folder: &Path,
+        memory: Memory,
     ) -> Result<Self, SurfaceError> {
         // Screen readers have to be connected before the window appears.
         let attributes = Window::default_attributes()
@@ -112,6 +128,9 @@ impl Browser {
             window,
             chrome: Chrome::default(),
             session: RequestLog::default(),
+            downloads: Downloads::new(Box::new(Waker(proxy.clone()))),
+            memory,
+            closes: false,
             pointer: PhysicalPosition::default(),
             modifiers: ModifiersState::empty(),
             page_has_keyboard: false,
@@ -122,8 +141,9 @@ impl Browser {
         })
     }
 
+    /// The page that the person sees and uses, if there is one.
     fn page(&self) -> Option<&Page> {
-        self.tabs.front().filter(|tab| !tab.crashed)?.page.as_ref()
+        self.tabs.front().filter(|tab| tab.shows_page())?.page.as_ref()
     }
 
     /// Opens `url` in the tab in front.
@@ -177,25 +197,83 @@ impl Browser {
     fn act(&mut self, action: Action) {
         match action {
             Action::Open(url) => self.go_to(url),
-            Action::NewTab => self.select_tab(|tabs| tabs.open_last(Tab::default())),
+            Action::NewTab => {
+                self.chrome.show_settings(false);
+                self.select_tab(|tabs| tabs.open_last(Tab::default()));
+            }
             Action::SelectTab(index) => self.select_tab(|tabs| tabs.select(index)),
             Action::CloseTab(index) => self.close_tab(index),
-            Action::Back => self.with_page(Page::go_back),
-            Action::Forward => self.with_page(Page::go_forward),
-            Action::Reload => {
-                if let Some(tab) = self.tabs.front_mut() {
-                    tab.crashed = false;
-                }
-                self.with_page(Page::reload);
-            }
+            Action::Back => self.move_in_tab(Page::go_back),
+            Action::Forward => self.move_in_tab(Page::go_forward),
+            Action::Reload => self.move_in_tab(Page::reload),
             Action::OpenInSystemBrowser => {
                 if let Some(url) = self.tabs.front().and_then(Tab::address) {
                     open_in_system_browser(&url);
                 }
             }
+            Action::Bookmark => {
+                if !self.memory.is_open() {
+                    // The start page asks for the passphrase.
+                    self.act(Action::NewTab);
+                } else if let Some(tab) = self.tabs.front()
+                    && let Some(address) = tab.address()
+                {
+                    self.memory.toggle_bookmark(&tab.label(), &address);
+                }
+            }
             Action::LeaveAddress => self.page_has_keyboard = self.page().is_some(),
+            Action::SaveFile(index) => {
+                if let Some(download) = self.answer_offer(index) {
+                    self.downloads.save(download);
+                }
+            }
+            Action::RefuseFile(index) => drop(self.answer_offer(index)),
+            Action::DropFile(index) => self.downloads.remove(index),
+            Action::ShowFile(index) => {
+                if let State::Saved(file) = &self.downloads.items()[index].state
+                    && let Some(folder) = file.parent()
+                    && let Err(error) = open::that_detached(folder)
+                {
+                    eprintln!("cadence: can't show the folder: {error}");
+                }
+            }
+            Action::CloseNow => self.closes = true,
+            Action::KeepOpen => self.chrome.wants_to_close = false,
         }
         self.window.request_redraw();
+    }
+
+    /// Goes back, forward or reloads, whether the tab shows a page or a message about it.
+    fn move_in_tab(&mut self, act: impl FnOnce(&Page)) {
+        let Some(tab) = self.tabs.front_mut() else { return };
+        tab.crashed = false;
+        if let Some(page) = &tab.page {
+            act(page);
+        }
+    }
+
+    /// Takes a file out of the questions of the tab in front.
+    fn answer_offer(&mut self, index: usize) -> Option<Download> {
+        let tab = self.tabs.front_mut()?;
+        let download = tab.offers.remove(index);
+        if tab.is_empty() && tab.offers.is_empty() {
+            // The tab opened only for this file.
+            *tab = Tab::default();
+            if self.tabs.len() > 1 {
+                self.close_tab(self.tabs.front_index());
+            } else {
+                self.show_front_tab();
+            }
+        }
+        Some(download)
+    }
+
+    /// Whether the window can close now. If not, it asks the person.
+    fn may_close(&mut self) -> bool {
+        self.closes |= self.downloads.unfinished() == 0;
+        self.chrome.wants_to_close = !self.closes;
+        self.window.request_redraw();
+        self.closes
     }
 
     fn with_page(&self, act: impl FnOnce(&Page)) {
@@ -207,6 +285,13 @@ impl Browser {
     /// Lets Servo work and takes in what changed.
     fn update(&mut self) {
         self.engine.work();
+        if self.downloads.work() {
+            self.window.request_redraw();
+        }
+        if self.chrome.wants_to_close && self.downloads.unfinished() == 0 {
+            self.chrome.wants_to_close = false;
+            self.closes = !self.downloads.has_failures();
+        }
         let front = self.tabs.front_index();
         let mut opened = Vec::new();
         let mut closed = Vec::new();
@@ -220,7 +305,18 @@ impl Browser {
                     PageEvent::NewFrame => {}
                     PageEvent::Changed => tab.page_changed(),
                     PageEvent::Loaded => tab.arrived(),
-                    PageEvent::Leaving => tab.leave(),
+                    PageEvent::Leaving(address) => tab.leave(&address),
+                    PageEvent::Failed { address, why } => tab.failed(address, why),
+                    PageEvent::File { download, in_tab } => {
+                        if in_tab {
+                            tab.stay();
+                        }
+                        // Someone who clicks twice wants the file once.
+                        tab.offers.retain(|offer| offer.address != download.address);
+                        if tab.offers.len() < MOST_OFFERS {
+                            tab.offers.push(download);
+                        }
+                    }
                     PageEvent::Requested { url, blocked } => {
                         if tab.add_request(url, blocked) {
                             self.session.add(blocked);
@@ -286,7 +382,14 @@ impl Browser {
         self.surface.activate();
         let mut actions = Vec::new();
         self.ui.run(&self.window, |root| {
-            actions = self.chrome.show(root, &mut self.tabs, &self.session, &self.surface);
+            actions = self.chrome.show(
+                root,
+                &mut self.tabs,
+                &self.session,
+                &self.downloads,
+                &mut self.memory,
+                &self.surface,
+            );
         });
         self.surface.prepare();
         self.ui.paint(&self.window);
@@ -449,6 +552,14 @@ impl Browser {
                     "t" if control => self.act(Action::NewTab),
                     "w" if control => self.act(Action::CloseTab(front)),
                     "l" if control => self.edit_address(),
+                    "d" if control => self.act(Action::Bookmark),
+                    "," if control => {
+                        if self.page().is_some() {
+                            self.act(Action::NewTab);
+                        }
+                        self.chrome.show_settings(true);
+                        self.window.request_redraw();
+                    }
                     "r" => self.act(Action::Reload),
                     "+" | "=" => self.zoom(|zoom| zoom * ZOOM_STEP),
                     "-" => self.zoom(|zoom| zoom / ZOOM_STEP),
@@ -513,7 +624,8 @@ impl ApplicationHandler<Signal> for App {
         if self.browser.is_some() {
             return;
         }
-        match Browser::open(event_loop, &self.proxy, &self.folder) {
+        let Some(memory) = self.memory.take() else { return };
+        match Browser::open(event_loop, &self.proxy, &self.folder, memory) {
             Ok(mut browser) => {
                 match self.url.take() {
                     Some(url) => browser.go_to(url),
@@ -552,7 +664,9 @@ impl ApplicationHandler<Signal> for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(browser) = &mut self.browser else { return };
         if event == WindowEvent::CloseRequested {
-            event_loop.exit();
+            if browser.may_close() {
+                event_loop.exit();
+            }
             return;
         }
         browser.window_event(&event);
@@ -561,7 +675,11 @@ impl ApplicationHandler<Signal> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let Some(browser) = &mut self.browser else { return };
         browser.update();
-        if browser.tabs.is_empty() {
+        if browser.tabs.is_empty() && !browser.may_close() {
+            // The question needs a tab to be in.
+            browser.select_tab(|tabs| tabs.open_last(Tab::default()));
+        }
+        if browser.closes {
             event_loop.exit();
             return;
         }

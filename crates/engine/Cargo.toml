@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 cadence-core.workspace = true
+cadence-gate.workspace = true
 euclid.workspace = true
 glow.workspace = true
 http.workspace = true

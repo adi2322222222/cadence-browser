@@ -1,0 +1,63 @@
+# Results of `run.sh` that are not a pass, and why. Columns: test, result, name.
+
+# A site inside another one gets no cookies at all in Cadence. The standard still sends it the
+# cookies that a site marked with SameSite=None, which is how trackers follow people.
+/cookies/samesite/fetch.https.html	FAIL	Cross-site fetches are cross-site
+/cookies/samesite/fetch.https.html	FAIL	Cross-site redirecting to cross-site fetches are cross-site
+/cookies/samesite/fetch.https.html	FAIL	Same-host redirecting to cross-site fetches are cross-site
+/cookies/samesite/fetch.https.html	FAIL	Subdomain redirecting to cross-site fetches are cross-site
+/cookies/samesite/iframe-reload.https.html	FAIL	Reloaded cross-site fetches are cross-site
+/cookies/samesite/iframe.document.https.html	FAIL	Cross-site iframe cannot set lax/strict cookies via document.cookie
+/cookies/samesite/iframe.https.html	FAIL	Cross-site fetches are cross-site
+/cookies/samesite/iframe.https.html	FAIL	Cross-site navigating to cross-site fetches are cross-site
+/cookies/samesite/iframe.https.html	FAIL	Cross-site redirecting to cross-site fetches are cross-site
+/cookies/samesite/iframe.https.html	FAIL	Same-host navigating to cross-site fetches are cross-site
+/cookies/samesite/iframe.https.html	FAIL	Same-host redirecting to cross-site fetches are cross-site
+/cookies/samesite/iframe.https.html	FAIL	Subdomain navigating to cross-site fetches are cross-site
+/cookies/samesite/iframe.https.html	FAIL	Subdomain redirecting to cross-site fetches are cross-site
+/cookies/samesite/img.https.html	FAIL	Cross-site images are cross-site
+/cookies/samesite/img.https.html	FAIL	Cross-site redirecting to cross-site images are cross-site
+/cookies/samesite/img.https.html	FAIL	Same-host redirecting to cross-site images are cross-site
+/cookies/samesite/img.https.html	FAIL	Subdomain redirecting to cross-site images are cross-site
+/cookies/samesite/multiple-samesite-attributes.https.html	FAIL	Cross-site images are cross-site
+/cookies/samesite/multiple-samesite-attributes.https.html	FAIL	Cross-site redirecting to cross-site images are cross-site
+/cookies/samesite/multiple-samesite-attributes.https.html	FAIL	Same-host redirecting to cross-site images are cross-site
+/cookies/samesite/multiple-samesite-attributes.https.html	FAIL	Subdomain redirecting to cross-site images are cross-site
+/cookies/samesite/setcookie-lax.https.html	FAIL	Cross-site window shouldn't be able to set `SameSite=Lax` or `SameSite=Strict` cookies.
+/cookies/samesite/setcookie-navigation.https.html	FAIL	Cross-site to cross-site iframe navigation should only be able to set SameSite=None cookies.
+/cookies/samesite/setcookie-navigation.https.html	FAIL	Same-site to cross-site-site iframe navigation should only be able to set SameSite=None cookies.
+/websockets/cookies/cross-origin-cookie-set.html	FAIL	Cookie should be set
+/websockets/cookies/third-party-cookie-accepted.https.html	FAIL	Test that third-party cookies are accepted for WebSockets.
+
+# A new cookie without a SameSite rule comes along with a form from another site for two minutes.
+# The standard allows this, and some sign-ins need it. These tests expect browsers not to do it.
+/cookies/samesite/form-post-blank-reload.https.html	FAIL	Reloaded cross-site top-level form POSTs are strictly same-site
+/cookies/samesite/form-post-blank.https.html	FAIL	Cross-site redirecting to cross-site top-level form POSTs are cross-site
+/cookies/samesite/form-post-blank.https.html	FAIL	Cross-site redirecting to same-host top-level form POSTs are cross-site
+/cookies/samesite/form-post-blank.https.html	FAIL	Cross-site redirecting to subdomain top-level form POSTs are cross-site
+/cookies/samesite/form-post-blank.https.html	FAIL	Cross-site top-level form POSTs are cross-site
+/cookies/samesite/form-post-blank.https.html	FAIL	Same-host redirecting to cross-site top-level form POSTs are cross-site
+/cookies/samesite/form-post-blank.https.html	FAIL	Subdomain redirecting to cross-site top-level form POSTs are cross-site
+
+# Cadence opens every website over HTTPS, so it doesn't treat http and https as different sites.
+/cookies/schemeful-same-site/schemeful-iframe-subresource.tentative.html	FAIL	SameSite cookies with intervening cross-scheme iframe and subresources
+/cookies/schemeful-same-site/schemeful-navigation.tentative.html	FAIL	Navigate cross-scheme
+/cookies/schemeful-same-site/schemeful-subresource.tentative.html	FAIL	Cross-scheme subresources cannot sent lax/strict cookies
+/cookies/schemeful-same-site/schemeful-websockets.sub.tentative.html	FAIL	Cross-scheme WebSockets are cross-site
+
+# Needs a tool that controls the browser from outside.
+/cookies/samesite/get_all_cookies-default-samesite.html	FAIL	Get all cookies w/ default SameSite
+/cookies/samesite/get_named_cookie-default-samesite.html	FAIL	Get Named cookie w/ default SameSite
+
+# A script can see the cookies of a WebSocket's answer a moment too early, as in Servo.
+/websockets/cookies/007.html	FAIL	WebSockets: when to process set-cookie fields in ws response
+
+# Needs parts of windows that Servo 0.9.0 doesn't have: `opener` of a window from another site,
+# and `document.domain` in a frame without an address. Our own test is
+# `crates/shell/tests/across_sites.rs`.
+/webstorage/document-domain.html	ERROR	2
+/webstorage/document-domain.html	TIMEOUT	localStorage and document.domain
+/webstorage/localstorage-basic-partitioned.sub.html	ERROR	2
+/webstorage/localstorage-basic-partitioned.sub.html	TIMEOUT	Simple test for partitioned localStorage
+/webstorage/sessionStorage-basic-partitioned.sub.html	ERROR	2
+/webstorage/sessionStorage-basic-partitioned.sub.html	TIMEOUT	Simple test for partitioned sessionStorage

@@ -22,15 +22,17 @@ jobs:
 
   # Doesn't need Servo, so it finishes in minutes.
   sandbox:
-    name: Page process lock-down (Windows)
+    name: Page process lock-down and encrypted file (Windows)
     runs-on: windows-2022
     timeout-minutes: 20
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo clippy --locked -p cadence-sandbox --all-targets -- -D warnings
-      - run: cargo test --locked -p cadence-sandbox -- --nocapture
+      - run: cargo clippy --locked -p cadence-sandbox -p cadence-vault --all-targets -- -D warnings
+      - run: cargo test --locked -p cadence-sandbox -p cadence-vault -- --nocapture
 
   windows:
     name: Browser (Windows)
@@ -88,6 +90,18 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           tail -n 30 sites-*.log
+      # The titles in the log show whether each one answers a search.
+      - name: Search with every search engine
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          target/release/cadence.exe --check \
+            'https://html.duckduckgo.com/html/?q=servo+browser' \
+            'https://search.brave.com/search?q=servo+browser' \
+            'https://www.mojeek.com/search?q=servo+browser' \
+            'https://www.startpage.com/sp/search?query=servo+browser'
       - name: Open the window, measure it and close it
         if: ${{ !cancelled() }}
         continue-on-error: true

@@ -1,0 +1,53 @@
+//! Keeps websites apart, so that nobody can recognise a person on another website.
+//!
+//! A website that is part of other websites, such as an advertiser or a video player, gets no
+//! cookies there. What it stores is kept separately for every website it is part of.
+//!
+//! Servo doesn't do this. Our copies of its network and coordination parts call this crate, and
+//! all the rules are here. Each page process reaches the network and the storage only through a
+//! [`Gate`] in the browser process, so a page process that was taken over can't skip them.
+
+mod cookies;
+mod download;
+mod gate;
+mod news;
+#[cfg(test)]
+mod test_requests;
+
+use net_traits::pub_domains::{Site, reg_suffix};
+use net_traits::request::{Destination, Request};
+use servo_url::{Host, ImmutableOrigin};
+
+pub use cookies::Cookies;
+pub use download::{Arriving, Download, Progress, show_text};
+pub use gate::Gate;
+pub use news::{Failure, Mailbox, News, listen, report_failure};
+
+/// The part of an origin that belongs to one owner: `example.co.uk` for
+/// `https://shop.example.co.uk`. Pages without an address, such as `data:` pages, have none.
+///
+/// The scheme doesn't count, because everything outside this computer is encrypted.
+fn site(origin: &ImmutableOrigin) -> Option<Host> {
+    match origin {
+        ImmutableOrigin::Tuple(_, Host::Domain(domain), _) => {
+            Some(Host::Domain(reg_suffix(domain).to_owned()))
+        }
+        ImmutableOrigin::Tuple(_, address, _) => Some(address.clone()),
+        ImmutableOrigin::Opaque(_) => None,
+    }
+}
+
+/// The site in the tab that a request belongs to, or `None` if nobody noted it.
+pub fn tab(request: &Request) -> Option<Host> {
+    match request.destination {
+        Destination::Document => site(&request.current_url().origin()),
+        _ => host(request.client.as_ref()?.network_partition_key.as_ref()?).cloned(),
+    }
+}
+
+fn host(site: &Site) -> Option<&Host> {
+    match site {
+        Site::Tuple { host, .. } => Some(host),
+        Site::Opaque(_) => None,
+    }
+}

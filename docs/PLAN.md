@@ -53,14 +53,14 @@ So the rules are: one commit per patch; put a small hook in Servo and the real l
 |---|---|---|---|
 | 1 | Newer JavaScript engine | `mozjs` package | 0 |
 | 2 | Block third-party cookies, enforce SameSite | `net` | 2 |
-| 3 | Block third-party storage | `storage` | 2 |
-| 4 | Download and load-error hooks | `net`, `servo` | 2 |
+| 3 | Block third-party storage | `constellation` | 2 |
+| 4 | Download and load-error hooks | `net`, `constellation` | 2 |
 | 5 | Hook for launching page processes | `constellation` | 4 |
 | 6 | Safe handle passing | `ipc-channel` | 4 |
 | 7 | Fonts from inside the sandbox | `fonts` | 4 |
 | 8 | Check which site is asking | `net`, `storage` | 5 |
 | 9 | JIT setting per page process | `constellation` | 5 |
-| 10 | Split the cache by site | `net` | 5 |
+| 10 | Split the cache by site | `net` | 2 (planned for 5) |
 
 Patch 1 can't wait. SpiderMonkey, Servo's JavaScript engine, comes from Firefox and gets [security updates about every two weeks](https://github.com/mozilla/foundation-security-advisories/tree/main/announce/2026). Servo 0.9.0 came out two days after Mozilla's 8 December update but [requires exactly the version before it](https://index.crates.io/se/rv/servo-script). The newer engine was [already published on 9 December](https://index.crates.io/mo/zj/mozjs). Comparing the packages suggests the wrapper needs only a few changed lines, but that combination is untested.
 
@@ -146,7 +146,7 @@ Finish each exit test before starting the next phase. Sizes compare the phases w
 ### Phase 5: harden, speed up, reach 1.0 (large)
 
 1. Add patch 8. Today the browser process [hands over any site's cookies without checking who asks](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/net/resource_thread.rs#L575), so a sandboxed but hacked page could still steal logins.
-2. Add patches 9 and 10. With the JIT off, also turn on the Windows rule that forbids creating new machine code. Sites could still be linked through [shared connections](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/net/http_loader.rs#L2214), a smaller leak outside the ten-patch budget. List it on the limits page.
+2. Add patch 9. With the JIT off, also turn on the Windows rule that forbids creating new machine code. Sites could still be linked through [shared connections](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/net/http_loader.rs#L2214), a smaller leak outside the ten-patch budget. List it on the limits page.
 3. Offer two presets only. Standard is everything above. Strict also bans per-site JIT and rounds the window size. Every extra switch makes users easier to tell apart.
 4. Add find-in-page, and test with the Narrator and NVDA screen readers.
 5. Pay for an outside review of the sandbox and message code.

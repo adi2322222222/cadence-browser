@@ -41,6 +41,13 @@ pub(crate) fn preferences() -> Preferences {
         dom_notification_enabled: false,
         dom_webrtc_enabled: false,
         dom_webxr_enabled: false,
+
+        // Nothing keeps these separate for every website yet. `cadence-gate` doesn't let their
+        // messages through either.
+        dom_cookiestore_enabled: false,
+        dom_indexeddb_enabled: false,
+        dom_serviceworker_enabled: false,
+        dom_storage_manager_api_enabled: false,
         ..Preferences::default()
     }
 }
