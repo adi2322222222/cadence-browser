@@ -1,0 +1,12 @@
+name: Try emoji
+on: {push: {branches: [claude/try-emoji]}}
+permissions: {contents: read}
+jobs:
+  t:
+    strategy: {fail-fast: false, matrix: {w: [windows-2022, windows-2025]}}
+    runs-on: ${{ matrix.w }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - run: cargo test --locked -p hedgewren-typeface -- --nocapture
