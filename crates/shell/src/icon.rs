@@ -32,7 +32,7 @@ impl Icon {
 
     pub fn texture(&self, ctx: &Context) -> TextureId {
         let load = || {
-            let pixels = self.0.pixels.chunks_exact(4);
+            let pixels = self.0.pixels.as_chunks::<4>().0.iter();
             let pixels = pixels.map(|p| Color32::from_rgba_premultiplied(p[0], p[1], p[2], p[3]));
             let image = ColorImage::new([ICON_SIZE; 2], pixels.collect());
             ctx.load_texture("icon", image, TextureOptions::LINEAR)

@@ -3,8 +3,8 @@
 
 use egui::text_edit::TextEditState;
 use egui::{
-    Align, CentralPanel, FontId, Frame, Id, Key, Layout, Margin, Panel, RichText, ScrollArea,
-    Stroke, TextEdit, Ui, WidgetInfo, WidgetType, vec2,
+    Align, Button, CentralPanel, FontId, Frame, Id, Key, Layout, Margin, Panel, RichText,
+    ScrollArea, Stroke, TextEdit, Ui, WidgetInfo, WidgetType, vec2,
 };
 use hedgewren_core::Search;
 use hedgewren_vault::Error;
@@ -13,12 +13,15 @@ use zeroize::Zeroizing;
 use crate::chrome::{Action, AddressField, Sources};
 use crate::look::{self, FADED, INK, MINT, PAPER};
 use crate::memory::{Memory, Preset};
+use crate::picture::{self, Gallery};
 use crate::tab::RequestLog;
 use crate::updates::{Updates, VERSION};
 
 const WIDTH: f32 = 620.0;
 /// How wide the address is.
 const FIELD_WIDTH: f32 = 560.0;
+/// Below this height, nobody can see what a picture shows.
+const SMALLEST_PICTURE: f32 = 140.0;
 /// Short passphrases can be guessed by trying them all.
 const SHORTEST_PASSPHRASE: usize = 12;
 
@@ -34,6 +37,9 @@ const PROTECTION: &str = if cfg!(windows) {
 pub struct StartPage {
     /// Whether it shows the settings.
     settings: bool,
+    gallery: Gallery,
+    /// Where the picture ends, if there is room for one.
+    picture_bottom: Option<f32>,
     current: Zeroizing<String>,
     new: Zeroizing<String>,
     again: Zeroizing<String>,
@@ -43,7 +49,36 @@ pub struct StartPage {
 
 impl StartPage {
     pub fn show_settings(&mut self, settings: bool) {
-        *self = Self { settings, ..Self::default() };
+        let gallery = std::mem::take(&mut self.gallery);
+        *self = Self { settings, gallery, ..Self::default() };
+    }
+
+    /// Called when the window shows something else.
+    pub fn put_away(&mut self) {
+        self.gallery.put_away();
+        self.picture_bottom = None;
+    }
+
+    pub fn has_picture(&self) -> bool {
+        self.picture_bottom.is_some()
+    }
+
+    /// Draws the picture behind everything else that `show` puts there.
+    pub fn show_picture(&mut self, root: &Ui, memory: &Memory) {
+        let area = root.available_rect_before_wrap();
+        root.painter().rect_filled(area, 0.0, MINT);
+        let below = if memory.is_open() { 200.0 } else { 440.0 };
+        let height = (area.height() * 0.74).min(area.height() - below);
+        if self.shows_settings(memory) || height < SMALLEST_PICTURE {
+            self.put_away();
+            return;
+        }
+        self.gallery.show(root.painter(), area.with_max_y(area.min.y + height));
+        self.picture_bottom = Some(area.min.y + height);
+    }
+
+    fn shows_settings(&self, memory: &Memory) -> bool {
+        self.settings && memory.is_open()
     }
 
     pub fn show(
@@ -54,24 +89,24 @@ impl StartPage {
         address: &mut AddressField,
         actions: &mut Vec<Action>,
     ) {
-        let shows_settings = self.settings && memory.is_open();
+        let shows_settings = self.shows_settings(memory);
         if !shows_settings {
-            warning(root);
+            self.bottom(root);
         }
-        CentralPanel::default().frame(Frame::new().fill(MINT)).show(root, |ui| {
+        CentralPanel::default().frame(Frame::new()).show(root, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 if shows_settings {
                     ui.add_space(24.0);
                     column(ui, |ui| self.settings(ui, memory, sources.updates));
+                    ui.add_space(24.0);
                 } else {
                     self.start(ui, sources.session, memory, address, actions);
                 }
-                ui.add_space(24.0);
             });
         });
     }
 
-    /// The name, the address, and at most one line about what was blocked.
+    /// A picture, and below it the name, the address, and at most one line about what was blocked.
     fn start(
         &mut self,
         ui: &mut Ui,
@@ -80,7 +115,11 @@ impl StartPage {
         address: &mut AddressField,
         actions: &mut Vec<Action>,
     ) {
-        ui.add_space((ui.available_height() * 0.28).max(12.0));
+        let above = match self.picture_bottom {
+            Some(bottom) => bottom - ui.cursor().min.y - 14.0,
+            None => ui.available_height() * 0.2,
+        };
+        ui.add_space(above.max(12.0));
         let width = FIELD_WIDTH.min(ui.available_width() - 48.0);
         let side = (ui.available_width() - width) / 2.0;
         ui.horizontal(|ui| {
@@ -105,6 +144,44 @@ impl StartPage {
                 }
             });
         });
+    }
+
+    /// What the picture shows, and a warning that stays until someone outside has checked the
+    /// browser.
+    fn bottom(&mut self, root: &mut Ui) {
+        let frame = Frame::new().fill(MINT).inner_margin(Margin::symmetric(16, 10));
+        let panel = Panel::bottom("bottom").frame(frame).show_separator_line(false);
+        panel.resizable(false).show(root, |ui| {
+            let warning = "Early version. Don't use it for banking or important accounts yet.";
+            let warning = RichText::new(warning).small().color(FADED);
+            if !self.has_picture() {
+                ui.label(warning);
+            } else if ui.available_width() < WIDTH {
+                ui.vertical_centered(|ui| {
+                    ui.label(warning);
+                    self.caption(ui);
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    ui.label(warning);
+                    let layout = Layout::right_to_left(Align::Center);
+                    ui.with_layout(layout, |ui| self.caption(ui));
+                });
+            }
+        });
+    }
+
+    /// Says what the picture shows, and changes it.
+    fn caption(&mut self, ui: &mut Ui) {
+        let name = self.gallery.name();
+        let text = RichText::new(name).small().color(FADED);
+        let button = ui.add(Button::new(text).frame_when_inactive(false));
+        let label = format!("{name}. Show another picture");
+        button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+        let credit = format!("Photo by {}. Click for another picture.", self.gallery.author());
+        if button.on_hover_text(credit).clicked() {
+            self.gallery.next();
+        }
     }
 
     /// Shown in place of the bookmarks when their file can't be opened.
@@ -233,6 +310,11 @@ impl StartPage {
             "It blocks ads and trackers with EasyList and EasyPrivacy by the EasyList authors \
              (easylist.to), used under CC BY-SA 3.0.",
         );
+        ui.label(format!(
+            "The pictures on the start page were redrawn from photos on Flickr, used under CC BY 2.0 \
+             (creativecommons.org/licenses/by/2.0): {}.",
+            picture::credits(),
+        ));
         ui.add_space(18.0);
         if ui.button("Done").clicked() {
             self.forget(ui);
@@ -292,7 +374,7 @@ impl StartPage {
         for name in ["Passphrase", "Current passphrase", "New passphrase", "The same again"] {
             ui.data_mut(|data| data.remove::<TextEditState>(Id::new(name)));
         }
-        *self = Self { settings: self.settings, ..Self::default() };
+        self.show_settings(self.settings);
     }
 }
 
@@ -377,16 +459,4 @@ fn blocked(session: &RequestLog) -> Option<String> {
         1 => Some("1 ad or tracker blocked since you opened Hedgewren".to_owned()),
         count => Some(format!("{count} ads and trackers blocked since you opened Hedgewren")),
     }
-}
-
-/// Stays at the bottom of the start page until someone outside has checked the browser.
-fn warning(root: &mut Ui) {
-    let frame = Frame::new().fill(MINT).inner_margin(Margin::symmetric(24, 14));
-    let panel = Panel::bottom("warning").frame(frame).show_separator_line(false);
-    panel.resizable(false).show(root, |ui| {
-        ui.vertical_centered(|ui| {
-            let text = "Early version. Don't use it for banking or important accounts yet.";
-            ui.label(RichText::new(text).small().color(FADED));
-        });
-    });
 }

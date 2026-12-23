@@ -2729,6 +2729,7 @@ dependencies = [
  "hedgewren-updater",
  "hedgewren-vault",
  "open",
+ "png",
  "rustls",
  "serde",
  "serde_json",

@@ -14,6 +14,7 @@ mod downloads;
 mod icon;
 mod look;
 mod memory;
+mod picture;
 mod rules;
 mod sidebar;
 mod start;
