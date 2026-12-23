@@ -10,6 +10,7 @@ icon has whole dots, so none of them is a blurred copy of another one.
 from io import BytesIO
 from pathlib import Path
 import struct
+import warnings
 
 import numpy as np
 from PIL import Image
@@ -48,7 +49,7 @@ def draw(dots):
     x, y = np.meshgrid(grid, grid)
     fine = dots >= 32
     # -1 is nothing, 0 to 1 is the row, and 2 to 3 is the accent.
-    tone = np.where(True, 0.16 + 0.16 * (1 - y), 0)
+    tone = np.minimum(0.16 + 0.16 * (1 - y), 2 / 7)
     if fine:
         # A few leaves behind the bird.
         for cx, cy, turn in [(0.12, 0.84, 0.6), (0.30, 0.95, -0.4), (0.88, 0.90, 0.3),
@@ -95,7 +96,9 @@ def draw(dots):
     is_bird = (tone >= 2).mean(2) > 0.5
     row = np.where(tone < 2, tone, np.nan)
     accent = np.where(tone >= 2, tone - 2, np.nan)
-    with np.errstate(all="ignore"):
+    with warnings.catch_warnings():
+        # Many dots have nothing of the bird in them, or nothing else.
+        warnings.simplefilter("ignore", RuntimeWarning)
         value = np.where(is_bird, np.nanmean(accent, 2), np.nanmean(row, 2))
     order = (np.tile(BAYER, (dots // 4 + 1, dots // 4 + 1))[:dots, :dots] + 0.5) / 16
     soft = 0.75 if fine else 0.35
