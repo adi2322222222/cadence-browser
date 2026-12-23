@@ -1,4 +1,4 @@
-//! Finds new versions of Cadence and checks that they are genuine.
+//! Finds new versions of Hedgewren and checks that they are genuine.
 //!
 //! Every release has three files at the same address: the setup program, a note about it
 //! (`update.json`) and the signature of the note (`update.json.minisig2`). The key for the
@@ -22,10 +22,10 @@ use ureq::{Agent, Body};
 
 pub const NOTE: &str = "update.json";
 pub const SIGNATURE: &str = "update.json.minisig2";
-pub const SETUP: &str = "cadence-setup.exe";
+pub const SETUP: &str = "hedgewren-setup.exe";
 
 /// How long to wait after a check that found nothing. Asking more often would tell the server more about when
-/// Cadence is in use.
+/// Hedgewren is in use.
 pub const BETWEEN_CHECKS: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A signature of the kind that a quantum computer can't forge has about 10,700 characters.
@@ -83,7 +83,7 @@ impl Updates {
 
     /// Asks the server for a newer version and loads it.
     ///
-    /// Returns nothing if there is none, or if another Cadence is taking care of it.
+    /// Returns nothing if there is none, or if another Hedgewren is taking care of it.
     pub fn check(&self) -> Result<Option<Update>, Error> {
         fs::create_dir_all(&self.folder)?;
         let turn = File::create(self.folder.join("turn"))?;
@@ -135,7 +135,7 @@ impl Updates {
         Agent::config_builder()
             .tls_config(tls)
             .https_only(self.address.starts_with("https:"))
-            .user_agent("Cadence")
+            .user_agent("Hedgewren")
             .timeout_connect(Some(TIME_TO_CONNECT))
             .timeout_recv_response(Some(TIME_TO_CONNECT))
             .timeout_global(Some(TIME_TO_LOAD))
@@ -219,7 +219,9 @@ impl std::fmt::Display for Error {
                 write!(formatter, "The update server can't be reached: {error}")
             }
             Self::File(error) => write!(formatter, "The update can't be saved: {error}"),
-            Self::Signature => formatter.write_str("The update isn't from the makers of Cadence."),
+            Self::Signature => {
+                formatter.write_str("The update isn't from the makers of Hedgewren.")
+            }
             Self::Note => formatter.write_str("This version can't read the update."),
             Self::Setup => formatter.write_str("The update is damaged or was changed."),
         }
@@ -262,7 +264,7 @@ mod tests {
         minisign::sign(Some(&keys.pk), &keys.sk, note, None, None).unwrap().to_bytes()
     }
 
-    /// A server with a release of `version`, and a Cadence 0.2.0 that trusts its key.
+    /// A server with a release of `version`, and a Hedgewren 0.2.0 that trusts its key.
     struct Release {
         keys: KeyPair,
         note: Vec<u8>,
@@ -400,7 +402,7 @@ mod tests {
                 request.lines().filter(|line| !line.starts_with("host: 127.0.0.1:")).collect();
             lines.sort();
             let first = format!("GET /{file} HTTP/1.1");
-            assert_eq!(lines, [&first, "accept: */*", "user-agent: Cadence"]);
+            assert_eq!(lines, [&first, "accept: */*", "user-agent: Hedgewren"]);
         }
     }
 

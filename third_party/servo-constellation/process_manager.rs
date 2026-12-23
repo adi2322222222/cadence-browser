@@ -12,9 +12,9 @@ use servo_base::generic_channel::SendError;
 pub enum Process {
     Unsandboxed(Child),
     Sandboxed(u32),
-    /// Cadence patch 5
+    /// Hedgewren patch 5
     #[cfg(target_os = "windows")]
-    Contained(cadence_sandbox::PageProcess),
+    Contained(hedgewren_sandbox::PageProcess),
 }
 
 impl Process {

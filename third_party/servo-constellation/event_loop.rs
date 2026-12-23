@@ -25,7 +25,7 @@ use servo_config::opts::{self, Opts};
 use servo_config::prefs::{self, Preferences};
 use servo_constellation_traits::ServiceWorkerManagerFactory;
 
-use cadence_gate::Gate;
+use hedgewren_gate::Gate;
 
 use crate::Constellation;
 use crate::constellation::page_orders::{FromPages, connect_to_painter, connect_to_window};
@@ -38,7 +38,7 @@ pub struct EventLoop {
     /// on the other side of the process boundary. When running in the same process, the
     /// BackgroundHangMonitor is shared among all [`EventLoop`]s so this will be `None`.
     background_hang_monitor_sender: Option<GenericSender<BackgroundHangMonitorControlMsg>>,
-    /// Cadence patch 3: decides what these pages may ask the network and the storage for.
+    /// Hedgewren patch 3: decides what these pages may ask the network and the storage for.
     gate: Gate,
     dont_send_or_sync: PhantomData<Rc<()>>,
 }
@@ -64,7 +64,7 @@ impl EventLoop {
 
         let embedder_chan = constellation.embedder_proxy.sender.clone();
         let eventloop_waker = constellation.embedder_proxy.event_loop_waker.clone();
-        // Cadence patch 8
+        // Hedgewren patch 8
         let script_to_embedder_sender =
             connect_to_window(gate.clone(), embedder_chan, eventloop_waker);
 
@@ -79,7 +79,7 @@ impl EventLoop {
             constellation.public_storage_threads.clone()
         };
         let event_loop_id = ScriptEventLoopId::new();
-        // Cadence patches 3 and 8
+        // Hedgewren patches 3 and 8
         let (script_to_constellation_sender, orders) =
             servo_base::generic_channel::channel().expect("Constellation chan");
         let sender = constellation.script_sender.clone();
@@ -107,7 +107,7 @@ impl EventLoop {
             constellation_to_script_sender: script_chan,
             constellation_to_script_receiver: script_port,
             pipeline_namespace_id: constellation.next_pipeline_namespace_id(),
-            // Cadence patch 8
+            // Hedgewren patch 8
             cross_process_paint_api: connect_to_painter(
                 gate.clone(),
                 constellation.paint_proxy.clone(),
@@ -187,7 +187,7 @@ impl EventLoop {
                 bhm_to_constellation_sender: constellation.background_hang_monitor_sender.clone(),
                 lifeline_sender,
                 opts: (*opts::get()).clone(),
-                // Cadence patch 9
+                // Hedgewren patch 9
                 prefs: Box::new(Preferences {
                     js_disable_jit: !gate.has_fast_scripts(),
                     ..prefs::get().clone()
@@ -214,7 +214,7 @@ impl EventLoop {
         self.id
     }
 
-    /// Cadence patch 3
+    /// Hedgewren patch 3
     pub(crate) fn gate(&self) -> &Gate {
         &self.gate
     }

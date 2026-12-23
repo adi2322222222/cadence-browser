@@ -16,11 +16,13 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
-use common::{Site, answer, cadence, lead_here, page, page_processes, path, redirect, run, stdout};
+use common::{
+    Site, answer, hedgewren, lead_here, page, page_processes, path, redirect, run, stdout,
+};
 
 fn check(address: &str) -> Output {
     let temporary = tempfile::tempdir().unwrap();
-    run(cadence(&[address], temporary.path()))
+    run(hedgewren(&[address], temporary.path()))
 }
 
 /// Opens a page with this script and returns the title that the script gave it.
@@ -80,7 +82,7 @@ fn nothing_is_sent_without_encryption() {
     });
 
     let temporary = tempfile::tempdir().unwrap();
-    let mut browser = cadence(&[&format!("http://site.test:{port}/")], temporary.path());
+    let mut browser = hedgewren(&[&format!("http://site.test:{port}/")], temporary.path());
     lead_here(&mut browser, temporary.path(), &["site.test"]);
     assert!(!run(browser).status.success());
 
@@ -200,7 +202,7 @@ fn a_blocked_page_asks_for_nothing() {
     });
     let temporary = tempfile::tempdir().unwrap();
     let addresses = [site.address(), format!("{}later", site.address())];
-    let output = run(cadence(&addresses.each_ref().map(String::as_str), temporary.path()));
+    let output = run(hedgewren(&addresses.each_ref().map(String::as_str), temporary.path()));
     assert!(stdout(&output).contains("Blocked"));
     let mut paths = site.paths();
     paths.sort();
@@ -244,7 +246,7 @@ fn a_website_reaches_no_program_on_this_computer() {
 /// to a name on the internet then. `.github/workflows/ci.yml` puts it there.
 #[test]
 fn a_website_reaches_no_device_with_a_name_on_the_internet() {
-    let name = "nas.cadence.example";
+    let name = "nas.hedgewren.example";
     if (name, 443).to_socket_addrs().is_err() {
         assert!(env::var_os("CI").is_none(), "{name} is missing in the list of hosts");
         println!("skipped, because {name} leads nowhere");
@@ -309,7 +311,7 @@ fn tracking_codes_never_reach_the_site() {
 /// What the browser says about the files it got from `address`, apart from the time.
 fn files_from(address: &str) -> Vec<String> {
     let temporary = tempfile::tempdir().unwrap();
-    let output = run(cadence(&[address], temporary.path()));
+    let output = run(hedgewren(&[address], temporary.path()));
     // Nobody wanted to keep them.
     assert_eq!(left_behind(temporary.path()), Vec::<String>::new());
     let output = stdout(&output);
@@ -478,10 +480,10 @@ fn files_with_marker(folder: &Path) -> Vec<String> {
 /// Everything in the browser's temporary folder, apart from an empty file that browsers take
 /// turns with.
 fn left_behind(temporary: &Path) -> Vec<String> {
-    let entries = [temporary.to_owned(), temporary.join("Cadence")];
+    let entries = [temporary.to_owned(), temporary.join("Hedgewren")];
     let entries = entries.iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten();
     let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
-    names.filter(|name| name != "Cadence" && name != "turn").collect()
+    names.filter(|name| name != "Hedgewren" && name != "turn").collect()
 }
 
 /// Servo keeps no note there of which website a file belongs to, so a widget could find its own
@@ -492,14 +494,14 @@ fn the_cache_is_never_on_the_disk() {
     let folder = temporary.path().to_owned();
     let (sender, names) = channel();
     let site = Site::answering(move |_| {
-        for folder in fs::read_dir(folder.join("Cadence")).unwrap() {
+        for folder in fs::read_dir(folder.join("Hedgewren")).unwrap() {
             for entry in fs::read_dir(folder.unwrap().path()).into_iter().flatten() {
                 let _ = sender.send(entry.unwrap().file_name().into_string().unwrap());
             }
         }
         page("")
     });
-    assert!(run(cadence(&[&site.address()], temporary.path())).status.success());
+    assert!(run(hedgewren(&[&site.address()], temporary.path())).status.success());
     let names: Vec<_> = names.try_iter().collect();
     assert!(!names.iter().any(|name| name.contains("cache")), "{names:?}");
 }
@@ -509,7 +511,7 @@ fn nothing_stays_on_disk_after_closing() {
     let temporary = tempfile::tempdir().unwrap();
     // The picture keeps the page loading until it stored everything.
     let site = Site::new(format!("{STORE_MARKER}<img src='/until-done'>"));
-    assert!(run(cadence(&[&site.address()], temporary.path())).status.success());
+    assert!(run(hedgewren(&[&site.address()], temporary.path())).status.success());
     assert_eq!(left_behind(temporary.path()), Vec::<String>::new());
 }
 
@@ -517,7 +519,7 @@ fn nothing_stays_on_disk_after_closing() {
 fn the_next_start_deletes_what_a_killed_browser_left() {
     let temporary = tempfile::tempdir().unwrap();
     let site = Site::new(format!("{STORE_MARKER}<img src='/wait'>"));
-    let mut browser = cadence(&[&site.address()], temporary.path())
+    let mut browser = hedgewren(&[&site.address()], temporary.path())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -530,7 +532,7 @@ fn the_next_start_deletes_what_a_killed_browser_left() {
     assert_ne!(left_behind(temporary.path()), Vec::<String>::new());
 
     let next = Site::new("<p>hello</p>");
-    assert!(run(cadence(&[&next.address()], temporary.path())).status.success());
+    assert!(run(hedgewren(&[&next.address()], temporary.path())).status.success());
     assert_eq!(left_behind(temporary.path()), Vec::<String>::new());
 }
 
@@ -538,7 +540,7 @@ fn the_next_start_deletes_what_a_killed_browser_left() {
 fn page_processes_end_when_the_browser_is_killed() {
     let temporary = tempfile::tempdir().unwrap();
     let site = Site::new("<img src='/wait'>");
-    let mut browser = cadence(&[&site.address()], temporary.path())
+    let mut browser = hedgewren(&[&site.address()], temporary.path())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()

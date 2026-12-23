@@ -9,7 +9,7 @@ use crate::home::is_at_home;
 use crate::{site, tab};
 
 /// Only the browser's copy of a request has this. It never goes to a website.
-const NOTE: HeaderName = HeaderName::from_static("cadence-asker");
+const NOTE: HeaderName = HeaderName::from_static("hedgewren-asker");
 const PERSON: HeaderValue = HeaderValue::from_static("person");
 const PAGE: HeaderValue = HeaderValue::from_static("page");
 const NEIGHBOR: HeaderValue = HeaderValue::from_static("neighbor");

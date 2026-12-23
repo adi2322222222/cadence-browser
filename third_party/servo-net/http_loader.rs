@@ -77,7 +77,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tracing::Instrument;
 use uuid::Uuid;
 
-use cadence_gate::Cookies;
+use hedgewren_gate::Cookies;
 
 use crate::async_runtime::spawn_task;
 use crate::connector::{
@@ -1447,7 +1447,7 @@ async fn http_network_or_cache_fetch(
         },
         _ => false,
     };
-    // Cadence patch 2: a site inside another one gets no cookies and no sign-in.
+    // Hedgewren patch 2: a site inside another one gets no cookies and no sign-in.
     let cookies = Cookies::of(http_request);
     let include_credentials = include_credentials && cookies != Cookies::None;
 
@@ -2492,7 +2492,7 @@ async fn http_network_fetch(
 
                     *body = ResponseBody::Done(vec![]);
                 } else {
-                    // Cadence patch 4: the connection broke, so a part is missing.
+                    // Hedgewren patch 4: the connection broke, so a part is missing.
                     let _ = done_sender3.send(Data::Cancelled);
                 }
                 debug!("finished response for {:?}", url2);

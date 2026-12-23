@@ -1,6 +1,6 @@
 [package]
-name = "cadence-sandbox"
-description = "Starts Cadence page processes in a container."
+name = "hedgewren-sandbox"
+description = "Starts Hedgewren page processes in a container."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

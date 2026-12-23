@@ -1,4 +1,4 @@
-//! The settings every Cadence engine starts with. Callers can't change them.
+//! The settings every Hedgewren engine starts with. Callers can't change them.
 
 use servo::{Opts, Preferences};
 
@@ -43,7 +43,7 @@ pub(crate) fn preferences() -> Preferences {
         dom_webrtc_enabled: false,
         dom_webxr_enabled: false,
 
-        // Nothing keeps these separate for every website yet. `cadence-gate` doesn't let their
+        // Nothing keeps these separate for every website yet. `hedgewren-gate` doesn't let their
         // messages through either.
         dom_cookiestore_enabled: false,
         dom_indexeddb_enabled: false,

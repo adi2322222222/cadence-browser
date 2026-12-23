@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
-use cadence_core::{Search, Url};
-use cadence_vault::{Error, Vault, set_aside};
+use hedgewren_core::{Search, Url};
+use hedgewren_vault::{Error, Vault, set_aside};
 use serde::{Deserialize, Serialize};
 
 /// The size of the file tells how many bookmarks there are, so it only grows in steps.
@@ -19,7 +19,7 @@ pub struct Contents {
     pub preset: Preset,
     /// The sites whose scripts may use the JIT.
     fast_sites: Vec<String>,
-    /// Whether to look for new versions of Cadence.
+    /// Whether to look for new versions of Hedgewren.
     pub updates: bool,
 }
 
@@ -93,7 +93,7 @@ impl Memory {
     pub fn open() -> Self {
         // On Windows, this folder stays on this computer. A key from Windows does too.
         let folder = dirs::data_local_dir().unwrap_or_default();
-        Self::open_at(folder.join("Cadence").join("vault"))
+        Self::open_at(folder.join("Hedgewren").join("vault"))
     }
 
     fn open_at(path: PathBuf) -> Self {

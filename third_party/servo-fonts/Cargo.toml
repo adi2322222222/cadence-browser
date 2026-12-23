@@ -1,6 +1,6 @@
-# Cadence patch 7: fonts for page processes in the container.
+# Hedgewren patch 7: fonts for page processes in the container.
 #
-# The published source of servo-fonts 0.9.0 without its tests. Every change is marked "Cadence patch".
+# The published source of servo-fonts 0.9.0 without its tests. Every change is marked "Hedgewren patch".
 # See docs/ENGINE_PATCHES.md.
 [package]
 edition = "2024"
@@ -251,11 +251,11 @@ default-features = false
 [target.'cfg(target_os = "windows")'.dependencies.winapi]
 version = "0.3"
 
-# Cadence patch 7
+# Hedgewren patch 7
 [target.'cfg(target_os = "windows")'.dependencies.wio]
 version = "0.2"
 
-[target.'cfg(target_os = "windows")'.dependencies.cadence-typeface]
+[target.'cfg(target_os = "windows")'.dependencies.hedgewren-typeface]
 path = "../../crates/typeface"
 
 [lints.clippy]

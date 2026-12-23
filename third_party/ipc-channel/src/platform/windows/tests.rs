@@ -1,4 +1,4 @@
-//! Cadence patch 6: what a hacked page can do to the browser with messages of its own making.
+//! Hedgewren patch 6: what a hacked page can do to the browser with messages of its own making.
 
 use super::*;
 

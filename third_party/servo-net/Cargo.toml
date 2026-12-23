@@ -1,6 +1,6 @@
-# Cadence patches 2 and 10: websites can't recognise you on other websites.
+# Hedgewren patches 2 and 10: websites can't recognise you on other websites.
 #
-# The published source of servo-net 0.9.0 without its tests. Every change is marked "Cadence patch".
+# The published source of servo-net 0.9.0 without its tests. Every change is marked "Hedgewren patch".
 # See docs/ENGINE_PATCHES.md.
 [package]
 edition = "2024"
@@ -41,7 +41,7 @@ path = "lib.rs"
 test = false
 doctest = false
 
-[dependencies.cadence-gate]
+[dependencies.hedgewren-gate]
 path = "../../crates/gate"
 
 [dependencies.async-compression]

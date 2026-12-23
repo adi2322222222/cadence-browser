@@ -39,7 +39,7 @@
 
 **8. Licence: MPL-2.0 for the whole project.** It matches Servo and the ad-blocking library, and it means publishing changes to MPL files, which a public repository already does.
 
-**9. Name: treat "Cadence" as a code name.** A chip-design company holds a [US registration for the plain word CADENCE covering software, dated 4 August 2026](https://www.trademarkelite.com/trademark/trademark-detail/99289738/CADENCE). Pick a different public name before the first release. Don't put "Servo" in it either, though [true statements such as "uses the Servo engine"](https://linuxfoundation.eu/policies/trademark-policy) look fine. This is not legal advice.
+**9. Name: treat "Cadence" as a code name.** A chip-design company holds a [US registration for the plain word CADENCE covering software, dated 4 August 2026](https://www.trademarkelite.com/trademark/trademark-detail/99289738/CADENCE). Pick a different public name before the first release. Don't put "Servo" in it either, though [true statements such as "uses the Servo engine"](https://linuxfoundation.eu/policies/trademark-policy) look fine. This is not legal advice. *Decided on 23 December 2026: the browser is called Hedgewren.*
 
 ## Servo's AI rule makes AI-written engine patches yours forever
 

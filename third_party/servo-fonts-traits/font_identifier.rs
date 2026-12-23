@@ -202,7 +202,7 @@ mod platform {
 
     use crate::{FontData, FontDataAndIndex};
 
-    /// Cadence patch 7: the folder with the fonts that Windows and its programs share.
+    /// Hedgewren patch 7: the folder with the fonts that Windows and its programs share.
     static FONTS_FOLDER: LazyLock<PathBuf> = LazyLock::new(|| {
         let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
         PathBuf::from(windows).join("Fonts")
@@ -210,7 +210,7 @@ mod platform {
 
     /// An identifier for a local font on a Windows system.
     ///
-    /// Cadence patch 7: Windows doesn't show its list of fonts to a process in our container. The
+    /// Hedgewren patch 7: Windows doesn't show its list of fonts to a process in our container. The
     /// browser therefore looks up the file of each font and adds it here. A page process may open
     /// the files in the fonts folder.
     #[derive(Clone, Debug, Deserialize, MallocSizeOf, PartialEq, Serialize)]
@@ -225,7 +225,7 @@ mod platform {
     }
 
     impl LocalFontIdentifier {
-        /// Cadence patch 7: `None` for a font outside the fonts folder. That is a font which one
+        /// Hedgewren patch 7: `None` for a font outside the fonts folder. That is a font which one
         /// person installed only for themselves. A page process can't open it, and websites could
         /// recognise the person by it.
         pub fn new(font_descriptor: FontDescriptor, path: PathBuf, index: u32) -> Option<Self> {
@@ -239,7 +239,7 @@ mod platform {
             })
         }
 
-        /// Cadence patch 7: the browser gets identifiers back from page processes, and a hacked one
+        /// Hedgewren patch 7: the browser gets identifiers back from page processes, and a hacked one
         /// can write anything into them. The answer is always a real file in the fonts folder.
         fn path(&self) -> Option<PathBuf> {
             if self.file_name.contains(['\\', '/', ':']) {

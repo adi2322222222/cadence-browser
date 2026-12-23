@@ -459,7 +459,7 @@ impl OsIpcSender {
 
             byte_position = end_byte_position;
 
-            // Cadence patch 6: the first fragment has taken the receiver along. While this process
+            // Hedgewren patch 6: the first fragment has taken the receiver along. While this process
             // kept its own copy, sending waited forever if the other side closed without reading.
             dedicated_rx.take();
         }

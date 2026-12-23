@@ -2,9 +2,9 @@
 
 use std::rc::Rc;
 
-use cadence_blocker::Blocker;
-use cadence_core::{Request, RequestKind, Verdict, without_tracking_codes};
-use cadence_engine::Rules;
+use hedgewren_blocker::Blocker;
+use hedgewren_core::{Request, RequestKind, Verdict, without_tracking_codes};
+use hedgewren_engine::Rules;
 
 pub fn rules() -> Rules {
     let blocker = Blocker::default();
@@ -27,7 +27,7 @@ fn decide(blocker: &Blocker, request: &Request) -> Verdict {
 
 #[cfg(test)]
 mod tests {
-    use cadence_core::Url;
+    use hedgewren_core::Url;
 
     use super::*;
 

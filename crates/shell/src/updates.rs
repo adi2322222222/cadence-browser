@@ -5,17 +5,17 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use cadence_engine::EventLoopWaker;
-use cadence_updater::{Error, Update};
+use hedgewren_engine::EventLoopWaker;
+use hedgewren_updater::{Error, Update};
 
 /// Tests build versions with other numbers.
-pub const VERSION: &str = match option_env!("CADENCE_VERSION") {
+pub const VERSION: &str = match option_env!("HEDGEWREN_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
 };
 /// Only a build for a release has these two. Every other build looks for nothing.
-const ADDRESS: Option<&str> = option_env!("CADENCE_UPDATE_ADDRESS");
-const KEY: Option<&str> = option_env!("CADENCE_UPDATE_KEY");
+const ADDRESS: Option<&str> = option_env!("HEDGEWREN_UPDATE_ADDRESS");
+const KEY: Option<&str> = option_env!("HEDGEWREN_UPDATE_KEY");
 
 /// The first check waits until the first page had its turn.
 const FIRST_WAIT: Duration = Duration::from_secs(15);
@@ -90,7 +90,7 @@ impl Updates {
                     self.problem = None;
                 }
                 Err(error) => {
-                    eprintln!("cadence: {error}");
+                    eprintln!("hedgewren: {error}");
                     self.problem = Some(error);
                 }
             }
@@ -113,7 +113,7 @@ impl Updates {
         if let Some(update) = &self.ready
             && let Err(error) = update.install(start_again)
         {
-            eprintln!("cadence: can't install the update: {error}");
+            eprintln!("hedgewren: can't install the update: {error}");
         }
     }
 }
@@ -124,7 +124,7 @@ fn is_installed() -> bool {
 }
 
 fn folder() -> PathBuf {
-    dirs::data_local_dir().unwrap_or_default().join("Cadence").join("update")
+    dirs::data_local_dir().unwrap_or_default().join("Hedgewren").join("update")
 }
 
 /// Checks whenever it is time, until there is a new version or someone stops it.
@@ -133,7 +133,7 @@ fn look(
     stopped: &Receiver<()>,
     tell: impl Fn(Result<Option<Update>, Error>),
 ) {
-    let updates = match cadence_updater::Updates::new(address, key, VERSION, folder()) {
+    let updates = match hedgewren_updater::Updates::new(address, key, VERSION, folder()) {
         Ok(updates) => updates,
         Err(error) => return tell(Err(error)),
     };

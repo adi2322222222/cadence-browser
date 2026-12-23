@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use cadence_core::{Position, Url, site};
-use cadence_engine::{Control, Download, Failure, Page};
+use hedgewren_core::{Position, Url, site};
+use hedgewren_engine::{Control, Download, Failure, Page};
 
 /// How many of the latest requests the row of ticks can show.
 const REMEMBERED: usize = 2000;

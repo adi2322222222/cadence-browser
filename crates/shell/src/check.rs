@@ -7,14 +7,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cadence_core::Url;
-use cadence_engine::{Download, Engine, EventLoopWaker, Failure, PageEvent, Progress, Surface};
+use hedgewren_core::Url;
+use hedgewren_engine::{Download, Engine, EventLoopWaker, Failure, PageEvent, Progress, Surface};
 use winit::dpi::PhysicalSize;
 
 use crate::rules;
 
 /// When this variable is set, every page process prints its process id.
-pub const REPORT_PROCESSES: &str = "CADENCE_REPORT_PROCESSES";
+pub const REPORT_PROCESSES: &str = "HEDGEWREN_REPORT_PROCESSES";
 
 const TIME_LIMIT: Duration = Duration::from_secs(60);
 /// A browser that does nothing for this long is not coming back.
@@ -84,7 +84,7 @@ pub fn run(urls: &[Url], temporary_folder: &Path) -> Result<ExitCode, Box<dyn st
 
 fn wait_until_loaded(
     engine: &Engine,
-    page: &cadence_engine::Page,
+    page: &hedgewren_engine::Page,
     files: &mut Vec<Download>,
     wakeups: &Receiver<()>,
     watch: &Watch,

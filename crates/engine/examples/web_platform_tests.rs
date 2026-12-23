@@ -1,7 +1,7 @@
 //! Runs tests from the shared [web platform tests](https://web-platform-tests.org) and prints
 //! one line for every result. `tests/web-platform/run.sh` prepares everything and starts this.
 //!
-//! It has Cadence's settings, but also trusts the certificate of the test websites, opens some
+//! It has Hedgewren's settings, but also trusts the certificate of the test websites, opens some
 //! of them without encryption and lets them open windows. The browser itself never does any of
 //! that, so this is a program of its own.
 
@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::{Duration, Instant};
 
-use cadence_core::Url;
+use hedgewren_core::Url;
 use servo::{
     ConsoleLogLevel, CreateNewWebViewRequest, EventLoopWaker, Opts, Preferences, RenderingContext,
     ServoBuilder, SoftwareRenderingContext, WebView, WebViewBuilder, WebViewDelegate,
@@ -27,8 +27,8 @@ const TIME_LIMIT: Duration = Duration::from_secs(70);
 const RESULTS: &str = "results of the tests: ";
 
 fn main() {
-    if let Some(token) = cadence_engine::page_process_token(std::env::args()) {
-        return cadence_engine::run_page_process(token);
+    if let Some(token) = hedgewren_engine::page_process_token(std::env::args()) {
+        return hedgewren_engine::run_page_process(token);
     }
     let mut arguments = std::env::args().skip(1);
     let certificate = arguments.next().expect("give the path of the certificate first");

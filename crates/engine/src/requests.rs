@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
-use cadence_core::{Request, RequestKind, Url, Verdict};
-use cadence_gate::Asker;
+use hedgewren_core::{Request, RequestKind, Url, Verdict};
+use hedgewren_gate::Asker;
 use http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue};
 use servo::{ServoDelegate, WebResourceLoad, WebResourceRequest, WebResourceResponse};

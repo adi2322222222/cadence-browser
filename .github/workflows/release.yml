@@ -19,7 +19,7 @@ jobs:
     env:
       AWS_LC_SYS_PREBUILT_NASM: "1"
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
-      CADENCE_UPDATE_ADDRESS: https://github.com/${{ github.repository }}/releases/latest/download
+      HEDGEWREN_UPDATE_ADDRESS: https://github.com/${{ github.repository }}/releases/latest/download
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,8 +32,8 @@ jobs:
             throw "There is no public key yet. docs/RELEASING.md says how to make one."
           }
           $key = (Get-Content -Raw installer/update-key.txt).Trim()
-          "CADENCE_UPDATE_KEY=$key" >> $env:GITHUB_ENV
-          $package = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq cadence
+          "HEDGEWREN_UPDATE_KEY=$key" >> $env:GITHUB_ENV
+          $package = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq hedgewren
           "version=$($package.version)" >> $env:GITHUB_OUTPUT
       # No cache here: a pull request could have put something into it.
       - run: cargo build --release --locked --workspace
@@ -48,11 +48,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           New-Item -ItemType Directory release | Out-Null
           Copy-Item target/release/build/mozangle-*/out/libEGL.dll, target/release/build/mozangle-*/out/libGLESv2.dll target/release/
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$env:VERSION" "/DProgram=$(Resolve-Path target/release)" "/O$(Resolve-Path release)" installer/cadence.iss
-          cargo run --release --locked -p cadence-updater --example release -- note $env:VERSION release
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$env:VERSION" "/DProgram=$(Resolve-Path target/release)" "/O$(Resolve-Path release)" installer/hedgewren.iss
+          cargo run --release --locked -p hedgewren-updater --example release -- note $env:VERSION release
           cargo install --locked cargo-cyclonedx@0.5.10
-          cargo cyclonedx --manifest-path crates/shell/Cargo.toml --format json --target x86_64-pc-windows-msvc --override-filename cadence-parts.cdx
-          Copy-Item crates/shell/cadence-parts.cdx.json release/
+          cargo cyclonedx --manifest-path crates/shell/Cargo.toml --format json --target x86_64-pc-windows-msvc --override-filename hedgewren-parts.cdx
+          Copy-Item crates/shell/hedgewren-parts.cdx.json release/
           Get-ChildItem release
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -84,4 +84,4 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           gh release create "v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --draft --title "Cadence $VERSION" --generate-notes
+            --draft --title "Hedgewren $VERSION" --generate-notes

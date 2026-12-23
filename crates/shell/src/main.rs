@@ -1,7 +1,7 @@
-//! The Cadence browser program.
+//! The Hedgewren browser program.
 //!
-//! `cadence [address]` opens a window, with the start page if there is no address.
-//! `cadence --check <address>...` opens each address without a window and reports whether it
+//! `hedgewren [address]` opens a window, with the start page if there is no address.
+//! `hedgewren --check <address>...` opens each address without a window and reports whether it
 //! loaded, which is what the automatic tests use.
 
 // Without this, Windows opens an empty console next to the browser.
@@ -21,24 +21,24 @@ mod window;
 
 use std::process::ExitCode;
 
-use cadence_core::{TemporaryProfile, Url, parse_address};
+use hedgewren_core::{TemporaryProfile, Url, parse_address};
 
 use crate::memory::Memory;
 
 fn main() -> ExitCode {
-    if let Some(token) = cadence_engine::page_process_token(std::env::args()) {
-        cadence_sandbox::enter_page_process(|| {
+    if let Some(token) = hedgewren_engine::page_process_token(std::env::args()) {
+        hedgewren_sandbox::enter_page_process(|| {
             if std::env::var_os(check::REPORT_PROCESSES).is_some() {
                 eprintln!("page process {}", std::process::id());
             }
-            cadence_engine::run_page_process(token);
+            hedgewren_engine::run_page_process(token);
         });
     }
 
     match run(std::env::args().skip(1).collect()) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("cadence: {error}");
+            eprintln!("hedgewren: {error}");
             ExitCode::FAILURE
         }
     }
@@ -46,7 +46,7 @@ fn main() -> ExitCode {
 
 fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
     // Everything the engine writes goes in here. It is deleted at the end of this function.
-    let profile = TemporaryProfile::create(&std::env::temp_dir().join("Cadence"))?;
+    let profile = TemporaryProfile::create(&std::env::temp_dir().join("Hedgewren"))?;
     match args.split_first() {
         Some((flag, addresses)) if flag == "--check" => {
             check::run(&parse(addresses)?, profile.folder())

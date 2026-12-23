@@ -52,7 +52,7 @@ pub struct ServoHttpConnector {
     inner: HyperHttpConnector<Lookup>,
 }
 
-/// Cadence patch 4: looks up names, tells the gate where they lead, and connects only to the
+/// Hedgewren patch 4: looks up names, tells the gate where they lead, and connects only to the
 /// addresses that the gate leaves.
 #[derive(Clone)]
 struct Lookup;
@@ -73,10 +73,10 @@ impl Service<Name> for Lookup {
 
 pub(crate) async fn look_up(name: &str) -> io::Result<Vec<SocketAddr>> {
     let found = tokio::net::lookup_host((name, 0)).await?.collect();
-    Ok(cadence_gate::learn(name, found))
+    Ok(hedgewren_gate::learn(name, found))
 }
 
-/// Cadence patch 4: finds out where a name leads. A name in the list of hosts for tests counts as
+/// Hedgewren patch 4: finds out where a name leads. A name in the list of hosts for tests counts as
 /// the internet.
 pub(crate) async fn learn(name: Option<String>) {
     if let Some(name) = name &&
@@ -86,7 +86,7 @@ pub(crate) async fn learn(name: Option<String>) {
     }
 }
 
-/// Cadence patch 4: whether nobody found out where the name in the address of `request` leads. The
+/// Hedgewren patch 4: whether nobody found out where the name in the address of `request` leads. The
 /// next lookup could lead it home, and by then nobody asks any more. A proxy looks up names itself,
 /// but not for WebSockets.
 pub(crate) fn leads_nowhere(request: &Request) -> bool {
@@ -95,7 +95,7 @@ pub(crate) fn leads_nowhere(request: &Request) -> bool {
         let address = url.as_str().parse::<Destination>();
         address.is_ok_and(|address| proxy_matcher().intercept(&address).is_some())
     };
-    cadence_gate::unknown_name(request).is_some_and(|name| replace_host(&name) == name) &&
+    hedgewren_gate::unknown_name(request).is_some_and(|name| replace_host(&name) == name) &&
         (matches!(url.scheme(), "ws" | "wss") || !has_proxy())
 }
 

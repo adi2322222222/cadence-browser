@@ -1,5 +1,5 @@
 [package]
-name = "cadence-blocker"
+name = "hedgewren-blocker"
 description = "Decides which requests are ads or trackers."
 version.workspace = true
 edition.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 adblock.workspace = true
-cadence-core.workspace = true
+hedgewren-core.workspace = true
 
 [build-dependencies]
 adblock.workspace = true

@@ -10,7 +10,7 @@ use std::ptr::{null, null_mut};
 use std::time::Duration;
 use std::{env, fs};
 
-use cadence_sandbox::{MachineCode, PageProcess};
+use hedgewren_sandbox::{MachineCode, PageProcess};
 use ipc_channel::ipc::{self, IpcOneShotServer, IpcSender};
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
@@ -81,7 +81,7 @@ fn attacks((folder, port, browser): &Target) -> Vec<(&'static str, bool)> {
 
 /// The token is the last argument of the page process.
 fn token() -> Option<String> {
-    env::var("CADENCE_DESK").ok()?;
+    env::var("HEDGEWREN_DESK").ok()?;
     env::args().next_back()
 }
 
@@ -97,7 +97,7 @@ fn play_hostile_page(token: String) {
 #[test]
 fn a_hostile_page_process_gets_nowhere() {
     if let Some(token) = token() {
-        cadence_sandbox::enter_page_process(|| play_hostile_page(token));
+        hedgewren_sandbox::enter_page_process(|| play_hostile_page(token));
     }
     let folder = tempfile::tempdir().unwrap();
     fs::write(folder.path().join("secret.txt"), "x").unwrap();

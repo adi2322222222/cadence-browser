@@ -10,7 +10,7 @@ fn main() {
     for list in ["lists/easylist.txt", "lists/easyprivacy.txt"] {
         println!("cargo::rerun-if-changed={list}");
         let text = fs::read_to_string(list).expect("the block list should be readable");
-        // The other rules hide leftover boxes on a page. Cadence doesn't do that yet.
+        // The other rules hide leftover boxes on a page. Hedgewren doesn't do that yet.
         let options = ParseOptions { rule_types: RuleTypes::NetworkOnly, ..Default::default() };
         rules.add_filter_list(text, options);
     }

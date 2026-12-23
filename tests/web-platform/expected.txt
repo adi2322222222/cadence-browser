@@ -1,6 +1,6 @@
 # Results of `run.sh` that are not a pass, and why. Columns: test, result, name.
 
-# A site inside another one gets no cookies at all in Cadence. The standard still sends it the
+# A site inside another one gets no cookies at all in Hedgewren. The standard still sends it the
 # cookies that a site marked with SameSite=None, which is how trackers follow people.
 /cookies/samesite/fetch.https.html	FAIL	Cross-site fetches are cross-site
 /cookies/samesite/fetch.https.html	FAIL	Cross-site redirecting to cross-site fetches are cross-site
@@ -42,7 +42,7 @@
 /cookies/samesite/form-post-blank.https.html	FAIL	Same-host redirecting to cross-site top-level form POSTs are cross-site
 /cookies/samesite/form-post-blank.https.html	FAIL	Subdomain redirecting to cross-site top-level form POSTs are cross-site
 
-# Cadence opens every website over HTTPS, so it doesn't treat http and https as different sites.
+# Hedgewren opens every website over HTTPS, so it doesn't treat http and https as different sites.
 /cookies/schemeful-same-site/schemeful-iframe-subresource.tentative.html	FAIL	SameSite cookies with intervening cross-scheme iframe and subresources
 /cookies/schemeful-same-site/schemeful-navigation.tentative.html	FAIL	Navigate cross-scheme
 /cookies/schemeful-same-site/schemeful-subresource.tentative.html	FAIL	Cross-scheme subresources cannot sent lax/strict cookies

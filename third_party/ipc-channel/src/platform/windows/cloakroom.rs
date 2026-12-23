@@ -1,4 +1,4 @@
-//! Cadence patch 6: how handles travel from one process to another.
+//! Hedgewren patch 6: how handles travel from one process to another.
 //!
 //! The published version lets every process open every other one with the right to copy its
 //! handles. A hacked page could use that right to take over the browser. Here only the browser

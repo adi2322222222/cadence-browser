@@ -129,7 +129,7 @@ const PIPE_BUFFER_SIZE: usize = MAX_FRAGMENT_SIZE + 4 * 1024;
 pub fn channel() -> Result<(OsIpcSender, OsIpcReceiver), WinError> {
     let pipe_name = make_pipe_name(&make_pipe_id());
 
-    // Cadence patch 6: both ends allow overlapped operations. See `write_all`.
+    // Hedgewren patch 6: both ends allow overlapped operations. See `write_all`.
     let receiver = open_pipe_receiver(&pipe_name, FILE_FLAG_OVERLAPPED)?;
     let sender = open_pipe_sender(&pipe_name, FILE_FLAG_OVERLAPPED)?;
 
@@ -139,7 +139,7 @@ pub fn channel() -> Result<(OsIpcSender, OsIpcReceiver), WinError> {
     ))
 }
 
-/// Cadence patch 6: makes the receiving end of a pipe.
+/// Hedgewren patch 6: makes the receiving end of a pipe.
 fn open_pipe_receiver(
     pipe_name: &CString,
     flags: FILE_FLAGS_AND_ATTRIBUTES,
@@ -161,7 +161,7 @@ fn open_pipe_receiver(
     Ok(WinHandle::new(handle))
 }
 
-/// Cadence patch 6: makes the sending end of a pipe.
+/// Hedgewren patch 6: makes the sending end of a pipe.
 fn open_pipe_sender(
     pipe_name: &CString,
     flags: FILE_FLAGS_AND_ATTRIBUTES,
@@ -240,7 +240,7 @@ impl<'data> Message<'data> {
 /// If we have any channel handles or shmem segments, then we'll send an
 /// OutOfBandMessage after the data message.
 ///
-/// Cadence patch 6: it contains tickets for the cloakroom instead of handles.
+/// Hedgewren patch 6: it contains tickets for the cloakroom instead of handles.
 #[derive(Debug, Default)]
 struct OutOfBandMessage {
     channels: Vec<Ticket>,
@@ -297,7 +297,7 @@ fn make_pipe_id() -> Uuid {
 }
 
 fn make_pipe_name(pipe_id: &Uuid) -> CString {
-    // Cadence patch 6: Windows lets a page process make pipes only in a place of its own.
+    // Hedgewren patch 6: Windows lets a page process make pipes only in a place of its own.
     let place = if cloakroom::is_page_process() {
         "LOCAL\\"
     } else {
@@ -584,7 +584,7 @@ impl MessageReader {
                 // and the caller should not attempt to wait for completion.
                 assert!(error.code() == ERROR_NOT_FOUND.to_hresult());
 
-                // Cadence patch 6: the read is complete, but for a reader in a set the message
+                // Hedgewren patch 6: the read is complete, but for a reader in a set the message
                 // that says so is still waiting in the set's queue. Forgetting the reader now
                 // makes `fetch_iocp_result()` panic when it gets to that message. So keep the
                 // reader until then, like one whose read was cancelled.
@@ -988,7 +988,7 @@ impl MessageReader {
 /// How often a write that waits for the other process checks whether that process still listens.
 const CHECK_MS: u32 = 100;
 
-/// Cadence patch 6: writes all of `data` to a pipe.
+/// Hedgewren patch 6: writes all of `data` to a pipe.
 ///
 /// Nothing gets in between the parts of `data`, even if others write to the same pipe.
 ///
@@ -1162,7 +1162,7 @@ impl Clone for OsIpcSender {
 
 impl OsIpcSender {
     pub fn connect(name: String) -> Result<OsIpcSender, WinError> {
-        // Cadence patch 6: the name is a ticket. See `OsIpcOneShotServer::new`.
+        // Hedgewren patch 6: the name is a ticket. See `OsIpcOneShotServer::new`.
         let ticket = Uuid::parse_str(&name).unwrap().as_u128();
         let mut handles = cloakroom::collect(&[ticket])?;
         Ok(OsIpcSender::from_handle(handles.remove(0)))
@@ -1205,7 +1205,7 @@ impl OsIpcSender {
         // to.
         assert!(data.len() <= u32::MAX as usize);
 
-        // Cadence patch 6: the handles go to the cloakroom, and the message gets the tickets.
+        // Hedgewren patch 6: the handles go to the cloakroom, and the message gets the tickets.
         let mut handles: Vec<WinHandle> = Vec::with_capacity(ports.len());
         for port in ports {
             handles.push(match port {
@@ -1441,7 +1441,7 @@ impl OsIpcReceiverSet {
 
                 // Find the matching receiver
                 //
-                // Cadence patch 6: the process that sent us a receiver can keep a copy of it. What
+                // Hedgewren patch 6: the process that sent us a receiver can keep a copy of it. What
                 // it does with that copy is reported here too, and `completion_key` is the same.
                 // Taking that for our own read let Windows write into memory that we had already
                 // given back. So this also checks that the report is about our read, and that our
@@ -1805,7 +1805,7 @@ impl OsIpcSharedMemory {
 
     // The length comes with the message.
     //
-    // Cadence patch 6: a hacked page can write any length into its message, and the browser
+    // Hedgewren patch 6: a hacked page can write any length into its message, and the browser
     // then read and wrote behind the end of the shared memory. So this asks Windows how much
     // there really is.
     //
@@ -1862,7 +1862,7 @@ pub struct OsIpcOneShotServer {
 
 impl OsIpcOneShotServer {
     pub fn new() -> Result<(OsIpcOneShotServer, String), WinError> {
-        // Cadence patch 6: a page process can't open a pipe of the browser by its name. So the
+        // Hedgewren patch 6: a page process can't open a pipe of the browser by its name. So the
         // sending end waits in the cloakroom, and the ticket for it is the name of the server.
         let (sender, receiver) = channel()?;
         let pipe = dup_handle(&sender.handle)?;

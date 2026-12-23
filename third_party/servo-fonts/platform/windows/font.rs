@@ -2,13 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// Cadence patch 7: this file is ours from top to bottom. Servo's version measures fonts with
+// Hedgewren patch 7: this file is ours from top to bottom. Servo's version measures fonts with
 // DirectWrite, which is slow in the container of a page process.
 
 use std::sync::Arc;
 
 use app_units::Au;
-use cadence_typeface::Measures;
+use hedgewren_typeface::Measures;
 use euclid::default::{Point2D, Rect, Size2D};
 use fonts_traits::{FontData, FontDataAndIndex, LocalFontIdentifier, SkrifaFont};
 use skrifa::Tag;
@@ -129,11 +129,11 @@ impl PlatformFontMethods for PlatformFont {
     }
 
     fn glyph_index(&self, codepoint: char) -> Option<GlyphId> {
-        cadence_typeface::glyph(&self.font, codepoint)
+        hedgewren_typeface::glyph(&self.font, codepoint)
     }
 
     fn glyph_h_advance(&self, glyph: GlyphId) -> Option<FractionalPixel> {
-        let advance = cadence_typeface::advance(&self.font, glyph, self.synthetic_bold)?;
+        let advance = hedgewren_typeface::advance(&self.font, glyph, self.synthetic_bold)?;
         Some((advance * self.scale()) as FractionalPixel)
     }
 
@@ -181,7 +181,7 @@ impl PlatformFontMethods for PlatformFont {
     }
 
     fn typographic_bounds(&self, glyph: GlyphId) -> Rect<f32> {
-        let bounds = cadence_typeface::bounds(&self.font, glyph, self.synthetic_bold);
+        let bounds = hedgewren_typeface::bounds(&self.font, glyph, self.synthetic_bold);
         let Some([left, bottom, width, height]) = bounds else {
             return Rect::zero();
         };

@@ -108,7 +108,7 @@ impl std::ops::Div<u64> for ApproxDuration {
 #[derive(Clone, Debug, Eq, Hash, MallocSizeOf, PartialEq)]
 pub struct CacheKey {
     url: ServoUrl,
-    /// Cadence patch 10: the site in the tab. A site that is inside several others would
+    /// Hedgewren patch 10: the site in the tab. A site that is inside several others would
     /// otherwise find its own marked files again. The disk cache ignores this, so it is off.
     tab: Option<Host>,
 }
@@ -124,7 +124,7 @@ impl CacheKey {
     pub fn new(request: &Request) -> CacheKey {
         CacheKey {
             url: request.current_url(),
-            tab: cadence_gate::tab(request),
+            tab: hedgewren_gate::tab(request),
         }
     }
 

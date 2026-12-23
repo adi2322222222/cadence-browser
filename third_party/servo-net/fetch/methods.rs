@@ -9,7 +9,7 @@ use std::{io, mem, str};
 use base64::Engine as _;
 use base64::engine::general_purpose;
 use bytes::Bytes;
-use cadence_gate::{Arriving, Next};
+use hedgewren_gate::{Arriving, Next};
 use content_security_policy as csp;
 use embedder_traits::resources::{self, Resource};
 use headers::{AccessControlExposeHeaders, ContentType, HeaderMapExt};
@@ -118,20 +118,20 @@ pub struct FetchContext {
 #[derive(Default)]
 pub struct CancellationListener {
     cancelled: AtomicBool,
-    /// Cadence patch 4: once this is set, the person decides and not the page.
+    /// Hedgewren patch 4: once this is set, the person decides and not the page.
     file: OnceLock<Arriving>,
 }
 
 impl CancellationListener {
     pub(crate) fn cancelled(&self) -> bool {
-        // Cadence patch 4
+        // Hedgewren patch 4
         if let Some(file) = self.file.get() {
             return !file.is_wanted();
         }
         self.cancelled.load(Ordering::Relaxed)
     }
 
-    /// Cadence patch 4
+    /// Hedgewren patch 4
     fn take_over(&self, file: Arriving) {
         let _ = self.file.set(file);
     }
@@ -562,8 +562,8 @@ pub async fn main_fetch(
     let current_url = request.current_url();
     let current_scheme = current_url.scheme();
 
-    // Cadence patch 4: a name can lead somewhere else after a while.
-    crate::connector::learn(cadence_gate::outdated_name(request)).await;
+    // Hedgewren patch 4: a name can lead somewhere else after a while.
+    crate::connector::learn(hedgewren_gate::outdated_name(request)).await;
 
     // Intercept the request and maybe override the response.
     let was_stranger = context
@@ -572,16 +572,16 @@ pub async fn main_fetch(
         .await
         .intercept_request(request, &mut response, &fetch_params.timing_info)
         .await;
-    // Cadence patch 4: where the name leads can change the answer. The first question comes before
+    // Hedgewren patch 4: where the name leads can change the answer. The first question comes before
     // the lookup, because nobody should even look up the name of a tracker. Another request may
     // also have looked it up since the question.
     if response.is_none() && !was_stranger {
-        crate::connector::learn(cadence_gate::unknown_name(request)).await;
+        crate::connector::learn(hedgewren_gate::unknown_name(request)).await;
         // This has to be the first of the two. Another request may find the name at any moment, and
         // then the second one has the right answer.
         if crate::connector::leads_nowhere(request) {
             response = Some(Response::network_error(NetworkError::ConnectionFailure));
-        } else if cadence_gate::is_stranger(request) {
+        } else if hedgewren_gate::is_stranger(request) {
             context
                 .request_interceptor
                 .lock()
@@ -902,8 +902,8 @@ pub async fn main_fetch(
         target.process_request_body(request);
     }
 
-    // Cadence patch 8: a page process gets only answers from its own site.
-    match cadence_gate::after(request, &response) {
+    // Hedgewren patch 8: a page process gets only answers from its own site.
+    match hedgewren_gate::after(request, &response) {
         Next::Show => {},
         Next::Move => {
             context
@@ -916,7 +916,7 @@ pub async fn main_fetch(
         Next::GiveUp => response = Response::network_error(NetworkError::TooManyRedirects),
     }
 
-    // Cadence patch 4: a file goes to the person and not to the page.
+    // Hedgewren patch 4: a file goes to the person and not to the page.
     if let Some(file) = Arriving::start(request, &response) {
         let answer = file.answer_for_page(request, &response);
         target.process_response(request, &answer);
@@ -930,8 +930,8 @@ pub async fn main_fetch(
             .await;
         return answer;
     }
-    cadence_gate::show_text(request, &mut response);
-    cadence_gate::report_failure(request, &response);
+    hedgewren_gate::show_text(request, &mut response);
+    hedgewren_gate::report_failure(request, &response);
 
     // Step 22.
     target.process_response(request, &response);
@@ -962,7 +962,7 @@ pub async fn main_fetch(
     response
 }
 
-/// Cadence patch 4: writes the rest of the answer to a file.
+/// Hedgewren patch 4: writes the rest of the answer to a file.
 async fn save(file: Arriving, response: &Response, done_chan: &mut DoneChannel) {
     let response = response.actual_response();
     let is_complete = if let Some(channel) = done_chan {
@@ -1035,11 +1035,11 @@ async fn wait_for_response(
                     break;
                 },
                 Some(Data::Cancelled) => {
-                    // Cadence patch 4: the connection broke before anything of the page was here.
+                    // Hedgewren patch 4: the connection broke before anything of the page was here.
                     // If a part is here, it stays, as in other browsers.
                     if is_empty && !context.cancellation_listener.cancelled() {
                         let error = Response::network_error(NetworkError::ConnectionFailure);
-                        cadence_gate::report_failure(request, &error);
+                        hedgewren_gate::report_failure(request, &error);
                     }
                     response.aborted.store(true, Ordering::Release);
                     break;

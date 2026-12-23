@@ -1,11 +1,11 @@
-//! Cadence patch 8: every page process speaks only for its own pages.
+//! Hedgewren patch 8: every page process speaks only for its own pages.
 //!
 //! Servo believes a page process when it says which page a message is about. A hacked page could
-//! speak for the pages of another website that way, or change them. `cadence_gate` checks what
+//! speak for the pages of another website that way, or change them. `hedgewren_gate` checks what
 //! goes to the network and the storage; this checks what goes to the constellation, the window and the
 //! painter.
 
-use cadence_gate::{Gate, Load, Move, Way};
+use hedgewren_gate::{Gate, Load, Move, Way};
 use http::header::{
     AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION,
     CONTENT_TYPE,

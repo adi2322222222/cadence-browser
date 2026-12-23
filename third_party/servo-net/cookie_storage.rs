@@ -11,7 +11,7 @@ use std::collections::hash_map::Entry;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
-use cadence_gate::Cookies;
+use hedgewren_gate::Cookies;
 use cookie::Cookie;
 use hyper_serde::Serde;
 use itertools::Itertools;
@@ -355,7 +355,7 @@ impl CookieStorage {
         &mut self,
         url: &ServoUrl,
         source: CookieSource,
-        // Cadence patch 2
+        // Hedgewren patch 2
         cookies: Cookies,
     ) -> Option<String> {
         // Let cookie-list be the set of cookies from the cookie store
@@ -415,7 +415,7 @@ impl CookieStorage {
         self.allowed_cookies_data_for_url(url, source, Cookies::All)
     }
 
-    /// Cadence patch 2: leaves out the cookies that `allowed` doesn't let through.
+    /// Hedgewren patch 2: leaves out the cookies that `allowed` doesn't let through.
     fn allowed_cookies_data_for_url<'a>(
         &'a mut self,
         url: &'a ServoUrl,

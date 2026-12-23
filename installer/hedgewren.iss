@@ -1,11 +1,11 @@
-; Makes the setup program, for a person who installs Cadence and for updates:
+; Makes the setup program, for a person who installs Hedgewren and for updates:
 ;
-;   ISCC /DVersion=0.1.0 /DProgram=C:\path\to\folder installer\cadence.iss
+;   ISCC /DVersion=0.1.0 /DProgram=C:\path\to\folder installer\hedgewren.iss
 ;
-; `Program` is the folder with cadence.exe and its two libraries. Cadence goes into the person's
+; `Program` is the folder with hedgewren.exe and its two libraries. Hedgewren goes into the person's
 ; own folder, so neither the setup nor an update needs administrator rights.
 
-#define Name "Cadence"
+#define Name "Hedgewren"
 
 [Setup]
 ; Windows recognises the installed copy by this, so it never changes.
@@ -23,28 +23,28 @@ MinVersion=10.0.17763
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
-SetupIconFile=cadence.ico
-UninstallDisplayIcon={app}\cadence.exe
+SetupIconFile=hedgewren.ico
+UninstallDisplayIcon={app}\hedgewren.exe
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
-; Restarting programs by itself could close windows of Cadence that someone is using.
+; Restarting programs by itself could close windows of Hedgewren that someone is using.
 CloseApplications=no
-OutputBaseFilename=cadence-setup
+OutputBaseFilename=hedgewren-setup
 
 [Files]
 ; The program comes first. If that is still running, nothing changes.
-Source: "{#Program}\cadence.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Program}\hedgewren.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Program}\libEGL.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Program}\libGLESv2.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\{#Name}"; Filename: "{app}\cadence.exe"
+Name: "{userprograms}\{#Name}"; Filename: "{app}\hedgewren.exe"
 
 [Run]
-Filename: "{app}\cadence.exe"; Description: "Open {#Name}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\cadence.exe"; Flags: nowait; Check: StartsAgain
+Filename: "{app}\hedgewren.exe"; Description: "Open {#Name}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\hedgewren.exe"; Flags: nowait; Check: StartsAgain
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\{#Name}\update"
@@ -69,7 +69,7 @@ function IsRunning: Boolean;
 var
   Browser: String;
 begin
-  Browser := ExpandConstant('{app}\cadence.exe');
+  Browser := ExpandConstant('{app}\hedgewren.exe');
   Result := False;
   if FileExists(Browser) then
     try

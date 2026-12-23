@@ -1,6 +1,6 @@
 [package]
-name = "cadence-updater"
-description = "Finds new versions of Cadence and checks that they are genuine."
+name = "hedgewren-updater"
+description = "Finds new versions of Hedgewren and checks that they are genuine."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

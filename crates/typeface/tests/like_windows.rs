@@ -4,8 +4,8 @@
 use std::fs;
 use std::sync::Arc;
 
-use cadence_typeface::{Measures, advance, bounds, glyph};
 use dwrote::{DWRITE_FONT_SIMULATIONS_BOLD, DWRITE_FONT_SIMULATIONS_NONE, FontFace, FontFile};
+use hedgewren_typeface::{Measures, advance, bounds, glyph};
 use skrifa::font::{Blob, Font};
 
 const CHARACTERS: &str = "Aaxg0 ,€éßЖאع水😀\u{ad}\u{a0}";

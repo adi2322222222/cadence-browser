@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle};
 use std::time::{Duration, Instant};
 
-use cadence_sandbox::{MachineCode, PageProcess, enter_page_process};
+use hedgewren_sandbox::{MachineCode, PageProcess, enter_page_process};
 use ipc_channel::ipc::{self, IpcOneShotServer, IpcReceiver, IpcSender, IpcSharedMemory};
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +39,7 @@ fn start(test: &str, token: &str) -> PageProcess {
 
 /// The token, if this is the page process. It is the last argument.
 fn token() -> Option<String> {
-    env::var("CADENCE_DESK").ok()?;
+    env::var("HEDGEWREN_DESK").ok()?;
     env::args().next_back()
 }
 
@@ -121,7 +121,7 @@ fn ask(desk: &mut File, kind: u8, count: u32, numbers: &[u8]) -> Option<Vec<u8>>
 #[test]
 fn a_hostile_page_gets_nothing_from_the_desk() {
     if token().is_some() {
-        let desk: usize = env::var("CADENCE_DESK").unwrap().parse().unwrap();
+        let desk: usize = env::var("HEDGEWREN_DESK").unwrap().parse().unwrap();
         // SAFETY: the browser made this handle for us alone.
         let mut desk = unsafe { File::from_raw_handle(desk as _) };
         let pipe = (desk.as_raw_handle() as u64).to_le_bytes();

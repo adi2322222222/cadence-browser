@@ -1,6 +1,6 @@
-# Cadence patch 7: fonts for page processes in the container.
+# Hedgewren patch 7: fonts for page processes in the container.
 #
-# The published source of servo-fonts-traits 0.9.0 without its tests. Every change is marked "Cadence patch".
+# The published source of servo-fonts-traits 0.9.0 without its tests. Every change is marked "Hedgewren patch".
 # See docs/ENGINE_PATCHES.md.
 [package]
 edition = "2024"

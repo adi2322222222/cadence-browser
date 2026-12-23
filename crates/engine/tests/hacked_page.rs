@@ -15,9 +15,9 @@ use std::sync::mpsc::{Sender, SyncSender, channel, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cadence_core::Url;
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use embedder_traits::{EmbedderMsg, JSValue, JavaScriptEvaluationId};
+use hedgewren_core::Url;
 use http::HeaderMap;
 use ipc_channel::ipc::{self, IpcSender};
 use net_traits::blob_url_store::UrlWithBlobClaim;
@@ -49,7 +49,7 @@ use winit::dpi::PhysicalSize;
 const TIME_LIMIT: Duration = Duration::from_secs(50);
 /// Tells a page process that it is the hacked one, and Servo's name for the bank's tab. On Windows
 /// this is one of the few variables that reach a page process.
-const HACKED: &str = "CADENCE_REPORT_PROCESSES";
+const HACKED: &str = "HEDGEWREN_REPORT_PROCESSES";
 const SECRET: &str = "secret-of-the-bank";
 
 /// The bank's page talks to a hidden frame with another page of the bank, and to one with a page of
@@ -81,12 +81,12 @@ const CHANNELS: &str = "
     }";
 
 fn main() {
-    let Some(token) = cadence_engine::page_process_token(std::env::args()) else {
+    let Some(token) = hedgewren_engine::page_process_token(std::env::args()) else {
         return run_browser();
     };
-    cadence_sandbox::enter_page_process(|| match std::env::var(HACKED) {
+    hedgewren_sandbox::enter_page_process(|| match std::env::var(HACKED) {
         Ok(bank) => run_hacked_process(token, &bank),
-        Err(_) => cadence_engine::run_page_process(token),
+        Err(_) => hedgewren_engine::run_page_process(token),
     })
 }
 
