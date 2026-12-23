@@ -3,8 +3,8 @@
 
 use egui::text_edit::TextEditState;
 use egui::{
-    Align, Button, CentralPanel, FontId, Frame, Id, Key, Layout, Margin, Panel, RichText,
-    ScrollArea, Stroke, TextEdit, Ui, WidgetInfo, WidgetType, vec2,
+    Align, CentralPanel, FontId, Frame, Id, Key, Layout, Margin, Panel, RichText, ScrollArea,
+    Stroke, TextEdit, Ui, WidgetInfo, WidgetType, vec2,
 };
 use hedgewren_core::Search;
 use hedgewren_vault::Error;
@@ -13,15 +13,13 @@ use zeroize::Zeroizing;
 use crate::chrome::{Action, AddressField, Sources};
 use crate::look::{self, FADED, INK, MINT, PAPER};
 use crate::memory::{Memory, Preset};
-use crate::picture::{self, Gallery};
+use crate::scenery::Scenery;
 use crate::tab::RequestLog;
 use crate::updates::{Updates, VERSION};
 
 const WIDTH: f32 = 620.0;
 /// How wide the address is.
 const FIELD_WIDTH: f32 = 560.0;
-/// Below this height, nobody can see what a picture shows.
-const SMALLEST_PICTURE: f32 = 140.0;
 /// Short passphrases can be guessed by trying them all.
 const SHORTEST_PASSPHRASE: usize = 12;
 
@@ -37,9 +35,9 @@ const PROTECTION: &str = if cfg!(windows) {
 pub struct StartPage {
     /// Whether it shows the settings.
     settings: bool,
-    gallery: Gallery,
-    /// Where the picture ends, if there is room for one.
-    picture_bottom: Option<f32>,
+    scenery: Scenery,
+    /// Whether the scenery is behind everything now.
+    has_scene: bool,
     current: Zeroizing<String>,
     new: Zeroizing<String>,
     again: Zeroizing<String>,
@@ -49,32 +47,30 @@ pub struct StartPage {
 
 impl StartPage {
     pub fn show_settings(&mut self, settings: bool) {
-        let gallery = std::mem::take(&mut self.gallery);
-        *self = Self { settings, gallery, ..Self::default() };
+        let scenery = std::mem::take(&mut self.scenery);
+        *self = Self { settings, scenery, ..Self::default() };
     }
 
     /// Called when the window shows something else.
     pub fn put_away(&mut self) {
-        self.gallery.put_away();
-        self.picture_bottom = None;
+        self.scenery.put_away();
+        self.has_scene = false;
     }
 
-    pub fn has_picture(&self) -> bool {
-        self.picture_bottom.is_some()
+    pub fn has_scene(&self) -> bool {
+        self.has_scene
     }
 
-    /// Draws the picture behind everything else that `show` puts there.
-    pub fn show_picture(&mut self, root: &Ui, memory: &Memory) {
+    /// Draws the scenery behind everything else that `show` puts there.
+    pub fn show_scene(&mut self, root: &Ui, memory: &Memory) {
         let area = root.available_rect_before_wrap();
-        root.painter().rect_filled(area, 0.0, MINT);
-        let below = if memory.is_open() { 200.0 } else { 440.0 };
-        let height = (area.height() * 0.74).min(area.height() - below);
-        if self.shows_settings(memory) || height < SMALLEST_PICTURE {
+        if self.shows_settings(memory) {
             self.put_away();
-            return;
+            root.painter().rect_filled(area, 0.0, MINT);
+        } else {
+            self.scenery.show(root.painter(), area);
+            self.has_scene = true;
         }
-        self.gallery.show(root.painter(), area.with_max_y(area.min.y + height));
-        self.picture_bottom = Some(area.min.y + height);
     }
 
     fn shows_settings(&self, memory: &Memory) -> bool {
@@ -106,7 +102,7 @@ impl StartPage {
         });
     }
 
-    /// A picture, and below it the name, the address, and at most one line about what was blocked.
+    /// The name, the address, and at most one line about what was blocked.
     fn start(
         &mut self,
         ui: &mut Ui,
@@ -115,11 +111,8 @@ impl StartPage {
         address: &mut AddressField,
         actions: &mut Vec<Action>,
     ) {
-        let above = match self.picture_bottom {
-            Some(bottom) => bottom - ui.cursor().min.y - 14.0,
-            None => ui.available_height() * 0.2,
-        };
-        ui.add_space(above.max(12.0));
+        // The upper part of every scene is calm.
+        ui.add_space((ui.available_height() * 0.11).max(12.0));
         let width = FIELD_WIDTH.min(ui.available_width() - 48.0);
         let side = (ui.available_width() - width) / 2.0;
         ui.horizontal(|ui| {
@@ -127,43 +120,44 @@ impl StartPage {
             ui.add_space(side);
             ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
-                let name = RichText::new("Hedgewren").font(FontId::new(34.0, look::strong()));
-                ui.label(name.color(INK));
-                ui.add_space(8.0);
+                let name = RichText::new("Hedgewren").font(FontId::new(40.0, look::strong()));
+                ui.label(name.color(self.scenery.text()));
+                ui.add_space(6.0);
                 address.show(ui, None, memory.contents().search, actions);
                 if let Some(blocked) = blocked(session) {
-                    ui.label(RichText::new(blocked).color(FADED));
+                    note(ui, |ui| ui.label(RichText::new(blocked).small().color(INK)));
                 }
                 if let Some(problem) = memory.problem().filter(|_| memory.is_open()) {
-                    ui.label(not_saved(problem));
+                    note(ui, |ui| ui.label(RichText::new(not_saved(problem)).small().color(INK)));
                 }
                 if !memory.is_open() {
-                    ui.add_space(20.0);
-                    let layout = Layout::top_down(Align::Min);
-                    ui.with_layout(layout, |ui| self.closed(ui, memory));
+                    ui.add_space(6.0);
+                    let frame = Frame::new().fill(PAPER).corner_radius(14).inner_margin(18);
+                    frame.show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        let layout = Layout::top_down(Align::Min);
+                        ui.with_layout(layout, |ui| self.closed(ui, memory));
+                    });
                 }
             });
         });
     }
 
-    /// What the picture shows, and a warning that stays until someone outside has checked the
-    /// browser.
+    /// A warning that stays until someone outside has checked the browser, and what the scene shows.
     fn bottom(&mut self, root: &mut Ui) {
-        let frame = Frame::new().fill(MINT).inner_margin(Margin::symmetric(16, 10));
+        let frame = Frame::new().inner_margin(Margin::symmetric(14, 12));
         let panel = Panel::bottom("bottom").frame(frame).show_separator_line(false);
         panel.resizable(false).show(root, |ui| {
             let warning = "Early version. Don't use it for banking or important accounts yet.";
-            let warning = RichText::new(warning).small().color(FADED);
-            if !self.has_picture() {
-                ui.label(warning);
-            } else if ui.available_width() < WIDTH {
+            let warning = RichText::new(warning).small().color(INK);
+            if ui.available_width() < WIDTH {
                 ui.vertical_centered(|ui| {
-                    ui.label(warning);
+                    note(ui, |ui| ui.label(warning));
                     self.caption(ui);
                 });
             } else {
                 ui.horizontal(|ui| {
-                    ui.label(warning);
+                    note(ui, |ui| ui.label(warning));
                     let layout = Layout::right_to_left(Align::Center);
                     ui.with_layout(layout, |ui| self.caption(ui));
                 });
@@ -171,16 +165,17 @@ impl StartPage {
         });
     }
 
-    /// Says what the picture shows, and changes it.
+    /// Says what the scene shows, and changes it.
     fn caption(&mut self, ui: &mut Ui) {
-        let name = self.gallery.name();
-        let text = RichText::new(name).small().color(FADED);
-        let button = ui.add(Button::new(text).frame_when_inactive(false));
+        let name = self.scenery.name();
+        ui.spacing_mut().button_padding = vec2(10.0, 5.0);
+        ui.spacing_mut().interact_size.y = 0.0;
+        ui.visuals_mut().widgets.inactive.weak_bg_fill = PAPER;
+        let button = ui.button(RichText::new(name).small().color(INK));
         let label = format!("{name}. Show another picture");
         button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
-        let credit = format!("Photo by {}. Click for another picture.", self.gallery.author());
-        if button.on_hover_text(credit).clicked() {
-            self.gallery.next();
+        if button.on_hover_text("Show another picture").clicked() {
+            self.scenery.next();
         }
     }
 
@@ -310,11 +305,6 @@ impl StartPage {
             "It blocks ads and trackers with EasyList and EasyPrivacy by the EasyList authors \
              (easylist.to), used under CC BY-SA 3.0.",
         );
-        ui.label(format!(
-            "The pictures on the start page were redrawn from photos on Flickr, used under CC BY 2.0 \
-             (creativecommons.org/licenses/by/2.0): {}.",
-            picture::credits(),
-        ));
         ui.add_space(18.0);
         if ui.button("Done").clicked() {
             self.forget(ui);
@@ -413,6 +403,12 @@ fn column(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
             contents(ui);
         });
     });
+}
+
+/// A small text on the scenery. Without paper behind it, the dots would make it hard to read.
+fn note(ui: &mut Ui, text: impl FnOnce(&mut Ui) -> egui::Response) {
+    let frame = Frame::new().fill(PAPER).corner_radius(5);
+    frame.inner_margin(Margin::symmetric(10, 5)).show(ui, text);
 }
 
 /// A field for a passphrase, with its name in front. Returns whether someone pressed Enter in it.

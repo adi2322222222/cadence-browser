@@ -217,8 +217,8 @@ impl Chrome {
         let space = tabs.space();
         if let Some(tab) = tabs.front_mut() {
             if tab.page.is_none() && Trouble::with(tab).is_none() {
-                // The picture also goes behind the toolbar, so it comes first.
-                self.start.show_picture(root, memory);
+                // The scene also goes behind the toolbar, so it comes first.
+                self.start.show_scene(root, memory);
             } else {
                 self.start.put_away();
             }
@@ -237,8 +237,8 @@ impl Chrome {
         memory: &Memory,
         actions: &mut Vec<Action>,
     ) {
-        let has_picture = self.start.has_picture();
-        let fill = if has_picture { Color32::TRANSPARENT } else { MINT };
+        let has_scene = self.start.has_scene();
+        let fill = if has_scene { Color32::TRANSPARENT } else { MINT };
         let frame =
             Frame::new().fill(fill).inner_margin(Margin { left: 8, right: 8, top: 7, bottom: 0 });
         Panel::top("toolbar").frame(frame).show_separator_line(false).resizable(false).show(
@@ -248,7 +248,7 @@ impl Chrome {
                 ui.spacing_mut().interact_size.y = FIELD_HEIGHT;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    if has_picture {
+                    if has_scene {
                         let button = Rect::from_min_size(ui.cursor().min, vec2(BUTTON, BUTTON));
                         ui.painter().rect_filled(button, 6.0, MINT);
                     }
