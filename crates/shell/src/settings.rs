@@ -398,7 +398,7 @@ fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) -> Wish {
     if updates.is_possible() {
         ui.add_space(8.0);
         let mut allows = allowed;
-        if check(ui, &mut allows, "Look for a new version once a day") {
+        if check(ui, &mut allows, "Look for a new version at every start and once a day") {
             memory.set_updates(allows);
         }
         ui.label(
