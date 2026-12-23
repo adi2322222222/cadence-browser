@@ -21,6 +21,7 @@ use winit::window::CursorIcon;
 use crate::Surface;
 use crate::clipboard::PageClipboard;
 use crate::find::{Finder, Found};
+use crate::icon::shrink;
 use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
 use crate::requests::{Outcome, Rules, answer, kind};
 
@@ -40,6 +41,12 @@ pub enum PageEvent {
     NewFrame,
     /// The title, address, history, cursor or loading state is different now.
     Changed,
+    /// The page has another icon, or none. See [`ICON_SIZE`](crate::ICON_SIZE).
+    Icon {
+        /// The page that it belongs to.
+        address: Option<Url>,
+        icon: Option<Vec<u8>>,
+    },
     Loaded,
     Crashed(String),
     /// The page starts to load another address.
@@ -76,6 +83,8 @@ pub struct Page {
     surface: Rc<dyn RenderingContext>,
     listener: Rc<Listener>,
     finder: Finder,
+    /// Whether the surface can hold something else than the last picture of this page.
+    is_outdated: Cell<bool>,
 }
 
 impl Page {
@@ -87,6 +96,7 @@ impl Page {
     ) -> Self {
         let listener = Rc::new(Listener {
             events: RefCell::default(),
+            has_new_picture: Cell::default(),
             news: OnceCell::new(),
             shown: RefCell::default(),
             address: RefCell::default(),
@@ -109,7 +119,13 @@ impl Page {
             .clipboard_delegate(listener.clipboard.clone())
             .build();
         let _ = listener.news.set(Mailbox::new(view.id()));
-        Self { view, surface: surface.0.clone(), listener, finder: Finder::default() }
+        Self {
+            view,
+            surface: surface.0.clone(),
+            listener,
+            finder: Finder::default(),
+            is_outdated: Cell::new(true),
+        }
     }
 
     /// Takes everything that happened since the last call.
@@ -209,6 +225,8 @@ impl Page {
 
     /// Puts the page in front and gives it the keyboard.
     pub fn show(&self) {
+        // Another page may have drawn on the surface.
+        self.is_outdated.set(true);
         self.view.show();
         self.view.set_focused(true);
     }
@@ -218,9 +236,17 @@ impl Page {
         self.view.hide();
     }
 
+    /// Draws the page, unless its last picture is still good. The window also draws itself when
+    /// only its own buttons change.
     pub fn paint(&self) {
+        let has_new_picture = self.listener.has_new_picture.replace(false);
+        if !self.is_outdated.replace(false) && !has_new_picture {
+            return;
+        }
         if let Err(error) = self.surface.make_current() {
             log::error!("can't draw the page: {error:?}");
+            // It has to try again the next time.
+            self.is_outdated.set(true);
             return;
         }
         self.view.paint();
@@ -232,6 +258,7 @@ impl Page {
         let same = current.width == size.width as f32 && current.height == size.height as f32;
         // Servo refuses empty surfaces, and a minimized window has no size.
         if !same && size.width > 0 && size.height > 0 {
+            self.is_outdated.set(true);
             self.view.resize(size);
         }
     }
@@ -369,6 +396,8 @@ fn is_paste(event: &KeyEvent, modifiers: ModifiersState) -> bool {
 /// Collects what Servo tells us about a page until the browser asks for it.
 struct Listener {
     events: RefCell<Vec<PageEvent>>,
+    /// Whether Servo has something to draw that [`Page::paint`] hasn't drawn yet.
+    has_new_picture: Cell<bool>,
     /// What the network says about this tab.
     news: OnceCell<Mailbox>,
     /// The address of the page in the tab.
@@ -436,11 +465,17 @@ impl WebViewDelegate for Listener {
     }
 
     fn notify_new_frame_ready(&self, _: WebView) {
+        self.has_new_picture.set(true);
         self.push(PageEvent::NewFrame);
     }
 
     fn notify_page_title_changed(&self, _: WebView, _: Option<String>) {
         self.push(PageEvent::Changed);
+    }
+
+    fn notify_favicon_changed(&self, view: WebView) {
+        let address = self.shown.borrow().clone();
+        self.push(PageEvent::Icon { address, icon: view.favicon().and_then(|icon| shrink(&icon)) });
     }
 
     fn notify_url_changed(&self, _: WebView, url: Url) {

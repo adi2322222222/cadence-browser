@@ -26,7 +26,7 @@ A page that has taken over its own process is locked in, but it can:
 - send requests to any website, without your cookies there,
 - see and change everything on its own website, and in tabs of it that it opened or that opened it,
 - swap a single picture or font in another tab,
-- if it is an advertisement inside another page: change the title of that tab, and read what you paste there within five seconds.
+- if it is an advertisement inside another page: change the title and the icon of that tab, and read what you paste there within five seconds.
 
 The browser process draws the pages and reads the fonts they bring along. A mistake there could let a hacked page out of the sandbox. Bigger browsers do this work in one more locked-down process.
 
@@ -52,6 +52,7 @@ A harmful program that you run can read your bookmarks and settings, because Win
 - **Video and sound**, 3D graphics (WebGL), video calls, and web apps that work offline.
 - **Encryption by websites themselves** (`crypto.subtle`). Some sign-ins, password managers and messengers need it.
 - **Choosing a file or a colour**, printing, showing PDF files, and the sign-in window that some company websites and routers use.
+- **Going back** more than three pages loads the page again, so text that you typed there is gone. Keeping more pages would need a process for each website.
 - **Find in page** doesn't search frames of other websites. A page can notice which match is selected, so it can guess what you look for.
 - **A page process that is killed** leaves its page frozen until you reload it.
 

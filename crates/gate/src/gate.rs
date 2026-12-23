@@ -424,8 +424,8 @@ pub(crate) fn is_led_from_outside(request: &Request) -> bool {
 }
 
 /// Whether this asks for `/favicon.ico` because the page named no icon. Servo leaves out the client
-/// then. The browser shows no icons, and even the empty page in place of a blocked one would ask,
-/// and tell the site which page it is for.
+/// then. The sidebar shows a letter for such a page. Even the empty page in place of a blocked one
+/// would ask, and tell the site which page it is for.
 fn is_guessed_icon(request: &RequestBuilder, address: &ServoUrl) -> bool {
     request.client.is_none()
         && request.destination == Destination::Image
