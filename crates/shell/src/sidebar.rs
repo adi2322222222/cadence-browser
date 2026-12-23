@@ -2,16 +2,17 @@
 
 use egui::text::LayoutJob;
 use egui::{
-    Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Key, Margin, Painter, Panel, Popup,
+    Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Key, Margin, Panel, Popup,
     PopupCloseBehavior, Pos2, Rect, Response, RichText, ScrollArea, Sense, SetOpenCommand, Stroke,
     TextEdit, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 use hedgewren_core::{Tabs, site};
 
-use crate::chrome::{Action, cross, focus_ring, icon_button, select_everything};
+use crate::chrome::{Action, focus_ring, icon_button, select_everything};
+use crate::dots::{self, draw};
 use crate::icon::Icon;
-use crate::look::{self, FADED, INK, MINT, PAPER, SHADE};
-use crate::memory::{Bookmark, Memory, Space};
+use crate::look::{self, faded, ground, ink, paper, shade};
+use crate::memory::{Bookmark, Memory, Side, Space};
 use crate::tab::Tab;
 use crate::updates::Updates;
 
@@ -66,11 +67,15 @@ impl Sidebar {
         letters: &mut look::MoreLetters,
         actions: &mut Vec<Action>,
     ) {
-        let frame = Frame::new().fill(MINT).inner_margin(Margin::symmetric(10, 8));
+        let frame = Frame::new().fill(ground()).inner_margin(Margin::symmetric(10, 8));
         // Leave at least half of a narrow window to the page.
         let most = root.ctx().content_rect().width() / 2.0;
         let widths = *WIDTHS.start()..=most.clamp(*WIDTHS.start(), *WIDTHS.end());
-        let panel = Panel::left("sidebar").frame(frame).show_separator_line(false);
+        let panel = match memory.contents().look.side {
+            Side::Left => Panel::left("sidebar"),
+            Side::Right => Panel::right("sidebar on the right"),
+        };
+        let panel = panel.frame(frame).show_separator_line(false);
         panel.resizable(true).default_size(WIDTH).size_range(widths).show(root, |ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(GAP);
             let spaces = memory.contents().spaces().to_vec();
@@ -85,7 +90,7 @@ impl Sidebar {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 self.bookmarks(ui, space.id, tabs, memory, letters, actions);
                 let line = ui.allocate_exact_size(vec2(ui.available_width(), 5.0), Sense::hover());
-                ui.painter().hline(line.0.x_range(), line.0.center().y, Stroke::new(1.0, SHADE));
+                ui.painter().hline(line.0.x_range(), line.0.center().y, Stroke::new(1.0, shade()));
                 self.tabs(ui, tabs, letters, actions);
             });
         });
@@ -111,10 +116,10 @@ impl Sidebar {
             let (rect, title) = ui.allocate_exact_size(size, sense);
             let name = format!("Space {}", space.name);
             title.widget_info(|| WidgetInfo::labeled(WidgetType::Button, memory.is_open(), &name));
-            row_background(ui, &title, rect, title.hovered().then_some(SHADE));
+            row_background(ui, &title, rect, title.hovered().then_some(shade()));
             letters.load_for(ui.ctx(), &space.name);
             let place = rect.shrink2(vec2(8.0, 0.0));
-            text(ui, place, &space.name, FontId::new(15.0, look::strong()), INK);
+            text(ui, place, &space.name, FontId::new(15.0, look::strong()), ink());
 
             if let Some(update) = update {
                 let help = format!(
@@ -172,7 +177,7 @@ impl Sidebar {
             let hint = "Ctrl+D keeps a page here.";
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
-            text(ui, rect.shrink2(vec2(8.0, 0.0)), hint, FontId::proportional(12.5), FADED);
+            text(ui, rect.shrink2(vec2(8.0, 0.0)), hint, FontId::proportional(12.5), faded());
         }
         let tiles: Vec<_> = bookmarks.iter().filter(|other| other.folder.is_empty()).collect();
         let width =
@@ -182,7 +187,7 @@ impl Sidebar {
                 for bookmark in row {
                     let sense = Sense::click();
                     let (rect, tile) = ui.allocate_exact_size(vec2(width, TILE_HEIGHT), sense);
-                    let fill = if is_open(bookmark) || tile.hovered() { PAPER } else { SHADE };
+                    let fill = if is_open(bookmark) || tile.hovered() { paper() } else { shade() };
                     row_background(ui, &tile, rect, Some(fill));
                     icon(ui, rect.center(), bookmark.icon.as_ref(), site(&bookmark.address));
                     self.bookmark(ui, &tile, bookmark, &folders, memory, letters, actions);
@@ -211,7 +216,7 @@ impl Sidebar {
                 let center = pos2(rect.left() + 18.0, rect.center().y);
                 icon(ui, center, bookmark.icon.as_ref(), site(&bookmark.address));
                 let place = rect.with_min_x(rect.left() + 34.0).with_max_x(rect.right() - 8.0);
-                text(ui, place, name, FontId::proportional(13.5), INK);
+                text(ui, place, name, FontId::proportional(13.5), ink());
                 self.bookmark(ui, &link, bookmark, &folders, memory, letters, actions);
             }
         }
@@ -234,7 +239,7 @@ impl Sidebar {
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, name));
         menu(Popup::context_menu(response), ui).show(|ui| {
             letters.load_for(ui.ctx(), name);
-            ui.label(RichText::new(name).family(look::strong()).color(INK));
+            ui.label(RichText::new(name).family(look::strong()).color(ink()));
             let mut folder = None;
             if !bookmark.folder.is_empty() && ui.button("Move to the top").clicked() {
                 folder = Some(String::new());
@@ -282,11 +287,11 @@ impl Sidebar {
         row.widget_info(|| {
             WidgetInfo::selected(WidgetType::CollapsingHeader, true, is_open, folder)
         });
-        folder_icon(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), FADED);
+        draw(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), faded(), dots::FOLDER);
         let place = rect.with_min_x(rect.left() + 34.0).with_max_x(rect.right() - 24.0);
-        let end = text(ui, place, folder, FontId::new(13.5, look::strong()), INK);
-        let direction = if is_open { Vec2::DOWN } else { Vec2::RIGHT };
-        small_chevron(ui.painter(), pos2(end + 11.0, rect.center().y), direction, FADED);
+        let end = text(ui, place, folder, FontId::new(13.5, look::strong()), ink());
+        let chevron = if is_open { dots::SMALL_DOWN } else { dots::SMALL_RIGHT };
+        draw(ui.painter(), pos2(end + 11.0, rect.center().y), faded(), chevron);
 
         menu(Popup::context_menu(&row), ui).show(|ui| {
             let field = Id::new(("folder name", space, folder));
@@ -330,9 +335,9 @@ impl Sidebar {
         }
         let (rect, new) = row(ui, false, 0.0);
         new.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "New tab"));
-        plus(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), FADED);
+        draw(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), faded(), dots::PLUS);
         let place = rect.with_min_x(rect.left() + 34.0);
-        text(ui, place, "New Tab", FontId::proportional(13.5), FADED);
+        text(ui, place, "New Tab", FontId::proportional(13.5), faded());
         if new.on_hover_text("New tab (Ctrl+T)").clicked() {
             actions.push(Action::NewTab);
         }
@@ -347,8 +352,8 @@ impl Sidebar {
         }
         let (_, name) = self.typing.as_mut()?;
         let done = ui.horizontal(|ui| {
-            let border = Stroke::new(1.0, FADED);
-            let frame = Frame::new().fill(PAPER).stroke(border).corner_radius(5);
+            let border = Stroke::new(1.0, faded());
+            let frame = Frame::new().fill(paper()).stroke(border).corner_radius(5);
             let field = TextEdit::singleline(name)
                 .id(id)
                 .frame(frame.inner_margin(Margin::symmetric(8, 5)))
@@ -382,11 +387,11 @@ fn bottom_row(
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        if icon_button(ui, "Settings (Ctrl+,)", true, sliders).clicked() {
+        if icon_button(ui, "Settings (Ctrl+,)", true, dots::SLIDERS).clicked() {
             actions.push(Action::Settings);
         }
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            if icon_button(ui, "New space", can_add, plus).clicked() {
+            if icon_button(ui, "New space", can_add, dots::PLUS).clicked() {
                 actions.push(Action::NewSpace);
             }
             let room = ui.available_width();
@@ -401,7 +406,7 @@ fn bottom_row(
                 dot.widget_info(|| {
                     WidgetInfo::selected(WidgetType::RadioButton, true, is_current, &space.name)
                 });
-                let color = if is_current { INK } else { FADED.gamma_multiply(0.45) };
+                let color = if is_current { ink() } else { faded().gamma_multiply(0.45) };
                 let radius = if dot.hovered() { 4.5 } else { 3.5 };
                 ui.painter().circle_filled(place.center(), radius, color);
                 focus_ring(ui, &dot, place);
@@ -435,18 +440,18 @@ fn show_tab(
     if tab.page.is_some() {
         icon(ui, center, tab.icon(), address.as_ref().and_then(site));
     } else {
-        ui.painter().circle_stroke(center, 5.0, Stroke::new(1.5, FADED));
+        ui.painter().circle_stroke(center, 5.0, Stroke::new(2.0, faded()));
     }
     let right = if has_close { close_rect.left() - 4.0 } else { rect.right() - 8.0 };
     let place = rect.with_min_x(rect.left() + 34.0).with_max_x(right);
-    let color = if tab.is_loading() { FADED } else { INK };
+    let color = if tab.is_loading() { faded() } else { ink() };
     text(ui, place, label, FontId::proportional(13.5), color);
     if has_close {
         if close.hovered() {
-            ui.painter().rect_filled(close_rect, 4.0, if front { SHADE } else { MINT });
+            ui.painter().rect_filled(close_rect, 4.0, if front { shade() } else { ground() });
         }
         focus_ring(ui, &close, close_rect);
-        cross(ui.painter(), close_center, INK);
+        draw(ui.painter(), close_center, ink(), dots::CROSS);
     }
     if close.clicked() || response.middle_clicked() {
         actions.push(Action::CloseTab(index));
@@ -461,7 +466,7 @@ fn row(ui: &mut Ui, is_front: bool, indent: f32) -> (Rect, Response) {
     let size = vec2(ui.available_width(), ROW_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let rect = rect.with_min_x(rect.left() + indent);
-    let fill = if is_front { Some(PAPER) } else { response.hovered().then_some(SHADE) };
+    let fill = if is_front { Some(paper()) } else { response.hovered().then_some(shade()) };
     row_background(ui, &response, rect, fill);
     (rect, response)
 }
@@ -505,9 +510,9 @@ fn icon(ui: &Ui, center: Pos2, icon: Option<&Icon>, site: Option<&str>) {
         ui.painter().image(icon.texture(ui.ctx()), rect, everything, Color32::WHITE);
         return;
     }
-    ui.painter().rect_filled(rect, 5.0, FADED);
+    ui.painter().rect_filled(rect, 5.0, faded());
     let font = FontId::new(12.0, look::strong());
-    ui.painter().text(center, Align2::CENTER_CENTER, letter(site), font, PAPER);
+    ui.painter().text(center, Align2::CENTER_CENTER, letter(site), font, paper());
 }
 
 fn letter(site: Option<&str>) -> char {
@@ -519,42 +524,6 @@ fn letter(site: Option<&str>) -> char {
 
 fn name(bookmark: &Bookmark) -> &str {
     if bookmark.name.is_empty() { bookmark.address.as_str() } else { &bookmark.name }
-}
-
-fn small_chevron(painter: &Painter, center: Pos2, direction: Vec2, color: Color32) {
-    let side = direction.rot90() * 3.5;
-    let points = [side - direction * 1.75, direction * 1.75, -side - direction * 1.75];
-    let points = points.map(|point| center + point).to_vec();
-    painter.line(points, Stroke::new(1.5, color));
-}
-
-fn folder_icon(painter: &Painter, center: Pos2, color: Color32) {
-    let points = [(-7.0, -5.0), (-2.0, -5.0), (0.0, -3.0), (7.0, -3.0), (7.0, 5.5), (-7.0, 5.5)];
-    let points = points.map(|(x, y)| center + vec2(x, y)).to_vec();
-    painter.add(egui::Shape::closed_line(points, Stroke::new(1.5, color)));
-}
-
-fn plus(painter: &Painter, center: Pos2, color: Color32) {
-    let stroke = Stroke::new(1.5, color);
-    painter.hline(center.x - 5.0..=center.x + 5.0, center.y, stroke);
-    painter.vline(center.x, center.y - 5.0..=center.y + 5.0, stroke);
-}
-
-/// Two sliders, which stand for the settings.
-fn sliders(painter: &Painter, center: Pos2, color: Color32) {
-    let stroke = Stroke::new(1.5, color);
-    for (y, knob) in [(-3.5, 2.5), (3.5, -2.5)] {
-        painter.hline(center.x - 7.0..=center.x + 7.0, center.y + y, stroke);
-        painter.circle(center + vec2(knob, y), 2.5, MINT, stroke);
-    }
-}
-
-/// The button that shows or hides the sidebar.
-pub fn sidebar_icon(painter: &Painter, center: Pos2, color: Color32) {
-    let stroke = Stroke::new(1.5, color);
-    let rect = Rect::from_center_size(center, vec2(16.0, 13.0));
-    painter.rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Middle);
-    painter.vline(rect.left() + 5.5, rect.y_range(), stroke);
 }
 
 #[cfg(test)]

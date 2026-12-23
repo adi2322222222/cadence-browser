@@ -20,12 +20,12 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::window::{Theme, Window, WindowId};
 
 use crate::chrome::{Action, Chrome, Sources, wants_pointer};
 use crate::downloads::{Downloads, State};
 use crate::icon::Icon;
-use crate::memory::Memory;
+use crate::memory::{Light, Memory};
 use crate::tab::{Counted, RequestLog, Tab};
 use crate::updates::Updates;
 use crate::{controls, look, rules};
@@ -69,6 +69,8 @@ struct Browser {
     engine: Engine,
     /// The sites whose scripts may use the JIT, as the engine knows them.
     fast_sites: Vec<String>,
+    /// Whether the title bar is light or dark.
+    light: Light,
     ui: EguiGlow,
     surface: WindowSurface,
     window: Window,
@@ -138,6 +140,7 @@ impl Browser {
             tabs: Tabs::new(Tab::default()),
             engine,
             fast_sites: Vec::new(),
+            light: Light::default(),
             ui,
             surface,
             window,
@@ -358,6 +361,15 @@ impl Browser {
         if self.tabs.keep_spaces(&spaces) {
             self.window.request_redraw();
         }
+        if self.light != contents.look.light {
+            self.light = contents.look.light;
+            // The title bar follows, where it isn't ours.
+            self.window.set_theme(match self.light {
+                Light::Day => Some(Theme::Light),
+                Light::Night => Some(Theme::Dark),
+                Light::Computer => None,
+            });
+        }
         if self.fast_sites != contents.fast_sites() {
             let before = std::mem::replace(&mut self.fast_sites, contents.fast_sites().to_vec());
             self.engine.allow_fast_scripts(self.fast_sites.iter().map(String::as_str));
@@ -534,6 +546,7 @@ impl Browser {
             updates: &self.updates,
             surface: &self.surface,
         };
+        self.chrome.set_colours(&self.ui.egui_ctx, &self.memory, self.is_dark());
         self.ui.run(&self.window, |root| {
             actions = self.chrome.show(root, &mut self.tabs, &mut self.memory, &sources);
         });
@@ -546,6 +559,11 @@ impl Browser {
             self.act(action);
         }
         self.update_cursor();
+    }
+
+    /// Whether other programs on this computer are dark.
+    fn is_dark(&self) -> bool {
+        self.window.theme() == Some(Theme::Dark)
     }
 
     /// Lets the page choose the pointer while it is over the page.

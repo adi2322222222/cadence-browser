@@ -1,416 +1,434 @@
-"""Fish, and the waters they live in. The middle stays calm, because the address goes there."""
+"""Fish."""
 
-import numpy
+import math
 
-from pixels import *
+import numpy as np
+from numba import njit
 
+from light import *
 
-def light_from_above(s, colour, seed, amount, slant=0.35, bottom=190):
-    """Wide beams that get weaker further down."""
-    along = X + Y * slant
-    random = numpy.random.default_rng(seed)
-    beams = numpy.zeros((HEIGHT, WIDTH))
-    for _ in range(9):
-        at, wide = random.uniform(-20, WIDTH + 60), random.uniform(8, 26)
-        beams = numpy.maximum(beams, (1 - numpy.abs(along - at) / wide).clip(0, 1) * random.uniform(0.5, 1))
-    s.sprinkle(everything(), colour, beams * (1 - Y / bottom).clip(0, 1) * amount)
+@njit
+def ellipsoid(x, y, z, a, b, c):
+    k0 = math.sqrt((x / a) ** 2 + (y / b) ** 2 + (z / c) ** 2)
+    k1 = math.sqrt((x / (a * a)) ** 2 + (y / (b * b)) ** 2 + (z / (c * c)) ** 2) + 1e-9
+    return k0 * (k0 - 1.0) / k1
 
+# ------------------------------------------------------------------ Koi, seen from above
+KOI = np.array([
+    # x, z, turn, bend, size, pattern
+    [-3.95, 2.55, 0.62, 0.62, 2.05, 1.0],
+    [3.75, 1.05, -1.20, -0.55, 1.95, 3.0],
+    [4.55, 4.55, -2.45, 0.60, 1.75, 5.0],
+    [-1.15, -0.55, 1.62, 0.42, 1.45, 2.0],
+    [-5.45, 6.05, 0.95, -0.50, 1.35, 6.0],
+])
 
-def bubbles(s, places, light, dark):
-    for x, y, size in places:
-        if size < 1:
-            s.fill(box(x, y, 1, 1), light)
-        elif size < 2:
-            s.fill(box(x, y, 2, 2), light)
-        else:
-            ring = ellipse(x, y, size) & ~ellipse(x, y, size - 1)
-            s.fill(ring, dark)
-            s.fill(ring & (X + Y < x + y), light)
-            s.fill(box(x - size * 0.5, y - size * 0.5, 1, 1), "#FFFFFF")
+@njit
+def koi_local(k, x, z):
+    c, s = math.cos(KOI[k, 2]), math.sin(KOI[k, 2])
+    x, z = (x - KOI[k, 0]) / KOI[k, 4], (z - KOI[k, 1]) / KOI[k, 4]
+    x, z = x * c - z * s, x * s + z * c
+    x -= KOI[k, 3] * (0.22 * z * z * (1.0 if z < 0 else 0.35) - 0.06) + 0.05 * math.sin(z * 3 + k)
+    return x, z
 
+@njit
+def koi_fish(k, x, y, z):
+    """Head towards +z, about 2.4 long."""
+    px, pz = koi_local(k, x, z)
+    y = (y + 0.75) / KOI[k, 4]
+    ax = abs(px)
+    u = clamp((pz + 1.15) / 2.2, 0.0, 1.0)
+    fat = 0.29 * math.sin(math.pi * min(u ** 1.22, 1.0)) ** 0.62 + 0.045
+    body = (math.sqrt((px / 1.0) ** 2 + (y / 1.05) ** 2) - fat) * 0.7
+    body = max(body, abs(pz + 0.055) - 1.10)
+    v = clamp((-pz - 0.95) / 0.75, 0.0, 1.0)
+    split = 0.16 * step(0.5, 1.0, v)
+    tail = max(abs(y - 0.05 + ax * 0.2) - 0.022, ax - 0.06 - 0.36 * v, abs(pz + 1.32) - 0.40 + split * 0 , pz + 0.9, -(ax - split * 0.8 + (1 - v)))
+    fx, fz = ax - 0.26, pz - 0.38
+    a, b = fx * 0.80 - fz * 0.60, fx * 0.60 + fz * 0.80
+    a, b = fx * 0.78 - fz * -0.62, fz * 0.78 + fx * -0.62
+    fin = max(abs(y + 0.06 + ax * 0.12) - 0.018, ellipsoid(fx * 0.72 - (fz) * 0.69 - 0.18, 0.0, fz * 0.72 + fx * 0.69 + 0.02, 0.30, 1.0, 0.13))
+    f2x, f2z = ax - 0.18, pz + 0.38
+    fin2 = max(abs(y + 0.08) - 0.015, ellipsoid(f2x * 0.72 - f2z * 0.69 - 0.10, 0.0, f2z * 0.72 + f2x * 0.69, 0.17, 1.0, 0.08))
+    back = max(ax - 0.012, abs(pz - 0.06) - 0.36, y - fat - 0.05 + 0.10 * (pz - 0.3), -y)
+    d = smin(body, tail * 0.6, 0.05)
+    return min(d, fin * 0.6, fin2 * 0.6, back * 0.7) * KOI[k, 4]
 
-def clownfish(s, x, y, size, flip=False, turn=0.0):
-    at = placed(x, y, size, flip, turn)
-    orange = ["#FFC05A", "#FA8B2E", "#E8601F", "#A93A25"]
-    line = "#2B1B33"
-    down = (Y - y) / (size * 22)
+PADS = np.array([
+    # x, z, radius, turn
+    [-6.05, 1.05, 1.15, 0.6], [-6.95, 3.35, 0.95, 2.9], [-4.95, -0.35, 0.70, 4.2], [6.75, 3.05, 1.10, 3.6], [6.95, 5.35, 0.90, 1.0],
+    [2.75, 6.95, 0.70, 5.0], [6.25, -0.35, 0.90, 2.2], [-2.75, 7.05, 0.80, 5.5],
+])
 
-    def fin(points, shade):
-        shape = blob(*at(*points))
-        s.fill(grown(shape), line)
-        s.fill(shape, orange, shade, COARSE_DOTS)
+@njit
+def pad(k, x, y, z):
+    px, pz = x - PADS[k, 0], z - PADS[k, 1]
+    r = PADS[k, 2]
+    q = math.sqrt(px * px + pz * pz)
+    flat = abs(y - 0.03) - 0.05
+    if q > r * 1.15 + 0.2:
+        return math.sqrt((q - r * 1.05) ** 2 + max(flat, 0.0) ** 2)
+    a = math.atan2(pz, px) - PADS[k, 3]
+    a = abs((a + math.pi) % (2 * math.pi) - math.pi)
+    cut = 0.20 - a if q > 0.12 * r else -1.0
+    rim = q - r * (1 + 0.025 * math.sin(a * 9 + k))
+    return max(rim, flat - 0.05 * (q / r) ** 6, cut * q) * 0.55
 
-    fin([(-27, -2), (-35, -10), (-42, -10), (-44, 0), (-42, 10), (-35, 10), (-27, 3)], 0.4 + down * 0.6)
-    fin([(12, -14), (6, -21), (-3, -20), (-8, -16), (-14, -19), (-21, -15), (-24, -7), (0, -8)], 0.4 + down * 0.4)
-    fin([(-6, 13), (-10, 21), (-18, 20), (-22, 10), (-10, 8)], 0.55 + down * 0.2)
-    fin([(9, 12), (5, 22), (-1, 24), (-2, 13)], 0.6)
-    body = blob(*at((29, 0), (26, -8), (16, -14), (2, -16), (-14, -11), (-28, -4), (-29, 4), (-14, 11), (2, 15), (16, 14), (26, 8)))
-    s.fill(grown(body), line)
-    s.fill(body, orange, 0.42 + down * 0.75, COARSE_DOTS)
-    white = ["#FFFFFF", "#E3EDF2", "#A9BFD6"]
-    for points in (
-        [(17, -17), (12, -17), (10, -6), (11, 6), (12, 17), (17, 17), (15, 6), (15, -5)],
-        [(0, -18), (-9, -18), (-8, -7), (-3, 0), (-8, 8), (-9, 18), (0, 18), (2, 8), (5, 0), (2, -8)],
-        [(-23, -12), (-28, -12), (-27, 0), (-28, 12), (-23, 12), (-22, 0)],
-    ):
-        band = polygon(*at(*curve(points, closed=True)))
-        s.fill(grown(band) & body, line)
-        s.fill(band & body, white, 0.35 + down * 0.8, COARSE_DOTS)
-    fin([(7, 3), (0, 1), (-6, 6), (-5, 12), (2, 13), (8, 9)], 0.25 + down * 0.6)
-    (ex, ey), (mx, my), (nx, ny) = at((21, -4), (29, 3), (25, 5))
-    s.fill(ellipse(ex, ey, 2.7 * size), "#FFE3A3")
-    s.fill(ellipse(ex, ey, 1.9 * size), line)
-    s.fill(box(round(ex), round(ey - 1), 1, 1), "#FFFFFF")
-    s.fill(stroke([(mx, my), (nx, ny)], 0.8, smooth=False), "#7A2A28")
+@njit
+def flower(x, y, z, size):
+    x, y, z = x / size, y / size, z / size
+    d = ellipsoid(x, y - 0.14, z, 0.12, 0.12, 0.12)
+    for ring in range(3):
+        count = 8 - ring
+        turn = 2 * math.pi / count
+        a = math.atan2(z, x) + ring * 0.4
+        a = (a + turn / 2) % turn - turn / 2
+        q = math.sqrt(x * x + z * z)
+        px, pz = q * math.cos(a), q * math.sin(a)
+        tilt = 0.35 + ring * 0.42
+        c, s = math.cos(tilt), math.sin(tilt)
+        lx, ly = px * c + (y - 0.05) * s, -px * s + (y - 0.05) * c
+        d = min(d, ellipsoid(lx - 0.42 + ring * 0.07, ly - 0.05 - (lx - 0.3) ** 2 * 0.35, pz, 0.36 - ring * 0.05, 0.045, 0.15))
+    return d * 0.6 * size
 
+@njit
+def koi_world(x, y, z):
+    d, kind = (y + 2.9 - 0.25 * fbm(x * 0.8, z * 0.8, 3)) * 0.8, 2
+    if y < 0.4:
+        for k in range(5):
+            q = math.sqrt((x - KOI[k, 0]) ** 2 + (z - KOI[k, 1]) ** 2)
+            if q > 2.2 * KOI[k, 4]:
+                f = math.sqrt((q - 1.9 * KOI[k, 4]) ** 2 + min(y + 0.55, 0.0) ** 2)
+            else:
+                f = koi_fish(k, x, y, z)
+            if f < d:
+                d, kind = f, 10 + k
+        for k in range(8):
+            f = pad(k, x, y, z)
+            if f < d:
+                d, kind = f, 5
+    else:
+        d = min(d, y - 0.25)
+    for fx, fz, size in ((-6.35, 2.05, 1.15), (6.95, 4.25, 1.0)):
+        f = flower(x - fx, y - 0.08, z - fz, size)
+        if f < d:
+            d, kind = f, 6
+    return d, kind
 
-def anemone(s, x, y, wide, count, seed, high, colours, tip):
-    """A bush of soft arms that move with the water."""
-    random = numpy.random.default_rng(seed)
-    arms = []
-    for k in range(count):
-        t = random.uniform(-1, 1)
-        depth = random.uniform(0, 1)
-        arms.append((depth, t))
-    for depth, t in sorted(arms):
-        x0 = x + t * wide * 0.72
-        length = high * (1 - abs(t) ** 2 * 0.45) * (1.15 - depth * 0.55) * random.uniform(0.85, 1.1)
-        lean = t * wide * 0.42 + random.uniform(-5, 5)
-        bend = random.uniform(-7, 7)
-        points = [(x0, y), (x0 + lean * 0.25 + bend, y - length * 0.4), (x0 + lean * 0.7 - bend * 0.5, y - length * 0.78), (x0 + lean + bend * 0.5, y - length)]
-        arm = stroke(points, 6, 3.6)
-        s.fill(moved(arm, 1, 1) & ~arm, colours[-1])
-        s.fill(arm, colours, 0.12 + (1 - depth) * 0.45 + (Y - (y - length)) / length * 0.45, COARSE_DOTS)
-        s.fill(arm & edge(arm, -1, 0), colours[0])
-        ax, ay = points[-1]
-        s.fill(ellipse(ax, ay, 2.9), tip, (Y - ay + 3) / 6, COARSE_DOTS)
+@njit
+def light_net(x, z, seed):
+    """The bright net that waves throw on things below them."""
+    a = abs(noise(x * 1.35 + seed, z * 1.35) - noise(x * 1.2 + 31, z * 1.5 + seed + 7))
+    return step(0.16, 0.0, a) ** 2
 
+@njit
+def koi_paint(kind, x, y, z, nx, ny, nz, t, night):
+    net = light_net(x + 0.3 * noise(x * 3, z * 3), z, 3.0)
+    if kind == 2:
+        return 0.20 + noise(x * 0.9, z * 0.9) * 0.16, 0.0, net * 0.05
+    if kind == 5:
+        best, near = 0, 1e9
+        for k in range(8):
+            q = math.sqrt((x - PADS[k, 0]) ** 2 + (z - PADS[k, 1]) ** 2) / PADS[k, 2]
+            if q < near:
+                near, best = q, k
+        a = math.atan2(z - PADS[best, 1], x - PADS[best, 0])
+        vein = step(0.90, 1.0, abs(math.cos(a * 6.5))) * step(0.1, 0.3, near)
+        return 0.50 + 0.16 * hash2(best, 5) + vein * 0.16, 0.0, 0.0
+    if kind == 6:
+        return 0.98, 1.0, 0.16
+    k = kind - 10
+    px, pz = koi_local(k, x, z)
+    fin = abs(px) > 0.325 or pz < -1.12
+    p = KOI[k, 5]
+    patch = noise(px * 1.9 + p * 13.7, pz * 1.75 + p * 5.1)
+    ink = 1.0 if patch > (0.50, 0.46, 0.0, 0.52, 0.99)[k] else 0.0
+    base = 0.98
+    if k == 4:
+        base = 0.98 if patch < 0.52 else 0.18
+    if fin:
+        ink = ink if k == 2 else 0.0
+        base = 0.86
+    if abs(abs(px) - 0.17) < 0.030 and abs(pz - 0.86) < 0.040:
+        return 0.05, 0.0, 0.0
+    scales = 0.94 + 0.06 * math.sin(px * 46) * math.sin(pz * 40)
+    return base * scales, ink, (0.26 if night else 0.42) * base if ink < 0.5 else 0.14
 
-def stones(s, line, colours, seed, small=5):
-    shape = below(line)
-    s.fill(shape, colours, (Y - line) / 46 + (clouds(seed, small * 2, small) - 0.5) * 0.9, COARSE_DOTS)
-    s.fill(edge(shape, 0, -1), colours[0])
+@njit
+def koi_water(x, y, z, dx, dy, dz, t, night):
+    """Water above the fish, with soft ripples on top."""
+    if dy >= 0:
+        return 0.0, 0.0
+    top = -y / dy
+    if t > 0 and t < top + 0.02:
+        return 0.0, 0.0
+    sx, sz = x + dx * top, z + dz * top
+    deep = clamp(((t if t > 0 else top + 4) - top) / 2.4)
+    ring = 0.0
+    for cx, cz, size in ((-0.9, 5.3, 1.7), (1.9, 2.6, 1.1)):
+        q = math.sqrt((sx - cx) ** 2 + (sz - cz) ** 2) / size
+        ring += step(0.075, 0.03, abs((q * 3.0) % 1.0 - 0.5)) * step(1.0, 0.35, q)
+    shine = step(0.56, 0.80, fbm(sx * 0.40 + 2, sz * 1.3, 3)) * step(1.0, 7.0, sz)
+    tone = 0.17 if night else 0.40
+    bright = 0.50 if night else 0.86
+    light = mix(tone, bright, clamp(ring * 0.5 + shine * 0.45))
+    return clamp(0.06 + 0.60 * deep + ring * 0.20 + shine * 0.25), light
 
+@njit
+def flat_sky(dx, dy, dz, sun, night):
+    return 0.5, 0.0
 
-def anemone_garden():
-    """Two clownfish at home in their anemone."""
-    s = Scene()
-    s.sky(["#218E9E", "#167387", "#115C77", "#104A68", "#123A59"], bottom=220)
-    light_from_above(s, "#4FAFB3", 4, 0.45)
-    line = ridge([(0, 176), (50, 200), (110, 226), (200, 234), (280, 226), (340, 206), (420, 188)])
-    stones(s, line - 16 + rough(3, 21, 8), ["#1B6E86", "#155A76", "#124A68"], 5, 9)
-    for x, y, high, lean in ((22, 196, 66, 8), (38, 204, 44, -8), (398, 196, 58, -9), (52, 208, 58, 10), (376, 206, 40, 6)):
-        weed = stroke([(x, y + 10), (x + lean, y - high * 0.35), (x - lean * 0.4, y - high * 0.7), (x + lean, y - high)], 5, 1.5)
-        s.fill(weed, ["#2C8C86", "#1B6E7A", "#155A70"], (Y - y + high) / high, COARSE_DOTS)
-    stones(s, line + rough(6, 13, 4), ["#6D7FA6", "#4B5C8C", "#343F70", "#262C55"], 7)
-    pink = ["#FFD3C4", "#F29C9B", "#CC6A86", "#8A4274", "#54305F"]
-    anemone(s, 330, 244, 82, 74, 11, 92, pink, ["#FFF6DD", "#FFD3A8"])
-    anemone(s, 36, 250, 46, 34, 12, 56, ["#F6EBC2", "#D9CB8E", "#9FA873", "#5F7B69", "#37546A"], ["#FFFFFF", "#D3F0D9"])
-    clownfish(s, 288, 154, 1.0, flip=True, turn=10)
-    clownfish(s, 104, 196, 0.62, turn=-8)
-    # Some arms in front of the big one.
-    anemone(s, 322, 256, 62, 26, 21, 66, pink, ["#FFF6DD", "#FFD3A8"])
-    bubbles(s, [(78, 150, 4), (86, 132, 2.6), (74, 116, 1), (92, 104, 0), (240, 166, 2.6), (232, 150, 1), (236, 138, 0), (372, 92, 3), (380, 74, 1), (376, 58, 0)], "#BDF0E4", "#5FBFC4")
-    return s
+def koi(night):
+    sun = unit(-0.55, 0.78, 0.30)
+    opt = (60.0, 0.85, 10.0, 0.0001, 0.22 if night else 0.44, 0.50 if night else 0.62, 0.6)
+    return render(koi_world, koi_paint, flat_sky, still, koi_water, (0.0, 10.6, -0.6), (0.0, 0.0, 3.1), 1.12, (0.0, 0.0), sun, opt, night, 2)
 
+# ------------------------------------------------------------------ The open sea: light from above
+@njit
+def deep_sky(dx, dy, dz, sun, night):
+    up = clamp(dy * 0.5 + 0.5)
+    a = math.atan2(dx + 0.25, dy + 0.55)
+    beams = fbm(a * 7.0 + 3, 1.5, 3)
+    v = mix(0.10, 0.76, up ** 2.1)
+    v += (step(0.38, 0.70, beams) - 0.35) * 0.30 * step(0.35, 0.95, up)
+    if night:
+        v = v * 0.50 + 0.03
+    return v, 0.0
 
-def koi(s, x, y, size, turn, pattern, seed, bend=1.0):
-    """A koi from above. It swims to the right before it is turned."""
-    at = placed(x, y, size, False, turn)
-    spine = [(38, 0), (26, 0.8 * bend), (10, 0), (-8, -2.5 * bend), (-24, -1 * bend), (-38, 5 * bend)]
-    wide = [3, 8.4, 10, 8.4, 5, 2]
-    path = curve(spine)
-    girth = numpy.interp(numpy.linspace(0, 1, len(path)), numpy.linspace(0, 1, len(wide)), wide)
-    left, right = [], []
-    for k, (a, b) in enumerate(path):
-        (c, d), (e, f) = path[max(k - 1, 0)], path[min(k + 1, len(path) - 1)]
-        length = ((e - c) ** 2 + (f - d) ** 2) ** 0.5
-        nx, ny = -(f - d) / length, (e - c) / length
-        left.append((a + nx * girth[k], b + ny * girth[k]))
-        right.append((a - nx * girth[k], b - ny * girth[k]))
-    body = polygon(*at(*(left + right[::-1])))
-    body |= blob(*at((30, -7), (39, -4), (41, 0), (39, 4), (30, 7)))
-    skin, spots, fin = pattern
-    e, f = spine[-1]
-    tail = blob(*at((e + 3, f - 1.5), (e - 8, f - 5 + bend * 2), (e - 19, f - 5 + bend * 6), (e - 14, f + 2 + bend * 3), (e - 17, f + 9 + bend * 4), (e - 7, f + 5 + bend * 2), (e + 3, f + 2)))
-    fins = blob(*at((21, 8), (13, 18), (5, 20), (9, 9))) | blob(*at((21, -7), (13, -17), (5, -19), (9, -8)))
-    fins |= blob(*at((-9, 5), (-15, 12), (-19, 11), (-16, 4))) | blob(*at((-9, -9), (-15, -15), (-19, -13), (-16, -7)))
-    whole = body | tail | fins
-    s.fill(moved(whole, 7, 9), "#1F6E70")
-    s.fill(tail | fins, fin, ((X + Y).astype(int) % 4 < 1) * 0.6 + 0.2, COARSE_DOTS)
-    cos, sin = numpy.cos(numpy.radians(turn)), numpy.sin(numpy.radians(turn))
-    across = (-(X - x) * sin + (Y - y) * cos) / size
-    along = ((X - x) * cos + (Y - y) * sin) / size
-    shade = 0.2 + (numpy.abs(across) / 10) ** 2 * 0.7
-    s.fill(body, skin, shade, COARSE_DOTS)
-    marks = clouds(seed, 13 * size, 11 * size) > 0.52
-    for colours, mask in zip(spots, (marks, clouds(seed + 40, 7 * size, 6 * size) > 0.72)):
-        s.fill(body & mask & (along < 33) & (along > -34), colours, shade, COARSE_DOTS)
-    back = polygon(*at(*curve([(14, 0.6), (4, 1.6), (-10, -1.4), (-14, -2.6), (-4, -2.6), (8, -0.8)], closed=True)))
-    s.fill(back, fin[-1])
-    s.fill(edge(body, 0, -1), skin[0])
-    for side in (-1, 1):
-        ((a, b),) = at((33, side * 5.4))
-        s.fill(ellipse(a, b, 1.5), "#22303D")
-        (c, d), (e, f) = at((39, side * 3), (45, side * 5.5))
-        s.fill(stroke([(c, d), (e, f)], 0.7, smooth=False), fin[-1])
+@njit
+def manta(x, y, z, flap, roll):
+    """Swims towards +z. The wings reach 3.2 to each side."""
+    c, s = math.cos(roll), math.sin(roll)
+    x, y = x * c + y * s, -x * s + y * c
+    ax = abs(x)
+    u = clamp(ax / 3.2, 0.0, 1.0)
+    y -= flap * u * u - 0.10 * math.sin(u * 3.0)
+    front = 0.95 - 0.55 * u - 1.05 * u ** 2.6 + 0.16 * math.exp(-((ax - 0.62) / 0.22) ** 2)
+    back = -0.95 + 0.75 * step(0.0, 0.55, u) * (1 - 0.35 * u) - 1.15 * u ** 3.0
+    mid, half = (front + back) / 2, max((front - back) / 2, 0.0)
+    w = clamp(1 - ((z - mid) / (half + 0.001)) ** 2)
+    thick = (0.34 * (1 - u) ** 1.5 + 0.035) * math.sqrt(w)
+    d = max(abs(y) - thick, abs(z - mid) - half, ax - 3.2) * 0.42
+    horn = ellipsoid(ax - 0.50 + 0.22 * (z - 1.2), y + 0.10, z - 1.22, 0.075, 0.17, 0.42)
+    d = min(d, horn * 0.8)
+    v = clamp((-z - 0.8) / 3.0, 0.0, 1.0)
+    tail = math.sqrt((x - 0.25 * math.sin(v * 3)) ** 2 + (y + 0.05 + 0.12 * v) ** 2) - 0.055 * (1 - v * 0.8)
+    d = min(d, max(tail, -z - 3.6, z + 0.5) * 0.8)
+    keel = max(ax - 0.03, abs(z + 0.85) - 0.18, abs(y - 0.12) - 0.2)
+    return min(d, keel * 0.8)
 
+@njit
+def small_fish(x, y, z, size):
+    x, y, z = x / size, y / size, z / size
+    b = ellipsoid(x, y, z, 0.10, 0.20, 0.52)
+    v = clamp((-z - 0.42) / 0.3, 0.0, 1.0)
+    t = max(abs(x) - 0.02, abs(y) - 0.04 - 0.22 * v, abs(z + 0.56) - 0.16)
+    return min(b, t) * size * 0.7
 
-def lily(s, x, y, size, gap, flower=False):
-    pad = ellipse(x, y, size, size * 0.96)
-    angle = numpy.degrees(numpy.arctan2(Y - y, X - x)) % 360
-    away = ((X - x) ** 2 + (Y - y) ** 2) ** 0.5
-    pad &= ~((numpy.abs((angle - gap + 180) % 360 - 180) < 13) & (away > size * 0.12))
-    s.fill(moved(pad, 5, 7), "#1F6E70")
-    veins = (numpy.abs((angle - gap) % 30 - 15) < 90 / (away + 4)) & (away > 3)
-    s.fill(pad, ["#BFD878", "#8DBB5C", "#5C9750", "#3C7650"], 0.45 + (Y - y) / size * 0.28 + (X - x) / size * 0.2, COARSE_DOTS)
-    s.fill(pad & veins, "#A9CB6B")
-    s.fill(edge(pad, 1, 0) | edge(pad, 0, 1), "#2F6350")
-    s.fill(edge(pad, -1, 0) | edge(pad, 0, -1), "#DDEB9E")
-    if flower:
-        for ring, count, colours in ((8.5, 8, ["#F7B4C4", "#E07F9F"]), (5.5, 7, ["#FFE3E6", "#F7B4C4"]), (3, 5, ["#FFFFFF", "#FFE3E6"])):
-            for k in range(count):
-                turn = numpy.radians(k * 360 / count + ring * 9)
-                a, b = x + numpy.cos(turn) * ring * 0.62, y - 2 + numpy.sin(turn) * ring * 0.62
-                petal = ellipse(a, b, ring * 0.42)
-                s.fill(grown(petal), "#C2668A")
-                s.fill(petal, colours, (Y - b) / ring + 0.4, COARSE_DOTS)
-        s.fill(ellipse(x, y - 2, 2.2), "#FFD05E")
+@njit
+def turned(x, z, a):
+    c, s = math.cos(a), math.sin(a)
+    return x * c - z * s, x * s + z * c
 
+def scattered(count, seed, rx, ry, rz, apart):
+    """Places in a loose cloud, none of them too close to another."""
+    r, out = np.random.default_rng(seed), []
+    while len(out) < count:
+        v = r.normal(size=3)
+        v = v / np.linalg.norm(v) * r.random() ** 0.45 * (rx, ry, rz)
+        if all(np.linalg.norm((v - w[:3]) * (1, 1.6, 1)) > apart for w in out):
+            out.append((*v, r.uniform(-0.28, 0.28), r.uniform(0.75, 1.15)))
+    return np.array(out)
 
-def koi_pond():
-    """Koi between water lilies, seen from above."""
-    s = Scene()
-    middle = ((X - 210) / 250) ** 2 + ((Y - 96) / 190) ** 2
-    s.fill(everything(), ["#8AD0B8", "#66BBAB", "#45A39D", "#338B8D", "#28777E"], middle * 0.95 + (clouds(3, 60, 34) - 0.5) * 0.5)
-    pebbles = numpy.random.default_rng(4)
-    for _ in range(150):
-        x, y = pebbles.uniform(0, WIDTH), pebbles.uniform(0, HEIGHT)
-        if middle[int(y), int(x)] > 0.5:
-            stone = ellipse(x, y, pebbles.uniform(3, 7), pebbles.uniform(2, 4.5))
-            s.fill(stone, ["#3E9493", "#2B7C82"], (Y - y + 3) / 7, COARSE_DOTS)
-    for x, y, first in ((252, 176, 7), (118, 44, 6), (62, 126, 5)):
-        for k in range(3):
-            r = first + k * 9
-            ring = ellipse(x, y, r, r * 0.8) & ~ellipse(x, y, r - 1.2, r * 0.8 - 1.2)
-            s.fill(ring & ((X + Y * 2).astype(int) % (2 + k * 2) < 2), "#BFEBD3")
-    red = ["#FF9A5C", "#EE5E33", "#B93A2E"]
-    black = ["#5A6276", "#2F3447", "#1F2233"]
-    white = ["#FFFFFF", "#F6EFE4", "#CFCFD6"]
-    clear = ["#FFFFFF", "#D9E9E2"]
-    koi(s, 336, 176, 1.25, -148, (white, (red, black), clear), 9, -1)
-    koi(s, 98, 190, 1.2, -32, (["#FFC46B", "#F58A34", "#C4552B"], (["#FFF2DC", "#F9D9B4", "#D9A78A"],), ["#FFD9A0", "#F2A65C"]), 31, 1)
-    koi(s, 366, 76, 0.86, 104, (["#FFE49A", "#F2BE4E", "#BF8636"], (), ["#FFEFC4", "#EBC777"]), 3, 1)
-    koi(s, 212, 222, 0.92, 176, (white, (red,), clear), 16, 1)
-    koi(s, 58, 74, 0.7, 62, (["#6F7A90", "#434B61", "#2A2F42"], (["#FF9A5C", "#EE5E33", "#B93A2E"],), ["#8C97A8", "#5A6276"]), 7, -1)
-    lily(s, 32, 226, 27, 300)
-    lily(s, 74, 246, 17, 200, True)
-    lily(s, 16, 186, 15, 40)
-    lily(s, 400, 132, 21, 160)
-    lily(s, 398, 226, 30, 220, True)
-    lily(s, 352, 246, 17, 280)
-    lily(s, 402, 22, 25, 130)
-    lily(s, 20, 20, 23, 30, True)
-    lily(s, 60, 6, 14, 100)
-    leaf = [(286, 232), (150, 132), (308, 30)]
-    for x, y in leaf:
-        shape = blob((x - 7, y + 2), (x - 1, y - 4), (x + 8, y - 5), (x + 3, y + 3))
-        s.fill(moved(shape, 2, 3), "#338B8D")
-        s.fill(shape, ["#F6A552", "#D96B3B"], (X - x + 7) / 15, COARSE_DOTS)
-    return s
+SHOAL = scattered(46, 5, 2.5, 1.15, 1.7, 0.42)
 
-
-def small_fish(s, x, y, size, colours, flip=False):
-    at = placed(x, y, size, flip)
-    shape = blob(*at((6, 0), (2, -2.6), (-3, -1.6), (-6, 0), (-3, 1.6), (2, 2.6))) | polygon(*at((-5, 0), (-9, -3), (-9, 3)))
-    s.fill(shape, colours, (Y - y + 3 * size) / (6 * size), COARSE_DOTS)
-
-
-def manta():
-    """A manta ray glides through the deep with a school of fish."""
-    s = Scene()
-    s.sky(["#2F97C8", "#1C73AE", "#185A9B", "#174584", "#142F62", "#101F45"], bottom=250, curve=0.85)
-    light_from_above(s, "#6DB9DB", 9, 0.65, 0.5, 220)
-    surface = Y < 9 + rough(4, 14, 4)
-    s.sprinkle(surface, "#C9F1F2", 0.8 - Y / 16, COARSE_DOTS)
-
-    # A whale shark far away.
-    x, y = 96, 158
-    shark = blob((x - 66, y + 2), (x - 60, y - 7), (x - 30, y - 12), (x + 10, y - 9), (x + 50, y - 2), (x + 62, y), (x + 40, y + 5), (x, y + 9), (x - 40, y + 9))
-    shark |= polygon((x - 6, y - 9), (x + 6, y - 21), (x + 10, y - 8)) | polygon((x - 26, y + 6), (x - 12, y + 24), (x - 8, y + 7))
-    shark |= polygon((x + 54, y), (x + 76, y - 19), (x + 68, y), (x + 74, y + 13))
-    s.fill(shark, ["#2A74B4", "#1E5B9C", "#1B4C8A"], (Y - y + 12) / 24)
-    spots = shark & (X.astype(int) % 6 < 1) & (Y.astype(int) % 4 < 1) & (Y < y + 3) & (X > x - 48)
-    s.fill(spots, "#5A9FD0")
-
-    # The ray, seen from above. It swims up to the left, and its left wing is further away.
-    x, y, turn = 300, 158, -52
-    at = placed(x, y, 1.0, False, turn)
-    front = [(0, -25), (12, -24), (26, -17), (48, -7), (70, 8), (84, 27)]
-    back = [(84, 27), (66, 18), (44, 17), (24, 24), (9, 35), (0, 37)]
-    right = curve(front) + curve(back)
-    left = [(-a * 0.86, b * 1.02 - abs(a) * 0.1) for a, b in right]
-    wing = polygon(*at(*right, *left[::-1]))
-    tail = stroke(at((0, 34), (3, 56), (-3, 80), (4, 104)), 3, 0.8)
-    horns = blob(*at((5, -22), (8, -33), (13, -40), (17, -36), (15, -26), (13, -19)))
-    horns |= blob(*at((-5, -22), (-8, -33), (-12, -40), (-16, -36), (-14, -26), (-12, -19)))
-    s.fill(grown(tail), "#122347")
-    s.fill(tail, "#5A8ABD")
-    s.fill(grown(wing | horns), "#122347")
-    cos, sin = numpy.cos(numpy.radians(turn)), numpy.sin(numpy.radians(turn))
-    across, along = (X - x) * cos + (Y - y) * sin, -(X - x) * sin + (Y - y) * cos
-    deep = ["#6D9FCB", "#4478AE", "#2D5A92", "#1F4278", "#182E58"]
-    s.fill(horns, deep, 0.25 + (along + 40) / 40, COARSE_DOTS)
-    fold = numpy.exp(-((numpy.abs(across) - 25) / 13) ** 2) * 0.24
-    light = 0.62 - across / 230 + fold - numpy.exp(-((across / 9) ** 2)) * 0.36 + (clouds(6, 14, 11) - 0.5) * 0.25
-    s.fill(wing, deep, light, COARSE_DOTS)
-    s.fill(edge(wing, 0, -1), "#A9DDEB")
-    # The white patches on its shoulders, its eyes, and the dark mouth between the horns.
-    for side in (-1, 1):
-        patch = blob(*at(*((side * a * (1 if side > 0 else 0.88), b) for a, b in ((7, -13), (18, -14), (34, -5), (46, 5), (33, 5), (20, 0), (10, -4)))))
-        s.fill(patch & wing, ["#F2FAF6", "#C3E2EC", "#8FBBDB"], 0.15 + (numpy.abs(across) - 8) / 44, COARSE_DOTS)
-        ((ex, ey),) = at((side * 14.5, -20))
-        s.fill(ellipse(ex, ey, 1.8), "#0D1833")
-    s.fill(stroke(at((-6, -24), (0, -22), (6, -24)), 2), "#0D1833")
-    s.fill(polygon(*at((-1.5, 24), (0, 14), (1.5, 24), (0, 30))), "#A9DDEB")
-
-    random = numpy.random.default_rng(3)
+@njit
+def shoal(x, y, z):
+    x, y, z = x + 4.4, y + 1.75, z - 8.8
+    e = ellipsoid(x, y, z, 3.0, 1.6, 2.2)
+    if e > 0.7:
+        return e - 0.3
+    best = 1e9
     for k in range(46):
-        t = random.uniform(0, 1)
-        a = 20 + t * 170 + random.normal(0, 8)
-        b = 224 - numpy.sin(t * 3) * 24 + random.normal(0, 8)
-        small_fish(s, a, b, random.uniform(0.7, 1.25), ["#D3F0F2", "#7FB9D9", "#3C74AE"])
-    for a, b in ((352, 40), (372, 52), (384, 36), (398, 58), (24, 60), (42, 72), (18, 84)):
-        small_fish(s, a, b, 0.9, ["#A9DDEB", "#4E97C9"], True)
-    floor = 246 + rough(8, 26, 5) + ridge([(0, -6), (100, 6), (300, 6), (420, -10)])
-    stones(s, floor, ["#1B3563", "#14274F", "#0D1A38"], 9)
-    bubbles(s, [(232, 196, 2.6), (226, 184, 1), (230, 172, 0), (396, 180, 3), (404, 164, 1)], "#C9F1F2", "#4E97C9")
-    return s
+        px, py, pz = x - SHOAL[k, 0], y - SHOAL[k, 1] - 0.10 * SHOAL[k, 0], z - SHOAL[k, 2]
+        q = math.sqrt(px * px + py * py + pz * pz)
+        if q > 0.6:
+            best = min(best, q - 0.35)
+            continue
+        px, pz = turned(px, pz, 1.25 + SHOAL[k, 3])
+        best = min(best, small_fish(px, py, pz, 0.40 * SHOAL[k, 4]))
+    return best
 
+RAYS = np.array([
+    # x, y, z, turn, pitch, roll, flap, size
+    [2.75, -0.95, 8.8, -0.95, -0.95, 0.10, 0.75, 1.0],
+    [-6.6, 2.6, 21.0, 0.75, -0.80, -0.15, -0.60, 1.0],
+    [12.5, 5.6, 33.0, -0.60, -0.70, 0.20, 0.80, 1.0],
+])
 
-def tang(s, x, y, size, flip=False, turn=0.0):
-    """A yellow tang."""
-    at = placed(x, y, size, flip, turn)
-    yellow = ["#FFF59A", "#FFDF3D", "#F2B624", "#C07F2A"]
-    down = (Y - y) / (size * 26)
-    tail = blob(*at((-20, -3), (-31, -11), (-35, -11), (-31, 0), (-35, 11), (-31, 11), (-20, 3)))
-    fins = blob(*at((16, -9), (8, -22), (-4, -27), (-18, -20), (-21, -6), (0, -5))) | blob(*at((8, 10), (0, 23), (-12, 24), (-20, 14), (-20, 4), (0, 5)))
-    s.fill(grown(tail | fins), "#8A5A34")
-    rays = ((X - x) * (1 if flip else -1) + (Y - y) * 0.4).astype(int) % 4 < 1
-    s.fill(tail | fins, yellow, 0.5 + down * 0.3 + rays * 0.25, COARSE_DOTS)
-    body = blob(*at((33, 6), (27, 0), (20, -9), (6, -16), (-10, -12), (-21, -3), (-21, 3), (-10, 11), (6, 14), (20, 11), (28, 8)))
-    s.fill(body, yellow, 0.4 + down * 0.75, COARSE_DOTS)
-    side = blob(*at((8, 1), (0, -2), (-6, 2), (-3, 8), (5, 7)))
-    s.fill(side, yellow[2])
-    s.fill(edge(side, 0, -1), yellow[0])
-    (ex, ey), (tx, ty) = at((20, -2), (-22, 0))
-    s.fill(ellipse(ex, ey, 2.4 * size), "#FFFFFF")
-    s.fill(ellipse(ex, ey, 1.7 * size), "#2B2238")
-    s.fill(stroke([(tx - 3, ty), (tx + 3, ty)], 1.6, smooth=False), "#FFFFFF")
+@njit
+def manta_local(k, x, y, z):
+    x, y, z = x - RAYS[k, 0], y - RAYS[k, 1], z - RAYS[k, 2]
+    c, s = math.cos(RAYS[k, 4]), math.sin(RAYS[k, 4])
+    y, z = y * c + z * s, -y * s + z * c
+    x, z = turned(x, z, RAYS[k, 3])
+    return x, y, z
 
+@njit
+def manta_world(x, y, z):
+    d, kind = shoal(x, y, z), 6
+    for k in range(3):
+        px, py, pz = manta_local(k, x, y, z)
+        q = math.sqrt(px * px + py * py + pz * pz)
+        m = manta(px, py, pz, RAYS[k, 6], RAYS[k, 5]) if q < 5.0 else q - 4.3
+        if m < d:
+            d, kind = m, 3 + k
+    return d, kind
 
-def butterflyfish(s, x, y, size, flip=False, turn=0.0):
-    """A copperband butterflyfish."""
-    at = placed(x, y, size, flip, turn)
-    sign = -1 if flip else 1
-    down = (Y - y) / (size * 26)
-    silver, copper = ["#FFFFFF", "#EDEFEA", "#BFC9D6"], ["#FFC24F", "#F0912E", "#B85F2C"]
-    tail = blob(*at((-20, -4), (-29, -8), (-33, -7), (-32, 0), (-33, 7), (-29, 8), (-20, 4)))
-    fins = blob(*at((12, -13), (2, -23), (-10, -28), (-22, -22), (-24, -8), (0, -6))) | blob(*at((10, 12), (0, 21), (-12, 26), (-22, 20), (-24, 7), (0, 5)))
-    body = blob(*at((42, 5), (31, 2), (23, -5), (10, -14), (-8, -15), (-21, -6), (-21, 6), (-8, 14), (10, 13), (22, 9), (31, 6)))
-    whole = body | tail | fins
-    s.fill(grown(whole), "#4A3A5C")
-    s.fill(whole, silver, 0.35 + down * 0.7, COARSE_DOTS)
-    along = ((X - x) * sign + (Y - y) * 0.12) / size
-    bend = ((Y - y) / (size * 26)) ** 2 * 5
-    for left, right in ((17, 22), (3, 9), (-12, -6), (-22, -18)):
-        band = whole & (along + bend > left) & (along + bend < right)
-        s.fill(band, copper, 0.35 + down * 0.6, COARSE_DOTS)
-        s.fill(whole & (numpy.abs(along + bend - left) < 0.6 / size) | whole & (numpy.abs(along + bend - right) < 0.6 / size), "#8A4A34")
-    s.fill(tail & (along < -28) & (along > -31), copper[0])
-    (ex, ey), (dx, dy) = at((19.5, -3), (-15, -17))
-    s.fill(ellipse(ex, ey, 1.9 * size), "#2B2238")
-    s.fill(box(round(ex), round(ey) - 1, 1, 1), "#FFFFFF")
-    s.fill(ellipse(dx, dy, 3.3 * size), "#CFE6F2")
-    s.fill(ellipse(dx, dy, 2.4 * size), "#2B2238")
+@njit
+def manta_paint(kind, x, y, z, nx, ny, nz, t, night):
+    if kind == 6:
+        return 0.86, 1.0, 0.16
+    px, py, pz = manta_local(kind - 3, x, y, z)
+    # which side of the animal is this?
+    c, s = math.cos(RAYS[kind - 3, 4]), math.sin(RAYS[kind - 3, 4])
+    up = ny * c + nz * s
+    if up < 0:
+        ax = abs(px)
+        gills = 0.22 < ax < 0.62 and abs(((pz - 0.05 - ax * 0.25) * 6.0) % 1.0 - 0.5) < 0.17 and -0.35 < pz < 0.55
+        spots = noise(px * 3.6 + 3, pz * 3.6) > 0.74 and ax < 1.3 and pz < 0.1
+        rim = step(1.3, 2.7, ax + max(-pz, 0.0) * 0.8)
+        white = 0.0 if gills or spots else 1 - rim
+        return 0.10 + 0.9 * white, 0.0, 0.40 * white * (0.45 if night else 1.0)
+    ax = abs(px)
+    front = 0.62 - 0.30 * (ax - 0.5)
+    patch = step(0.34, 0.24, abs(pz - front + 0.22) + (noise(px * 3 + 1, pz * 3) - 0.5) * 0.22) * step(0.18, 0.34, ax) * step(1.75, 1.2, ax)
+    return 0.12 + 0.5 * patch, 0.0, 0.34 * patch * (0.5 if night else 1.0)
 
+def manta_ray(night):
+    sun = unit(-0.35, 0.92, 0.10)
+    opt = (70.0, 0.8, 8.0, 0.034, 0.18 if night else 0.42, 0.55 if night else 0.80, 1.4)
+    return render(manta_world, manta_paint, deep_sky, still, clear, (0.0, -1.6, 0.0), (0.4, 0.75, 9.0), 1.0, (0.0, 0.0), sun, opt, night, 2)
 
-def branches(s, x, y, size, turn, depth, colours, seed):
-    """A coral that grows like a small tree."""
-    random = numpy.random.default_rng(seed)
-    lines = []
+# ------------------------------------------------------------------ Clownfish
+@njit
+def clown(x, y, z):
+    """Swims towards +x, about 2 long. z is its thin side."""
+    u = clamp((x + 0.95) / 1.9, 0.0, 1.0)
+    tall = 0.50 * math.sin(math.pi * u ** 0.86) ** 0.62 + 0.03
+    wide = 0.24 * math.sin(math.pi * u ** 0.80) ** 0.70 + 0.02
+    q = math.sqrt((y / tall) ** 2 + (z / wide) ** 2)
+    d = max((q - 1) * wide * 0.72, abs(x) - 0.95)
+    v = clamp((-x - 0.80) / 0.55, 0.0, 1.0)
+    tail = max(abs(z) - 0.03, abs(y) - 0.12 - 0.27 * math.sin(v * 1.9), math.sqrt((x + 0.85) ** 2 + (y * 0.55) ** 2) - 0.56, x + 0.80)
+    wave = 0.045 * math.sin(x * 11)
+    top = max(abs(z) - 0.03, y - tall - 0.17 - wave - 0.10 * math.exp(-((x + 0.42) / 0.2) ** 2), 0.1 - y, abs(x + 0.10) - 0.60)
+    low = max(abs(z) - 0.03, -y - tall - 0.15 - 0.4 * wave, y + 0.1, abs(x + 0.38) - 0.26)
+    belly = max(abs(abs(z) - 0.05) - 0.025, ellipsoid(x - 0.10, y + 0.55, 0.0, 0.13, 0.26, 1.0))
+    a = abs(z) - 0.22
+    side = max(abs(a - (0.22 - x) * 0.30) - 0.022, ellipsoid(x - 0.02, y + 0.10, 0.0, 0.25, 0.22, 1.0))
+    return min(d, tail * 0.7, top * 0.7, low * 0.7, belly * 0.7, side * 0.7)
 
-    def grow(x, y, length, turn, wide, depth):
-        a = x + numpy.cos(numpy.radians(turn)) * length
-        b = y + numpy.sin(numpy.radians(turn)) * length
-        lines.append(((x, y), (a, b), wide))
-        if depth:
-            for way in (-1, 1):
-                grow(a, b, length * random.uniform(0.68, 0.88), turn + way * random.uniform(16, 36), wide * 0.8, depth - 1)
+@njit
+def clown_ink(x, y, z):
+    """(brightness, accent) for a place on the fish."""
+    if math.sqrt((x - 0.64) ** 2 + (y - 0.13) ** 2) < 0.062 and abs(z) > 0.02:
+        return 0.99 if (x - 0.655) ** 2 + (y - 0.15) ** 2 < 0.0005 else 0.0, 0.0
+    bands = ((0.36 - 0.10 * abs(y) * 2 + 0.05, 0.095), (-0.18 + 0.10 * math.exp(-(y / 0.16) ** 2), 0.105), (-0.72, 0.055))
+    for c, w in bands:
+        a = abs(x - c)
+        if a < w:
+            return 1.0, 0.0
+        if a < w + 0.035:
+            return 0.04, 0.0
+    if x < -1.30 + 0.12 * abs(y) or (abs(y) > 0.56 and x > -0.7):
+        return 0.05, 0.0
+    return 0.86, 1.0
 
-    grow(x, y, size, turn, size * 0.42, depth)
-    whole = numpy.zeros((HEIGHT, WIDTH), dtype=bool)
-    for a, b, wide in lines:
-        whole |= stroke([a, b], wide, wide * 0.9, smooth=False)
-    s.fill(grown(whole), colours[-1])
-    top = min(b for _, (_, b), _ in lines)
-    s.fill(whole, colours[:-1], (Y - top) / (y - top) * 0.8 + edge(whole, 1, 0) * 0.3, COARSE_DOTS)
-    s.fill(edge(whole, -1, 0), colours[0])
+@njit
+def bed(x, z):
+    """The rock that the anemone sits on: high at both sides, low in the middle."""
+    side = step(1.2, 7.5, abs(x + 0.4))
+    return -3.7 + 2.3 * side + 0.9 * fbm(x * 0.35 + 2, z * 0.35, 3)
 
+@njit
+def tentacles(x, y, z):
+    ground = bed(x, z)
+    d, kind = (y - ground) * 0.6, 2
+    if y > ground + 2.6:
+        return (y - ground - 2.3) * 0.6, 2
+    cell = 0.46
+    i0, k0 = math.floor(x / cell), math.floor(z / cell)
+    for i in range(-1, 2):
+        for k in range(-1, 2):
+            a, b = int(i0 + i), int(k0 + k)
+            h1, h2, h3 = hash2(a, b), hash2(a + 91, b), hash2(a, b + 57)
+            cx, cz = (a + 0.5 + (h1 - 0.5) * 0.7) * cell, (b + 0.5 + (h2 - 0.5) * 0.7) * cell
+            if cz < 2.0:
+                continue
+            tall = 0.95 + 0.85 * h3
+            foot = bed(cx, cz) - 0.1
+            v = clamp((y - foot) / tall, 0.0, 1.0)
+            sway = 0.30 * v * v
+            px = x - cx - sway * (0.7 + math.sin(cx * 0.9 + cz * 0.6)) - 0.05 * math.sin(v * 7 + h1 * 6)
+            pz = z - cz - sway * (h2 - 0.5)
+            thick = 0.085 - 0.02 * v + 0.055 * step(0.80, 0.93, v)
+            py = max(y - foot - tall, 0.0)
+            t = (math.sqrt(px * px + pz * pz + py * py) - thick) * 0.62
+            if t < d:
+                d, kind = t, 3
+    return d, kind
 
-def reef():
-    """A sunny reef with yellow tangs and butterflyfish."""
-    s = Scene()
-    s.sky(["#CDF1E4", "#A3E2DC", "#70CBD2", "#48AFC6", "#3090B4"], bottom=226, curve=0.8)
-    light_from_above(s, "#EFFCEB", 12, 0.8, 0.4, 210)
-    back = 188 + rough(3, 30, 13) + ridge([(0, -34), (90, 6), (210, 22), (320, 8), (420, -40)])
-    s.fill(below(back), ["#5DB6C6", "#469FB9"], (Y - back) / 40 + (clouds(4, 14, 7) - 0.5) * 0.7)
-    second = 210 + rough(5, 22, 9) + ridge([(0, -34), (80, 0), (210, 14), (340, 2), (420, -40)])
-    stones(s, second, ["#6C93BC", "#4F73A6", "#3F5A8E"], 6, 7)
+FISH = np.array([
+    # x, y, z, turn, tilt, size
+    [3.05, -0.55, 7.0, 2.75, 0.10, 1.25],
+    [-3.55, -0.95, 7.6, 0.30, 0.16, 1.00],
+    [-1.55, -2.05, 9.6, -0.35, -0.10, 0.70],
+    [6.4, 1.25, 12.5, 2.9, 0.0, 0.85],
+])
 
-    pink = ["#FFC3BD", "#F58C93", "#CF5E7E", "#7E3A67"]
-    violet = ["#D9BDF0", "#A888D3", "#7860AE", "#443A78"]
-    orange = ["#FFDC9C", "#FBAF5C", "#DE7A3F", "#8A4340"]
-    branches(s, 30, 206, 19, -84, 4, violet, 5)
-    branches(s, 392, 200, 21, -98, 4, pink, 8)
-    branches(s, 92, 236, 13, -92, 3, orange, 3)
-    branches(s, 326, 236, 13, -80, 3, violet, 12)
+@njit
+def fish_local(k, x, y, z):
+    x, y, z = (x - FISH[k, 0]) / FISH[k, 5], (y - FISH[k, 1]) / FISH[k, 5], (z - FISH[k, 2]) / FISH[k, 5]
+    x, z = turned(x, z, FISH[k, 3])
+    c, s = math.cos(FISH[k, 4]), math.sin(FISH[k, 4])
+    x, y = x * c + y * s, -x * s + y * c
+    z -= 0.10 * (x - 0.2) ** 2 * (1 if x < 0.2 else 0)
+    return x, y, z
 
-    front = 232 + rough(9, 16, 5) + ridge([(0, -26), (70, 0), (210, 10), (350, 0), (420, -24)])
-    stones(s, front, ["#B39AAE", "#8A708F", "#654F78", "#43365C"], 11, 5)
+@njit
+def clown_world(x, y, z):
+    d, kind = tentacles(x, y, z)
+    for k in range(4):
+        px, py, pz = fish_local(k, x, y, z)
+        q = math.sqrt(px * px + py * py + pz * pz)
+        f = (clown(px, py, pz) if q < 1.8 else q - 1.5) * FISH[k, 5]
+        if f < d:
+            d, kind = f, 10 + k
+    return d, kind
 
-    def brain(x, y, wide, high, colours, seed):
-        shape = ellipse(x, y, wide, high) & (Y < y + 4)
-        waves = numpy.sin((X + numpy.sin(Y * 0.7 + seed) * 2.4) * 1.5) > 0.1
-        s.fill(shape, colours, 0.45 + (Y - y + high) / high * 0.4 - (X - x) / wide * -0.15 - waves * 0.3, COARSE_DOTS)
-        s.fill(edge(shape, 0, -1), colours[0])
+@njit
+def clown_paint(kind, x, y, z, nx, ny, nz, t, night):
+    if kind >= 10:
+        px, py, pz = fish_local(kind - 10, x, y, z)
+        tone, ink = clown_ink(px, py, pz)
+        return tone, ink, 0.07 if ink > 0.5 else 0.30 * tone * (0.6 if night else 1.0)
+    v = clamp((y - bed(x, z)) / 1.5, 0.0, 1.0)
+    if kind == 3:
+        return mix(0.16, 0.80, v * v) , 0.0, 0.10 * v ** 4
+    return 0.12, 0.0, 0.0
 
-    def tubes(x, y, colours, sizes):
-        for at, high, wide in sizes:
-            s.fill(box(x + at, y - high, wide, high), colours, (X - x - at) / wide, COARSE_DOTS)
-            s.fill(ellipse(x + at + wide / 2, y - high, wide / 2 + 0.6, 2.4), colours[0])
-            s.fill(ellipse(x + at + wide / 2, y - high, wide / 2 - 1, 1.4), colours[-1])
+@njit
+def reef_sky(dx, dy, dz, sun, night):
+    h = clamp(dy * 1.1 + 0.40)
+    a = math.atan2(dx + 0.5, dy + 1.1)
+    beams = fbm(a * 9.0 + 1, 2.5, 3)
+    v = mix(0.26, 0.92, h ** 1.4) + (step(0.36, 0.70, beams) - 0.35) * 0.26 * step(0.2, 0.7, h)
+    if night:
+        v = v * 0.46 + 0.02
+    return v, 0.0
 
-    brain(142, 244, 25, 17, ["#D8EFA5", "#9CCB7B", "#5C9C70", "#33685F"], 1)
-    brain(282, 246, 21, 13, orange, 3)
-    tubes(44, 238, ["#FFE58A", "#F2BC4C", "#C08039", "#6E4538"], ((0, 25, 8), (9, 35, 9), (19, 19, 8)))
-    tubes(362, 240, ["#A5E8DB", "#5CC2BC", "#2F8C99", "#205A70"], ((0, 21, 8), (9, 32, 9), (19, 25, 8), (28, 13, 7)))
-    for x, y, r in ((212, 254, 12), (230, 256, 9), (182, 256, 9)):
-        for turn in range(200, 345, 18):
-            a, b = x + numpy.cos(numpy.radians(turn)) * r * 1.3, y + numpy.sin(numpy.radians(turn)) * r * 1.3
-            s.fill(stroke([(x, y), (a, b)], 2.4, 1.4, smooth=False), pink[1])
-            s.fill(box(round(a) - 1, round(b) - 1, 2, 2), pink[0])
-
-    tang(s, 318, 160, 1.12, True, 4)
-    tang(s, 354, 124, 0.72, True, -4)
-    tang(s, 276, 196, 0.62, True, 8)
-    butterflyfish(s, 92, 166, 1.02, False, -4)
-    butterflyfish(s, 144, 200, 0.62, False, 6)
-    random = numpy.random.default_rng(7)
-    for _ in range(20):
-        small_fish(s, random.normal(66, 18), random.normal(78, 13), random.uniform(0.6, 0.95), ["#FFB36B", "#E8683F"])
-    bubbles(s, [(222, 206, 2.6), (228, 192, 1), (222, 180, 0), (384, 84, 2.6), (378, 70, 1)], "#FFFFFF", "#8FD9DE")
-    return s
-
-
-SCENES = {"clownfish": anemone_garden, "koi": koi_pond, "manta-ray": manta, "reef": reef}
+def clownfish(night):
+    sun = unit(-0.40, 0.85, -0.38)
+    opt = (45.0, 0.8, 10.0, 0.042, 0.20 if night else 0.46, 0.60 if night else 0.92, 0.8)
+    return render(clown_world, clown_paint, reef_sky, still, clear, (0.0, 0.0, 0.0), (0.0, 0.25, 7.0), 1.05, (0.0, 0.0), sun, opt, night, 2)

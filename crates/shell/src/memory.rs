@@ -5,9 +5,10 @@ use std::path::PathBuf;
 
 use hedgewren_core::{Search, Url};
 use hedgewren_vault::{Error, Vault, set_aside};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::icon::Icon;
+use crate::inks::Inks;
 
 /// The size of the file tells how many bookmarks there are, so it only grows in steps. One step
 /// has room for about ten bookmarks with an icon.
@@ -27,6 +28,8 @@ pub struct Contents {
     fast_sites: Vec<String>,
     /// Whether to look for new versions of Hedgewren.
     pub updates: bool,
+    #[serde(deserialize_with = "known_look")]
+    pub look: Look,
 }
 
 impl Default for Contents {
@@ -38,6 +41,7 @@ impl Default for Contents {
             preset: Preset::default(),
             fast_sites: Vec::new(),
             updates: true,
+            look: Look::default(),
         }
     }
 }
@@ -50,6 +54,62 @@ pub enum Preset {
     Standard,
     /// No site gets the JIT, and pages see only a rounded window size.
     Strict,
+}
+
+/// What the window looks like.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    pub picture: Picture,
+    /// Nothing means the ones that go with the picture.
+    pub inks: Option<Inks>,
+    pub light: Light,
+    pub title: Title,
+    pub side: Side,
+}
+
+/// What is behind the start page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Picture {
+    /// Another one every time Hedgewren starts.
+    #[default]
+    Any,
+    /// Always the scene with this name in `scenery.rs`.
+    Always(String),
+    Nothing,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Light {
+    Day,
+    Night,
+    /// What the other programs on this computer do.
+    #[default]
+    Computer,
+}
+
+/// What is above the address on the start page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Title {
+    #[default]
+    Name,
+    Time,
+    Nothing,
+}
+
+/// Where the sidebar is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Side {
+    #[default]
+    Left,
+    Right,
+}
+
+/// A newer Hedgewren may have looks that this one doesn't know. Nobody should lose their bookmarks
+/// over that, so the look is then the usual one.
+fn known_look<'de, D: Deserializer<'de>>(file: D) -> Result<Look, D::Error> {
+    let look = serde_json::Value::deserialize(file)?;
+    Ok(serde_json::from_value(look).unwrap_or_default())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -306,6 +366,10 @@ impl Memory {
         self.change(|contents| contents.updates = allowed);
     }
 
+    pub fn set_look(&mut self, look: Look) {
+        self.change(|contents| contents.look = look);
+    }
+
     pub fn set_fast_scripts(&mut self, site: &str, allowed: bool) {
         self.change(|contents| {
             contents.fast_sites.retain(|other| other != site);
@@ -473,6 +537,17 @@ mod tests {
         assert_eq!(contents.spaces(), Contents::default().spaces());
         assert!(contents.has_bookmark(0, &address(1)));
         assert_eq!(Contents::read(br#"{"spaces":[]}"#), Some(Contents::default()));
+    }
+
+    #[test]
+    fn an_unknown_look_loses_nothing_else() {
+        let look = Look { inks: Some(Inks::Sloe), light: Light::Night, ..Look::default() };
+        let contents = Contents { look, ..Contents::default() };
+        assert_eq!(Contents::read(&contents.write()), Some(contents));
+        let newer = br#"{"look":{"light":"Dusk"},"bookmarks":[{"name":"One","address":"https://site1.example/"}]}"#;
+        let contents = Contents::read(newer).unwrap();
+        assert_eq!(contents.look, Look::default());
+        assert!(contents.has_bookmark(0, &address(1)));
     }
 
     #[test]

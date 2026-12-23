@@ -1,19 +1,24 @@
 //! What a tab without a page shows: the start page and the settings. The browser draws both
 //! itself, so they load nothing.
 
+use std::time::Duration;
+
+use chrono::{Local, Timelike};
 use egui::text_edit::TextEditState;
 use egui::{
-    Align, CentralPanel, FontId, Frame, Id, Key, Layout, Margin, Panel, RichText, ScrollArea,
-    Stroke, TextEdit, Ui, WidgetInfo, WidgetType, vec2,
+    Align, CentralPanel, Context, FontId, Frame, Id, Key, Layout, Margin, Panel, RichText,
+    ScrollArea, Sense, Stroke, TextEdit, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 use hedgewren_core::Search;
 use hedgewren_vault::Error;
 use zeroize::Zeroizing;
 
-use crate::chrome::{Action, AddressField, Sources};
-use crate::look::{self, FADED, INK, MINT, PAPER};
-use crate::memory::{Memory, Preset};
-use crate::scenery::Scenery;
+use crate::chrome::{Action, AddressField, Sources, focus_ring};
+use crate::customise::{self, check};
+use crate::dots::{self, Icon};
+use crate::look::{self, faded, ground, ink, paper, shade};
+use crate::memory::{Light, Look, Memory, Preset, Title};
+use crate::scenery::{SCENES, Scenery};
 use crate::tab::RequestLog;
 use crate::updates::{Updates, VERSION};
 
@@ -35,9 +40,11 @@ const PROTECTION: &str = if cfg!(windows) {
 pub struct StartPage {
     /// Whether it shows the settings.
     settings: bool,
+    /// Whether the choices for the look of the window are open.
+    customises: bool,
+    /// Whether the lower edge has two rows, because the window is narrow.
+    has_two_rows: bool,
     scenery: Scenery,
-    /// Whether the scenery is behind everything now.
-    has_scene: bool,
     current: Zeroizing<String>,
     new: Zeroizing<String>,
     again: Zeroizing<String>,
@@ -51,25 +58,55 @@ impl StartPage {
         *self = Self { settings, scenery, ..Self::default() };
     }
 
+    pub fn set_colours(&self, ctx: &Context, look: &Look, is_dark: bool) {
+        let is_night = match look.light {
+            Light::Day => false,
+            Light::Night => true,
+            Light::Computer => is_dark,
+        };
+        look::set(ctx, self.scenery.inks(look), is_night);
+    }
+
     /// Called when the window shows something else.
     pub fn put_away(&mut self) {
         self.scenery.put_away();
-        self.has_scene = false;
     }
 
     pub fn has_scene(&self) -> bool {
-        self.has_scene
+        self.scenery.title().is_some()
     }
 
     /// Draws the scenery behind everything else that `show` puts there.
     pub fn show_scene(&mut self, root: &Ui, memory: &Memory) {
         let area = root.available_rect_before_wrap();
-        if self.shows_settings(memory) {
-            self.put_away();
-            root.painter().rect_filled(area, 0.0, MINT);
+        let look = &memory.contents().look;
+        match self.scenery.scene(look).filter(|_| !self.shows_settings(memory)) {
+            Some(scene) => {
+                self.scenery.show(root.painter(), area, scene, look::colours());
+                // The colour of what is next to the picture runs out into it.
+                let window = root.ctx().content_rect();
+                if area.left() > window.left() {
+                    dots::edge(root.painter(), area, true, ground());
+                }
+                if area.right() < window.right() {
+                    dots::edge(root.painter(), area, false, ground());
+                }
+            }
+            None => {
+                self.put_away();
+                root.painter().rect_filled(area, 0.0, ground());
+            }
+        }
+    }
+
+    /// Shows the choices for the look of the window next to the start page.
+    pub fn customise(&mut self, root: &mut Ui, memory: &mut Memory) {
+        // While the file is locked, nothing can be kept.
+        self.customises &= memory.is_open() && !self.settings;
+        if self.customises {
+            self.customises = customise::show(root, memory, &mut self.scenery);
         } else {
-            self.scenery.show(root.painter(), area);
-            self.has_scene = true;
+            self.scenery.put_small_away();
         }
     }
 
@@ -87,7 +124,7 @@ impl StartPage {
     ) {
         let shows_settings = self.shows_settings(memory);
         if !shows_settings {
-            self.bottom(root);
+            self.bottom(root, memory);
         }
         CentralPanel::default().frame(Frame::new()).show(root, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -112,7 +149,7 @@ impl StartPage {
         actions: &mut Vec<Action>,
     ) {
         // The upper part of every scene is calm.
-        ui.add_space((ui.available_height() * 0.11).max(12.0));
+        ui.add_space((ui.available_height() * 0.03).max(4.0));
         let width = FIELD_WIDTH.min(ui.available_width() - 48.0);
         let side = (ui.available_width() - width) / 2.0;
         ui.horizontal(|ui| {
@@ -120,19 +157,26 @@ impl StartPage {
             ui.add_space(side);
             ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
-                let name = RichText::new("Hedgewren").font(FontId::new(40.0, look::strong()));
-                ui.label(name.color(self.scenery.text()));
-                ui.add_space(6.0);
+                let title = match memory.contents().look.title {
+                    Title::Name => Some("Hedgewren".to_owned()),
+                    Title::Time => Some(time(ui)),
+                    Title::Nothing => None,
+                };
+                if let Some(title) = title {
+                    let color = self.scenery.title().unwrap_or(ink());
+                    ui.label(look::title(title, 2.0).color(color));
+                    ui.add_space(4.0);
+                }
                 address.show(ui, None, memory.contents().search, actions);
                 if let Some(blocked) = blocked(session) {
-                    note(ui, |ui| ui.label(RichText::new(blocked).small().color(INK)));
+                    note(ui, |ui| ui.label(RichText::new(blocked).small().color(ink())));
                 }
                 if let Some(problem) = memory.problem().filter(|_| memory.is_open()) {
-                    note(ui, |ui| ui.label(RichText::new(not_saved(problem)).small().color(INK)));
+                    note(ui, |ui| ui.label(RichText::new(not_saved(problem)).small().color(ink())));
                 }
                 if !memory.is_open() {
                     ui.add_space(6.0);
-                    let frame = Frame::new().fill(PAPER).corner_radius(14).inner_margin(18);
+                    let frame = Frame::new().fill(ground()).corner_radius(12).inner_margin(18);
                     frame.show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         let layout = Layout::top_down(Align::Min);
@@ -143,39 +187,52 @@ impl StartPage {
         });
     }
 
-    /// A warning that stays until someone outside has checked the browser, and what the scene shows.
-    fn bottom(&mut self, root: &mut Ui) {
+    /// A warning that stays until someone outside has checked the browser, and what can be changed.
+    fn bottom(&mut self, root: &mut Ui, memory: &mut Memory) {
         let frame = Frame::new().inner_margin(Margin::symmetric(14, 12));
         let panel = Panel::bottom("bottom").frame(frame).show_separator_line(false);
         panel.resizable(false).show(root, |ui| {
             let warning = "Early version. Don't use it for banking or important accounts yet.";
-            let warning = RichText::new(warning).small().color(INK);
-            if ui.available_width() < WIDTH {
-                ui.vertical_centered(|ui| {
-                    note(ui, |ui| ui.label(warning));
-                    self.caption(ui);
+            let warning = RichText::new(warning).small().color(ink());
+            let has_two_rows = ui.available_width() < WIDTH;
+            if std::mem::replace(&mut self.has_two_rows, has_two_rows) != has_two_rows {
+                // The panel only knows how high it has to be after it was drawn once.
+                ui.ctx().request_discard("the lower edge has another height");
+            }
+            if has_two_rows {
+                ui.vertical_centered(|ui| note(ui, |ui| ui.label(warning)));
+                ui.horizontal(|ui| {
+                    let layout = Layout::right_to_left(Align::Center);
+                    ui.with_layout(layout, |ui| self.choices(ui, memory));
                 });
             } else {
                 ui.horizontal(|ui| {
                     note(ui, |ui| ui.label(warning));
                     let layout = Layout::right_to_left(Align::Center);
-                    ui.with_layout(layout, |ui| self.caption(ui));
+                    ui.with_layout(layout, |ui| self.choices(ui, memory));
                 });
             }
         });
     }
 
-    /// Says what the scene shows, and changes it.
-    fn caption(&mut self, ui: &mut Ui) {
-        let name = self.scenery.name();
-        ui.spacing_mut().button_padding = vec2(10.0, 5.0);
-        ui.spacing_mut().interact_size.y = 0.0;
-        ui.visuals_mut().widgets.inactive.weak_bg_fill = PAPER;
-        let button = ui.button(RichText::new(name).small().color(INK));
-        let label = format!("{name}. Show another picture");
-        button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
-        if button.on_hover_text("Show another picture").clicked() {
-            self.scenery.next();
+    /// Opens the choices for the look, and says what the scene shows.
+    fn choices(&mut self, ui: &mut Ui, memory: &mut Memory) {
+        if !self.customises
+            && memory.is_open()
+            && chip(ui, "Customise", "Choose the picture and the colours", dots::BRUSH, 22.0)
+        {
+            self.customises = true;
+        }
+        let look = &memory.contents().look;
+        if let Some(scene) = self.scenery.scene(look) {
+            let help = "Show another picture";
+            if chip(ui, SCENES[scene].name, help, dots::SMALL_RIGHT, 10.0) {
+                let look = self.scenery.next(look);
+                if look != memory.contents().look {
+                    memory.set_look(look);
+                }
+                ui.ctx().request_repaint();
+            }
         }
     }
 
@@ -194,7 +251,7 @@ impl StartPage {
                 if self.answer.is_empty() {
                     return;
                 }
-                ui.label(RichText::new(self.answer).color(INK));
+                ui.label(RichText::new(self.answer).color(ink()));
                 "If you forgot it, nobody can open the file. You can begin with a new one, and the \
                  locked file stays next to it."
                     .to_owned()
@@ -221,10 +278,25 @@ impl StartPage {
 
     fn settings(&mut self, ui: &mut Ui, memory: &mut Memory, updates: &Updates) {
         // Without a line around them, choices that aren't selected are hard to see.
-        ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, FADED);
-        ui.label(RichText::new("Settings").heading().color(INK));
+        let choice = &mut ui.visuals_mut().widgets.inactive;
+        choice.bg_stroke = Stroke::new(2.0, faded());
+        choice.bg_fill = paper();
+        ui.label(look::title("Settings", 1.0).color(ink()));
+        ui.add_space(14.0);
+        ui.label(look::heading("Look"));
+        ui.label(
+            "Choose the picture of the start page, the colours of the window, and day or night.",
+        );
+        ui.add_space(2.0);
+        if ui.button("Customise").clicked() {
+            self.forget(ui);
+            self.show_settings(false);
+            self.customises = true;
+            return;
+        }
+
         ui.add_space(18.0);
-        ui.label(RichText::new("Search with").family(look::strong()).color(INK));
+        ui.label(look::heading("Search with"));
         let mut search = memory.contents().search;
         ui.horizontal_wrapped(|ui| {
             for choice in Search::ALL {
@@ -237,7 +309,7 @@ impl StartPage {
         }
 
         ui.add_space(18.0);
-        ui.label(RichText::new("Protection").family(look::strong()).color(INK));
+        ui.label(look::heading("Protection"));
         let mut preset = memory.contents().preset;
         ui.radio_value(&mut preset, Preset::Standard, "Standard");
         ui.label(
@@ -256,11 +328,11 @@ impl StartPage {
         self.fast_sites(ui, memory);
 
         ui.add_space(18.0);
-        ui.label(RichText::new("Updates").family(look::strong()).color(INK));
+        ui.label(look::heading("Updates"));
         show_updates(ui, memory, updates);
 
         ui.add_space(18.0);
-        ui.label(RichText::new("Passphrase").family(look::strong()).color(INK));
+        ui.label(look::heading("Passphrase"));
         ui.label(PROTECTION);
         ui.label(
             "It can't keep them from a harmful program on this computer. If you forget the \
@@ -285,14 +357,14 @@ impl StartPage {
                 self.remove_passphrase(ui, memory);
             }
         });
-        ui.label(RichText::new(self.answer).color(INK));
+        ui.label(RichText::new(self.answer).color(ink()));
         // The text above says already what happens without protection.
         if let Some(problem) = memory.problem().filter(|why| !matches!(why, Error::Unprotected)) {
             ui.label(not_saved(problem));
         }
 
         ui.add_space(18.0);
-        ui.label(RichText::new("About").family(look::strong()).color(INK));
+        ui.label(look::heading("About"));
         ui.label(
             "Hedgewren forgets when it closes. History, cookies and site data are deleted, and \
              only your spaces, bookmarks and settings stay.",
@@ -322,7 +394,7 @@ impl StartPage {
         ui.label("Faster scripts are on for these sites:");
         for site in sites {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&site).color(INK));
+                ui.label(RichText::new(&site).color(ink()));
                 let button = ui.button("Turn off and reload");
                 let name = format!("Turn off and reload {site}");
                 button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
@@ -375,7 +447,7 @@ fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) {
         return;
     }
     let mut allowed = memory.contents().updates;
-    ui.checkbox(&mut allowed, "Look for a new version once a day");
+    check(ui, &mut allowed, "Look for a new version once a day");
     if allowed != memory.contents().updates {
         memory.set_updates(allowed);
     }
@@ -391,7 +463,7 @@ fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) {
     } else {
         return;
     };
-    ui.label(RichText::new(news).color(INK));
+    ui.label(RichText::new(news).color(ink()));
 }
 
 fn column(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
@@ -405,10 +477,36 @@ fn column(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// A small text on the scenery. Without paper behind it, the dots would make it hard to read.
+/// A small text on the scenery. Without something behind it, the dots would make it hard to read.
 fn note(ui: &mut Ui, text: impl FnOnce(&mut Ui) -> egui::Response) {
-    let frame = Frame::new().fill(PAPER).corner_radius(5);
-    frame.inner_margin(Margin::symmetric(10, 5)).show(ui, text);
+    let frame = Frame::new().fill(ground()).corner_radius(4);
+    frame.inner_margin(Margin::symmetric(10, 6)).show(ui, text);
+}
+
+/// A small button on the scenery, with an icon that is `room` wide behind its name. Returns whether
+/// someone clicked it.
+fn chip(ui: &mut Ui, name: &str, help: &str, icon: Icon, room: f32) -> bool {
+    let font = FontId::proportional(12.5);
+    let text = ui.painter().layout_no_wrap(name.to_owned(), font, ink());
+    let size = text.size() + vec2(20.0 + room, 12.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let label = format!("{name}. {help}");
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+    let fill = if response.hovered() { shade() } else { ground() };
+    ui.painter().rect_filled(rect, 4.0, fill);
+    focus_ring(ui, &response, rect);
+    ui.painter().galley(rect.min + vec2(10.0, 6.0), text, ink());
+    let center = pos2(rect.right() - 6.0 - room / 2.0, rect.center().y);
+    dots::draw(ui.painter(), center, ink(), icon);
+    response.on_hover_text(help).clicked()
+}
+
+/// The time of day. The window is drawn again when it changes, and not before.
+fn time(ui: &Ui) -> String {
+    let now = Local::now();
+    let left = 60_u64.saturating_sub(now.second().into());
+    ui.ctx().request_repaint_after(Duration::from_secs(left.max(1)));
+    now.format("%H:%M").to_string()
 }
 
 /// A field for a passphrase, with its name in front. Returns whether someone pressed Enter in it.
@@ -422,13 +520,13 @@ fn field(ui: &mut Ui, name: &str, text: &mut String) -> bool {
                 ui.label(name)
             },
         );
-        let border = Stroke::new(1.0, FADED);
-        let frame = Frame::new().fill(PAPER).stroke(border).corner_radius(5);
+        let border = Stroke::new(2.0, faded());
+        let frame = Frame::new().fill(paper()).stroke(border).corner_radius(5);
         let frame = frame.inner_margin(Margin::symmetric(10, 6));
         let field = TextEdit::singleline(text)
             .id(Id::new(name))
             .password(true)
-            .text_color(INK)
+            .text_color(ink())
             .frame(frame)
             .desired_width(300.0);
         let response = ui.add(field).labelled_by(label.inner.id);

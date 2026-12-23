@@ -10,8 +10,11 @@
 mod check;
 mod chrome;
 mod controls;
+mod customise;
+mod dots;
 mod downloads;
 mod icon;
+mod inks;
 mod look;
 mod memory;
 mod rules;
