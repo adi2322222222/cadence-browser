@@ -2718,7 +2718,6 @@ name = "hedgewren"
 version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
- "chrono",
  "dirs",
  "egui",
  "egui-winit",
@@ -2729,6 +2728,7 @@ dependencies = [
  "hedgewren-sandbox",
  "hedgewren-updater",
  "hedgewren-vault",
+ "jiff 1.1.1",
  "open",
  "png",
  "rustls",

@@ -3,7 +3,6 @@
 
 use std::time::Duration;
 
-use chrono::{Local, Timelike};
 use egui::text_edit::TextEditState;
 use egui::{
     Align, CentralPanel, Context, FontId, Frame, Id, Key, Layout, Margin, Panel, RichText,
@@ -503,10 +502,10 @@ fn chip(ui: &mut Ui, name: &str, help: &str, icon: Icon, room: f32) -> bool {
 
 /// The time of day. The window is drawn again when it changes, and not before.
 fn time(ui: &Ui) -> String {
-    let now = Local::now();
-    let left = 60_u64.saturating_sub(now.second().into());
-    ui.ctx().request_repaint_after(Duration::from_secs(left.max(1)));
-    now.format("%H:%M").to_string()
+    let now = jiff::ZonedDateTime::now();
+    let left = 60 - now.second().unsigned_abs().min(59);
+    ui.ctx().request_repaint_after(Duration::from_secs(left.into()));
+    now.strftime("%H:%M").to_string()
 }
 
 /// A field for a passphrase, with its name in front. Returns whether someone pressed Enter in it.
