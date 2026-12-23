@@ -5,7 +5,7 @@
 //! goes to the network and the storage; this checks what goes to the constellation, the window and the
 //! painter.
 
-use cadence_gate::{Gate, Load, Move};
+use cadence_gate::{Gate, Load, Move, Way};
 use http::header::{
     AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION,
     CONTENT_TYPE,
@@ -293,16 +293,16 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
             page.webview_state = webview.state();
         }
         follow(&mut page.load_data, &to);
-        self.start_pipeline(page, is_private, to.redirects);
+        self.start_pipeline(page, is_private, to.way);
     }
 
     /// What the page process of a new page may load.
-    pub(super) fn load_of(&self, page: &NewPipelineInfo, redirects: u32) -> Load {
+    pub(super) fn load_of(&self, page: &NewPipelineInfo, way: Way) -> Load {
         Load {
             address: page.load_data.url.clone(),
             in_tab: page.parent_info.is_none(),
             asked_by_person: !matches!(page.load_data.load_origin, LoadOrigin::Script(_)),
-            redirects,
+            way,
         }
     }
 }

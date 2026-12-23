@@ -102,7 +102,7 @@ use accesskit::{ActionRequest, TreeId};
 use background_hang_monitor_api::{
     BackgroundHangMonitorControlMsg, BackgroundHangMonitorRegister, HangAlert,
 };
-use cadence_gate::{Gate, Tab};
+use cadence_gate::{Gate, Tab, Way};
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use crossbeam_channel::{Receiver, Select, Sender, unbounded};
 #[cfg(feature = "devtools")]
@@ -1054,16 +1054,16 @@ where
             target_snapshot_params,
             frame_name: name,
         };
-        self.start_pipeline(new_pipeline_info, is_private, 0);
+        self.start_pipeline(new_pipeline_info, is_private, Way::default());
     }
 
-    /// Cadence patch 8: the second half of `new_pipeline`. `redirects` tells how many addresses
-    /// led to this one.
+    /// Cadence patch 8: the second half of `new_pipeline`. `way` tells which addresses led
+    /// to this one.
     fn start_pipeline(
         &mut self,
         new_pipeline_info: NewPipelineInfo,
         is_private: bool,
-        redirects: u32,
+        way: Way,
     ) {
         if self.shutting_down {
             return;
@@ -1087,7 +1087,7 @@ where
         };
         // Cadence patch 4
         event_loop.gate().add_tab(webview_id);
-        let load = self.load_of(&new_pipeline_info, redirects);
+        let load = self.load_of(&new_pipeline_info, way);
         event_loop.gate().open(new_pipeline_id, load);
 
         let start = (new_pipeline_info.clone(), is_private);

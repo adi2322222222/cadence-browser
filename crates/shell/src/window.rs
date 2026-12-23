@@ -27,7 +27,7 @@ use winit::window::{Window, WindowId};
 use crate::chrome::{Action, Chrome, Sources, wants_pointer};
 use crate::downloads::{Downloads, State};
 use crate::memory::Memory;
-use crate::tab::{RequestLog, Tab};
+use crate::tab::{Counted, RequestLog, Tab};
 use crate::updates::Updates;
 use crate::{controls, look, rules};
 
@@ -405,8 +405,10 @@ impl Browser {
                         }
                     }
                     PageEvent::Requested { url, blocked, is_page } => {
-                        if tab.add_request(url, blocked, is_page) {
-                            self.session.add(blocked);
+                        match tab.add_request(url, blocked, is_page) {
+                            Counted::New => self.session.add(blocked),
+                            Counted::BlockedLater => self.session.blocked += 1,
+                            Counted::Again => {}
                         }
                     }
                     PageEvent::Crashed(reason) => {

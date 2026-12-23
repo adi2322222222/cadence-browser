@@ -2,7 +2,9 @@
 
 use http::{HeaderMap, HeaderName, HeaderValue};
 use net_traits::request::{Destination, Origin, Request};
+use servo_url::ServoUrl;
 
+use crate::gate::is_led_from_outside;
 use crate::home::is_at_home;
 use crate::{site, tab};
 
@@ -33,7 +35,15 @@ impl Asker {
             Origin::Client => None,
         });
         let is_page_from_home = page.and_then(|page| page.host()).is_some_and(is_at_home);
-        let to_home = request.current_url().host().is_some_and(|host| is_at_home(&host.to_owned()));
+        let leads_home =
+            |url: &ServoUrl| url.host().is_some_and(|host| is_at_home(&host.to_owned()));
+        let to_home = leads_home(&request.current_url());
+        // The person or a page at home only asked for the first address, and its owner chose this one.
+        let is_led = is_led_from_outside(request)
+            || request.url_list.iter().any(|before| !leads_home(&before.url()));
+        if to_home && is_led {
+            return Self::Stranger;
+        }
 
         if request.destination == Destination::Document {
             // The gate writes down which site asked for a page, unless the person did.
@@ -91,10 +101,11 @@ pub fn headers_with_asker(request: &Request) -> HeaderMap {
 #[cfg(test)]
 mod tests {
     use http::Method;
+    use net_traits::blob_url_store::UrlWithBlobClaim;
 
     use super::*;
     use crate::home::{learn, unknown_name};
-    use crate::test_requests::{request, site};
+    use crate::test_requests::{request, site, url};
 
     const NEWS: &str = "https://www.news.example/";
     const HOME: &str = "http://127.0.0.1:3000/";
@@ -186,6 +197,18 @@ mod tests {
             assert_eq!(page(Some(NEWS)), Asker::Stranger);
             assert_eq!(page(Some(HOME)), Asker::Neighbor);
         }
+    }
+
+    #[test]
+    fn a_picture_from_the_internet_cannot_lead_home() {
+        let picture = |from: &str| {
+            let mut request = request(from, Destination::Image, HOME).build();
+            request.client.as_mut().unwrap().network_partition_key = Some(site(HOME));
+            request.url_list.push(UrlWithBlobClaim::new(url(ROUTER), None));
+            Asker::read(&headers_with_asker(&request))
+        };
+        assert_eq!(picture(NEWS), Asker::Stranger);
+        assert_eq!(picture(HOME), Asker::Neighbor);
     }
 
     #[test]

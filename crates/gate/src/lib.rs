@@ -23,7 +23,7 @@ use servo_url::{Host, ImmutableOrigin};
 pub use asker::{Asker, headers_with_asker, is_stranger};
 pub use cookies::Cookies;
 pub use download::{Arriving, Download, Progress, show_text};
-pub use gate::{Gate, Load, Move, Next, Tab, after, allow_fast_scripts};
+pub use gate::{Gate, Load, Move, Next, Tab, Way, after, allow_fast_scripts};
 pub use home::{learn, outdated_name, unknown_name};
 pub use news::{Failure, Mailbox, News, listen, report_failure};
 

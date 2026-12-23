@@ -1,6 +1,7 @@
 //! What the browser remembers about one tab.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use cadence_core::{Position, Url, site};
 use cadence_engine::{Control, Download, Failure, Page};
@@ -27,16 +28,35 @@ impl RequestLog {
         self.blocked += usize::from(blocked);
     }
 
+    /// Counts the request after which there were `total` as blocked after all.
+    fn block(&mut self, total: usize) {
+        self.blocked += 1;
+        let place = (self.latest.len() + total).checked_sub(self.total + 1);
+        if let Some(place) = place {
+            self.latest[place] = true;
+        }
+    }
+
     pub fn latest(&self) -> &[bool] {
         &self.latest
     }
+}
+
+/// What a request means for the numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counted {
+    New,
+    /// It counted as sent, but then the browser looked up the name and found that it leads home.
+    BlockedLater,
+    Again,
 }
 
 /// The requests of one page.
 #[derive(Default)]
 struct PageLog {
     log: RequestLog,
-    seen: HashSet<Url>,
+    /// How many requests there were after the first one for an address, and whether it was blocked.
+    seen: HashMap<Url, (usize, bool)>,
     /// The addresses that were asked for as the page itself and not as a part of it. There are
     /// several if one led to the next.
     pages: Vec<Url>,
@@ -62,17 +82,29 @@ struct PageLogs {
 }
 
 impl PageLogs {
-    /// Counts a request. Returns false if the page asked for the same address before, because
-    /// Servo looks for addresses while a page is still arriving and often asks again later.
-    fn add(&mut self, url: Url, blocked: bool, is_page: bool) -> bool {
+    /// Counts a request, unless the page asked for the same address before. Servo looks for
+    /// addresses while a page is still arriving and often asks again later.
+    fn add(&mut self, url: Url, blocked: bool, is_page: bool) -> Counted {
         if is_page {
             self.current.pages.push(url.clone());
         }
-        let is_first = self.current.seen.insert(url);
-        if is_first {
-            self.current.log.add(blocked);
+        let PageLog { log, seen, .. } = &mut self.current;
+        match seen.entry(url) {
+            Entry::Vacant(entry) => {
+                log.add(blocked);
+                entry.insert((log.total, blocked));
+                Counted::New
+            }
+            Entry::Occupied(mut entry) => {
+                let (total, was_blocked) = entry.get_mut();
+                if !blocked || *was_blocked {
+                    return Counted::Again;
+                }
+                *was_blocked = true;
+                log.block(*total);
+                Counted::BlockedLater
+            }
         }
-        is_first
     }
 
     /// A new page is on its way.
@@ -209,7 +241,7 @@ impl Tab {
     }
 
     /// Counts a request, unless this page asked for the same address before.
-    pub fn add_request(&mut self, url: Url, blocked: bool, is_page: bool) -> bool {
+    pub fn add_request(&mut self, url: Url, blocked: bool, is_page: bool) -> Counted {
         self.logs.add(url, blocked, is_page)
     }
 
@@ -260,14 +292,35 @@ mod tests {
         logs.add(Url::parse(address).unwrap(), false, true);
         for number in 0..requests {
             let url = Url::parse(&format!("https://ads.example/{number}")).unwrap();
-            assert!(logs.add(url.clone(), true, false));
-            assert!(!logs.add(url, true, false), "counted twice");
+            assert_eq!(logs.add(url.clone(), true, false), Counted::New);
+            assert_eq!(logs.add(url, true, false), Counted::Again);
         }
         move_to(logs, address);
     }
 
     fn move_to(logs: &mut PageLogs, address: &str) {
         logs.move_to(Some(Url::parse(address).unwrap()));
+    }
+
+    #[test]
+    fn a_request_can_be_blocked_after_it_counted_as_sent() {
+        let mut logs = PageLogs::default();
+        let mut add = |number: usize, blocked| {
+            let url = Url::parse(&format!("https://nas.example/{number}")).unwrap();
+            (logs.add(url, blocked, false), logs.current.log.blocked)
+        };
+        for number in 0..=REMEMBERED {
+            assert_eq!(add(number, false), (Counted::New, 0));
+        }
+        // The first one has no tick any more.
+        assert_eq!(add(0, true), (Counted::BlockedLater, 1));
+        assert_eq!(add(1, true), (Counted::BlockedLater, 2));
+        assert_eq!(add(REMEMBERED, true), (Counted::BlockedLater, 3));
+        assert_eq!(add(1, true), (Counted::Again, 3));
+        assert_eq!(add(1, false), (Counted::Again, 3));
+        let latest = logs.current.log.latest();
+        assert!(latest[0] && latest[REMEMBERED - 1]);
+        assert_eq!(latest.iter().filter(|&&blocked| blocked).count(), 2);
     }
 
     #[test]
