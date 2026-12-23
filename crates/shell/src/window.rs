@@ -25,7 +25,9 @@ use winit::window::{Theme, Window, WindowId};
 use crate::chrome::{Action, Chrome, Sources, wants_pointer};
 use crate::downloads::{Downloads, State};
 use crate::icon::Icon;
+use crate::keeper::Keeper;
 use crate::memory::{Light, Memory};
+use crate::start::Front;
 use crate::tab::{Counted, RequestLog, Tab};
 use crate::updates::Updates;
 use crate::{controls, look, rules};
@@ -86,6 +88,7 @@ struct Browser {
     session: RequestLog,
     downloads: Downloads,
     memory: Memory,
+    keeper: Keeper,
     updates: Updates,
     /// Whether the window closes as soon as possible.
     closes: bool,
@@ -159,6 +162,7 @@ impl Browser {
             session: RequestLog::default(),
             downloads: Downloads::new(Box::new(Waker(proxy.clone()))),
             memory,
+            keeper: Keeper::new(),
             updates: Updates::new(Box::new(Waker(proxy.clone()))),
             closes: false,
             starts_again: false,
@@ -170,6 +174,7 @@ impl Browser {
             text_field: None,
             next_drawing,
         };
+        browser.engine.keep_sites(Some(browser.keeper.store()));
         // The first page opens before the window is drawn.
         browser.apply_settings();
         Ok(browser)
@@ -265,7 +270,7 @@ impl Browser {
         match action {
             Action::Open(url) => self.go_to(url),
             Action::NewTab => {
-                self.chrome.show_settings(false);
+                self.chrome.bring_to_front(Front::Start);
                 self.select_tab(|tabs| tabs.open_last(Tab::default()));
             }
             Action::OpenBookmark(url) => {
@@ -280,7 +285,7 @@ impl Browser {
                 }
             }
             Action::OpenInNewTab(url) => {
-                self.act(Action::NewTab);
+                self.select_tab(|tabs| tabs.open_last(Tab::default()));
                 self.open_bookmark(url);
             }
             Action::GoToSpace(space) => {
@@ -296,12 +301,13 @@ impl Browser {
                 let width = self.window.inner_size().to_logical(self.window.scale_factor()).width;
                 self.chrome.toggle_sidebar(width);
             }
-            Action::Settings => {
-                if self.tabs.front().is_some_and(|tab| tab.page.is_some()) {
-                    self.act(Action::NewTab);
-                }
-                self.chrome.show_settings(true);
+            Action::Settings => self.bring_to_front(Front::settings()),
+            Action::History if self.memory.is_open() => {
+                self.bring_to_front(Front::history(&self.keeper));
             }
+            // The start page asks for the passphrase.
+            Action::History => self.act(Action::NewTab),
+            Action::ForgetSites => self.keeper.forget_sites(&self.engine),
             Action::SelectTab(index) => self.select_tab(|tabs| tabs.select(index)),
             Action::CloseTab(index) => self.close_tab(index),
             Action::Back => self.move_in_tab(Page::go_back),
@@ -370,6 +376,14 @@ impl Browser {
         self.request_redraw();
     }
 
+    /// Shows something of the browser's own in a tab without a page.
+    fn bring_to_front(&mut self, front: Front) {
+        if self.tabs.front().is_some_and(|tab| tab.page.is_some()) {
+            self.act(Action::NewTab);
+        }
+        self.chrome.bring_to_front(front);
+    }
+
     fn start_finding(&mut self) {
         if self.page().is_none() {
             return;
@@ -389,6 +403,10 @@ impl Browser {
 
     /// Does what the person allows.
     fn apply_settings(&mut self) {
+        if self.keeper.set(self.memory.place(), self.memory.mode()) {
+            // Websites may have stored something there before.
+            self.engine.keep_sites(Some(self.keeper.store()));
+        }
         let contents = self.memory.contents();
         let spaces: Vec<_> = contents.spaces().iter().map(|space| space.id).collect();
         if self.tabs.keep_spaces(&spaces) {
@@ -477,6 +495,7 @@ impl Browser {
             for event in events {
                 // These two come all the time and matter only if someone can see them.
                 redraw |= !matches!(event, PageEvent::NewFrame | PageEvent::Requested { .. });
+                let has_moved = matches!(event, PageEvent::Changed | PageEvent::Loaded);
                 match event {
                     PageEvent::NewFrame => redraw |= index == front,
                     PageEvent::Changed => tab.page_changed(),
@@ -548,6 +567,9 @@ impl Browser {
                         }
                     }
                 }
+                if has_moved && let Some(visit) = tab.new_visit() {
+                    self.keeper.visit(visit);
+                }
             }
         }
         if has_left {
@@ -589,6 +611,7 @@ impl Browser {
             session: &self.session,
             downloads: &self.downloads,
             updates: &self.updates,
+            keeper: &self.keeper,
             copy_page: &|| self.surface.copy_page(),
         };
         self.ui.run(&self.window, |root| {
@@ -801,6 +824,7 @@ impl Browser {
                     "l" if control => self.edit_address(),
                     "f" if control => self.start_finding(),
                     "d" if control => self.act(Action::Bookmark),
+                    "h" if control => self.act(Action::History),
                     "," if control => self.act(Action::Settings),
                     "r" => self.act(Action::Reload),
                     "+" | "=" => self.zoom(|zoom| zoom * ZOOM_STEP),
@@ -834,7 +858,7 @@ impl Browser {
     fn edit_address(&mut self) {
         self.page_has_keyboard = false;
         // On an empty tab, the field is on the start page.
-        self.chrome.show_settings(false);
+        self.chrome.bring_to_front(Front::Start);
         self.chrome.go_to_address();
         self.request_redraw();
     }
@@ -952,9 +976,14 @@ impl ApplicationHandler<Signal> for App {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         if let Some(browser) = &self.browser {
             browser.window.set_visible(false);
-            browser.updates.install(browser.starts_again);
         }
         end_soon(self.folder.clone());
+        if let Some(browser) = &mut self.browser {
+            // The engine still knows what websites stored.
+            browser.keeper.finish();
+            browser.memory.end();
+            browser.updates.install(browser.starts_again);
+        }
         // Close every page before the program goes on to delete the temporary files.
         self.browser = None;
     }

@@ -8,6 +8,7 @@
 //! a copy of the file. It can't keep them from a harmful program that this person runs, because
 //! Windows would decrypt the key for that program too.
 
+mod folder;
 #[cfg(windows)]
 mod windows;
 
@@ -23,6 +24,8 @@ use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand;
 use zeroize::Zeroizing;
+
+pub use folder::{FolderKey, SealedFolder, delete};
 
 /// The first bytes of the file. The number goes up when anything about the format changes, and
 /// that includes the numbers below.
@@ -100,9 +103,14 @@ impl PassphraseKey {
 }
 
 impl Vault {
+    /// A file that is still to be written. Whatever is there now doesn't matter.
+    pub fn new(path: &Path) -> Self {
+        Self { path: path.to_owned(), passphrase: None }
+    }
+
     /// Opens the file and returns what is in it, which is nothing if there is no file yet.
     pub fn open(path: &Path, passphrase: Option<&str>) -> Result<(Self, Vec<u8>), Error> {
-        let mut vault = Self { path: path.to_owned(), passphrase: None };
+        let mut vault = Self::new(path);
         let Some(file) = read(path)? else { return Ok((vault, Vec::new())) };
         let parts = Parts::of(&file).ok_or(Error::Damaged)?;
         if parts.protection & BY_PASSPHRASE != 0 {
@@ -310,8 +318,8 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, Error> {
     if bytes.len() as u64 > LONGEST_FILE { Err(Error::Damaged) } else { Ok(Some(bytes)) }
 }
 
-/// Replaces the file. If the computer loses power, either the old or the new one is there.
-fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Replaces a file. If the computer loses power, either the old or the new one is there.
+pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let new = path.with_extension("new");
     let mut file = private_file(&new)?;
     file.write_all(bytes)?;

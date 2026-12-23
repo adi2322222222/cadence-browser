@@ -26,6 +26,32 @@ struct Change {
 /// nobody can forget to say what is new.
 pub const VERSIONS: &[Version] = &[
     Version {
+        number: "0.0.3",
+        changes: &[
+            Change {
+                icon: dots::HOURGLASS,
+                what: "Three ways to remember",
+                how: "Everyday keeps everything, Short memory forgets your history, and Clean \
+                      slate deletes all you have at every start. Choose under Privacy in Settings.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::KEY,
+                what: "You stay signed in",
+                how: "Until now, you had to sign in to websites again after every start. Clean \
+                      slate still works that way.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::CLOCK,
+                what: "A history you can search",
+                how: "Ctrl+H shows the pages that you visited. You can delete one of them, or the \
+                      whole list.",
+                offers_look: false,
+            },
+        ],
+    },
+    Version {
         number: "0.0.2",
         changes: &[
             Change {
