@@ -69,9 +69,10 @@ impl Browser {
         let temporary = tempfile::tempdir().unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_hedgewren"));
         command.args(address).env_remove("https_proxy").env_remove("HTTPS_PROXY");
-        for name in ["TMPDIR", "TMP", "TEMP", "XDG_DATA_HOME"] {
+        for name in ["TMPDIR", "TMP", "TEMP"] {
             command.env(name, temporary.path());
         }
+        command.env("HEDGEWREN_FOLDER", temporary.path().join("remembered"));
         let program = command.spawn().unwrap();
         Some(Self { program, _temporary: temporary })
     }

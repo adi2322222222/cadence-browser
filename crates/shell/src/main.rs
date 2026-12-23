@@ -3,24 +3,31 @@
 //! `hedgewren [address]` opens a window, with the start page if there is no address.
 //! `hedgewren --check <address>...` opens each address without a window and reports whether it
 //! loaded, which is what the automatic tests use.
-//! `hedgewren --agent [--allow-local]` lets an AI agent use the browser. See `docs/AGENTS.md`.
+//! `hedgewren --agent` lets an AI agent use the browser. See `docs/AGENTS.md`.
 
 // Without this, Windows opens an empty console next to the browser.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod agent;
+mod agent_page;
 mod check;
 mod chrome;
 mod controls;
 mod customise;
 mod dots;
 mod downloads;
+mod history;
+mod history_page;
 mod icon;
 mod inks;
+mod keeper;
 mod look;
 mod memory;
+mod mode;
 mod news;
 mod parts;
+mod programs;
+mod rights;
 mod rules;
 mod scenery;
 mod settings;
@@ -28,11 +35,12 @@ mod sidebar;
 mod start;
 mod tab;
 mod updates;
+mod watcher;
 mod window;
 
 use std::process::ExitCode;
 
-use hedgewren_core::{TemporaryProfile, Url, parse_address};
+use hedgewren_core::{NAME, TemporaryProfile, Url, parse_address};
 
 use crate::memory::Memory;
 
@@ -57,7 +65,7 @@ fn main() -> ExitCode {
 
 fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
     // Everything the engine writes goes in here. It is deleted at the end of this function.
-    let profile = TemporaryProfile::create(&std::env::temp_dir().join("Hedgewren"))?;
+    let profile = TemporaryProfile::create(&std::env::temp_dir().join(NAME))?;
     match args.split_first() {
         Some((flag, addresses)) if flag == "--check" => {
             check::run(&parse(addresses)?, profile.folder())

@@ -6,15 +6,19 @@ use egui::{
     Align, CentralPanel, Frame, Key, Layout, Margin, Panel, ScrollArea, Ui, WidgetInfo, WidgetType,
     pos2, vec2,
 };
-use hedgewren_core::Search;
+use hedgewren_core::{NAME, Search};
 use hedgewren_vault::Error;
 use zeroize::Zeroizing;
 
+use crate::agent_page::AgentPage;
+use crate::chrome::{Action, Sources};
 use crate::customise;
 use crate::dots::{self, Icon, draw};
+use crate::keeper::Keeper;
 use crate::look::{self, ink};
 use crate::memory::{Memory, Preset};
-use crate::parts::{self, check, forget_typing, icon_button, option, secret};
+use crate::mode::Mode;
+use crate::parts::{self, check, deletes, forget_typing, icon_button, option, secret};
 use crate::scenery::Scenery;
 use crate::start::not_saved;
 use crate::updates::{Updates, VERSION};
@@ -31,11 +35,11 @@ const PASSPHRASES: [&str; 4] =
     ["Current passphrase", "Passphrase", "New passphrase", "The same again"];
 
 const PROTECTION: &str = if cfg!(windows) {
-    "Your bookmarks and settings are in an encrypted file that only your Windows account can open. \
-     A passphrase also keeps them from other people who use your account."
+    "Your bookmarks, settings, sign-ins and history are in encrypted files that only your Windows \
+     account can open. A passphrase also keeps them from other people who use your account."
 } else {
-    "Your bookmarks and settings are kept in an encrypted file, but only if you set a passphrase. \
-     Without one, Hedgewren forgets them when it closes."
+    "Your bookmarks, settings, sign-ins and history are kept in encrypted files, but only if you \
+     set a passphrase. Without one, Hedgewren forgets them when it closes."
 };
 
 const SHORTCUTS: &[(&[&str], &str)] = &[
@@ -48,6 +52,7 @@ const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["Ctrl", "L"], "Search or type an address"),
     (&["Ctrl", "F"], "Find in the page"),
     (&["Ctrl", "D"], "Add to bookmarks, or remove"),
+    (&["Ctrl", "H"], "History"),
     (&["Alt", "Left"], "Back"),
     (&["Alt", "Right"], "Forward"),
     (&["Ctrl", "R"], "Reload"),
@@ -63,19 +68,23 @@ enum Subject {
     #[default]
     Look,
     Search,
+    Privacy,
     Protection,
     Passphrase,
+    Agent,
     Updates,
     Shortcuts,
     About,
 }
 
 impl Subject {
-    const ALL: [(Self, &str, Icon); 7] = [
+    const ALL: [(Self, &str, Icon); 9] = [
         (Self::Look, "Look", dots::BRUSH),
         (Self::Search, "Search", dots::SEARCH),
+        (Self::Privacy, "Privacy", dots::HOURGLASS),
         (Self::Protection, "Protection", dots::SHIELD),
         (Self::Passphrase, "Passphrase", dots::KEY),
+        (Self::Agent, "Agent", dots::ROBOT),
         (Self::Updates, "Updates", dots::ARRIVE),
         (Self::Shortcuts, "Shortcuts", dots::KEYBOARD),
         (Self::About, "About", dots::WREN),
@@ -87,8 +96,7 @@ pub enum Wish {
     Stay,
     Leave,
     ReadNews,
-    /// Close the window and open the new version.
-    Update,
+    Do(Action),
 }
 
 #[derive(Default)]
@@ -99,6 +107,10 @@ pub struct Settings {
     again: Zeroizing<String>,
     /// What came of the last button.
     answer: &'static str,
+    /// Which of the two buttons that delete something ask whether the person is sure.
+    asks: [bool; 2],
+    /// This is here only while someone looks at that page.
+    agent: Option<AgentPage>,
 }
 
 impl Settings {
@@ -107,7 +119,7 @@ impl Settings {
         root: &mut Ui,
         memory: &mut Memory,
         scenery: &mut Scenery,
-        updates: &Updates,
+        sources: &Sources,
     ) -> Wish {
         let mut wish = Wish::Stay;
         let room = root.available_width() - 2.0 * EDGE;
@@ -170,7 +182,7 @@ impl Settings {
                         ui.set_max_width(if is_wide { width - LIST - GAP } else { width });
                         ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
                         ui.add_space(6.0);
-                        match self.page(ui, memory, scenery, updates) {
+                        match self.page(ui, memory, scenery, sources) {
                             Wish::Stay => {}
                             other => wish = other,
                         }
@@ -179,7 +191,8 @@ impl Settings {
                 });
             });
         });
-        if !matches!(wish, Wish::Stay) {
+        let stays = matches!(wish, Wish::Stay | Wish::Do(Action::ForgetSites));
+        if !stays {
             self.forget(root);
         }
         wish
@@ -213,8 +226,9 @@ impl Settings {
         ui: &mut Ui,
         memory: &mut Memory,
         scenery: &mut Scenery,
-        updates: &Updates,
+        sources: &Sources,
     ) -> Wish {
+        let mut wish = Wish::Stay;
         if self.subject != Subject::Look {
             scenery.put_small_away();
         }
@@ -228,9 +242,11 @@ impl Settings {
                 }
             }
             Subject::Search => search(ui, memory),
+            Subject::Privacy => wish = self.privacy(ui, memory, sources.keeper),
             Subject::Protection => protection(ui, memory),
             Subject::Passphrase => self.passphrase(ui, memory),
-            Subject::Updates => return show_updates(ui, memory, updates),
+            Subject::Agent => self.agent.get_or_insert_default().show(ui),
+            Subject::Updates => wish = show_updates(ui, memory, sources.updates),
             Subject::Shortcuts => shortcuts(ui),
             Subject::About => about(ui),
         }
@@ -242,10 +258,62 @@ impl Settings {
                 ui.label(not_saved(problem));
             }
         }
-        Wish::Stay
+        wish
+    }
+
+    /// What stays when the browser closes.
+    fn privacy(&mut self, ui: &mut Ui, memory: &mut Memory, keeper: &Keeper) -> Wish {
+        let mut wish = Wish::Stay;
+        ui.label("What should Hedgewren remember after you close it?");
+        ui.add_space(4.0);
+        for mode in Mode::ALL {
+            if option(ui, mode == memory.mode(), mode.name(), mode.meaning()) {
+                memory.set_mode(mode);
+                self.answer = "";
+            }
+        }
+        ui.add_space(4.0);
+        ui.label(what_goes(memory));
+        if memory.mode() != Mode::CleanSlate && !memory.lasts() {
+            ui.label(
+                "Nothing protects your files here yet, so Hedgewren forgets everything, whatever \
+                 you choose. Set a passphrase to change that.",
+            );
+        }
+
+        ui.add_space(8.0);
+        ui.label(look::heading("Delete now"));
+        let [asks_history, asks_sites] = &mut self.asks;
+        let question = "This deletes the list of all pages that you visited, and nobody can bring \
+                        it back.";
+        if deletes(ui, asks_history, "Delete history", question) {
+            keeper.forget_history();
+            self.answer = "Your history is deleted.";
+        }
+        let question = "This signs you out of all websites and deletes what they stored here, and \
+                        nobody can bring it back.";
+        if deletes(ui, asks_sites, "Delete sign-ins and site data", question) {
+            wish = Wish::Do(Action::ForgetSites);
+            self.answer = "Your sign-ins and the data of websites are deleted. Pages that are \
+                           open notice it once they load again.";
+        }
+        if let Some(problem) = keeper.problem() {
+            ui.label(format!("Hedgewren couldn't change the files on this computer. {problem}"));
+        } else if !self.answer.is_empty() {
+            ui.label(self.answer);
+        }
+        wish
     }
 
     fn passphrase(&mut self, ui: &mut Ui, memory: &mut Memory) {
+        if memory.mode() == Mode::CleanSlate {
+            ui.label(
+                "You chose Clean slate, so there is nothing that a passphrase could protect. \
+                 Hedgewren writes down none of your bookmarks, sign-ins or pages, and it deletes \
+                 what was there before.",
+            );
+            return;
+        }
         ui.label(PROTECTION);
         ui.label(
             "It can't keep them from a harmful program on this computer. If you forget the \
@@ -308,6 +376,30 @@ impl Settings {
     }
 }
 
+/// Says plainly what is lost, as long as the person can still change their mind.
+fn what_goes(memory: &Memory) -> String {
+    match memory.mode() {
+        Mode::Everyday => "Pages stay in your history for 90 days. Open it with Ctrl+H.".to_owned(),
+        Mode::ShortMemory => {
+            "When you close Hedgewren, it deletes your whole history, and nobody can bring it \
+             back. Until then, you can open it with Ctrl+H."
+                .to_owned()
+        }
+        Mode::CleanSlate => {
+            let bookmarks = match memory.contents().bookmarks.len() {
+                0 => "your bookmarks".to_owned(),
+                1 => "your bookmark".to_owned(),
+                count => format!("your {count} bookmarks"),
+            };
+            format!(
+                "When you close Hedgewren, it deletes {bookmarks}, your history, your sign-ins and \
+                 your settings, and nobody can bring them back. Until then, you can still choose \
+                 something else. Files in your Downloads folder stay."
+            )
+        }
+    }
+}
+
 fn search(ui: &mut Ui, memory: &mut Memory) {
     ui.label(
         "What you type goes to this search engine once you press Enter, and not before. So there \
@@ -332,8 +424,8 @@ fn protection(ui: &mut Ui, memory: &mut Memory) {
         (
             Preset::Standard,
             "Standard",
-            "Blocks ads and trackers, keeps websites apart, and forgets them when it closes. You \
-             can turn on faster scripts for a site you trust.",
+            "Blocks ads and trackers, and keeps websites apart. You can turn on faster scripts for \
+             a site you trust.",
         ),
         (
             Preset::Strict,
@@ -377,12 +469,12 @@ fn protection(ui: &mut Ui, memory: &mut Memory) {
 fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) -> Wish {
     let mut wish = Wish::Stay;
     let allowed = memory.contents().updates;
-    ui.label(look::heading(format!("This is Hedgewren {VERSION}")));
+    ui.label(look::heading(format!("This is {NAME} {VERSION}")));
     ui.label(state(updates, allowed));
     ui.horizontal_wrapped(|ui| {
         if updates.ready().is_some() {
             if ui.button("Update now").clicked() {
-                wish = Wish::Update;
+                wish = Wish::Do(Action::Update);
             }
         } else if updates.is_possible() && allowed {
             ui.add_enabled_ui(!updates.is_checking(), |ui| {
@@ -462,10 +554,10 @@ fn shortcuts(ui: &mut Ui) {
 }
 
 fn about(ui: &mut Ui) {
-    ui.label(look::heading(format!("Hedgewren {VERSION}")));
+    ui.label(look::heading(format!("{NAME} {VERSION}")));
     ui.label(
-        "It forgets when it closes. History, cookies and site data are deleted, and only your \
-         spaces, bookmarks and settings stay.",
+        "You decide what it remembers when it closes: everything, everything but your history, or \
+         nothing. The choice is under Privacy.",
     );
     ui.label(
         "This is an early version. It can't stop every harmful page from breaking out yet, so \

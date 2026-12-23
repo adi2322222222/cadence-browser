@@ -1,0 +1,433 @@
+//! Saves the history and what websites stored, in encrypted files.
+//!
+//! Websites change something with almost every click, so a thread writes it all down a while later.
+//! It sleeps for as long as nothing changes.
+
+use std::collections::BTreeSet;
+use std::io;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use hedgewren_core::Url;
+use hedgewren_engine::{Engine, SiteStore};
+use hedgewren_vault::{SealedFolder, delete};
+
+use crate::history::{History, Visit};
+use crate::memory::Place;
+use crate::mode::Mode;
+
+/// How long something new waits until it is written down. If the browser crashes, that much is lost.
+const WAIT: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(20) };
+/// How many websites may keep something. The ones that nobody used for the longest time go first.
+const MOST_SITES: usize = 1000;
+/// The name of the file with the history. There is only one.
+const PAGES: &str = "pages";
+
+/// Returns what a site stored, like [`hedgewren_engine::gather`].
+type Gather = fn(&str) -> Option<Vec<u8>>;
+
+pub struct Keeper {
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+    place: Option<Place>,
+}
+
+struct Shared {
+    gather: Gather,
+    /// Never locked for long, because the network waits for it.
+    state: Mutex<State>,
+    has_changed: Condvar,
+    /// Locked while the files change, so that nothing comes back after someone deleted it.
+    files: Mutex<()>,
+}
+
+#[derive(Default)]
+struct State {
+    folders: Option<Arc<Folders>>,
+    mode: Mode,
+    /// The websites whose files are out of date.
+    sites: BTreeSet<String>,
+    /// The visits that aren't in the file.
+    visits: History,
+    /// When to write next.
+    due: Option<Instant>,
+    ends: bool,
+    /// Why the last try didn't work.
+    problem: Option<String>,
+}
+
+struct Folders {
+    place: Place,
+    sites: SealedFolder,
+    history: SealedFolder,
+}
+
+impl State {
+    fn has_work(&self) -> bool {
+        self.folders.is_some()
+            && match self.mode {
+                Mode::Everyday => !self.sites.is_empty() || !self.visits.is_empty(),
+                Mode::ShortMemory => !self.sites.is_empty(),
+                Mode::CleanSlate => false,
+            }
+    }
+}
+
+impl Keeper {
+    pub fn new() -> Self {
+        Self::with(hedgewren_engine::gather)
+    }
+
+    fn with(gather: Gather) -> Self {
+        let shared = Arc::new(Shared {
+            gather,
+            state: Mutex::default(),
+            has_changed: Condvar::new(),
+            files: Mutex::default(),
+        });
+        let worker = shared.clone();
+        Self { shared, thread: Some(thread::spawn(move || worker.work())), place: None }
+    }
+
+    /// Sets what to save, and where. Returns whether the place is a new one. Then the engine has to
+    /// ask again for everything that it asked for before.
+    pub fn set(&mut self, place: Option<Place>, mode: Mode) -> bool {
+        // Without a place, nobody chose another one. The last one still has what websites need.
+        let new = place.filter(|place| self.place.as_ref() != Some(place));
+        let mut state = lock(&self.shared.state);
+        if let Some(place) = &new {
+            state.folders = Some(Arc::new(Folders {
+                sites: SealedFolder::new(place.sites.clone(), &place.key),
+                history: SealedFolder::new(place.history.clone(), &place.key),
+                place: place.clone(),
+            }));
+        }
+        let is_new = new.is_some();
+        if is_new || state.mode != mode {
+            state.mode = mode;
+            self.shared.write_soon(&mut state);
+        }
+        drop(state);
+        self.place = new.or(self.place.take());
+        is_new
+    }
+
+    /// What the engine asks for the things that websites stored.
+    pub fn store(&self) -> Arc<dyn SiteStore> {
+        self.shared.clone()
+    }
+
+    pub fn visit(&self, visit: Visit) {
+        let mut state = lock(&self.shared.state);
+        state.visits.add(visit);
+        self.shared.write_soon(&mut state);
+    }
+
+    /// Everything that the browser remembers now, whether or not it stays.
+    pub fn history(&self) -> History {
+        let (folders, visits) = {
+            let state = lock(&self.shared.state);
+            (state.folders.clone(), state.visits.clone())
+        };
+        let file = folders.and_then(|folders| folders.history.read(PAGES));
+        let mut history = file.map_or_else(History::default, |file| History::read(&file));
+        history.merge(visits);
+        history
+    }
+
+    pub fn forget_visit(&self, address: &Url) {
+        self.shared.delete(|state| {
+            state.visits.forget(address);
+            let folders = state.folders.clone();
+            move || {
+                let Some(folders) = folders else { return Ok(()) };
+                folders.history.change(PAGES, |file| {
+                    let mut history = History::read(&file?);
+                    history.forget(address);
+                    Some(history.write())
+                })
+            }
+        });
+    }
+
+    pub fn forget_history(&self) {
+        self.shared.delete(|state| {
+            state.visits = History::default();
+            let folders = state.folders.clone();
+            move || folders.map_or(Ok(()), |folders| delete(&folders.place.history))
+        });
+    }
+
+    /// Deletes what websites stored, here and in the engine.
+    pub fn forget_sites(&self, engine: &Engine) {
+        self.shared.delete(|state| {
+            state.sites.clear();
+            let folders = state.folders.clone();
+            move || {
+                let result = folders.map_or(Ok(()), |folders| delete(&folders.place.sites));
+                // The files went first, so the engine can't bring any of it back.
+                engine.forget_sites();
+                result
+            }
+        });
+    }
+
+    /// Why something couldn't be saved or deleted.
+    pub fn problem(&self) -> Option<String> {
+        lock(&self.shared.state).problem.clone()
+    }
+
+    /// Writes down what is left. The engine still has to be there.
+    pub fn finish(&mut self) {
+        lock(&self.shared.state).ends = true;
+        self.shared.has_changed.notify_one();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+            self.shared.save();
+        }
+    }
+}
+
+impl Shared {
+    fn work(&self) {
+        let mut state = lock(&self.state);
+        while !state.ends {
+            let left = state.due.map(|due| due.saturating_duration_since(Instant::now()));
+            state = match left {
+                None => self.has_changed.wait(state).unwrap_or_else(PoisonError::into_inner),
+                Some(Duration::ZERO) => {
+                    state.due = None;
+                    drop(state);
+                    self.save();
+                    lock(&self.state)
+                }
+                Some(left) => {
+                    let result = self.has_changed.wait_timeout(state, left);
+                    result.unwrap_or_else(PoisonError::into_inner).0
+                }
+            };
+        }
+    }
+
+    fn write_soon(&self, state: &mut State) {
+        if state.due.is_none() && state.has_work() {
+            state.due = Some(Instant::now() + WAIT);
+            self.has_changed.notify_one();
+        }
+    }
+
+    /// Writes everything that is new and that should stay.
+    fn save(&self) {
+        let _turn = lock(&self.files);
+        let (folders, sites, visits) = {
+            let mut state = lock(&self.state);
+            if !state.has_work() {
+                return;
+            }
+            let Some(folders) = state.folders.clone() else { return };
+            let keeps_history = state.mode == Mode::Everyday;
+            let visits =
+                if keeps_history { std::mem::take(&mut state.visits) } else { History::default() };
+            (folders, std::mem::take(&mut state.sites), visits)
+        };
+
+        let mut problem = None;
+        let mut left = BTreeSet::new();
+        let has_sites = !sites.is_empty();
+        for site in sites {
+            // Without an answer, the network isn't ready yet.
+            let result = (self.gather)(&site).map(|kept| {
+                folders.sites.change(&site, |_| Some(kept).filter(|kept| !kept.is_empty()))
+            });
+            if !matches!(result, Some(Ok(()))) {
+                left.insert(site);
+            }
+            problem = problem.or(result.and_then(Result::err));
+        }
+        if has_sites && let Err(error) = folders.sites.keep_newest(MOST_SITES) {
+            problem = problem.or(Some(error));
+        }
+        let mut unsaved = None;
+        if !visits.is_empty() {
+            let result = folders.history.change(PAGES, |file| {
+                // Another window may have written there too.
+                let mut history = file.map_or_else(History::default, |file| History::read(&file));
+                history.merge(visits.clone());
+                Some(history.write())
+            });
+            if let Err(error) = result {
+                problem = problem.or(Some(error));
+                unsaved = Some(visits);
+            }
+        }
+
+        let mut state = lock(&self.state);
+        // They get another try once something else changes.
+        state.sites.extend(left);
+        if let Some(visits) = unsaved {
+            state.visits.merge(visits);
+        }
+        state.set_problem(problem);
+    }
+
+    /// Deletes something. `prepare` takes it out of what waits, and returns what to do with files.
+    fn delete<F: FnOnce() -> io::Result<()>>(&self, prepare: impl FnOnce(&mut State) -> F) {
+        let _turn = lock(&self.files);
+        let change_files = prepare(&mut lock(&self.state));
+        let problem = change_files().err();
+        lock(&self.state).set_problem(problem);
+    }
+}
+
+impl State {
+    fn set_problem(&mut self, problem: Option<io::Error>) {
+        if let Some(error) = &problem {
+            eprintln!("hedgewren: can't change the history or the data of websites: {error}");
+        }
+        self.problem = problem.map(|error| error.to_string());
+    }
+}
+
+impl SiteStore for Shared {
+    fn load(&self, site: &str) -> Option<Vec<u8>> {
+        let folders = lock(&self.state).folders.clone()?;
+        folders.sites.read(site)
+    }
+
+    fn changed(&self, site: &str) {
+        let mut state = lock(&self.state);
+        if !state.sites.contains(site) {
+            state.sites.insert(site.to_owned());
+        }
+        self.write_soon(&mut state);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use hedgewren_vault::FolderKey;
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn stored(site: &str) -> Option<Vec<u8>> {
+        match site {
+            "empty.example" => Some(Vec::new()),
+            "slow.example" => None,
+            site => Some(format!("what {site} stored").into_bytes()),
+        }
+    }
+
+    fn visit(name: &str) -> Visit {
+        Visit::new(Url::parse(&format!("https://{name}.example/")).unwrap(), name).unwrap()
+    }
+
+    fn titles(keeper: &Keeper) -> Vec<String> {
+        keeper.history().visits().iter().map(|visit| visit.title.clone()).collect()
+    }
+
+    fn place() -> (TempDir, Place) {
+        let folder = tempfile::tempdir().unwrap();
+        let [sites, history] = ["sites", "history"].map(|name| folder.path().join(name));
+        (folder, Place { sites, history, key: FolderKey::random() })
+    }
+
+    fn keeper(place: &Place, mode: Mode) -> Keeper {
+        let mut keeper = Keeper::with(stored);
+        assert!(keeper.set(Some(place.clone()), mode));
+        assert!(!keeper.set(Some(place.clone()), mode));
+        keeper
+    }
+
+    #[test]
+    fn each_mode_saves_what_it_says() {
+        for (mode, keeps_sites, keeps_history) in [
+            (Mode::Everyday, true, true),
+            (Mode::ShortMemory, true, false),
+            (Mode::CleanSlate, false, false),
+        ] {
+            let (_folder, place) = place();
+            let mut keeper = keeper(&place, mode);
+            keeper.store().changed("one.example");
+            keeper.visit(visit("one"));
+            // Until the browser closes, the person can see the page in every mode.
+            assert_eq!(titles(&keeper), ["one"]);
+            keeper.finish();
+            assert_eq!(place.sites.exists(), keeps_sites, "{mode:?}");
+            assert_eq!(place.history.exists(), keeps_history, "{mode:?}");
+
+            let next = self::keeper(&place, mode);
+            assert_eq!(next.store().load("one.example").is_some(), keeps_sites);
+            assert_eq!(titles(&next).len(), usize::from(keeps_history));
+        }
+    }
+
+    #[test]
+    fn a_crash_loses_only_the_last_moments() {
+        let (_folder, place) = place();
+        let keeper = keeper(&place, Mode::Everyday);
+        for site in ["one.example", "empty.example", "slow.example"] {
+            keeper.store().changed(site);
+        }
+        keeper.visit(visit("one"));
+        thread::sleep(WAIT * 10);
+        // This one never finishes.
+        let next = self::keeper(&place, Mode::Everyday);
+        assert_eq!(next.store().load("one.example"), stored("one.example"));
+        assert_eq!(next.store().load("empty.example"), None);
+        assert_eq!(titles(&next), ["one"]);
+        assert!(keeper.problem().is_none());
+        // What wasn't ready gets another try, and nothing is written while nothing changes.
+        let state = lock(&keeper.shared.state);
+        assert_eq!(state.sites.iter().collect::<Vec<_>>(), ["slow.example"]);
+        assert!(state.due.is_none() && state.visits.is_empty());
+    }
+
+    #[test]
+    fn what_someone_deletes_is_gone() {
+        let (_folder, place) = place();
+        let mut keeper = keeper(&place, Mode::Everyday);
+        for name in ["one", "two", "three"] {
+            keeper.visit(visit(name));
+        }
+        thread::sleep(WAIT * 10);
+        keeper.visit(visit("four"));
+        keeper.forget_visit(&visit("two").address);
+        keeper.forget_visit(&visit("four").address);
+        assert_eq!(titles(&keeper), ["one", "three"]);
+        keeper.finish();
+        assert_eq!(titles(&self::keeper(&place, Mode::Everyday)), ["one", "three"]);
+
+        let mut keeper = self::keeper(&place, Mode::Everyday);
+        keeper.visit(visit("five"));
+        keeper.forget_history();
+        assert!(titles(&keeper).is_empty());
+        keeper.finish();
+        assert!(!place.history.exists());
+    }
+
+    #[test]
+    fn someone_can_change_their_mind() {
+        let (_folder, place) = place();
+        let mut keeper = keeper(&place, Mode::CleanSlate);
+        keeper.store().changed("one.example");
+        keeper.visit(visit("one"));
+        thread::sleep(WAIT * 10);
+        assert!(!place.sites.exists() && !place.history.exists());
+        // The browser has no place for a mode that keeps nothing, but this one stays.
+        assert!(!keeper.set(None, Mode::CleanSlate));
+        assert!(!keeper.set(Some(place.clone()), Mode::Everyday));
+        thread::sleep(WAIT * 10);
+        assert!(place.sites.exists() && place.history.exists());
+        // Someone who begins with a new file has a new key.
+        let other = Place { key: FolderKey::random(), ..place.clone() };
+        assert!(keeper.set(Some(other), Mode::Everyday));
+        assert_eq!(keeper.store().load("one.example"), None);
+        keeper.finish();
+    }
+}

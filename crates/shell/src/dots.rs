@@ -6,6 +6,8 @@ use egui::{
     pos2, vec2,
 };
 
+use crate::look::{ink, paper};
+
 /// How wide a dot is, in egui's units.
 const DOT: f32 = 2.0;
 /// How many dots wide the edge is where the sidebar ends and a picture begins.
@@ -49,12 +51,24 @@ pub const BRUSH: Icon = &[
 pub const SHIELD: Icon =
     &["#######", "#.....#", "#.....#", "#.....#", "#.....#", ".#...#.", "..#.#..", "...#..."];
 pub const KEY: Icon = &[".##.....", "#..#....", "#..#####", "#..#.#.#", ".##....."];
+pub const CLOCK: Icon = &[
+    "..####..", ".#....#.", "#..#...#", "#..#...#", "#..###.#", "#......#", ".#....#.", "..####..",
+];
+pub const HOURGLASS: Icon =
+    &["#######", ".#...#.", "..###..", "...#...", "..#.#..", ".#.#.#.", "#######"];
 pub const KEYBOARD: Icon =
     &["#########", "#.......#", "#.#.#.#.#", "#.......#", "#..###..#", "#########"];
 pub const ARRIVE: Icon =
     &["...##...", "...##...", ".#.##.#.", "..####..", "#..##..#", "#......#", "########"];
 pub const ROBOT: Icon =
     &["...##...", ".######.", "########", "#..##..#", "########", ".##..##.", ".######."];
+/// Where an agent points, and the line around it.
+const POINTER: Icon =
+    &["#.....", "##....", "###...", "####..", "#####.", "######", "####..", "#..##."];
+const POINTER_LINE: Icon = &[
+    "##......", "###.....", "####....", "#####...", "######..", "#######.", "########", "########",
+    "########", "###.###.",
+];
 /// A wren, with its tail up.
 pub const WREN: Icon = &[
     ".......#", "..##..##", ".#.#..##", "####.###", ".#######", ".######.", "..####..", "..#..#..",
@@ -78,6 +92,14 @@ pub fn draw(painter: &Painter, center: Pos2, color: Color32, icon: Icon) {
         }
     }
     painter.add(mesh);
+}
+
+/// Draws an arrow whose tip is at `place`. It has to be easy to see on every page.
+pub fn pointer(painter: &Painter, place: Pos2) {
+    for (icon, color, edge) in [(POINTER_LINE, paper(), 1.0), (POINTER, ink(), 0.0)] {
+        let size = vec2(icon[0].len() as f32, icon.len() as f32) * DOT;
+        draw(painter, place + size / 2.0 - vec2(edge, edge) * DOT, color, icon);
+    }
 }
 
 /// Lets `color` run out into the picture next to it, dot by dot. `from_left` says on which side of
@@ -272,6 +294,8 @@ mod tests {
             BRUSH,
             SHIELD,
             KEY,
+            CLOCK,
+            HOURGLASS,
             KEYBOARD,
             ARRIVE,
             ROBOT,

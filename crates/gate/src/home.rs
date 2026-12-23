@@ -116,8 +116,8 @@ fn name(request: &Request) -> Option<String> {
 
 /// From now on, nothing at home opens, not even if the person seems to ask. An agent opens addresses
 /// that it found on websites, so what it asks for is no wish of the person.
-pub fn close_home() {
-    IS_CLOSED.store(true, Ordering::Relaxed);
+pub fn close_home(closes: bool) {
+    IS_CLOSED.store(closes, Ordering::Relaxed);
 }
 
 pub(crate) fn is_closed() -> bool {

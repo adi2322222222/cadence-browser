@@ -89,7 +89,7 @@ Split the code into small packages, called crates:
 | `engine` | The only crate that talks to Servo |
 | `shell` | Window, address bar, prompts |
 | `blocker` | Wraps the [`adblock`](https://crates.io/crates/adblock/0.14.0) crate and its lists |
-| `vault` | Encrypted bookmarks and settings |
+| `vault` | Encrypted bookmarks, settings, history and website data |
 | `sandbox` | All Windows lock-down code |
 | `updater` | Checks signatures, refuses old versions |
 

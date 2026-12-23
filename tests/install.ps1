@@ -1,11 +1,11 @@
 # Installs Hedgewren like a person does, on a PC that has nothing but Windows: opens the setup
 # program, presses Enter once, and expects the browser. Then it removes everything again.
-param([Parameter(Mandatory)][string]$Setup)
+param([Parameter(Mandatory)][string]$Setup, [string]$Name = "Hedgewren")
 $ErrorActionPreference = "Stop"
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-$installed = "$env:LOCALAPPDATA\Programs\Hedgewren\hedgewren.exe"
-$icons = "Desktop", "Programs" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "Hedgewren.lnk" }
+$installed = "$env:LOCALAPPDATA\Programs\$Name\hedgewren.exe"
+$icons = "Desktop", "Programs" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "$Name.lnk" }
 
 # The picture goes into the log as text, so that anyone who can read the log can see it.
 function Show-Screen([string]$Name) {

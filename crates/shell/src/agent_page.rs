@@ -1,0 +1,185 @@
+//! The page of the settings about AI: which programs may use the browser, and what their agents may
+//! do. Everything about AI belongs here.
+
+use egui::{Align, Layout, Ui, WidgetInfo, WidgetType, vec2};
+
+use crate::look;
+use crate::mode;
+use crate::parts::{check, option};
+use crate::programs::{self, Problem, Program};
+use crate::rights::Rights;
+
+/// What the page knows from the disk. It looks there once, when someone opens it.
+pub struct AgentPage {
+    rights: Rights,
+    programs: Vec<Program>,
+    /// The program whose button someone pressed last, and what came of it.
+    answer: Option<(&'static str, String)>,
+    /// Why the last change of the rights isn't saved.
+    problem: Option<String>,
+}
+
+impl Default for AgentPage {
+    fn default() -> Self {
+        Self {
+            rights: Rights::read(&mode::folder()),
+            programs: programs::find(),
+            answer: None,
+            problem: None,
+        }
+    }
+}
+
+impl AgentPage {
+    pub fn show(&mut self, ui: &mut Ui) {
+        let before = self.rights;
+        ui.label(
+            "An agent is an AI program, such as Claude, that opens and reads pages for you. It \
+             gets an empty browser of its own, so it never sees your tabs, sign-ins, bookmarks or \
+             history. What it reads usually goes to the company behind the AI.",
+        );
+        ui.add_space(4.0);
+        check(ui, &mut self.rights.allowed, "Let agents use Hedgewren");
+        if !self.rights.allowed {
+            ui.label("Agents are turned off. One that was at work has lost its tabs.");
+        }
+
+        ui.add_space(8.0);
+        ui.label(look::heading("Connect an AI program"));
+        ui.label(
+            "Do this once for each program. Then ask it, for example, to look something up with \
+             Hedgewren.",
+        );
+        ui.add_space(4.0);
+        self.connections(ui);
+
+        ui.add_space(8.0);
+        ui.label(look::heading("What agents may do"));
+        for (acts, name, meaning) in [
+            (
+                true,
+                "Read, click and type",
+                "They can use a page as you do, also fill in and send forms. Many AI programs ask \
+                 you before that.",
+            ),
+            (
+                false,
+                "Only read",
+                "They can open pages, read them and look at them. Opening an address can still \
+                 tell a website something.",
+            ),
+        ] {
+            if option(ui, acts == self.rights.acts, name, meaning) {
+                self.rights.acts = acts;
+            }
+        }
+        ui.add_space(4.0);
+        explained(
+            ui,
+            &mut self.rights.watched,
+            "Show me what they do",
+            "A window opens with the page that the agent uses. If you close it, the agent has to \
+             stop.",
+        );
+        explained(
+            ui,
+            &mut self.rights.home,
+            "Let them open this computer and the home network",
+            "You need this only for websites that you build yourself. It also lets agents open \
+             your router and other devices at home.",
+        );
+        if self.rights != before {
+            let result = self.rights.write(&mode::folder());
+            self.problem = result.err().map(|error| {
+                format!(
+                    "Hedgewren couldn't save this, so agents may do what they could before. {error}"
+                )
+            });
+        }
+        if let Some(problem) = &self.problem {
+            ui.label(problem);
+        }
+    }
+
+    fn connections(&mut self, ui: &mut Ui) {
+        let (mut answer, mut is_pressed) = (None, false);
+        let said = |name: &str| {
+            let answer = self.answer.as_ref().filter(|(program, _)| *program == name);
+            answer.map(|(_, answer)| answer.as_str())
+        };
+        for program in &mut self.programs {
+            let (name, is_connected) = (program.name, program.is_connected);
+            let state = if is_connected {
+                format!("Connected. If it doesn't know Hedgewren yet, {}", program.then)
+            } else {
+                "It is on this computer.".to_owned()
+            };
+            let button = if is_connected { "Disconnect" } else { "Connect" };
+            if offer(ui, name, said(name).unwrap_or(&state), button) {
+                answer = match program.connect(!is_connected) {
+                    Ok(()) => None,
+                    Err(Problem::File(error)) => {
+                        Some((name, format!("Hedgewren couldn't change its file. {error}")))
+                    }
+                    Err(Problem::Strange(file)) => Some((
+                        name,
+                        format!(
+                            "Hedgewren doesn't understand {}, so it left the file as it is. Copy \
+                             the entry for other programs below, and add it there by hand.",
+                            file.display()
+                        ),
+                    )),
+                };
+                is_pressed = true;
+            }
+        }
+        const COMMAND: &str = "Paste the command into a terminal and press Enter.";
+        const ENTRY: &str = "Paste the entry where the program lists its MCP servers.";
+        for (name, what, button, text) in [
+            ("Claude Code", COMMAND, "Copy command", programs::claude_code as fn() -> String),
+            ("Codex", COMMAND, "Copy command", programs::codex),
+            ("Other programs", ENTRY, "Copy entry", programs::entry),
+        ] {
+            if offer(ui, name, said(name).unwrap_or(what), button) {
+                ui.ctx().copy_text(text());
+                answer = Some((name, format!("Copied. {what}")));
+                is_pressed = true;
+            }
+        }
+        if is_pressed {
+            self.answer = answer;
+            // The answer takes the place of a line that is already drawn.
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// Something to turn on or off, with what it means below.
+fn explained(ui: &mut Ui, value: &mut bool, name: &str, meaning: &str) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        check(ui, value, name);
+        ui.horizontal(|ui| {
+            // Below the name, as with the parts that `option` draws.
+            ui.add_space(28.0);
+            ui.vertical(|ui| ui.label(meaning));
+        });
+    });
+}
+
+/// A program, what to know about it, and a button for it. Returns whether someone pressed that.
+fn offer(ui: &mut Ui, name: &str, what: &str, button: &str) -> bool {
+    let size = vec2(ui.available_width(), 0.0);
+    let row = ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        let response = ui.button(button);
+        let label = format!("{button}: {name}");
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(look::heading(name));
+            ui.label(what);
+        });
+        response.clicked()
+    });
+    row.inner
+}

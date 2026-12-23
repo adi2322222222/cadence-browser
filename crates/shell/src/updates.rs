@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use hedgewren_core::IS_DEV;
 use hedgewren_engine::EventLoopWaker;
 use hedgewren_updater::{Error, Update};
 
@@ -148,7 +149,7 @@ fn is_installed() -> bool {
 }
 
 fn folder() -> PathBuf {
-    dirs::data_local_dir().unwrap_or_default().join("Hedgewren").join("update")
+    dirs::data_local_dir().unwrap_or_default().join(hedgewren_core::NAME).join("update")
 }
 
 /// Checks whenever it is time or someone asks, until there is a new version or someone stops it.
@@ -157,7 +158,7 @@ fn look(
     asked: &Receiver<()>,
     tell: impl Fn(Result<Option<Update>, Error>),
 ) {
-    let updates = match hedgewren_updater::Updates::new(address, key, VERSION, folder()) {
+    let updates = match hedgewren_updater::Updates::new(address, key, IS_DEV, VERSION, folder()) {
         Ok(updates) => updates,
         Err(error) => return tell(Err(error)),
     };

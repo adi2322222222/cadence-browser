@@ -177,6 +177,51 @@ pub enum Tool {
     },
 }
 
+impl Tool {
+    /// Whether this changes something in a page, or could. Such a tool isn't for agents that may only
+    /// read.
+    pub fn acts(&self) -> bool {
+        match self {
+            Self::Click { .. }
+            | Self::TypeText { .. }
+            | Self::ChooseOption { .. }
+            | Self::PressKey { .. } => true,
+            // Without an answer, the page would wait for ever.
+            Self::AnswerMessage { accept, .. } => *accept,
+            Self::OpenPage { .. }
+            | Self::ReadPage { .. }
+            | Self::FindInPage { .. }
+            | Self::Scroll(_)
+            | Self::GoTo { .. }
+            | Self::WaitFor { .. }
+            | Self::TakeScreenshot {}
+            | Self::CloseTab {} => false,
+        }
+    }
+
+    /// What an agent does with this, in words for a person who watches.
+    pub fn doing(&self) -> &'static str {
+        match self {
+            Self::OpenPage { .. } => "Opening a page",
+            Self::ReadPage { .. } => "Reading",
+            Self::FindInPage { .. } => "Looking for a text",
+            Self::Click { action: Action::Hover, .. } => "Pointing at something",
+            Self::Click { .. } => "Clicking",
+            Self::TypeText { .. } => "Typing",
+            Self::ChooseOption { .. } => "Choosing from a menu",
+            Self::PressKey { .. } => "Pressing a key",
+            Self::Scroll(_) => "Scrolling",
+            Self::GoTo { place: Move::Back } => "Going back",
+            Self::GoTo { place: Move::Forward } => "Going forward",
+            Self::GoTo { place: Move::Reload } => "Loading the page again",
+            Self::WaitFor { .. } => "Waiting for the page",
+            Self::TakeScreenshot {} => "Looking at the page",
+            Self::CloseTab {} => "Closing a tab",
+            Self::AnswerMessage { .. } => "Answering a message",
+        }
+    }
+}
+
 impl Order {
     /// Reads the name and the arguments of a call. There is nothing if no tool has this name, and
     /// an explanation if the arguments are wrong.

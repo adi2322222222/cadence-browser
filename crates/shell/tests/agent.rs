@@ -2,13 +2,13 @@
 
 mod common;
 
-use std::env;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, ToSocketAddrs};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
+use std::{env, fs};
 
 use common::{Site, answer, header, page, path, redirect};
 use serde_json::{Value, json};
@@ -23,7 +23,7 @@ struct Agent {
     calls: u32,
     /// The tab for every call that names none.
     tab: Value,
-    _folder: TempDir,
+    folder: TempDir,
 }
 
 /// What the browser answered.
@@ -52,12 +52,19 @@ impl Reply {
 
 impl Agent {
     fn start(arguments: &[&str]) -> Self {
+        Self::start_with(arguments, &json!({ "watched": false }))
+    }
+
+    /// Starts it as if the person had chosen this in the settings.
+    fn start_with(arguments: &[&str], rights: &Value) -> Self {
         let folder = tempfile::tempdir().unwrap();
+        allow(&folder, rights);
         let mut command = Command::new(env!("CARGO_BIN_EXE_hedgewren"));
         command.arg("--agent").args(arguments);
         for name in ["TMPDIR", "TMP", "TEMP"] {
             command.env(name, folder.path());
         }
+        command.env("HEDGEWREN_FOLDER", folder.path());
         command.env_remove("https_proxy").env_remove("HTTPS_PROXY");
         let mut browser =
             command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("it starts");
@@ -70,7 +77,7 @@ impl Agent {
             }
         });
         let input = browser.stdin.take();
-        Self { browser, input, lines, calls: 0, tab: Value::Null, _folder: folder }
+        Self { browser, input, lines, calls: 0, tab: Value::Null, folder }
     }
 
     fn say(&mut self, message: &Value) {
@@ -129,6 +136,13 @@ impl Agent {
         assert!(self.browser.wait().unwrap().success());
         start.elapsed()
     }
+}
+
+/// Does what the settings do. The names are the ones in `rights.rs`.
+fn allow(folder: &TempDir, rights: &Value) {
+    let (new, file) = (folder.path().join("agent.new"), folder.path().join("agent"));
+    fs::write(&new, rights.to_string()).unwrap();
+    fs::rename(new, file).unwrap();
 }
 
 impl Drop for Agent {
@@ -226,7 +240,7 @@ fn agents_stay_away_from_the_persons_own_devices() {
     }
     for host in hosts {
         let refused = agent.open(&format!("http://{host}:{port}/"));
-        assert!(refused.failed && refused.text.contains("--allow-local"), "{}", refused.text);
+        assert!(refused.failed && refused.text.contains("under Agent"), "{}", refused.text);
     }
     assert!(agent.open("file:///etc/passwd").failed);
     assert!(visitors.try_recv().is_err());
@@ -485,4 +499,71 @@ fn nobody_can_tell_what_the_person_did() {
         assert!(agent.open(&site.address()).text.contains("cookies: (a=b)"));
         agent.leave();
     }
+}
+
+#[test]
+fn the_person_decides_what_agents_may_do() {
+    let site = Site::new("<button onclick='document.title = 1'>Buy</button><p>fine</p>");
+    let rights = |change: Value| {
+        let mut rights = json!({ "watched": false, "home": true });
+        rights.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+        rights
+    };
+    let mut agent = Agent::start_with(&[], &rights(json!({ "acts": false })));
+    let opened = agent.open(&site.address());
+    assert!(opened.text.contains("fine"), "{}", opened.text);
+    let buy = json!({ "ref": opened.reference("Buy") });
+    for (tool, arguments) in [("click", buy.clone()), ("press_key", json!({ "key": "a" }))] {
+        let refused = agent.call(tool, arguments);
+        assert!(refused.failed && refused.text.contains("only read"), "{}", refused.text);
+    }
+    assert!(agent.call("take_screenshot", json!({})).has_picture);
+
+    // A change counts at once, also while the agent does something.
+    allow(&agent.folder, &rights(json!({})));
+    assert!(!agent.call("click", buy).failed);
+    let start = Instant::now();
+    let call = agent.begin("wait_for", json!({ "seconds": 30 }));
+    thread::sleep(Duration::from_secs(1));
+    allow(&agent.folder, &rights(json!({ "allowed": false })));
+    for call in [call, agent.begin("open_page", json!({ "address": site.address() }))] {
+        let refused = agent.end(call);
+        assert!(refused.failed && refused.text.contains("turned agents off"), "{}", refused.text);
+    }
+    assert!(start.elapsed() < Duration::from_secs(15));
+
+    allow(&agent.folder, &rights(json!({})));
+    assert!(agent.call("read_page", json!({})).text.contains("is not open"));
+    agent.tab = Value::Null;
+    assert!(agent.open(&site.address()).text.contains("fine"));
+    allow(&agent.folder, &rights(json!({ "home": false })));
+    assert!(agent.call("read_page", json!({})).text.contains("is not open"));
+    let refused = agent.open_apart(&site.address());
+    assert!(refused.failed && refused.text.contains("under Agent"), "{}", refused.text);
+}
+
+/// Without a screen there is no window. Then this only shows that the agent can work without one.
+#[test]
+fn the_person_can_watch_and_stop_an_agent() {
+    let site = Site::new("<button onclick='this.textContent = `Sold`'>Buy</button>");
+    let mut agent = Agent::start_with(&["--allow-local"], &json!({ "watched": true }));
+    let opened = agent.open(&site.address());
+    let sold = agent.call("click", json!({ "ref": opened.reference("Buy") }));
+    assert!(sold.text.contains("Sold"), "{}", sold.text);
+    // The size of the window has nothing to do with the page.
+    assert!(agent.call("take_screenshot", json!({})).has_picture);
+    #[cfg(windows)]
+    {
+        let id = agent.browser.id();
+        let script = format!("if (-not (Get-Process -Id {id}).CloseMainWindow()) {{ exit 1 }}");
+        let closed = Command::new("powershell").args(["-NoProfile", "-Command", &script]).status();
+        assert!(closed.unwrap().success(), "there is no window");
+        thread::sleep(Duration::from_secs(1));
+        let stopped = agent.call("read_page", json!({}));
+        assert!(stopped.failed && stopped.text.contains("stopped you"), "{}", stopped.text);
+        // The person may ask it to go on.
+        agent.tab = Value::Null;
+        assert!(agent.open(&site.address()).text.contains("Buy"));
+    }
+    assert!(agent.leave() < Duration::from_secs(10));
 }

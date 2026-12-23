@@ -18,12 +18,12 @@ use winit::event::{ElementState, Ime, KeyEvent, MouseButton};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::CursorIcon;
 
-use crate::Surface;
 use crate::clipboard::PageClipboard;
 use crate::find::{Finder, Found};
 use crate::icon::shrink;
 use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
 use crate::requests::{Outcome, Rules, answer, kind};
+use crate::{Picture, Surface};
 
 /// How long after a click or key press a page may open another tab. Without a limit, any page
 /// could open one at any time. The web's own rules use the same five seconds.
@@ -251,6 +251,18 @@ impl Page {
         }
         self.view.paint();
         self.surface.present();
+    }
+
+    /// Draws the page and returns the picture, to show it somewhere else.
+    pub fn paint_and_copy(&self) -> Option<Picture> {
+        self.surface.make_current().ok()?;
+        self.listener.has_new_picture.set(false);
+        self.is_outdated.set(false);
+        self.view.paint();
+        // Afterwards, the picture is out of reach.
+        let picture = Picture::read(&*self.surface);
+        self.surface.present();
+        picture
     }
 
     pub fn resize(&self, size: PhysicalSize<u32>) {

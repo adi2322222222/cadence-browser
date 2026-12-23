@@ -1,9 +1,10 @@
-"""Draws the icon of Hedgewren: a wren in a hedge, made of the same dots as the start page.
+"""Draws the icons of Hedgewren and Hedgewren Dev: a wren in a hedge, made of the same dots as the
+start page. The small picture in the setup program is the same one.
 
     python3 draw.py
 
 Needs numpy and Pillow. The bird is built from round shapes with light from the upper left, and
-then turned into dots with the inks of the set Moss (`crates/shell/src/inks.rs`). Every size of the
+then turned into dots with the inks of the sets Moss and Rosehip (`crates/shell/src/inks.rs`). Every size of the
 icon has whole dots, so none of them is a blurred copy of another one.
 """
 
@@ -16,8 +17,14 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-ROW = ["12271F", "214335", "35644F", "5B8B6E", "83AF8C", "ADCEA7", "CEE4C4", "EEF6E1"]
-ACCENT = ["7A2F1C", "BA5633", "E6885E", "F8C39A"]
+MOSS = (
+    ["12271F", "214335", "35644F", "5B8B6E", "83AF8C", "ADCEA7", "CEE4C4", "EEF6E1"],
+    ["7A2F1C", "BA5633", "E6885E", "F8C39A"],
+)
+ROSEHIP = (
+    ["2A1338", "4F2350", "783664", "AC5268", "D47672", "EDA387", "F8C8AC", "FDEBD6"],
+    ["17424F", "277177", "5AA5A1", "A5DCCB"],
+)
 BAYER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]])
 # How many dots each size has. The dots of 256 are 8 pixels wide, and the ones of 16 are 1.
 SIZES = {16: 16, 20: 20, 24: 24, 32: 32, 40: 20, 48: 24, 64: 32, 256: 32}
@@ -42,8 +49,9 @@ def light(inside, u, v, turn=0.0):
     return np.clip(0.30 + 0.55 * (-0.50 * nx - 0.62 * ny + 0.60 * up), 0, 1)
 
 
-def draw(dots):
+def draw(dots, set_of_inks):
     """The icon with `dots` by `dots` dots, as red, green, blue and alpha."""
+    row_inks, accent_inks = set_of_inks
     many = 8
     grid = (np.arange(dots * many) + 0.5) / (dots * many)
     x, y = np.meshgrid(grid, grid)
@@ -104,7 +112,7 @@ def draw(dots):
     soft = 0.75 if fine else 0.35
     order = 0.5 + (order - 0.5) * soft
     image = np.zeros((dots, dots, 4), np.uint8)
-    for inks, where in ((ROW, ~is_bird), (ACCENT, is_bird)):
+    for inks, where in ((row_inks, ~is_bird), (accent_inks, is_bird)):
         steps = np.clip(np.nan_to_num(value) * (len(inks) - 1), 0, len(inks) - 1)
         index = np.minimum((np.floor(steps) + (steps % 1 > order)).astype(int), len(inks) - 1)
         image[where, :3] = np.array([rgb(ink) for ink in inks])[index][where]
@@ -124,11 +132,11 @@ def draw(dots):
 EYE = {16: (4.5, 6.5), 20: (5.5, 7.5), 24: (7.0, 9.5), 32: (9.0, 13.0)}
 
 
-def main():
+def write(name, set_of_inks):
     pictures = []
     for size, dots in SIZES.items():
         data = BytesIO()
-        draw(dots).resize((size, size), Image.Resampling.NEAREST).save(data, "PNG", optimize=True)
+        draw(dots, set_of_inks).resize((size, size), Image.Resampling.NEAREST).save(data, "PNG", optimize=True)
         pictures.append((size, data.getvalue()))
     place = 6 + 16 * len(pictures)
     head = struct.pack("<HHH", 0, 1, len(pictures))
@@ -136,8 +144,14 @@ def main():
         head += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), place)
         place += len(data)
     icon = head + b"".join(data for _, data in pictures)
-    (ROOT / "installer" / "hedgewren.ico").write_bytes(icon)
+    (ROOT / "installer" / f"{name}.ico").write_bytes(icon)
+    # The setup program is white behind its picture, and can't show anything through it.
+    picture = draw(32, set_of_inks)
+    behind = Image.new("RGBA", picture.size, "white")
+    small = Image.alpha_composite(behind, picture).convert("RGB")
+    small.resize((128, 128), Image.Resampling.NEAREST).save(ROOT / "installer" / f"{name}.bmp")
 
 
 if __name__ == "__main__":
-    main()
+    write("hedgewren", MOSS)
+    write("hedgewren-dev", ROSEHIP)

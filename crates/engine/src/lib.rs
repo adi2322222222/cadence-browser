@@ -17,10 +17,11 @@ mod surface;
 
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub use find::Found;
 use hedgewren_core::Url;
-pub use hedgewren_gate::{Download, Failure, Progress, leads_home};
+pub use hedgewren_gate::{Download, Failure, Progress, SiteStore, gather, leads_home};
 pub use icon::ICON_SIZE;
 pub use page::{Control, ControlId, Page, PageEvent};
 pub use page_process::{page_process_token, run_page_process};
@@ -31,7 +32,7 @@ pub use servo::{
     SelectElementOption, SelectElementOptionOrOptgroup, SimpleDialog,
 };
 use servo::{Servo, ServoBuilder, WebViewBuilder};
-pub use surface::{CopyPage, Surface, SurfaceError, WindowSurface};
+pub use surface::{CopyPage, Picture, Surface, SurfaceError, WindowSurface};
 
 /// The running web engine. There is one per browser.
 pub struct Engine {
@@ -72,10 +73,23 @@ impl Engine {
         hedgewren_gate::allow_fast_scripts(sites);
     }
 
-    /// Closes the person's own computer and home network to everyone, also to whoever uses the browser.
-    /// Meant for agents, because they open addresses that they found on websites.
-    pub fn close_home(&self) {
-        hedgewren_gate::close_home();
+    /// Sets where to keep the cookies and the stored data of websites. Without a place, they are gone
+    /// once the browser closes. See [`gather`].
+    pub fn keep_sites(&self, store: Option<Arc<dyn SiteStore>>) {
+        hedgewren_gate::keep_sites(store);
+    }
+
+    /// Deletes the cookies, the stored data and the cached files of all websites. The [`SiteStore`]
+    /// has to delete what it has by itself.
+    pub fn forget_sites(&self) {
+        hedgewren_gate::forget_sites();
+        self.servo.network_manager().clear_cache();
+    }
+
+    /// Closes the person's own computer and home network to everyone, also to whoever uses the browser,
+    /// or opens them again. Meant for agents, because they open addresses that they found on websites.
+    pub fn close_home(&self, closes: bool) {
+        hedgewren_gate::close_home(closes);
     }
 
     /// Gives the pages a clipboard of their own instead of the person's. An agent that uses the

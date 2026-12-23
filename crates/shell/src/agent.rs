@@ -1,15 +1,18 @@
-//! Lets an AI agent use the browser, without a window.
+//! Lets an AI agent use the browser.
 //!
 //! The program of the agent starts Hedgewren and talks to it through its input and output, so no
 //! website and no other program can join in. The agent gets a browser of its own: it never sees the
-//! bookmarks, settings, cookies or clipboard of the person. Every protection for websites holds here
-//! too, because the pages go through the same engine and the same rules.
+//! bookmarks, cookies or clipboard of the person. Every protection for websites holds here too,
+//! because the pages go through the same engine and the same rules.
+//!
+//! The person decides in the settings what agents may do, and can watch them in a window. See
+//! `rights.rs` and `watcher.rs`.
 
 use std::collections::hash_map::RandomState;
 use std::fs::File;
 use std::hash::BuildHasher;
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
@@ -31,8 +34,9 @@ use hedgewren_engine::{
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, MouseButton};
 
-use crate::check::Waker;
-use crate::{rules, window};
+use crate::rights::Rights;
+use crate::watcher::{Waker, Watcher};
+use crate::{mode, rules, window};
 
 const SIZE: PhysicalSize<u32> = PhysicalSize::new(1280, 800);
 const MOST_TABS: usize = 10;
@@ -55,11 +59,17 @@ const RESTLESS: Duration = Duration::from_secs(4);
 /// After this long without a wish of the agent, the page stops moving.
 const IDLE: Duration = Duration::from_secs(30);
 const MOST_WAITING: f32 = 30.0;
+/// How often to look whether the person changed what agents may do, while one is at work.
+const LOOKING: Duration = Duration::from_millis(500);
+/// The same while there are only open tabs.
+const LOOKING_IDLY: Duration = Duration::from_secs(3);
+/// How often the person who watches gets a new picture.
+const SHOWING: Duration = Duration::from_millis(100);
 
-/// Works for the agent until it closes the input. Pages of this computer and the home network open
-/// only if `allow_local`.
+/// Works for the agent until it closes the input. With `allow_local`, pages of this computer and the
+/// home network open even if the person didn't choose that in the settings.
 pub fn run(allow_local: bool, folder: &Path) -> Result<ExitCode, Box<dyn std::error::Error>> {
-    let (waker, wakeups) = Waker::new();
+    let (watcher, waker): (Watcher, Waker) = Watcher::new();
     // This has to come before the first page process, which would get the output too.
     let output = hedgewren_sandbox::take_output()?;
     let line = Arc::new(Line {
@@ -82,20 +92,24 @@ pub fn run(allow_local: bool, folder: &Path) -> Result<ExitCode, Box<dyn std::er
     let surface = Surface::offscreen(SIZE)?;
     let engine = Engine::start(Box::new(waker), folder, rules::rules());
     engine.use_own_clipboard();
-    if !allow_local {
-        engine.close_home();
-    }
     let mut browser = Browser {
         tabs: Vec::new(),
         front: None,
         engine,
         surface,
-        wakeups,
+        watcher,
         line,
         call: None,
         next: 1,
         allow_local,
+        settings: mode::folder(),
+        rights: Rights::default(),
+        looked: Instant::now(),
+        is_unseen: false,
+        shown: Instant::now(),
+        stopped: false,
     };
+    browser.look_at_rights();
     browser.work(&calls);
     window::end_soon(folder.to_owned());
     Ok(ExitCode::SUCCESS)
@@ -164,7 +178,7 @@ struct Browser {
     front: Option<TabId>,
     engine: Engine,
     surface: Surface,
-    wakeups: Receiver<()>,
+    watcher: Watcher,
     line: Arc<Line>,
     /// The number of the call that the browser works on.
     call: Option<String>,
@@ -172,6 +186,17 @@ struct Browser {
     /// that is gone never means something else in the next page.
     next: u32,
     allow_local: bool,
+    /// The folder where the person's choice is.
+    settings: PathBuf,
+    rights: Rights,
+    /// When the browser last looked at that choice.
+    looked: Instant,
+    /// Whether the page changed since the person who watches got the last picture.
+    is_unseen: bool,
+    /// When that was.
+    shown: Instant,
+    /// Whether the person stopped the agent, and it doesn't know that yet.
+    stopped: bool,
 }
 
 /// What the browser knows about a tab.
@@ -322,14 +347,83 @@ impl Browser {
             }
             // Pages go on working, but nothing is drawn, so animations stand still.
             self.take_events();
-            if self.front.is_none() {
-                let _ = self.wakeups.recv();
+            if self.looked.elapsed() >= LOOKING_IDLY {
+                self.look_at_rights();
+            }
+            self.obey_person();
+            // The window may have been minimized until now.
+            self.show_page();
+            if self.tabs.is_empty() {
+                self.watcher.show(false);
+                self.watcher.wait(None);
+            } else if self.front.is_none() {
+                self.watcher.wait(Some(LOOKING_IDLY));
             } else if let Some(left) = IDLE.checked_sub(last_call.elapsed()) {
-                let _ = self.wakeups.recv_timeout(left);
+                self.watcher.wait(Some(left.min(LOOKING_IDLY)));
             } else {
                 self.bring_to_front(None);
             }
         }
+    }
+
+    /// Finds out what agents may do now.
+    fn look_at_rights(&mut self) {
+        self.looked = Instant::now();
+        self.rights = Rights::read(&self.settings);
+        let opens_home = self.opens_home();
+        self.engine.close_home(!opens_home);
+        let is_forbidden = |tab: &Tab| {
+            !opens_home && tab.page.address().is_some_and(|address| leads_home(&address))
+        };
+        for id in
+            self.tabs.iter().filter(|tab| is_forbidden(tab)).map(|tab| tab.id).collect::<Vec<_>>()
+        {
+            self.close_tab(id);
+        }
+    }
+
+    fn opens_home(&self) -> bool {
+        self.allow_local || self.rights.home
+    }
+
+    /// Closes everything if the person wants the agent to stop. Returns whether they do.
+    fn obey_person(&mut self) -> bool {
+        self.stopped |= self.watcher.has_stopped();
+        let stops = self.stopped || !self.rights.allowed;
+        if stops && !self.tabs.is_empty() {
+            self.front = None;
+            self.tabs.clear();
+            self.watcher.show(false);
+        }
+        stops
+    }
+
+    /// Why the agent can't go on, if the person stopped it. It hears of a closed window only once,
+    /// because the person may ask it to go on.
+    fn refuse(&mut self) -> Done<()> {
+        if !self.obey_person() {
+            Ok(())
+        } else if !self.rights.allowed {
+            Err(TURNED_OFF.into())
+        } else {
+            self.stopped = false;
+            Err(STOPPED.into())
+        }
+    }
+
+    /// Shows the page to the person who watches, but not more often than anyone can see.
+    fn show_page(&mut self) {
+        if !self.is_unseen || !self.watcher.is_open() {
+            return;
+        }
+        if let Some(page) = self.front_page()
+            && let Some(picture) = page.paint_and_copy()
+        {
+            let address = page.address().map(|address| shown(&address)).unwrap_or_default();
+            self.watcher.show_page(address, picture);
+        }
+        self.is_unseen = false;
+        self.shown = Instant::now();
     }
 
     fn serve(&mut self, call: Call) {
@@ -338,11 +432,17 @@ impl Browser {
             return;
         }
         self.call = Some(id.clone());
-        let result = match call.order.clone() {
-            Err(wrong) => Err(wrong.into()),
-            Ok(order) => self.obey(order),
+        self.look_at_rights();
+        let result = match (self.refuse(), call.order.clone()) {
+            (Err(stop), _) => Err(stop),
+            (_, Err(wrong)) => Err(wrong.into()),
+            (_, Ok(order)) => self.obey(order),
         };
         self.call = None;
+        // The last picture may be older than what the agent did.
+        self.is_unseen = true;
+        self.show_page();
+        self.watcher.say("Waiting for the agent");
         let answer = match result {
             Ok(answer) => answer,
             Err(Stop::Because(text)) => Answer { text, picture: None, failed: true },
@@ -355,6 +455,13 @@ impl Browser {
     }
 
     fn obey(&mut self, Order { tab, tool }: Order) -> Done {
+        if tool.acts() && !self.rights.acts {
+            return Err(ONLY_READS.into());
+        }
+        // The window opens with the first page.
+        let opens = matches!(tool, Tool::OpenPage { .. }) || !self.tabs.is_empty();
+        self.watcher.show(self.rights.watched && opens);
+        self.watcher.say(tool.doing());
         if let Some(tab) = tab {
             self.use_tab(tab)?;
         }
@@ -451,7 +558,7 @@ impl Browser {
     /// Opens a page in this tab, or in a new one.
     fn open(&mut self, address: &str, tab: Option<TabId>) -> Done {
         let url = parse_address(address, Search::default()).map_err(|error| error.to_string())?;
-        if !self.allow_local && leads_home(&url) {
+        if !self.opens_home() && leads_home(&url) {
             return Err(AT_HOME.into());
         }
         if tab.is_some() {
@@ -638,6 +745,7 @@ impl Browser {
 
     fn click(&mut self, place: (f32, f32), action: Action) -> Done<()> {
         self.page().pointer_moved(place);
+        self.watcher.point(Some(place));
         // Menus can open under the pointer.
         self.rest_until(Instant::now() + Duration::from_millis(50))?;
         let presses = match action {
@@ -673,6 +781,8 @@ impl Browser {
             self.front_page().inspect(|page| page.hide());
             self.front = tab;
             self.front_page().inspect(|page| page.show());
+            self.is_unseen = tab.is_some();
+            self.watcher.point(None);
         }
     }
 
@@ -749,7 +859,17 @@ impl Browser {
 
     /// Goes on for a moment.
     fn go_on(&mut self) -> Done<()> {
-        if self.take_events() {
+        if self.looked.elapsed() >= LOOKING {
+            self.look_at_rights();
+        }
+        self.refuse()?;
+        let is_new = self.take_events();
+        self.is_unseen |= is_new;
+        if self.shown.elapsed() >= SHOWING {
+            self.show_page();
+        }
+        if is_new {
+            // This does nothing if the picture is already there.
             self.front_page().inspect(|page| page.paint());
         }
         if self.front.is_none() {
@@ -758,7 +878,7 @@ impl Browser {
         if self.call.as_ref().is_some_and(|call| !self.line.is_wanted(call)) {
             return Err(Stop::Unwanted);
         }
-        let _ = self.wakeups.recv_timeout(Duration::from_millis(16));
+        self.watcher.wait(Some(Duration::from_millis(16)));
         Ok(())
     }
 
@@ -919,8 +1039,14 @@ impl Browser {
 }
 
 const AT_HOME: &str = "This address belongs to the person's own computer or network, which stays \
-                       closed to agents. The person can change that by starting Hedgewren with \
-                       --agent --allow-local.";
+                       closed to agents. The person can change that in the settings of Hedgewren, \
+                       under Agent.";
+const TURNED_OFF: &str = "The person turned agents off in the settings of Hedgewren, under Agent, so \
+                          all tabs are closed. Don't try again unless they ask you to.";
+const STOPPED: &str = "The person stopped you and closed all tabs. Tell them how far you got, and \
+                       don't go on unless they ask you to.";
+const ONLY_READS: &str = "The person lets agents only read pages, not click, type or answer. They can \
+                          change that in the settings of Hedgewren, under Agent.";
 
 /// A text of a website without hidden letters, and not endless.
 fn clean(text: &str) -> String {
