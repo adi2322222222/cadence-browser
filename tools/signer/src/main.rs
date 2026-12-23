@@ -26,7 +26,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn passphrase() -> Result<String, Box<dyn Error>> {
     let mut text = String::new();
     io::stdin().read_to_string(&mut text)?;
-    let text = text.trim();
+    // Windows PowerShell puts an invisible sign in front of it.
+    let text = text.trim_matches(|sign: char| !sign.is_ascii_graphic());
     if text.is_empty() { Err("There is no passphrase.".into()) } else { Ok(text.to_owned()) }
 }
 
