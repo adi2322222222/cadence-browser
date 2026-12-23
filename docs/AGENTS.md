@@ -91,3 +91,7 @@ While an agent uses Hedgewren, an update can't be installed. Close the AI progra
 `crates/agent` knows the protocol, the tools and how a page becomes short text. `crates/engine/src/reader.js` reads the page, and `crates/shell/src/agent.rs` connects the two. Clicks and keys take the same way as yours, so the rules about new tabs and the clipboard hold for them too.
 
 It speaks the protocol of 28 July 2026 and the four versions before it.
+
+## Updates
+
+An update of Hedgewren goes in while an AI program uses it, as soon as no window is open. The agent keeps the version that it has until you quit the AI program and open it again.
