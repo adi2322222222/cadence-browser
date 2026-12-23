@@ -229,13 +229,12 @@ fn a_moving_page_makes_only_pictures_that_someone_can_see() {
 #[cfg(windows)]
 #[test]
 fn a_moving_page_rests_while_the_window_is_minimized() {
-    const MINIMIZE: u32 = 6;
-    const RESTORE: u32 = 9;
     let _alone = SCREEN.write().unwrap_or_else(PoisonError::into_inner);
     let site = Site::new(MOVING);
     let Some(browser) = Browser::open(Some(&site.address())) else { return };
     thread::sleep(START);
-    show_window(browser.program.id(), MINIMIZE);
+    let window = main_window(browser.program.id());
+    minimize(window, true);
     thread::sleep(Duration::from_secs(3));
     site.paths();
     let load = browser.load();
@@ -243,22 +242,39 @@ fn a_moving_page_rests_while_the_window_is_minimized() {
     println!("minimized: {load:.1} % of a core, {pictures:.1} pictures per second");
     assert!(pictures < 0.5 && load < 2.0);
 
-    show_window(browser.program.id(), RESTORE);
+    minimize(window, false);
     thread::sleep(Duration::from_secs(3));
     site.paths();
     thread::sleep(Duration::from_secs(5));
-    assert!(pictures_per_second(&site) > 5.0);
+    let pictures = pictures_per_second(&site);
+    println!("open again: {pictures:.0} pictures per second");
+    assert!(pictures > 5.0);
 }
 
+/// The window of the browser. Ask before it is minimized, because Windows then puts it behind an
+/// invisible helper window of the same program, and names that one.
 #[cfg(windows)]
-fn show_window(browser: u32, how: u32) {
-    powershell(&format!(
-        "Add-Type -Namespace Native -Name Window -MemberDefinition '[DllImport(\"user32.dll\")]
-             public static extern bool ShowWindow(IntPtr window, int how);'
-         $window = (Get-Process -Id {browser}).MainWindowHandle
-         if ($window -eq 0) {{ throw 'there is no window' }}
-         [void][Native.Window]::ShowWindow($window, {how})"
+fn main_window(browser: u32) -> u64 {
+    let answer = powershell(&format!(
+        "$browser = Get-Process -Id {browser}
+         if ($browser.MainWindowTitle -ne 'moving') {{ throw 'this is not the window' }}
+         $browser.MainWindowHandle"
     ));
+    answer.trim().parse().unwrap()
+}
+
+/// Minimizes a window or opens it again, and checks that it did.
+#[cfg(windows)]
+fn minimize(window: u64, minimized: bool) {
+    let how = if minimized { 6 } else { 9 };
+    let answer = powershell(&format!(
+        "Add-Type -Namespace Native -Name Window -MemberDefinition '
+             [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr window, int how);
+             [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr window);'
+         [void][Native.Window]::ShowWindow([IntPtr]{window}, {how})
+         [Native.Window]::IsIconic([IntPtr]{window})"
+    ));
+    assert_eq!(answer.trim().eq_ignore_ascii_case("true"), minimized);
 }
 
 /// Going back is quicker if the page is still there, but every page that waits needs memory, and a
