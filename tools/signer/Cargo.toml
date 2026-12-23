@@ -1,0 +1,9 @@
+[package]
+name = "hedgewren-signer"
+version = "0.0.1"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[dependencies]
+minisign = "0.11"

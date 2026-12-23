@@ -1,37 +1,73 @@
 //! Colours and lettering.
 //!
-//! The browser's own parts are deep green, a colour pages rarely use, so that nobody mistakes
-//! something a page draws for something the browser says. Gold means one thing only: blocked.
+//! The person chooses the colours, but the browser's own parts always share them with the picture on
+//! the start page, and the accent means one thing only: blocked. See `inks.rs` for the colours, and
+//! `dots.rs` for corners and icons.
 
-use std::sync::Arc;
+use std::cell::Cell;
+use std::sync::{Arc, LazyLock};
 
 use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily, VariationCoords};
 use egui::style::WidgetVisuals;
 use egui::{
-    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak,
-    Stroke, TextStyle, vec2,
+    Color32, Context, FontData, FontDefinitions, FontFamily, FontId, FontTweak, RichText, Shadow,
+    Stroke, TextStyle, Theme, Visuals, vec2,
 };
 
-/// Behind the tabs and the start page.
-pub const DEEP: Color32 = Color32::from_rgb(0x12, 0x33, 0x2D);
-/// The toolbar and the tab in front.
-pub const BAIZE: Color32 = Color32::from_rgb(0x1F, 0x4D, 0x45);
-/// Under the pointer.
-pub const LIFTED: Color32 = Color32::from_rgb(0x2E, 0x62, 0x58);
-/// Text on green, and the background of the address.
-pub const CHALK: Color32 = Color32::from_rgb(0xF1, 0xF6, 0xF2);
-/// Quiet text on green, and requests that went out.
-pub const MIST: Color32 = Color32::from_rgb(0xA9, 0xC8, 0xBE);
+use crate::dots::Steps;
+use crate::inks::{Colours, Inks};
+
+thread_local! {
+    /// The colours of the window. Everything that draws one is on the same thread.
+    static NOW: Cell<Colours> = Cell::new(*FIRST);
+}
+
+static FIRST: LazyLock<Colours> = LazyLock::new(|| Inks::default().colours(false));
+
+/// The colours of the window.
+pub fn colours() -> Colours {
+    NOW.get()
+}
+
+/// Behind everything that isn't a page.
+pub fn ground() -> Color32 {
+    colours().ground
+}
+
+/// Bookmarks, buttons, and what is under the pointer.
+pub fn shade() -> Color32 {
+    colours().shade
+}
+
+/// Fields, menus and the tab in front.
+pub fn paper() -> Color32 {
+    colours().paper
+}
+
+/// Text.
+pub fn ink() -> Color32 {
+    colours().ink
+}
+
+/// Quiet text, and requests that went out.
+pub fn faded() -> Color32 {
+    colours().faded
+}
+
 /// Requests that were blocked.
-pub const BRASS: Color32 = Color32::from_rgb(0xF2, 0xB9, 0x50);
-/// Text on chalk.
-pub const INK: Color32 = Color32::from_rgb(0x0F, 0x26, 0x21);
-/// Quiet text on chalk.
-pub const FADED: Color32 = Color32::from_rgb(0x55, 0x6E, 0x67);
+pub fn accent() -> Color32 {
+    colours().accent
+}
 
 /// Atkinson Hyperlegible was made so that letters such as I, l and 1 can't be confused, which
 /// is what someone needs to notice a fake address.
 const LETTERS: &[u8] = include_bytes!("../fonts/AtkinsonHyperlegibleNext.ttf");
+
+/// Redaction is printed in dots, like the pictures. It is only for words that Hedgewren itself
+/// chooses, because its letters are harder to tell apart.
+const PRINTED: &[u8] = include_bytes!("../fonts/Redaction35-Bold.ttf");
+/// The size at which one of its dots is as wide as one unit of egui.
+const PRINTED_DOT: f32 = 1000.0 / 35.0;
 
 /// Fonts that come with Windows, for page titles in scripts that ours doesn't have.
 const SYSTEM_FONTS: [&str; 6] = [
@@ -43,10 +79,54 @@ const SYSTEM_FONTS: [&str; 6] = [
     r"C:\Windows\Fonts\seguisym.ttf",
 ];
 
-pub fn strong() -> FontFamily {
+/// How round corners are. All of them are whole dots: 2, 4 and 6.
+pub const CONTROL: u8 = 4;
+/// For what holds something else: tabs, menus and the address.
+pub const CARD: u8 = 8;
+/// For what lies on a picture.
+pub const LARGE: u8 = 12;
+/// How wide the lines around things are, which is one dot.
+pub const LINE: f32 = 2.0;
+
+/// Letters for short texts next to something else.
+pub fn small() -> FontId {
+    FontId::proportional(12.5)
+}
+
+/// Letters for what stands in a row with others, such as tabs.
+pub fn row() -> FontId {
+    FontId::proportional(13.5)
+}
+
+/// Letters for everything that someone reads.
+pub fn body() -> FontId {
+    FontId::proportional(14.5)
+}
+
+/// The same letters, but bold.
+pub fn bold(font: FontId) -> FontId {
+    FontId { family: strong(), ..font }
+}
+
+fn strong() -> FontFamily {
     FontFamily::Name("strong".into())
 }
 
+fn printed() -> FontFamily {
+    FontFamily::Name("printed".into())
+}
+
+/// A title in printed letters, whose dots are `dot` wide.
+pub fn title(text: impl Into<String>, dot: f32) -> RichText {
+    RichText::new(text).font(FontId::new(PRINTED_DOT * dot, printed()))
+}
+
+/// The name of what is below it.
+pub fn heading(text: impl Into<String>) -> RichText {
+    RichText::new(text).font(bold(body())).color(ink())
+}
+
+/// Loads the letters, once for every window.
 pub fn apply(ctx: &Context) {
     let mut fonts = FontDefinitions::empty();
     for (name, weight) in [("regular", 400.0), ("strong", 680.0)] {
@@ -55,59 +135,81 @@ pub fn apply(ctx: &Context) {
             FontData::from_static(LETTERS).tweak(FontTweak { coords, ..FontTweak::default() });
         fonts.font_data.insert(name.to_owned(), Arc::new(data));
     }
-    for (family, name) in [
-        (FontFamily::Proportional, "regular"),
-        (FontFamily::Monospace, "regular"),
-        (strong(), "strong"),
+    fonts.font_data.insert("printed".to_owned(), Arc::new(FontData::from_static(PRINTED)));
+    for (family, names) in [
+        (FontFamily::Proportional, vec!["regular"]),
+        (FontFamily::Monospace, vec!["regular"]),
+        (strong(), vec!["strong"]),
+        (printed(), vec!["printed", "strong"]),
     ] {
-        fonts.families.insert(family, vec![name.to_owned()]);
+        fonts.families.insert(family, names.into_iter().map(str::to_owned).collect());
     }
     ctx.set_fonts(fonts);
+    ctx.add_plugin(Steps);
 
     ctx.options_mut(|options| options.zoom_with_keyboard = false);
-    ctx.set_theme(egui::Theme::Dark);
     ctx.all_styles_mut(|style| {
         style.text_styles = [
-            (TextStyle::Small, FontId::proportional(12.5)),
-            (TextStyle::Body, FontId::proportional(14.5)),
-            (TextStyle::Button, FontId::proportional(14.5)),
-            (TextStyle::Monospace, FontId::monospace(13.0)),
-            (TextStyle::Heading, FontId::new(22.0, strong())),
+            (TextStyle::Small, small()),
+            (TextStyle::Body, body()),
+            (TextStyle::Button, body()),
+            (TextStyle::Monospace, body()),
+            (TextStyle::Heading, bold(body())),
         ]
         .into();
         style.spacing.button_padding = vec2(12.0, 6.0);
         style.spacing.item_spacing = vec2(8.0, 6.0);
         style.spacing.interact_size.y = 30.0;
+    });
+    paint(ctx, colours());
+}
 
+/// Gives the whole window other colours.
+pub fn set(ctx: &Context, inks: Inks, is_night: bool) {
+    let new = inks.colours(is_night);
+    if new != NOW.replace(new) {
+        paint(ctx, new);
+    }
+}
+
+fn paint(ctx: &Context, colours: Colours) {
+    let Colours { is_night, ground, shade, paper, ink, faded, picked, .. } = colours;
+    // This also decides how egui smooths letters.
+    ctx.set_theme(if is_night { Theme::Dark } else { Theme::Light });
+    ctx.all_styles_mut(|style| {
+        style.visuals = if is_night { Visuals::dark() } else { Visuals::light() };
         let visuals = &mut style.visuals;
-        visuals.panel_fill = DEEP;
-        visuals.window_fill = BAIZE;
-        visuals.window_stroke = Stroke::new(1.0, LIFTED);
-        visuals.window_corner_radius = CornerRadius::same(8);
-        visuals.menu_corner_radius = CornerRadius::same(6);
-        visuals.extreme_bg_color = CHALK;
-        visuals.selection.bg_fill = MIST;
-        visuals.selection.stroke = Stroke::new(1.0, INK);
-        visuals.hyperlink_color = MIST;
-        visuals.weak_text_color = Some(MIST);
+        visuals.panel_fill = ground;
+        visuals.window_fill = paper;
+        // Nothing in the pictures has a blurred shadow, so menus get a line.
+        visuals.window_stroke = Stroke::new(LINE, faded);
+        visuals.window_shadow = Shadow::NONE;
+        visuals.popup_shadow = Shadow::NONE;
+        visuals.window_corner_radius = CARD.into();
+        visuals.menu_corner_radius = CARD.into();
+        visuals.extreme_bg_color = paper;
+        visuals.selection.bg_fill = picked;
+        visuals.selection.stroke = Stroke::new(1.0, ink);
+        visuals.hyperlink_color = faded;
+        visuals.weak_text_color = Some(faded);
         // A blinking cursor would redraw the window for as long as it is open.
         visuals.text_cursor.blink = false;
-        visuals.text_cursor.stroke = Stroke::new(1.5, INK);
+        visuals.text_cursor.stroke = Stroke::new(2.0, ink);
         let widgets = &mut visuals.widgets;
-        widget(&mut widgets.noninteractive, BAIZE, Stroke::new(1.0, LIFTED));
-        widget(&mut widgets.inactive, LIFTED, Stroke::NONE);
-        widget(&mut widgets.open, LIFTED, Stroke::NONE);
-        widget(&mut widgets.hovered, LIFTED, Stroke::new(1.0, MIST));
-        widget(&mut widgets.active, DEEP, Stroke::new(1.0, CHALK));
+        widget(&mut widgets.noninteractive, ink, ground, Stroke::new(1.0, shade));
+        widget(&mut widgets.inactive, ink, shade, Stroke::NONE);
+        widget(&mut widgets.open, ink, shade, Stroke::NONE);
+        widget(&mut widgets.hovered, ink, picked, Stroke::NONE);
+        widget(&mut widgets.active, ink, picked, Stroke::new(2.0, ink));
     });
 }
 
-fn widget(visuals: &mut WidgetVisuals, fill: Color32, border: Stroke) {
+fn widget(visuals: &mut WidgetVisuals, ink: Color32, fill: Color32, border: Stroke) {
     visuals.bg_fill = fill;
     visuals.weak_bg_fill = fill;
     visuals.bg_stroke = border;
-    visuals.fg_stroke = Stroke::new(1.0, CHALK);
-    visuals.corner_radius = CornerRadius::same(5);
+    visuals.fg_stroke = Stroke::new(1.0, ink);
+    visuals.corner_radius = CONTROL.into();
     visuals.expansion = 0.0;
 }
 

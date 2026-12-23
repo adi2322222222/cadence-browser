@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["third_party"]
+exclude = ["third_party", "tools"]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 license = "MPL-2.0"
 repository = "https://github.com/adi2322222222/cadence-browser"
@@ -32,9 +32,11 @@ euclid = "0.22"
 glow = "0.17"
 http = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 log = "0.4"
 open = { version = "5.4", features = ["shellexecute-on-windows"] }
 percent-encoding = "2.3"
+png = "0.18"
 # The public suffix list, which says that example.co.uk is a site and co.uk is not.
 psl = "2.1"
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }

@@ -1,0 +1,140 @@
+//! The choices for the look of the window, next to the start page, where they show at once.
+
+use egui::{
+    Align2, Color32, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    WidgetType, pos2, vec2,
+};
+
+use crate::inks::{Inks, TONES};
+use crate::look::{self, CONTROL, LINE, faded, ink, shade};
+use crate::memory::{Light, Look, Memory, Picture, Side, Title};
+use crate::parts::{GAP, check, segments, side_panel};
+use crate::scenery::{SCENES, SMALL, Scenery};
+
+/// Returns whether the panel stays open.
+pub fn show(root: &mut Ui, memory: &mut Memory, scenery: &mut Scenery) -> bool {
+    let before = memory.contents().look.clone();
+    let mut look = before.clone();
+    let stays = side_panel(root, "Customise", |ui| choices(ui, &mut look, scenery));
+    if look != before {
+        memory.set_look(look);
+        // What is left of the panel already has its old colours.
+        root.ctx().request_repaint();
+    }
+    stays
+}
+
+/// Everything that can be chosen, in as many columns as there is room for.
+pub fn choices(ui: &mut Ui, look: &mut Look, scenery: &mut Scenery) {
+    let columns = ((ui.available_width() + GAP) / (SMALL.x + GAP)).max(1.0) as usize;
+    // Everything ends where the pictures end.
+    ui.set_max_width(columns as f32 * (SMALL.x + GAP) - GAP);
+    ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+    ui.label(look::heading("Picture"));
+    let shown = scenery.scene(look);
+    let places: Vec<_> = (0..SCENES.len()).map(Some).chain([None]).collect();
+    for row in places.chunks(columns) {
+        ui.horizontal(|ui| {
+            for scene in row {
+                let name = scene.map_or("No picture", |scene| SCENES[scene].name);
+                let (rect, response) = tile(ui, SMALL.y, *scene == shown, name);
+                if let Some(scene) = *scene {
+                    let (texture, part) = scenery.small(ui.ctx(), scene, look::colours());
+                    ui.painter().image(texture, rect, part, Color32::WHITE);
+                } else {
+                    ui.painter().rect_filled(rect, 0.0, shade());
+                    let font = look::small();
+                    let center = rect.center();
+                    ui.painter().text(center, Align2::CENTER_CENTER, "Nothing", font, ink());
+                }
+                if response.clicked() {
+                    match *scene {
+                        Some(scene) => {
+                            let only_now = look.picture == Picture::Any;
+                            *look = scenery.choose(look, scene, only_now);
+                        }
+                        None => look.picture = Picture::Nothing,
+                    }
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
+    }
+    let mut changes = look.picture == Picture::Any;
+    if check(ui, &mut changes, "Another one every time") {
+        let scene = scenery.scene(look).unwrap_or_default();
+        *look = scenery.choose(look, scene, changes);
+    }
+
+    ui.add_space(8.0);
+    ui.label(look::heading("Colours"));
+    let current = scenery.inks(look);
+    for row in Inks::ALL.chunks(columns) {
+        ui.horizontal(|ui| {
+            for inks in row {
+                let (rect, response) = tile(ui, 46.0, *inks == current, inks.name());
+                swatch(ui, rect, *inks);
+                if response.clicked() {
+                    look.inks = Some(*inks);
+                }
+            }
+        });
+    }
+    let mut follows = look.inks.is_none();
+    if check(ui, &mut follows, "The ones that suit the picture") {
+        look.inks = if follows { None } else { Some(current) };
+    }
+
+    ui.add_space(8.0);
+    ui.label(look::heading("Light"));
+    let light = [(Light::Day, "Day"), (Light::Night, "Night"), (Light::Computer, "Automatic")];
+    segments(ui, &mut look.light, &light);
+
+    ui.add_space(8.0);
+    ui.label(look::heading("Above the address"));
+    let title = [(Title::Name, "Name"), (Title::Time, "Time"), (Title::Nothing, "Nothing")];
+    segments(ui, &mut look.title, &title);
+
+    ui.add_space(8.0);
+    ui.label(look::heading("Sidebar"));
+    segments(ui, &mut look.side, &[(Side::Left, "Left"), (Side::Right, "Right")]);
+
+    if *look != Look::default() {
+        ui.add_space(8.0);
+        if ui.button("Undo all changes").clicked() {
+            *look = Look::default();
+        }
+    }
+}
+
+/// Something to choose that is drawn later. The one that counts has a line around it.
+fn tile(ui: &mut Ui, height: f32, is_chosen: bool, name: &str) -> (Rect, Response) {
+    let (rect, response) = ui.allocate_exact_size(vec2(SMALL.x, height), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, is_chosen, name));
+    let line = if is_chosen {
+        Some(Stroke::new(LINE, ink()))
+    } else {
+        (response.hovered() || response.has_focus()).then_some(Stroke::new(LINE, faded()))
+    };
+    if let Some(line) = line {
+        ui.painter().rect_stroke(rect.expand(4.0), CONTROL, line, StrokeKind::Inside);
+    }
+    (rect, response.on_hover_text(name))
+}
+
+/// The name of a set in its own colours, over the row of its inks.
+fn swatch(ui: &Ui, rect: Rect, inks: Inks) {
+    let colours = inks.colours(look::colours().is_night);
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, colours.ground);
+    let font = look::small();
+    let place = pos2(rect.left() + 8.0, rect.top() + 16.0);
+    painter.text(place, Align2::LEFT_CENTER, inks.name(), font, colours.ink);
+    let width = rect.width() / colours.dots.len() as f32;
+    for (index, color) in colours.dots.iter().enumerate() {
+        let left = rect.left() + width * index as f32;
+        let corner = Pos2::new(left, rect.bottom() - 14.0);
+        painter.rect_filled(Rect::from_min_size(corner, vec2(width, 14.0)), 0.0, *color);
+    }
+    debug_assert!(colours.dots.len() > TONES);
+}

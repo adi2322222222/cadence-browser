@@ -188,6 +188,18 @@ fn only_the_person_can_open_the_page_of_a_tracker() {
 
 /// Servo asked for the icon of every page, even of the empty one in place of a blocked page.
 #[test]
+fn a_page_with_a_film_finishes_loading() {
+    // The start of a film. A player would wait for the rest.
+    let film = "data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDE=";
+    let site = Site::answering(move |request| match path(request) {
+        "/" => page(&format!("<video src='/film' muted autoplay></video><video src='{film}'>")),
+        _ => answer(&["Content-Type: video/mp4"], "\0\0\0 ftypisom\0\0\x02\0isomiso2avc1mp41"),
+    });
+    assert!(check(&site.address()).status.success());
+    assert_eq!(site.paths(), ["/"]);
+}
+
+#[test]
 fn a_blocked_page_asks_for_nothing() {
     let site = Site::answering(|request| {
         page(match path(request) {

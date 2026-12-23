@@ -10,25 +10,16 @@ As long as `installer/update-key.txt` doesn't exist, **Actions**, **Release**, *
 
 Do this on your own computer, not on GitHub and not in a cloud session.
 
-1. Install the signing tool: `cargo install --locked rsign2@0.7.0`
-2. Make the key: `rsign generate -p hedgewren.pub -s hedgewren.key`. It asks for a passphrase. Use a long one that you use nowhere else. The key is of a kind (SLH-DSA) that even a quantum computer isn't expected to break.
-3. Keep `hedgewren.key` off GitHub. Put a copy of it and the passphrase in a safe place that isn't this computer. **If you lose either, no installed copy can ever be updated again.** If someone steals both, they can send updates.
-4. Copy the second line of `hedgewren.pub` into `installer/update-key.txt` and open a pull request with it. That half is meant to be public.
+1. In the folder of this repository, run `installer/make-key.ps1`. The key is of a kind (SLH-DSA) that even a quantum computer isn't expected to break. The script makes a random passphrase for it, and only your Windows account on this computer can open that.
+2. Run `installer/copy-key.ps1 -To E:\` with the letter of a USB stick, and keep the stick where nobody else gets it. **If your computer breaks and there is no copy, no installed Hedgewren can ever be updated again.** Whoever has the stick, or gets a harmful program onto your computer, can sign updates. To use the copy on another computer, make a new `passphrase.locked` there with `Save-Passphrase` from `installer/signer.ps1`.
+3. Open a pull request with `installer/update-key.txt`, which the script wrote. That half is meant to be public.
 
 ## Every time
 
-1. Raise `version` in `Cargo.toml` and merge that. The updater never installs a version that isn't newer.
+1. Raise `version` in `Cargo.toml`, write what is new into [`news.rs`](../crates/shell/src/news.rs), and merge that. The updater never installs a version that isn't newer, and a test fails if the version has no news. [DESIGN.md](DESIGN.md) says how to write them.
 2. On GitHub, open **Actions**, **Release**, **Run workflow**. It takes about half an hour, runs from clean files without a cache, and makes a draft with the setup program, a list of all parts (`hedgewren-parts.cdx.json`) and `update.json`.
-3. Download `hedgewren-setup.exe` and `update.json` from the draft. Install it and use it for a while.
-4. Check that both belong together and come from this repository:
-
-   ```powershell
-   (Get-FileHash hedgewren-setup.exe).Hash.ToLower()   # has to be the sha256 in update.json
-   gh attestation verify hedgewren-setup.exe --repo adi2322222222/cadence-browser
-   ```
-
-5. Sign the note: `rsign sign -s hedgewren.key update.json`. This makes `update.json.minisig2`.
-6. Add `update.json.minisig2` to the draft, and publish it as the latest release. Installed copies find it within a day.
+3. Download `hedgewren-setup.exe` from the draft, install it and use it for a while.
+4. Run `installer/publish.ps1`. It checks that the files belong together and that the release workflow of this repository made them. Then it signs the note and publishes the draft. Installed copies find it within a day.
 
 A release that is marked as a preview isn't "the latest" for GitHub, so nobody gets it by itself. Use that to try something out.
 

@@ -11,7 +11,7 @@ use hedgewren_engine::{
     SelectElementOption, SelectElementOptionOrOptgroup, SimpleDialog,
 };
 
-use crate::look::{self, MIST};
+use crate::look::{self, faded};
 
 /// Whether we can show this. The rest, such as choosing a file, is refused for now.
 pub fn is_supported(control: &Control) -> bool {
@@ -109,7 +109,7 @@ fn select(ctx: &Context, mut menu: SelectElement, origin: Pos2) -> Option<Select
             match item {
                 SelectElementOptionOrOptgroup::Option(item) => option(ui, item),
                 SelectElementOptionOrOptgroup::Optgroup { label, options } => {
-                    ui.label(RichText::new(label).small().color(MIST));
+                    ui.label(RichText::new(label).small().color(faded()));
                     options.iter().for_each(|item| option(ui, item));
                 }
             }
@@ -156,7 +156,7 @@ fn message(ctx: &Context, mut dialog: SimpleDialog, site: &str) -> Option<Simple
     let frame = Frame::popup(&ctx.global_style()).inner_margin(20);
     let modal = Modal::new(Id::new("message")).frame(frame).show(ctx, |ui| {
         ui.set_width(380.0);
-        ui.label(RichText::new(format!("{site} says")).family(look::strong()));
+        ui.label(look::heading(format!("{site} says")));
         ui.add_space(4.0);
         let text = match &dialog {
             SimpleDialog::Alert(dialog) => dialog.message(),
@@ -166,8 +166,9 @@ fn message(ctx: &Context, mut dialog: SimpleDialog, site: &str) -> Option<Simple
         ScrollArea::vertical().max_height(260.0).show(ui, |ui| ui.label(text));
         if let SimpleDialog::Prompt(dialog) = &mut dialog {
             let mut value = dialog.current_value().to_owned();
-            let field =
-                TextEdit::singleline(&mut value).text_color(look::INK).desired_width(f32::INFINITY);
+            let field = TextEdit::singleline(&mut value)
+                .text_color(look::ink())
+                .desired_width(f32::INFINITY);
             if ui.add(field).changed() {
                 dialog.set_current_value(&value);
             }

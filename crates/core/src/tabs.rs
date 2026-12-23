@@ -1,75 +1,154 @@
 /// Open tabs in order, one of which is in front.
 ///
+/// Every tab is in a space, which has a number. The person sees one space at a time, and going to
+/// another one brings back the tab they saw there last. Places count the tabs of all spaces.
+///
 /// It is empty only after the last tab was closed.
 #[derive(Debug)]
 pub struct Tabs<T> {
-    items: Vec<T>,
+    items: Vec<Item<T>>,
     front: usize,
+    /// The space of the tab in front. It stays the same when there is no tab left.
+    space: u32,
+    /// Goes up whenever another tab comes to the front.
+    clock: u64,
+}
+
+#[derive(Debug)]
+struct Item<T> {
+    tab: T,
+    space: u32,
+    /// What the clock said when this tab came to the front the last time.
+    seen: u64,
 }
 
 impl<T> Tabs<T> {
+    /// Puts the first tab in the space 0.
     pub fn new(first: T) -> Self {
-        Self { items: vec![first], front: 0 }
+        let mut tabs = Self { items: Vec::new(), front: 0, space: 0, clock: 0 };
+        tabs.open(first);
+        tabs
     }
 
     /// Adds a tab next to the one in front and brings it to the front.
-    pub fn open(&mut self, item: T) {
-        let index = (self.front + 1).min(self.items.len());
-        self.items.insert(index, item);
-        self.front = index;
+    pub fn open(&mut self, tab: T) {
+        self.insert((self.front + 1).min(self.items.len()), tab);
     }
 
     /// Adds a tab after all others and brings it to the front.
-    pub fn open_last(&mut self, item: T) {
-        self.front = self.items.len();
-        self.items.push(item);
+    pub fn open_last(&mut self, tab: T) {
+        self.insert(self.items.len(), tab);
     }
 
-    /// Closes a tab. If it was in front, the tab after it takes its place.
+    fn insert(&mut self, index: usize, tab: T) {
+        self.items.insert(index, Item { tab, space: self.space, seen: 0 });
+        self.select(index);
+    }
+
+    /// Closes a tab. If it was in front, the tab after it in the same space takes its place. If the
+    /// space has no other tab, the one that was in front last does, wherever it is.
     pub fn close(&mut self, index: usize) -> Option<T> {
         if index >= self.items.len() {
             return None;
         }
         let closed = self.items.remove(index);
-        if index < self.front || self.front == self.items.len() {
-            self.front = self.front.saturating_sub(1);
+        if index < self.front {
+            self.front -= 1;
+        } else if index == self.front {
+            let is_near = |other: &usize| self.items[*other].space == closed.space;
+            let next = (index..self.items.len())
+                .find(is_near)
+                .or_else(|| (0..index).rev().find(is_near))
+                .or_else(|| self.last_seen(|_| true));
+            self.front = 0;
+            self.select(next.unwrap_or(0));
         }
-        Some(closed)
+        Some(closed.tab)
     }
 
     /// Brings a tab to the front. Does nothing if there is no such tab.
     pub fn select(&mut self, index: usize) {
-        if index < self.items.len() {
+        if let Some(item) = self.items.get_mut(index) {
+            self.clock += 1;
+            item.seen = self.clock;
+            self.space = item.space;
             self.front = index;
         }
     }
 
+    /// Brings the next tab of this space to the front.
     pub fn select_next(&mut self) {
-        self.select((self.front + 1) % self.items.len().max(1));
+        let next = self.places().find(|&index| index > self.front);
+        self.select(next.or_else(|| self.places().next()).unwrap_or(0));
     }
 
     pub fn select_previous(&mut self) {
-        self.select((self.front + self.items.len()).saturating_sub(1) % self.items.len().max(1));
+        let previous = self.places().take_while(|&index| index < self.front).last();
+        self.select(previous.or_else(|| self.places().last()).unwrap_or(0));
+    }
+
+    /// The places of the tabs in this space.
+    pub fn places(&self) -> impl Iterator<Item = usize> {
+        let items = self.items.iter().enumerate();
+        items.filter(|(_, item)| item.space == self.space).map(|(index, _)| index)
+    }
+
+    pub fn space(&self) -> u32 {
+        self.space
+    }
+
+    /// Goes to another space, with a new tab if it has none.
+    pub fn go_to_space(&mut self, space: u32, new: impl FnOnce() -> T) {
+        match self.last_seen(|item| item.space == space) {
+            Some(index) => self.select(index),
+            None => {
+                self.space = space;
+                self.open_last(new());
+            }
+        }
+    }
+
+    /// Moves the tabs of spaces that are gone to the first space that is there. Returns whether
+    /// there were any.
+    pub fn keep_spaces(&mut self, spaces: &[u32]) -> bool {
+        let Some(&first) = spaces.first() else { return false };
+        let numbers = self.items.iter_mut().map(|item| &mut item.space).chain([&mut self.space]);
+        let mut moved = false;
+        for space in numbers.filter(|space| !spaces.contains(space)) {
+            *space = first;
+            moved = true;
+        }
+        moved
+    }
+
+    fn last_seen(&self, filter: impl Fn(&Item<T>) -> bool) -> Option<usize> {
+        let items = self.items.iter().enumerate().filter(|(_, item)| filter(item));
+        items.max_by_key(|(_, item)| item.seen).map(|(index, _)| index)
     }
 
     pub fn front_index(&self) -> usize {
         self.front
     }
 
+    pub fn get(&self, index: usize) -> Option<&T> {
+        self.items.get(index).map(|item| &item.tab)
+    }
+
     pub fn front(&self) -> Option<&T> {
-        self.items.get(self.front)
+        self.get(self.front)
     }
 
     pub fn front_mut(&mut self) -> Option<&mut T> {
-        self.items.get_mut(self.front)
+        self.items.get_mut(self.front).map(|item| &mut item.tab)
     }
 
-    pub fn iter(&self) -> std::slice::Iter<'_, T> {
-        self.items.iter()
+    /// The tabs of all spaces.
+    pub fn iter(&self) -> impl Iterator<Item = &T> {
+        self.items.iter().map(|item| &item.tab)
     }
 
-    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
-        self.items.iter_mut()
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.items.iter_mut().map(|item| &mut item.tab)
     }
 
     pub fn len(&self) -> usize {
@@ -90,7 +169,8 @@ mod tests {
         let mut names = names.chars();
         let mut tabs = Tabs::new(names.next().unwrap());
         names.for_each(|name| tabs.open(name));
-        tabs.select(tabs.iter().position(|name| *name == front).unwrap());
+        let front = tabs.iter().position(|name| *name == front);
+        tabs.select(front.unwrap());
         tabs
     }
 
@@ -136,5 +216,58 @@ mod tests {
         assert_eq!(tabs.front(), Some(&'a'));
         tabs.select_previous();
         assert_eq!(tabs.front(), Some(&'c'));
+    }
+
+    /// The tabs a and b in the space 0, and x and y in the space 7. The last one is in front.
+    fn two_spaces() -> Tabs<char> {
+        let mut tabs = tabs("ab", 'b');
+        tabs.go_to_space(7, || 'x');
+        tabs.open_last('y');
+        tabs
+    }
+
+    #[test]
+    fn a_space_brings_back_its_tab() {
+        let mut tabs = two_spaces();
+        assert_eq!((tabs.space(), tabs.places().collect()), (7, vec![2, 3]));
+        tabs.go_to_space(0, || unreachable!());
+        assert_eq!(tabs.front(), Some(&'b'));
+        tabs.open('c');
+        assert_eq!(tabs.places().collect::<Vec<_>>(), [0, 1, 2]);
+        tabs.go_to_space(7, || unreachable!());
+        assert_eq!(tabs.front(), Some(&'y'));
+    }
+
+    #[test]
+    fn next_and_previous_stay_in_the_space() {
+        let mut tabs = two_spaces();
+        tabs.select_next();
+        assert_eq!(tabs.front(), Some(&'x'));
+        tabs.select_previous();
+        assert_eq!(tabs.front(), Some(&'y'));
+    }
+
+    #[test]
+    fn closing_stays_in_the_space_as_long_as_it_has_tabs() {
+        let mut tabs = two_spaces();
+        tabs.go_to_space(0, || unreachable!());
+        tabs.close(1);
+        assert_eq!(tabs.front(), Some(&'a'));
+        tabs.close(0);
+        assert_eq!((tabs.front(), tabs.space()), (Some(&'y'), 7));
+        tabs.close(1);
+        tabs.close(0);
+        assert!(tabs.is_empty());
+        tabs.open_last('z');
+        assert_eq!((tabs.front(), tabs.space()), (Some(&'z'), 7));
+    }
+
+    #[test]
+    fn tabs_of_a_space_that_is_gone_move() {
+        let mut tabs = two_spaces();
+        assert!(!tabs.keep_spaces(&[0, 7]));
+        assert!(tabs.keep_spaces(&[0]));
+        assert_eq!((tabs.front(), tabs.space()), (Some(&'y'), 0));
+        assert_eq!(tabs.places().count(), 4);
     }
 }
