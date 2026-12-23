@@ -38,6 +38,10 @@ There is no sandbox on Linux. We only use Linux for testing.
 
 If a name led to the internet and later leads to a device in your network, for example because you joined the network of your office, it doesn't open until you restart Hedgewren. Without this rule, a website could lead its own name to one of your devices and send something there.
 
+## AI agents
+
+If you [let an AI agent use Hedgewren](AGENTS.md), a website can try to talk it into something. Hedgewren marks what comes from a website and leaves out most of what a person wouldn't see, but no AI resists every trick. The agent can't reach your cookies, bookmarks, clipboard or home network through the browser. What it knows from elsewhere, such as your files, it could still give away: opening an address is enough for that.
+
 ## Your own computer
 
 A harmful program that you run can read your bookmarks and settings, because Windows opens the encrypted file for every program of yours. A passphrase helps only while Hedgewren is closed. Such a program can also change Hedgewren itself, because it is installed in your own folder. Files that you download stay on the disk, and Hedgewren doesn't scan them for viruses.
