@@ -1,5 +1,5 @@
-//! The side of the window: the websites that someone opened last, what they keep in this space, and
-//! the open tabs.
+//! The side of the window. At the top is the space with its picture, then the way that someone took
+//! through websites, and the open tabs. At the bottom is what they keep, on sheets of paper.
 
 use std::sync::Arc;
 
@@ -11,14 +11,17 @@ use egui::{
 };
 use hedgewren_core::{Tabs, Url, site};
 
-use crate::chrome::{Action, AddressField, Sources, select_everything, side_controls};
+use crate::chrome::{
+    Action, AddressField, Sources, select_everything, side_controls, sidebar_button,
+};
 use crate::dots::{self, draw};
 use crate::icon::Icon;
 use crate::look::{self, CARD, CONTROL, LINE, faded, ground, ink, paper, picked, shade};
 use crate::memory::{Bookmark, Contents, Folder, Kept, Memory, Side, Space};
 use crate::mode::Mode;
-use crate::parts::{ROW_HEIGHT, focus_ring, icon_button, row, row_background, text, width};
-use crate::recent::{Recent, Site};
+use crate::parts::{BUTTON, ROW_HEIGHT, focus_ring, icon_button, row, row_background, text, width};
+use crate::recent::{self, Recent, Site};
+use crate::start::StartPage;
 use crate::tab::Tab;
 use crate::updates::Updates;
 
@@ -26,16 +29,27 @@ const WIDTH: f32 = 240.0;
 const WIDTHS: std::ops::RangeInclusive<f32> = 180.0..=360.0;
 /// The sidebar hides by itself if the page would get less than this.
 const ROOM_FOR_PAGE: f32 = 460.0;
-/// In a lower one, everything scrolls together. Otherwise there would be no room for the tabs.
-const LOW: f32 = 380.0;
-const TILES_PER_ROW: usize = 3;
-const TILE_HEIGHT: f32 = 44.0;
+/// How high the picture at the top is, and how much of it runs out into what is below.
+const PICTURE: f32 = 96.0;
+const RUN_OUT: f32 = 28.0;
+/// In a lower window, there is no picture.
+const TOO_LOW_FOR_PICTURE: f32 = 520.0;
+/// If less is left than this, everything scrolls together. Otherwise there would be no room for the
+/// tabs.
+const LOW: f32 = 260.0;
+/// The part of the room that what someone keeps can take from the tabs.
+const MOST_KEPT: f32 = 0.55;
 const GAP: f32 = 6.0;
 /// Between rows that belong together.
 const ROW_GAP: f32 = 2.0;
+/// How much of a sheet of paper is around the rows on it.
+const MARGIN: f32 = 4.0;
+/// How many pages a closed folio shows.
+const PEEKING: usize = 4;
 const ICON: f32 = 18.0;
-/// How much further in the pages of a folio are.
-const INDENT: f32 = 14.0;
+/// The room for one icon on a closed folio, and for the dot of one space.
+const PEEK_WIDTH: f32 = 24.0;
+const SPACE_WIDTH: f32 = 16.0;
 
 #[derive(Default)]
 pub struct Sidebar {
@@ -49,6 +63,8 @@ pub struct Sidebar {
     pub front: Option<&'static str>,
     /// The tab in front and the number of tabs, when the list last scrolled there.
     scrolled_to: Option<(usize, usize)>,
+    /// How high everything is that someone keeps.
+    kept_height: f32,
 }
 
 /// Something that someone just made.
@@ -82,7 +98,8 @@ struct PageRow<'a> {
     icon: Option<&'a Icon>,
     address: Option<&'a Url>,
     color: Color32,
-    indent: f32,
+    /// Whether the page is kept, so that its row lies on a sheet.
+    is_on_sheet: bool,
     is_front: bool,
     can_close: bool,
 }
@@ -104,6 +121,7 @@ impl Sidebar {
         self.asks_for_name = Some(Nameless::Space);
     }
 
+    /// Returns where its picture is, if that isn't drawn yet because the start page has it.
     #[expect(clippy::too_many_arguments, reason = "each one is a different part of the window")]
     pub fn show(
         &mut self,
@@ -111,11 +129,12 @@ impl Sidebar {
         tabs: &Tabs<Tab>,
         memory: &mut Memory,
         sources: &Sources,
+        start: &mut StartPage,
         address: &mut AddressField,
         letters: &mut look::MoreLetters,
         actions: &mut Vec<Action>,
-    ) {
-        let frame = Frame::new().fill(ground()).inner_margin(Margin::symmetric(10, 8));
+    ) -> Option<Rect> {
+        let frame = Frame::new().inner_margin(Margin::symmetric(10, 8));
         // Leave at least half of a narrow window to the page.
         let most = root.ctx().content_rect().width() / 2.0;
         let widths = *WIDTHS.start()..=most.clamp(*WIDTHS.start(), *WIDTHS.end());
@@ -124,72 +143,103 @@ impl Sidebar {
             Side::Right => Panel::right("sidebar on the right"),
         };
         let panel = panel.frame(frame).show_separator_line(false);
-        panel.resizable(true).default_size(WIDTH).size_range(widths).show(root, |ui| {
+        let panel = panel.resizable(true).default_size(WIDTH).size_range(widths).show(root, |ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+            let strip = self.picture(ui, start, memory);
             let spaces = memory.contents().spaces().to_vec();
             // Right after someone unlocked the file, the tabs can be in a space that isn't there.
             let space = spaces.iter().find(|space| space.id == tabs.space()).unwrap_or(&spaces[0]);
             let recent = sources.keeper.recent();
             let parts = &mut Parts { space, spaces: &spaces, tabs, memory, letters, actions };
 
-            let bottom = Panel::bottom("spaces").frame(Frame::NONE).show_separator_line(false);
-            bottom.resizable(false).show(ui, |ui| {
+            let bottom = Panel::bottom("bottom of the sidebar").frame(Frame::NONE);
+            bottom.show_separator_line(false).resizable(false).show(ui, |ui| {
                 update_button(ui, sources.updates, parts.actions);
                 self.bottom_row(ui, parts);
             });
+            self.title(ui, address.is_in_sidebar, parts);
             if let Some(tab) = tabs.front().filter(|_| address.is_in_sidebar) {
                 side_controls(ui, address, tab, space.id, parts.memory, parts.actions);
             }
-            let is_low = ui.available_height() < LOW;
-            if !is_low {
-                self.recent(ui, &recent, parts);
-            }
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                if is_low {
+            if ui.available_height() < LOW {
+                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     self.recent(ui, &recent, parts);
+                    self.tabs(ui, parts);
+                    ui.add_space(GAP);
+                    self.kept(ui, parts);
+                });
+                return strip;
+            }
+            self.recent(ui, &recent, parts);
+            let height = self.kept_height.min(ui.available_height() * MOST_KEPT);
+            let bottom = Panel::bottom("kept").frame(Frame::NONE).show_separator_line(false);
+            bottom.resizable(false).exact_size(height).show(ui, |ui| {
+                let area = ScrollArea::vertical().id_salt("kept").auto_shrink(false);
+                let height = area.show(ui, |ui| self.kept(ui, parts)).content_size.y;
+                if std::mem::replace(&mut self.kept_height, height) != height {
+                    // The panel only knows how high it has to be after it was drawn once.
+                    ui.ctx().request_discard("what someone keeps has another height");
                 }
-                self.kept(ui, parts);
-                let line = ui.allocate_exact_size(vec2(ui.available_width(), 5.0), Sense::hover());
-                ui.painter().hline(line.0.x_range(), line.0.center().y, Stroke::new(1.0, shade()));
-                self.tabs(ui, parts);
             });
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.tabs(ui, parts));
+            strip
         });
         show_carried(root);
+        panel.inner
     }
 
-    /// The websites that someone opened last. A place without one shows that something goes there,
-    /// and keeps everything below from moving when the first one comes.
+    /// Everything that is behind the sidebar. At the top, that is the place that this space is.
+    /// Returns where. On the start page, the large picture goes there.
+    fn picture(&self, ui: &mut Ui, start: &mut StartPage, memory: &Memory) -> Option<Rect> {
+        let all = ui.clip_rect();
+        let is_wanted = !memory.contents().look.hides_strip && start.scene(memory).is_some();
+        if !is_wanted || all.height() < TOO_LOW_FOR_PICTURE {
+            ui.painter().rect_filled(all, 0.0, ground());
+            return None;
+        }
+        let top = all.with_max_y(all.top() + PICTURE);
+        ui.painter().rect_filled(all.with_min_y(top.bottom()), 0.0, ground());
+        if self.front != Some("Start page") {
+            start.show_strip(ui.painter(), top, memory);
+        }
+        dots::rise(ui.painter(), top.with_min_y(top.bottom() - RUN_OUT), ground());
+        // The name stands where the picture has almost run out.
+        ui.add_space(top.bottom() - RUN_OUT / 4.0 - ui.cursor().top());
+        Some(top)
+    }
+
+    /// The websites that someone opened last, along the way that they took. The latest comes first.
     fn recent(&mut self, ui: &mut Ui, recent: &Recent, parts: &mut Parts) {
         if parts.memory.contents().look.hides_recent {
             return;
         }
         let sites = recent.sites();
-        let gaps = GAP * (TILES_PER_ROW - 1) as f32;
-        let width = (ui.available_width() - gaps) / TILES_PER_ROW as f32;
-        // egui rounds up otherwise, and a row that is too wide makes the whole sidebar wider.
-        let size = vec2(width.floor_ui(), TILE_HEIGHT);
-        for row in 0..sites.len().div_ceil(TILES_PER_ROW).max(1) {
-            ui.horizontal(|ui| {
-                for place in 0..TILES_PER_ROW {
-                    if let Some(site) = sites.get(row * TILES_PER_ROW + place) {
-                        self.recent_site(ui, size, site, parts);
-                    } else {
-                        let (rect, empty) = ui.allocate_exact_size(size, Sense::hover());
-                        dots::veil(ui.painter(), rect, shade());
-                        empty.on_hover_text("The websites that you open show up here.");
-                    }
-                }
-            });
+        let size = vec2(ui.available_width(), ROW_HEIGHT + 4.0);
+        let (row, empty) = ui.allocate_exact_size(size, Sense::hover());
+        if sites.is_empty() {
+            empty.on_hover_text("The websites that you open show up here.");
         }
-        ui.add_space(4.0);
+        let width = row.width() / recent::MOST as f32;
+        let center = |place: usize| row.left_center() + vec2(width * (place as f32 + 0.5), 0.0);
+        let room = |place: usize| if place < sites.len() { ICON / 2.0 + 5.0 } else { 0.0 };
+        for place in 1..recent::MOST {
+            let from = center(place - 1) + vec2(room(place - 1), 0.0);
+            dots::trail(ui.painter(), from, center(place).x - room(place), picked());
+        }
+        for (place, site) in sites.iter().enumerate() {
+            let place = Rect::from_center_size(center(place), vec2(width, row.height()));
+            self.recent_site(ui, place, site, parts);
+        }
     }
 
-    fn recent_site(&mut self, ui: &mut Ui, size: Vec2, recent: &Site, parts: &mut Parts) {
+    fn recent_site(&mut self, ui: &mut Ui, rect: Rect, recent: &Site, parts: &mut Parts) {
         let Site { address, title, .. } = recent;
         let host = address.host_str().unwrap_or_default();
-        let (rect, tile) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let id = Id::new(("recent", address.as_str()));
+        let tile = ui.interact(rect, id, Sense::click_and_drag());
         tile.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, host));
-        row_background(ui, &tile, rect, Some(if tile.hovered() { paper() } else { shade() }));
+        let back = Rect::from_center_size(rect.center(), Vec2::splat(ROW_HEIGHT));
+        row_background(ui, &tile, back, tile.hovered().then_some(shade()));
         icon(ui, rect.center(), recent.icon.as_ref(), site(address));
 
         let name = if title.is_empty() { host } else { title };
@@ -217,71 +267,122 @@ impl Sidebar {
         tile.on_hover_text(if name == host { name.to_owned() } else { format!("{name}\n{host}") });
     }
 
-    /// The name of the space, with its bookmarks and folios.
+    /// What someone keeps in this space: pages without a folio on the first sheet, and then every
+    /// folio on its own one.
     fn kept(&mut self, ui: &mut Ui, parts: &mut Parts) {
         let space = parts.space.id;
         let bookmarks: Vec<_> = parts.memory.contents().bookmarks_in(space).cloned().collect();
         let folders: Vec<_> = parts.memory.contents().folders(space).cloned().collect();
+        ui.spacing_mut().item_spacing.y = GAP;
 
-        let area = ui.scope(|ui| {
-            self.title(ui, parts);
-            ui.spacing_mut().item_spacing.y = ROW_GAP;
-            for bookmark in bookmarks.iter().filter(|bookmark| bookmark.folder.is_empty()) {
-                self.bookmark(ui, bookmark, parts);
-            }
-            if bookmarks.is_empty() && folders.is_empty() && parts.memory.is_open() {
-                hint(
-                    ui,
-                    8.0,
-                    match parts.memory.mode() {
-                        Mode::CleanSlate => "Ctrl+D keeps a page until you close.",
-                        _ => "Ctrl+D keeps a page here.",
-                    },
-                );
-            }
-        });
-        take_in(ui, area.response.rect, "", parts.actions);
+        let loose: Vec<_> = bookmarks.iter().filter(|page| page.folder.is_empty()).collect();
+        if !loose.is_empty() {
+            let sheet = sheet(ui, |ui| {
+                ui.add_space(MARGIN + dots::FOLD.len() as f32);
+                for bookmark in &loose {
+                    self.bookmark(ui, bookmark, parts);
+                }
+                ui.add_space(MARGIN);
+            });
+            take_in(ui, sheet, "", parts.actions);
+        } else if folders.is_empty() && parts.memory.is_open() {
+            hint(
+                ui,
+                match parts.memory.mode() {
+                    Mode::CleanSlate => "Ctrl+D keeps a page until you close.",
+                    _ => "Ctrl+D keeps a page here.",
+                },
+            );
+        } else if DragAndDrop::has_payload_of_type::<Carried>(ui.ctx()) {
+            // Otherwise nobody could take a page out of the last folio.
+            let rect = hint(ui, "Keep it without a folio");
+            take_in(ui, rect, "", parts.actions);
+        }
 
         for folder in &folders {
-            let area = ui.scope(|ui| {
-                ui.spacing_mut().item_spacing.y = ROW_GAP;
-                self.folder(ui, folder, parts);
-                let pages = bookmarks.iter().filter(|bookmark| bookmark.folder == folder.name);
-                for bookmark in pages.clone() {
+            let pages: Vec<_> =
+                bookmarks.iter().filter(|bookmark| bookmark.folder == folder.name).collect();
+            let sheet = sheet(ui, |ui| {
+                self.folder(ui, folder, &pages, parts);
+                let header = ui.min_rect().bottom();
+                for bookmark in &pages {
                     // Nobody should wonder where the page is that they see.
                     let is_front = tab_of(parts.tabs, bookmark) == Some(parts.tabs.front_index());
                     if folder.is_open || is_front {
                         self.bookmark(ui, bookmark, parts);
                     }
                 }
-                if folder.is_open && pages.count() == 0 {
-                    hint(ui, 34.0, "Drag a tab here.");
+                if folder.is_open && pages.is_empty() {
+                    hint(ui, "Drag a page here.");
+                }
+                if ui.min_rect().bottom() > header {
+                    ui.add_space(MARGIN);
                 }
             });
-            take_in(ui, area.response.rect, &folder.name, parts.actions);
+            if !folder.is_open {
+                pile(ui, sheet, pages.len());
+            }
+            take_in(ui, sheet, &folder.name, parts.actions);
+        }
+        self.new_folder(ui, parts);
+    }
+
+    /// Makes a folio when someone clicks here, or lets go of a page.
+    fn new_folder(&mut self, ui: &mut Ui, parts: &mut Parts) {
+        let Parts { space, memory, actions, .. } = parts;
+        if !memory.is_open() {
+            return;
+        }
+        let (rect, new) = row(ui, false, 0.0);
+        new.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "New folio"));
+        let center = pos2(rect.left() + 18.0, rect.center().y);
+        draw(ui.painter(), center, faded(), dots::FOLIO);
+        text(ui, rect.with_min_x(rect.left() + 34.0), "New folio", look::row(), faded());
+        let new = new.on_hover_text("Keeps pages together. You can also drag one here.");
+
+        let carried = let_go(ui, rect);
+        if new.clicked() || carried.is_some() {
+            let Some(folder) = memory.add_folder(space.id) else { return };
+            self.asks_for_name = Some(Nameless::Folder(folder.clone()));
+            if let Some(Carried { page, tab }) = carried {
+                actions.push(Action::Keep { page, folder, tab });
+            }
+            ui.ctx().request_repaint();
         }
     }
 
-    /// The name of the space, which opens a menu for it, and the button for a new folio.
-    fn title(&mut self, ui: &mut Ui, parts: &mut Parts) {
-        let Parts { space, spaces, memory, letters, .. } = parts;
+    /// The name of the space, which opens a menu for it, and one dot for every space.
+    fn title(&mut self, ui: &mut Ui, can_hide: bool, parts: &mut Parts) {
+        let Parts { space, spaces, memory, letters, actions, .. } = parts;
         let is_open = memory.is_open();
         ui.horizontal(|ui| {
-            let size = vec2(ui.available_width() - ROW_HEIGHT - GAP, ROW_HEIGHT);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let dots = if spaces.len() > 1 { spaces.len() as f32 * SPACE_WIDTH } else { 0.0 };
+            let dots = dots.min(ui.available_width() / 2.0);
+            let button = if can_hide { BUTTON } else { 0.0 };
+            let room = ui.available_width() - dots - button;
+            letters.load_for(ui.ctx(), &space.name);
+            let wide = width(ui, &space.name, look::printed_name()) + 36.0;
             let sense = if is_open { Sense::click() } else { Sense::hover() };
+            let size = vec2(wide.min(room).round_ui(), ROW_HEIGHT);
             let (rect, title) = ui.allocate_exact_size(size, sense);
             let name = format!("Space {}", space.name);
             title.widget_info(|| WidgetInfo::labeled(WidgetType::Button, is_open, &name));
             row_background(ui, &title, rect, title.hovered().then_some(shade()));
-            letters.load_for(ui.ctx(), &space.name);
-            let place = rect.shrink2(vec2(8.0, 0.0));
-            text(ui, place, &space.name, look::bold(look::row()), faded());
-
-            let help = "New folio, to keep pages together";
-            if icon_button(ui, help, is_open, dots::NEW_FOLDER).clicked() {
-                self.asks_for_name = memory.add_folder(space.id).map(Nameless::Folder);
-                ui.ctx().request_repaint();
+            let place = rect.with_min_x(rect.left() + 8.0).with_max_x(rect.right() - 24.0);
+            text(ui, place, &space.name, look::printed_name(), ink());
+            if is_open {
+                let center = pos2(rect.right() - 14.0, rect.center().y);
+                draw(ui.painter(), center, faded(), dots::SMALL_DOWN);
             }
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                if can_hide {
+                    sidebar_button(ui, false, actions);
+                }
+                if spaces.len() > 1 {
+                    space_dots(ui, dots, space.id, spaces, letters, actions);
+                }
+            });
             if !is_open {
                 return;
             }
@@ -296,8 +397,12 @@ impl Sidebar {
                 {
                     memory.rename_space(space.id, &name);
                 }
+                ui.separator();
+                if ui.button("New space").clicked() {
+                    actions.push(Action::NewSpace);
+                    ui.close();
+                }
                 if let Some(next) = spaces.iter().find(|other| other.id != space.id) {
-                    ui.separator();
                     if ui.button("Remove this space").clicked() {
                         memory.remove_space(space.id);
                         ui.close();
@@ -321,7 +426,7 @@ impl Sidebar {
             icon: tab.and_then(Tab::icon).or(bookmark.icon.as_ref()),
             address: Some(address),
             color: if tab.is_some_and(|tab| !tab.is_loading()) { ink() } else { faded() },
-            indent: if folder.is_empty() { 0.0 } else { INDENT },
+            is_on_sheet: true,
             is_front,
             can_close: tab.is_some(),
         };
@@ -402,28 +507,39 @@ impl Sidebar {
         chosen.or(new.filter(|name| !name.trim().is_empty()))
     }
 
-    fn folder(&mut self, ui: &mut Ui, folder: &Folder, parts: &mut Parts) {
+    /// The upper end of a folio: its name, and what is in it as long as it is closed.
+    fn folder(&mut self, ui: &mut Ui, folder: &Folder, pages: &[&Bookmark], parts: &mut Parts) {
         let Folder { name, is_open, .. } = folder;
-        let Parts { space, memory, letters, .. } = parts;
-        letters.load_for(ui.ctx(), name);
-        let (rect, row) = row(ui, false, 0.0);
+        parts.letters.load_for(ui.ctx(), name);
+        let size = vec2(ui.available_width(), ROW_HEIGHT + 4.0);
+        let (rect, row) = ui.allocate_exact_size(size, Sense::click());
         row.widget_info(|| {
             WidgetInfo::selected(WidgetType::CollapsingHeader, true, *is_open, name)
         });
-        let (front, line) = if *is_open {
-            (dots::OPEN_FOLDER_FRONT, dots::OPEN_FOLDER)
-        } else {
-            (dots::FOLDER_FRONT, dots::FOLDER)
-        };
-        let center = pos2(rect.left() + 18.0, rect.center().y);
-        draw(ui.painter(), center, picked(), front);
-        draw(ui.painter(), center, ink(), line);
-        let place = rect.with_min_x(rect.left() + 34.0).with_max_x(rect.right() - 8.0);
+        row_background(ui, &row, rect, row.hovered().then_some(picked()));
+        // Room for the folded corner.
+        let mut right = rect.right() - 16.0;
+        if !is_open {
+            let hidden = if pages.len() > PEEKING { pages.len() - PEEKING + 1 } else { 0 };
+            if hidden > 0 {
+                let count = format!("+{hidden}");
+                right -= width(ui, &count, look::small());
+                text(ui, rect.with_min_x(right), &count, look::small(), faded());
+                right -= 4.0;
+            }
+            for bookmark in pages[..pages.len() - hidden].iter().rev() {
+                right -= PEEK_WIDTH;
+                let place = Rect::from_min_size(pos2(right, rect.top()), vec2(PEEK_WIDTH, size.y));
+                peek(ui, place, bookmark, parts);
+            }
+        }
+        let place = rect.with_min_x(rect.left() + 14.0).with_max_x(right - 4.0);
         text(ui, place, name, look::bold(look::row()), ink());
+
+        let Parts { space, memory, .. } = parts;
         if row.clicked() {
             memory.toggle_folder(space.id, name);
         }
-
         let mut popup = menu(Popup::context_menu(&row).anchor(rect), ui);
         let is_new = |what: &mut Nameless| *what == Nameless::Folder(name.clone());
         if self.asks_for_name.take_if(is_new).is_some() {
@@ -444,19 +560,9 @@ impl Sidebar {
         });
     }
 
-    /// The button for a new tab, and the tabs that aren't in a place of their own above.
+    /// The tabs that aren't in a place of their own below.
     fn tabs(&mut self, ui: &mut Ui, parts: &mut Parts) {
         ui.spacing_mut().item_spacing.y = ROW_GAP;
-        let is_front = self.front == Some("Start page");
-        let (rect, new) = row(ui, is_front, 0.0);
-        new.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, is_front, "New tab"));
-        let color = if is_front { ink() } else { faded() };
-        draw(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), color, dots::PLUS);
-        text(ui, rect.with_min_x(rect.left() + 34.0), "New Tab", look::row(), color);
-        if new.on_hover_text("New tab (Ctrl+T)").clicked() {
-            parts.actions.push(Action::NewTab);
-        }
-
         for index in loose_tabs(parts.tabs, parts.memory.contents()) {
             let Some(tab) = parts.tabs.get(index) else { continue };
             let is_front = index == parts.tabs.front_index();
@@ -468,7 +574,7 @@ impl Sidebar {
                 icon: tab.icon(),
                 address: address.as_ref(),
                 color: if tab.is_loading() { faded() } else { ink() },
-                indent: 0.0,
+                is_on_sheet: false,
                 is_front,
                 can_close: true,
             };
@@ -548,15 +654,34 @@ impl Sidebar {
         self.typing.take().map(|(_, name)| name)
     }
 
-    /// Settings, history, one dot for every space, and the button for a new one.
+    /// The buttons for a new tab, the history and the settings.
     fn bottom_row(&self, ui: &mut Ui, parts: &mut Parts) {
-        let Parts { space: current, spaces, memory, letters, actions, .. } = parts;
-        ui.add_space(4.0);
+        let Parts { memory, actions, .. } = parts;
+        ui.add_space(GAP);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
+            let size = vec2(ui.available_width() - 2.0 * BUTTON - GAP, BUTTON);
+            let (rect, new) = ui.allocate_exact_size(size, Sense::click());
+            let is_front = self.front == Some("Start page");
+            new.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, is_front, "New tab"));
+            let fill = match (is_front, new.hovered()) {
+                (true, _) => paper(),
+                (false, true) => picked(),
+                (false, false) => shade(),
+            };
+            row_background(ui, &new, rect, Some(fill));
+            draw(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), ink(), dots::PLUS);
+            text(ui, rect.with_min_x(rect.left() + 34.0), "New tab", look::row(), ink());
+            if is_front {
+                wren(ui, rect.right_bottom() - vec2(10.0, 0.0));
+            }
+            if new.on_hover_text("New tab (Ctrl+T)").clicked() {
+                actions.push(Action::NewTab);
+            }
+            ui.add_space(GAP);
             for (name, help, is_enabled, icon, action) in [
-                ("Settings", "Settings (Ctrl+,)", true, dots::SLIDERS, Action::Settings),
                 ("History", "History (Ctrl+H)", memory.is_open(), dots::CLOCK, Action::History),
+                ("Settings", "Settings (Ctrl+,)", true, dots::SLIDERS, Action::Settings),
             ] {
                 let back = ui.painter().add(Shape::Noop);
                 let button = icon_button(ui, help, is_enabled, icon);
@@ -567,41 +692,111 @@ impl Sidebar {
                     actions.push(action);
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                if icon_button(ui, "New space", memory.is_open(), dots::PLUS).clicked() {
-                    actions.push(Action::NewSpace);
-                }
-                let room = ui.available_width();
-                let width = (room / spaces.len() as f32).min(18.0);
-                let (rect, _) = ui.allocate_exact_size(vec2(room, 32.0), Sense::hover());
-                let left = rect.center().x - width * spaces.len() as f32 / 2.0;
-                for (index, space) in spaces.iter().enumerate() {
-                    let corner = pos2(left + width * index as f32, rect.top());
-                    let place = Rect::from_min_size(corner, vec2(width, rect.height()));
-                    let dot = ui.interact(place, Id::new(("space", space.id)), Sense::click());
-                    let is_current = space.id == current.id;
-                    dot.widget_info(|| {
-                        WidgetInfo::selected(WidgetType::RadioButton, true, is_current, &space.name)
-                    });
-                    let color = if is_current { ink() } else { faded().gamma_multiply(0.45) };
-                    let radius = if dot.hovered() { 4.5 } else { 3.5 };
-                    ui.painter().circle_filled(place.center(), radius, color);
-                    focus_ring(ui, &dot, place);
-                    letters.load_for(ui.ctx(), &space.name);
-                    if dot.on_hover_text(&space.name).clicked() {
-                        actions.push(Action::GoToSpace(space.id));
-                    }
-                }
-            });
         });
     }
+}
+
+/// One dot for every space, to go there.
+fn space_dots(
+    ui: &mut Ui,
+    room: f32,
+    current: u32,
+    spaces: &[Space],
+    letters: &mut look::MoreLetters,
+    actions: &mut Vec<Action>,
+) {
+    let (rect, _) = ui.allocate_exact_size(vec2(room.floor_ui(), ROW_HEIGHT), Sense::hover());
+    let width = rect.width() / spaces.len() as f32;
+    for (index, space) in spaces.iter().enumerate() {
+        let corner = pos2(rect.left() + width * index as f32, rect.top());
+        let place = Rect::from_min_size(corner, vec2(width, rect.height()));
+        let dot = ui.interact(place, Id::new(("space", space.id)), Sense::click());
+        let is_current = space.id == current;
+        dot.widget_info(|| {
+            WidgetInfo::selected(WidgetType::RadioButton, true, is_current, &space.name)
+        });
+        let color = if is_current { ink() } else { faded().gamma_multiply(0.45) };
+        let radius = if dot.hovered() { 4.5 } else { 3.5 };
+        ui.painter().circle_filled(place.center(), radius, color);
+        focus_ring(ui, &dot, place);
+        letters.load_for(ui.ctx(), &space.name);
+        if dot.on_hover_text(&space.name).clicked() {
+            actions.push(Action::GoToSpace(space.id));
+        }
+    }
+}
+
+/// Draws a sheet of paper under `contents`, with a folded corner. Returns where it is.
+fn sheet(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) -> Rect {
+    let back = ui.painter().add(Shape::Noop);
+    let area = ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        contents(ui);
+    });
+    let sheet = area.response.rect;
+    ui.painter().set(back, Shape::rect_filled(sheet, CARD, shade()));
+    let corner = sheet.right_top() + vec2(-6.0, 6.0);
+    draw(ui.painter(), corner, ground(), dots::FOLD_GAP);
+    draw(ui.painter(), corner, picked(), dots::FOLD);
+    sheet
+}
+
+/// The edges of more sheets below a closed folio, if there is more than one page in it.
+fn pile(ui: &mut Ui, sheet: Rect, pages: usize) {
+    let more = usize::from(pages > 1) + usize::from(pages > PEEKING);
+    for layer in 0..more {
+        let (left, top) = (4.0 * (layer + 1) as f32, 2.0 + 4.0 * layer as f32);
+        let corner = sheet.left_bottom() + vec2(left, top);
+        let edge = Rect::from_min_size(corner, vec2(sheet.width() - 2.0 * left, LINE));
+        ui.painter().rect_filled(edge, 0.0, shade());
+    }
+    if more > 0 {
+        ui.add_space(4.0 * more as f32 - GAP + 4.0);
+    }
+}
+
+/// The icon of a page that looks out of its closed folio.
+fn peek(ui: &mut Ui, place: Rect, bookmark: &Bookmark, parts: &mut Parts) {
+    let Bookmark { address, .. } = bookmark;
+    let name = name(bookmark);
+    let tab = tab_of(parts.tabs, bookmark).and_then(|index| parts.tabs.get(index));
+    let id = Id::new(("page in a closed folio", address.as_str(), bookmark.folder.as_str()));
+    let page = ui.interact(place, id, Sense::click());
+    page.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, name));
+    if page.hovered() {
+        let tile = place.shrink2(vec2(0.0, 6.0));
+        ui.painter().rect_filled(tile, CONTROL, paper());
+    }
+    focus_ring(ui, &page, place);
+    let picture = tab.and_then(Tab::icon).or(bookmark.icon.as_ref());
+    icon(ui, place.center(), picture, site(address));
+    if page.clicked() {
+        parts.actions.push(Action::OpenBookmark(address.clone()));
+    } else if page.middle_clicked() {
+        parts.actions.push(Action::OpenInNewTab(address.clone()));
+    }
+    parts.letters.load_for(ui.ctx(), name);
+    page.on_hover_text(name);
+}
+
+/// The wren sits on what is in front. `end` is where its tail ends and what it stands on.
+fn wren(ui: &Ui, end: Pos2) {
+    draw(ui.painter(), end - vec2(8.0, 8.0), faded(), dots::WREN);
 }
 
 impl PageRow<'_> {
     /// Returns the row, and whether someone closes it.
     fn show(&self, ui: &mut Ui) -> (Response, bool) {
-        let (rect, response) = row(ui, self.is_front, self.indent);
-        let response = response.interact(Sense::click_and_drag());
+        let size = vec2(ui.available_width(), ROW_HEIGHT);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let (rect, hovered) = if self.is_on_sheet {
+            (rect.shrink2(vec2(MARGIN, 0.0)), picked())
+        } else {
+            (rect, shade())
+        };
+        let fill =
+            if self.is_front { Some(paper()) } else { response.hovered().then_some(hovered) };
+        row_background(ui, &response, rect, fill);
         let mut right = rect.right() - 8.0;
         let mut closes = false;
         if self.can_close {
@@ -612,7 +807,7 @@ impl PageRow<'_> {
             close.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
             if self.is_front || response.hovered() || close.hovered() || close.has_focus() {
                 if close.hovered() {
-                    let fill = if self.is_front { shade() } else { ground() };
+                    let fill = if self.is_front { shade() } else { paper() };
                     ui.painter().rect_filled(place, CONTROL, fill);
                 }
                 focus_ring(ui, &close, place);
@@ -620,6 +815,10 @@ impl PageRow<'_> {
                 right = place.left() - 4.0;
             }
             closes = close.clicked();
+        }
+        if self.is_front {
+            wren(ui, pos2(right, rect.bottom()));
+            right -= 22.0;
         }
         let center = pos2(rect.left() + 18.0, rect.center().y);
         icon(ui, center, self.icon, self.address.and_then(site));
@@ -654,8 +853,8 @@ pub fn order(tabs: &Tabs<Tab>, contents: &Contents) -> Vec<usize> {
         let bookmarks = contents.bookmarks_in(space);
         bookmarks.filter(move |bookmark| bookmark.folder == folder)
     });
-    let mut order: Vec<_> = kept.filter_map(|bookmark| tab_of(tabs, bookmark)).collect();
-    order.extend(loose_tabs(tabs, contents));
+    let mut order = loose_tabs(tabs, contents);
+    order.extend(kept.filter_map(|bookmark| tab_of(tabs, bookmark)));
     order
 }
 
@@ -685,24 +884,31 @@ fn show_carried(ui: &mut Ui) {
 
 /// Puts a page into this folder if someone lets go of it in `area`.
 fn take_in(ui: &Ui, area: Rect, folder: &str, actions: &mut Vec<Action>) {
-    if !DragAndDrop::has_payload_of_type::<Carried>(ui.ctx()) || !ui.rect_contains_pointer(area) {
-        return;
-    }
-    let line = Stroke::new(LINE, ink());
-    ui.painter().rect_stroke(area, CARD, line, StrokeKind::Inside);
-    if ui.input(|input| input.pointer.any_released())
-        && let Some(carried) = DragAndDrop::take_payload::<Carried>(ui.ctx())
-    {
-        let Carried { page, tab } = Arc::unwrap_or_clone(carried);
+    if let Some(Carried { page, tab }) = let_go(ui, area) {
         actions.push(Action::Keep { page, folder: folder.to_owned(), tab });
     }
 }
 
-/// Says what goes in an empty place.
-fn hint(ui: &mut Ui, left: f32, words: &str) {
+/// Shows that a page can go to `area` while someone drags one there, and returns it when they let
+/// go.
+fn let_go(ui: &Ui, area: Rect) -> Option<Carried> {
+    if !DragAndDrop::has_payload_of_type::<Carried>(ui.ctx()) || !ui.rect_contains_pointer(area) {
+        return None;
+    }
+    let line = Stroke::new(LINE, ink());
+    ui.painter().rect_stroke(area, CARD, line, StrokeKind::Inside);
+    if !ui.input(|input| input.pointer.any_released()) {
+        return None;
+    }
+    DragAndDrop::take_payload::<Carried>(ui.ctx()).map(Arc::unwrap_or_clone)
+}
+
+/// Says what goes in an empty place. Returns where that is.
+fn hint(ui: &mut Ui, words: &str) -> Rect {
     let size = vec2(ui.available_width(), ROW_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    text(ui, rect.with_min_x(rect.left() + left), words, look::small(), faded());
+    text(ui, rect.with_min_x(rect.left() + 14.0), words, look::small(), faded());
+    rect
 }
 
 fn update_button(ui: &mut Ui, updates: &Updates, actions: &mut Vec<Action>) {
@@ -736,7 +942,12 @@ pub fn icon(ui: &Ui, center: Pos2, icon: Option<&Icon>, site: Option<&str>) {
     }
     if let Some(icon) = icon {
         let everything = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-        ui.painter().image(icon.texture(ui.ctx()), rect, everything, Color32::WHITE);
+        let mut place = rect;
+        if !icon.stands_out(ground()) {
+            ui.painter().rect_filled(rect, CONTROL, ink());
+            place = rect.shrink(2.0);
+        }
+        ui.painter().image(icon.texture(ui.ctx()), place, everything, Color32::WHITE);
         return;
     }
     ui.painter().rect_filled(rect, CONTROL, faded());

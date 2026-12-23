@@ -52,11 +52,12 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - If Servo refuses to follow a redirect, for example the 21st in a row, the page hears about it. It waited forever.
   - The browser hears the address that a redirect leads to, and who asked: the person, a page, or a website that wants something from the person's own computer or network. It blocks the last kind, and it lets only the person open the page of a tracker. If an address on the internet leads to the person's own network, its owner asked and not the person.
   - A device at home can have a name on the internet, as many storage boxes do. If the rules allow a request to a name that the browser has not seen before, it looks up the name and asks again if it leads home. A name that ever led to the internet leads nowhere else until the browser restarts, because its owner could lead it to a device after the check. If nobody finds the name, the request ends there. After 50,000 names, every new one counts as being on the internet, so that no page can fill the memory with names.
-  - The gate drops the request for `/favicon.ico` that Servo makes for every page without an icon. The sidebar shows a letter for such a page, and even the empty page in place of a blocked one asked the site for the icon.
+  - Servo asks for `/favicon.ico` if a page names no icon. The browser cancels that for the empty page in place of a blocked one, because the site would learn from it that someone wanted to go there.
+  - An icon can be an SVG. Servo waits for the drawing of one, but nothing tells it when it is done, so a website such as GitHub had no icon. `image_cache.rs` now draws a picture of that size at once.
   - The gate refuses a request in the name of a tab that the page process has no part in. Otherwise a hacked page could show a file or an error in another tab.
 - **Not there yet:** the `download` attribute of links (its name is ignored, and a file that a tab can show opens in the tab), "Save link as", and going on after a broken connection.
-- **Tests:** `crates/gate`, `crates/core/src/files.rs`, and the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`.
-- **Delete it when:** Servo tells its host about downloads, failed pages, redirects and who asked.
+- **Tests:** `crates/gate`, `crates/core/src/files.rs`, the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`, and `crates/engine/tests/icons.rs`.
+- **Delete it when:** Servo tells its host about downloads, failed pages, redirects and who asked, and uses icons that are an SVG.
 
 ## 5. Page processes start in a container
 

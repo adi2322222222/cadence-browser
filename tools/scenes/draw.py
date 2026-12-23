@@ -7,7 +7,7 @@ Needs numpy, numba and Pillow, and takes about a minute for each scene:
 
 A file holds no colours, only which of 12 inks every dot gets: 8 from dark to light, then 4 of the
 accent. The browser has the colours, in `crates/shell/src/inks.rs`. `small.png` has all scenes one
-below the other, for the choice between them.
+below the other, for the choice between them. Run `strips.py` after a change, for the sidebar.
 """
 
 import sys

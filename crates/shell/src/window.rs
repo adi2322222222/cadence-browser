@@ -228,7 +228,7 @@ impl Browser {
     fn move_through_tabs(&mut self, steps: isize) {
         let order = sidebar::order(&self.tabs, self.memory.contents());
         let front = order.iter().position(|&index| index == self.tabs.front_index());
-        // The start page is above the first tab.
+        // From the start page, it goes to the first tab, or back to the last one.
         let next = match front {
             Some(front) => front as isize + steps,
             None => steps.min(0),
@@ -660,7 +660,8 @@ impl Browser {
             self.title = title;
         }
 
-        self.chrome.set_colours(&self.ui.egui_ctx, &self.memory, self.is_dark());
+        let space = self.tabs.space();
+        self.chrome.set_colours(&self.ui.egui_ctx, &self.memory, space, self.is_dark());
         #[cfg(windows)]
         self.colour_title_bar();
 

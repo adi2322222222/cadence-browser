@@ -86,6 +86,8 @@ pub struct Look {
     pub title: Title,
     pub bar: Bar,
     pub side: Side,
+    /// Whether the sidebar leaves out its picture.
+    pub hides_strip: bool,
     /// Whether the sidebar leaves out the websites that someone opened last.
     pub hides_recent: bool,
 }

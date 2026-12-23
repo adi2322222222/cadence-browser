@@ -3,8 +3,10 @@
 
 use std::time::Duration;
 
+use egui::layers::ShapeIdx;
 use egui::{
-    Align, CentralPanel, Context, Frame, Id, Layout, Margin, Panel, RichText, ScrollArea, Ui, vec2,
+    Align, CentralPanel, Context, Frame, Id, Layout, Margin, Painter, Panel, Rect, RichText,
+    ScrollArea, Ui, vec2,
 };
 use hedgewren_vault::Error;
 use zeroize::Zeroizing;
@@ -81,7 +83,9 @@ impl StartPage {
         self.aside = Aside::Nothing;
     }
 
-    pub fn set_colours(&self, ctx: &Context, look: &Look, is_dark: bool) {
+    /// `space` is the place of the current space among all of them.
+    pub fn set_colours(&mut self, ctx: &Context, look: &Look, space: usize, is_dark: bool) {
+        self.scenery.space = space;
         let is_night = match look.light {
             Light::Day => false,
             Light::Night => true,
@@ -99,20 +103,45 @@ impl StartPage {
         self.scenery.title().is_some()
     }
 
-    /// Draws the scenery behind everything else that `show` puts there.
-    pub fn show_scene(&mut self, root: &Ui, memory: &Memory) {
+    /// The scene of the current space, if there is one.
+    pub fn scene(&self, memory: &Memory) -> Option<usize> {
+        self.scenery.scene(&memory.contents().look)
+    }
+
+    /// Draws a wide view of the scene, for the top of the sidebar.
+    pub fn show_strip(&mut self, painter: &Painter, area: Rect, memory: &Memory) {
+        if let Some(scene) = self.scene(memory) {
+            self.scenery.show_strip(painter, area, scene, look::colours());
+        }
+    }
+
+    /// Draws the scenery behind everything else that `show` puts there, and behind `strip`, which
+    /// is the top of the sidebar. `back` is the place for it below what is already drawn.
+    pub fn show_scene(&mut self, root: &Ui, back: ShapeIdx, strip: Option<Rect>, memory: &Memory) {
         let area = root.available_rect_before_wrap();
-        let look = &memory.contents().look;
-        match self.scenery.scene(look).filter(|_| self.is_start(memory)) {
+        match self.scene(memory).filter(|_| self.is_start(memory)) {
             Some(scene) => {
-                self.scenery.show(root.painter(), area, scene, look::colours());
+                let all = strip.map_or(area, |strip| area.union(strip));
+                let painter = root.painter().with_clip_rect(all);
+                if let Some(scene) = self.scenery.show(&painter, all, scene, look::colours()) {
+                    painter.set(back, scene);
+                }
                 // The colour of what is next to the picture runs out into it.
                 let window = root.ctx().content_rect();
-                if area.left() > window.left() {
-                    dots::edge(root.painter(), area, true, ground());
-                }
-                if area.right() < window.right() {
-                    dots::edge(root.painter(), area, false, ground());
+                for from_left in [true, false] {
+                    let is_there = if from_left {
+                        area.left() > window.left()
+                    } else {
+                        area.right() < window.right()
+                    };
+                    let is_strip = strip
+                        .is_some_and(|strip| (strip.center().x < area.center().x) == from_left);
+                    let top =
+                        if is_strip { strip.map_or(0.0, |strip| strip.bottom()) } else { 0.0 };
+                    if is_there {
+                        let area = area.with_min_y(area.top().max(top));
+                        dots::edge(root.painter(), area, from_left, ground());
+                    }
                 }
             }
             None => {

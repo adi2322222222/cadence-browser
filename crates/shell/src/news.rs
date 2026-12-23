@@ -29,17 +29,17 @@ pub const VERSIONS: &[Version] = &[
         number: "0.0.4",
         changes: &[
             Change {
-                icon: dots::FOLDER,
+                icon: dots::FOLIO,
                 what: "Folios",
-                how: "A folio keeps pages together. Make one with the button next to the name of \
-                      your space, and drag tabs into it.",
+                how: "A folio keeps pages together, like a folder. Drag a tab onto New folio in \
+                      the sidebar to make one.",
                 offers_look: false,
             },
             Change {
                 icon: dots::SIDEBAR,
-                what: "A calmer sidebar",
-                how: "The websites you opened last are icons at the top. A page that you keep has \
-                      one row, whether or not it is open.",
+                what: "Every space is a place",
+                how: "Each one has a picture and colours of its own at the top of the sidebar. \
+                      Below are the websites you opened last, now with their real icons.",
                 offers_look: false,
             },
             Change {

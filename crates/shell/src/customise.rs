@@ -97,6 +97,10 @@ pub fn choices(ui: &mut Ui, look: &mut Look, scenery: &mut Scenery) {
     ui.add_space(8.0);
     ui.label(look::heading("Sidebar"));
     segments(ui, &mut look.side, &[(Side::Left, "Left"), (Side::Right, "Right")]);
+    let mut shows_strip = !look.hides_strip;
+    if look.picture != Picture::Nothing && check(ui, &mut shows_strip, "Picture at the top") {
+        look.hides_strip = !shows_strip;
+    }
     let mut shows_recent = !look.hides_recent;
     if check(ui, &mut shows_recent, "Icons of the websites you opened last") {
         look.hides_recent = !shows_recent;

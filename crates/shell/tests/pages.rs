@@ -186,7 +186,6 @@ fn only_the_person_can_open_the_page_of_a_tracker() {
     assert!(stdout(&output).contains("a tracker"));
 }
 
-/// Servo asked for the icon of every page, even of the empty one in place of a blocked page.
 #[test]
 fn a_page_with_a_film_finishes_loading() {
     // The start of a film. A player would wait for the rest.
@@ -199,11 +198,16 @@ fn a_page_with_a_film_finishes_loading() {
     assert_eq!(site.paths(), ["/"]);
 }
 
+/// Servo asks for the icon of every page that names none, even of the empty one in place of a
+/// blocked page.
 #[test]
 fn a_blocked_page_asks_for_nothing() {
-    let site = Site::answering(|request| {
+    let tracker = Site::new("");
+    let to_tracker =
+        format!("<script>location = '{}zclkredirect?to=shop'</script>", tracker.address());
+    let site = Site::answering(move |request| {
         page(match path(request) {
-            "/" => "<script>location = '/zclkredirect?to=shop'</script>",
+            "/" => &to_tracker,
             // Keeps the browser open for a while.
             "/later" => {
                 "<img src='/until-done'>
@@ -216,9 +220,11 @@ fn a_blocked_page_asks_for_nothing() {
     let addresses = [site.address(), format!("{}later", site.address())];
     let output = run(hedgewren(&addresses.each_ref().map(String::as_str), temporary.path()));
     assert!(stdout(&output).contains("Blocked"));
-    let mut paths = site.paths();
+    let mut paths = site.all_paths();
     paths.sort();
-    assert_eq!(paths, ["/", "/done", "/later", "/until-done"]);
+    paths.dedup();
+    assert_eq!(paths, ["/", "/done", "/favicon.ico", "/later", "/until-done"]);
+    assert!(tracker.all_paths().is_empty());
 }
 
 #[test]

@@ -19,6 +19,7 @@ pub const BACK: Icon = &["...#", "..#.", ".#..", "#...", ".#..", "..#.", "...#"]
 pub const FORWARD: Icon = &["#...", ".#..", "..#.", "...#", "..#.", ".#..", "#..."];
 pub const UP: Icon = &["...#...", "..#.#..", ".#...#.", "#.....#"];
 pub const DOWN: Icon = &["#.....#", ".#...#.", "..#.#..", "...#..."];
+pub const SMALL_DOWN: Icon = &["#...#", ".#.#.", "..#.."];
 pub const SMALL_RIGHT: Icon = &["#.", ".#", "#."];
 pub const RELOAD: Icon = &[
     "..####.#", ".#....##", "#....###", "#.......", "#......#", "#......#", ".#....#.", "..####..",
@@ -36,17 +37,12 @@ pub const BOLT: Icon =
 pub const FULL_BOLT: Icon =
     &["....##.", "...##..", "..##...", ".#####.", "...##..", "..##...", ".##...."];
 pub const MORE: Icon = &["##.##.##", "##.##.##"];
-/// A folder is drawn twice: its front in a quiet colour, and the lines on top of that.
-pub const FOLDER: Icon =
-    &["####....", "#..#####", "#......#", "#......#", "#......#", "#......#", "########"];
-pub const FOLDER_FRONT: Icon =
-    &["........", "........", ".######.", ".######.", ".######.", ".######.", "........"];
-pub const OPEN_FOLDER: Icon =
-    &["####.....", "#..####..", "#.....#..", "#..######", "#.#....#.", "##....#..", "#######.."];
-pub const OPEN_FOLDER_FRONT: Icon =
-    &[".........", ".........", ".........", ".........", "...####..", "..####...", "........."];
-pub const NEW_FOLDER: Icon =
-    &["####.....", "#..####..", "#.....#..", "#........", "#......#.", "#.....###", "#####..#."];
+/// The corner of a sheet of paper that is folded over: what is missing of the sheet, and its back.
+pub const FOLD_GAP: Icon = &["######", ".#####", "..####", "...###", "....##", ".....#"];
+pub const FOLD: Icon = &["......", "#.....", "##....", "###...", "####..", "#####."];
+/// A sheet of paper with a folded corner, which stands for a folio.
+pub const FOLIO: Icon =
+    &["#####..", "#...##.", "#...###", "#.....#", "#.....#", "#.....#", "#.....#", "#######"];
 pub const SLIDERS: Icon =
     &[".....##.", "#####..#", ".....##.", "........", ".##.....", "#..#####", ".##....."];
 pub const SEARCH: Icon = &[
@@ -118,17 +114,36 @@ pub fn edge(painter: &Painter, area: Rect, from_left: bool, color: Color32) {
     painter.add(mesh);
 }
 
-/// Covers `area` with a few dots, for a place where nothing is yet.
-pub fn veil(painter: &Painter, area: Rect, color: Color32) {
+/// Lets `color`, which is below `area`, run out into the picture that is there.
+pub fn rise(painter: &Painter, area: Rect, color: Color32) {
     let scale = painter.pixels_per_point();
     let dot = dot(scale);
     let mut mesh = Mesh::default();
     let area = Rect::from_min_max((area.min * scale).round(), (area.max * scale).round());
-    for row in 0..(area.height() / dot) as usize {
-        for column in (0..(area.width() / dot) as usize).filter(|&x| threshold(x, row) < 0.25) {
-            let corner = area.min + vec2(column as f32, row as f32) * dot;
-            add(&mut mesh, scale, [corner.x, corner.y, corner.x + dot, corner.y + dot], color);
+    let rows = (area.height() / dot).ceil();
+    for row in 0..rows as usize {
+        let gone = (row as f32 + 0.5) / rows;
+        let bottom = area.bottom() - row as f32 * dot;
+        for column in 0..(area.width() / dot).ceil() as usize {
+            if threshold(column, row) > gone {
+                let left = area.left() + column as f32 * dot;
+                let right = (left + dot).min(area.right());
+                add(&mut mesh, scale, [left, bottom - dot, right, bottom], color);
+            }
         }
+    }
+    painter.add(mesh);
+}
+
+/// Draws the way from one place to the next: every other dot of a line.
+pub fn trail(painter: &Painter, from: Pos2, to: f32, color: Color32) {
+    let scale = painter.pixels_per_point();
+    let dot = dot(scale);
+    let mut mesh = Mesh::default();
+    let (mut left, top) = ((from.x * scale).round(), (from.y * scale - dot / 2.0).round());
+    while left + dot <= to * scale {
+        add(&mut mesh, scale, [left, top, left + dot, top + dot], color);
+        left += 2.0 * dot;
     }
     painter.add(mesh);
 }
@@ -285,6 +300,7 @@ mod tests {
             FORWARD,
             UP,
             DOWN,
+            SMALL_DOWN,
             SMALL_RIGHT,
             RELOAD,
             LEAVE,
@@ -296,11 +312,9 @@ mod tests {
             BOLT,
             FULL_BOLT,
             MORE,
-            FOLDER,
-            FOLDER_FRONT,
-            OPEN_FOLDER,
-            OPEN_FOLDER_FRONT,
-            NEW_FOLDER,
+            FOLD_GAP,
+            FOLD,
+            FOLIO,
             SLIDERS,
             SEARCH,
             BRUSH,

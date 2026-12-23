@@ -295,9 +295,6 @@ impl Gate {
         let allowed = match &mut message {
             Fetch(request, _) => {
                 let address = request.url.url();
-                if is_guessed_icon(request, &address) {
-                    return None;
-                }
                 self.pages().note_tab(request, &address)
             }
             FetchRedirect(request, answer, _) => match &answer.location_url {
@@ -444,15 +441,6 @@ pub(crate) fn is_led_from_outside(request: &Request) -> bool {
             let page = request.pipeline_id.expect("has a gate");
             gate.pages().loading.get(&page).is_some_and(|page| page.load.way.is_from_outside)
         })
-}
-
-/// Whether this asks for `/favicon.ico` because the page named no icon. Servo leaves out the client
-/// then. The sidebar shows a letter for such a page. Even the empty page in place of a blocked one
-/// would ask, and tell the site which page it is for.
-fn is_guessed_icon(request: &RequestBuilder, address: &ServoUrl) -> bool {
-    request.client.is_none()
-        && request.destination == Destination::Image
-        && address.path() == "/favicon.ico"
 }
 
 impl Pages {
@@ -720,10 +708,10 @@ mod tests {
         assert_eq!(news.note(without_client.clone()), Some(Some(noted(NEWS))));
         without_client.origin = Origin::Client;
         assert_eq!(news.note(without_client), None);
+        // Servo asks for the icon like this if a page names none.
         let mut icon = request("https://news.example/favicon.ico", Destination::Image, NEWS);
-        assert!(news.note(icon.clone()).is_some());
         icon.client = None;
-        assert_eq!(news.note(icon), None);
+        assert_eq!(news.note(icon), Some(Some(noted(NEWS))));
         // The page itself has no say in this.
         let mut lie = picture(WIDGET);
         lie.client.as_mut().unwrap().network_partition_key = Some(noted(WIDGET));

@@ -244,8 +244,10 @@ impl Chrome {
     }
 
     /// Gives the window its colours. `is_dark` says whether other programs are dark.
-    pub fn set_colours(&self, ctx: &Context, memory: &Memory, is_dark: bool) {
-        self.start.set_colours(ctx, &memory.contents().look, is_dark);
+    pub fn set_colours(&mut self, ctx: &Context, memory: &Memory, space: u32, is_dark: bool) {
+        let spaces = memory.contents().spaces();
+        let space = spaces.iter().position(|other| other.id == space).unwrap_or(0);
+        self.start.set_colours(ctx, &memory.contents().look, space, is_dark);
     }
 
     /// Draws everything and returns what the person asked for.
@@ -264,17 +266,22 @@ impl Chrome {
         if !has_page {
             self.start.share_keyboard(root.ctx(), memory, &mut self.address);
         }
+        // The place of the large picture, which is behind the top of the sidebar too.
+        let back = root.painter().add(Shape::Noop);
+        let mut strip = None;
         if has_sidebar {
-            let Self { sidebar, address, letters, .. } = self;
-            sidebar.front = (!has_page).then(|| self.start.name(memory));
-            sidebar.show(root, tabs, memory, sources, address, letters, &mut actions);
+            let Self { sidebar, start, address, letters, .. } = self;
+            let has_trouble = tabs.front().is_some_and(|tab| Trouble::with(tab).is_some());
+            sidebar.front = (!has_page && !has_trouble).then(|| start.name(memory));
+            strip =
+                sidebar.show(root, tabs, memory, sources, start, address, letters, &mut actions);
         }
         let space = tabs.space();
         if let Some(tab) = tabs.front_mut() {
             if tab.page.is_none() && Trouble::with(tab).is_none() {
                 // The scene also goes behind the toolbar, so it comes first.
                 self.start.show_aside(root, memory);
-                self.start.show_scene(root, memory);
+                self.start.show_scene(root, back, strip, memory);
             } else {
                 self.start.put_away();
             }
@@ -690,8 +697,8 @@ fn rounded(area: Rect, scale: f32) -> Rect {
     Rect::from_min_size(pos2(corner.x.floor(), corner.y.floor()) / scale, size)
 }
 
-/// What is above a page otherwise, for the upper end of the sidebar: buttons, the address, and what
-/// was blocked. It has the same height without a page, so that nothing below it moves.
+/// Everything about the page in front on one card, for the sidebar: its address, the buttons for it,
+/// and what was blocked. It has the same height without a page, so that nothing below it moves.
 pub fn side_controls(
     ui: &mut Ui,
     address: &mut AddressField,
@@ -701,29 +708,34 @@ pub fn side_controls(
     actions: &mut Vec<Action>,
 ) {
     let page = tab.page.as_ref();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let current = tab.address();
-        let more = icon_button(ui, "More for this page", current.is_some(), dots::MORE);
-        if let Some(address) = &current {
-            more_choices(&more, address, memory, actions);
-        }
-        sidebar_button(ui, false, actions);
-        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            move_buttons(ui, page, [2, 1, 0], actions);
+    let back = ui.painter().add(Shape::Noop);
+    let card = ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        address.show(ui, Spot::Sidebar(tab, space), memory, actions);
+        let row = ui.horizontal(|ui| {
+            ui.add_space(2.0);
+            move_buttons(ui, page, [0, 1, 2], actions);
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(2.0);
+                let current = tab.address();
+                let more = icon_button(ui, "More for this page", current.is_some(), dots::MORE);
+                if let Some(address) = &current {
+                    more_choices(&more, address, memory, actions);
+                }
+                if page.is_some() {
+                    let (count, color, help) = blocked(tab.requests());
+                    let count = RichText::new(count).font(look::small()).color(color);
+                    ui.label(count).on_hover_text(help);
+                }
+            });
         });
+        let width = row.response.rect.width();
+        let (row, _) = ui.allocate_exact_size(vec2(width, 14.0), Sense::hover());
+        if page.is_some() {
+            ticks(ui.painter(), row.shrink2(vec2(12.0, 0.0)), tab.requests().latest(), 4.0);
+        }
     });
-    address.show(ui, Spot::Sidebar(tab, space), memory, actions);
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
-    if page.is_some() {
-        let (count, color, help) = blocked(tab.requests());
-        let width = parts::width(ui, &count, look::small());
-        let place = row.with_min_x(row.right() - width);
-        parts::text(ui, place, &count, look::small(), color);
-        ui.interact(place, ui.id().with("blocked"), Sense::hover()).on_hover_text(help);
-        let row = row.with_max_x(place.left() - 8.0);
-        ticks(ui.painter(), row, tab.requests().latest(), 4.0);
-    }
+    ui.painter().set(back, Shape::rect_filled(card.response.rect, CARD, paper()));
 }
 
 /// Back, forward and reload. `order` says in which order to add them.
@@ -1077,7 +1089,7 @@ fn address_text(text: &str, site: Option<&str>) -> LayoutJob {
 }
 
 /// Shows or hides the sidebar. On a picture, the button has the colour of the sidebar.
-fn sidebar_button(ui: &mut Ui, has_scene: bool, actions: &mut Vec<Action>) {
+pub fn sidebar_button(ui: &mut Ui, has_scene: bool, actions: &mut Vec<Action>) {
     let back = ui.painter().add(Shape::Noop);
     let button = icon_button(ui, "Sidebar (F9)", true, dots::SIDEBAR);
     if has_scene && !button.hovered() {
@@ -1131,6 +1143,8 @@ mod tests {
             let mut memory = Memory::open_at(folder.path().to_owned());
             memory.set_preset(preset);
             memory.set_look(Look { bar, ..Look::default() });
+            // On Windows, the news would be next to the page.
+            memory.set_news(crate::news::latest());
             let ctx = Context::default();
             look::apply(&ctx);
             let (mut chrome, mut tabs) = (Chrome::default(), Tabs::new(Tab::default()));
@@ -1156,10 +1170,12 @@ mod tests {
             // Letters and icons are all in the default texture.
             let picture = shapes.iter().position(|shape| shape.texture_id() != Default::default());
             let picture = picture.expect("there is no picture");
-            assert!(shapes[picture].visual_bounding_rect().height() >= window.height());
+            assert!(shapes[picture].visual_bounding_rect().contains_rect(window));
             for shape in &shapes[picture + 1..] {
-                let area = shape.visual_bounding_rect();
-                let is_small = !area.is_positive() || area.area() < 100_000.0;
+                // An empty text has no size at all. The sidebar has a ground of its own.
+                let shape = shape.visual_bounding_rect();
+                let area = shape.intersect(chrome.page_area);
+                let is_small = !shape.is_positive() || !area.is_positive() || area.area() < 1e5;
                 assert!(is_small, "{preset:?}, {bar:?}: {area:?} covers the picture");
             }
         }
