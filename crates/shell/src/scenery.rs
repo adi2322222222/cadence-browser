@@ -7,8 +7,8 @@ use std::hash::{BuildHasher, RandomState};
 use std::time::{Duration, Instant};
 
 use egui::{
-    Color32, ColorImage, Context, Painter, Rect, TextureHandle, TextureId, TextureOptions, Vec2,
-    pos2, vec2,
+    Color32, ColorImage, Context, Painter, Rect, Shape, TextureHandle, TextureId, TextureOptions,
+    Vec2, pos2, vec2,
 };
 
 use crate::dots::threshold;
@@ -21,6 +21,8 @@ const HEIGHT: usize = 400;
 const CALM: Rect = Rect::from_min_max(pos2(200.0, 48.0), pos2(440.0, 88.0));
 /// The size of a scene in the file with all of them.
 pub const SMALL: Vec2 = vec2(84.0, 52.0);
+/// The size of the view of a scene that is at the top of the sidebar, in dots.
+const STRIP: Vec2 = vec2(180.0, 48.0);
 /// How long one picture takes to turn into another.
 const CHANGE: Duration = Duration::from_millis(320);
 const STEPS: f32 = 16.0;
@@ -48,7 +50,7 @@ macro_rules! scene {
     };
 }
 
-/// In the same order as in `small.png`.
+/// In the same order as in `small.png` and `strips.png`.
 pub const SCENES: [Scene; 11] = [
     scene!("clownfish", "Clownfish", Kingfisher),
     scene!("fuji", "Mount Fuji, Japan", Flint),
@@ -63,12 +65,17 @@ pub const SCENES: [Scene; 11] = [
     scene!("taj-mahal", "Taj Mahal, India", Rosehip),
 ];
 const ALL_SMALL: &[u8] = include_bytes!("../pictures/small.png");
+const ALL_STRIPS: &[u8] = include_bytes!("../pictures/strips.png");
 
 /// Shows one scene. Only what is in the window is in memory.
 pub struct Scenery {
     /// The scene of this start, for people who want another one every time.
     current: usize,
+    /// How far down the current space is in the list of all spaces. Every space has a scene of its
+    /// own, so that it looks like another place.
+    pub space: usize,
     shown: Option<Shown>,
+    strip: Option<(usize, Colours, TextureHandle)>,
     /// All scenes, small, while someone chooses between them.
     small: Option<(Colours, TextureHandle)>,
 }
@@ -93,21 +100,22 @@ struct Change {
 impl Default for Scenery {
     fn default() -> Self {
         let random = RandomState::new().hash_one(()) as usize;
-        Self { current: random % SCENES.len(), shown: None, small: None }
+        Self { current: random % SCENES.len(), space: 0, shown: None, strip: None, small: None }
     }
 }
 
 impl Scenery {
-    /// The scene behind the start page, if there is one.
+    /// The scene of the current space, if there is one.
     pub fn scene(&self, look: &Look) -> Option<usize> {
-        match &look.picture {
-            Picture::Any => Some(self.current),
+        let first = match &look.picture {
+            Picture::Any => self.current,
             // A newer Hedgewren may have scenes that this one doesn't.
             Picture::Always(id) => {
-                Some(SCENES.iter().position(|scene| scene.id == id).unwrap_or(self.current))
+                SCENES.iter().position(|scene| scene.id == id).unwrap_or(self.current)
             }
-            Picture::Nothing => None,
-        }
+            Picture::Nothing => return None,
+        };
+        Some((first + self.space) % SCENES.len())
     }
 
     /// The colours for the whole window.
@@ -122,10 +130,10 @@ impl Scenery {
         self.choose(look, next, look.picture == Picture::Any)
     }
 
-    /// Goes to a scene, for this start or for good.
+    /// Goes to a scene, for this start or for good. The other spaces get the ones after it.
     pub fn choose(&mut self, look: &Look, scene: usize, only_now: bool) -> Look {
-        self.current = scene;
-        let id = SCENES[scene].id.to_owned();
+        self.current = (scene + SCENES.len() - self.space % SCENES.len()) % SCENES.len();
+        let id = SCENES[self.current].id.to_owned();
         let picture = if only_now { Picture::Any } else { Picture::Always(id) };
         Look { picture, ..look.clone() }
     }
@@ -145,9 +153,15 @@ impl Scenery {
         self.shown.as_ref().map(|shown| shown.title)
     }
 
-    /// Fills the whole area with a scene. What doesn't fit is left out at the bottom and the sides,
+    /// A scene that fills the whole area. What doesn't fit is left out at the bottom and the sides,
     /// because the title needs the calm part at the top.
-    pub fn show(&mut self, painter: &Painter, area: Rect, scene: usize, colours: Colours) {
+    pub fn show(
+        &mut self,
+        painter: &Painter,
+        area: Rect,
+        scene: usize,
+        colours: Colours,
+    ) -> Option<Shape> {
         let ctx = painter.ctx();
         let is_same = |shown: &Shown| shown.scene == scene && shown.colours == colours;
         if !self.shown.as_ref().is_some_and(is_same) {
@@ -165,17 +179,31 @@ impl Scenery {
                 }
             });
         }
-        let Some(shown) = &mut self.shown else { return };
+        let shown = self.shown.as_mut()?;
         shown.go_on(ctx);
-        // Each dot takes a whole number of pixels, or some would look bigger than others.
-        let scale = painter.pixels_per_point();
-        let pixels = area.size() * scale;
-        let dot = (pixels.x / WIDTH as f32).max(pixels.y / HEIGHT as f32).ceil().max(1.0);
-        let size = vec2(WIDTH as f32, HEIGHT as f32) * dot;
-        let corner = vec2(((pixels.x - size.x) / 2.0).round(), 0.0);
-        let place = Rect::from_min_size(area.min + corner / scale, size / scale);
+        let size = vec2(WIDTH as f32, HEIGHT as f32);
+        let place = cover(area, size, painter.pixels_per_point());
+        Some(Shape::image(shown.texture.id(), place, WHOLE, Color32::WHITE))
+    }
+
+    /// Fills the top of the sidebar with a wide view of a scene.
+    pub fn show_strip(&mut self, painter: &Painter, area: Rect, scene: usize, colours: Colours) {
+        let is_same = |(old, before, _): &(usize, Colours, TextureHandle)| {
+            *old == scene && *before == colours
+        };
+        if !self.strip.as_ref().is_some_and(is_same) {
+            let (width, height) = (STRIP.x as usize, STRIP.y as usize);
+            let dots = colour(ALL_STRIPS, [width, height * 2 * SCENES.len()], &colours);
+            let row = scene * 2 + usize::from(colours.is_night);
+            let dots = dots[row * width * height..][..width * height].to_vec();
+            let image = ColorImage::new([width, height], dots);
+            let texture = painter.ctx().load_texture("strip", image, TextureOptions::NEAREST);
+            self.strip = Some((scene, colours, texture));
+        }
+        let Some((_, _, texture)) = &self.strip else { return };
+        let place = cover(area, STRIP, painter.pixels_per_point());
         let painter = painter.with_clip_rect(area.intersect(painter.clip_rect()));
-        painter.image(shown.texture.id(), place, WHOLE, Color32::WHITE);
+        painter.image(texture.id(), place, WHOLE, Color32::WHITE);
     }
 
     /// A small picture of a scene, and where it is in the texture.
@@ -194,6 +222,17 @@ impl Scenery {
 }
 
 const WHOLE: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+
+/// Where a picture of `size` dots covers the whole area. Its middle is in the middle of the area,
+/// and its upper edge at the upper one.
+fn cover(area: Rect, size: Vec2, scale: f32) -> Rect {
+    // Each dot takes a whole number of pixels, or some would look bigger than others.
+    let pixels = area.size() * scale;
+    let dot = (pixels.x / size.x).max(pixels.y / size.y).ceil().max(1.0);
+    let size = size * dot;
+    let corner = vec2(((pixels.x - size.x) / 2.0).round(), 0.0);
+    Rect::from_min_size(area.min + corner / scale, size / scale)
+}
 
 impl Shown {
     fn go_on(&mut self, ctx: &Context) {
@@ -284,13 +323,43 @@ mod tests {
     }
 
     #[test]
-    fn small_pictures_of_all_scenes_are_there() {
-        let size = [SMALL.x as usize, SMALL.y as usize * 2 * SCENES.len()];
-        let inks = decode(ALL_SMALL, size).unwrap();
-        assert_eq!(inks.len(), size[0] * size[1]);
-        // None of them was forgotten.
-        for scene in inks.chunks((SMALL.x * SMALL.y) as usize) {
-            assert!(scene.iter().any(|ink| *ink != scene[0]));
+    fn small_and_wide_pictures_of_all_scenes_are_there() {
+        for (file, size) in [(ALL_SMALL, SMALL), (ALL_STRIPS, STRIP)] {
+            let whole = [size.x as usize, size.y as usize * 2 * SCENES.len()];
+            let inks = decode(file, whole).unwrap();
+            assert_eq!(inks.len(), whole[0] * whole[1]);
+            // None of them was forgotten.
+            for scene in inks.chunks((size.x * size.y) as usize) {
+                assert!(scene.iter().any(|ink| *ink != scene[0]));
+            }
+        }
+    }
+
+    #[test]
+    fn every_space_has_a_scene_of_its_own() {
+        let mut scenery = Scenery::default();
+        for look in [Look::default(), scenery.choose(&Look::default(), 10, false)] {
+            let scenes = [0, 1, 2].map(|space| {
+                scenery.space = space;
+                scenery.scene(&look).unwrap()
+            });
+            assert!(scenes[0] != scenes[1] && scenes[1] != scenes[2] && scenes[0] != scenes[2]);
+        }
+        // What someone chooses is what they see, in every space.
+        scenery.space = 3;
+        let look = scenery.choose(&Look::default(), 1, false);
+        assert_eq!(scenery.scene(&look), Some(1));
+        let look = scenery.next(&look);
+        assert_eq!(scenery.scene(&look), Some(2));
+    }
+
+    #[test]
+    fn a_picture_leaves_no_gap_on_any_screen() {
+        for scale in [1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 3.0] {
+            for width in [180.0, 240.0, 360.0] {
+                let area = Rect::from_min_size(pos2(5.0, 0.0), vec2(width, 96.0));
+                assert!(cover(area, STRIP, scale).expand(0.01).contains_rect(area));
+            }
         }
     }
 

@@ -14,15 +14,19 @@ use hedgewren_engine::{Engine, SiteStore};
 use hedgewren_vault::{SealedFolder, delete};
 
 use crate::history::{History, Visit};
+use crate::icon::Icon;
 use crate::memory::Place;
 use crate::mode::Mode;
+use crate::recent::Recent;
 
 /// How long something new waits until it is written down. If the browser crashes, that much is lost.
 const WAIT: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(20) };
 /// How many websites may keep something. The ones that nobody used for the longest time go first.
 const MOST_SITES: usize = 1000;
-/// The name of the file with the history. There is only one.
+/// The names of the two files in the folder for the history: the pages, and the websites that
+/// someone opened last. Whatever deletes the history deletes both.
 const PAGES: &str = "pages";
+const RECENT: &str = "recent";
 
 /// Returns what a site stored, like [`hedgewren_engine::gather`].
 type Gather = fn(&str) -> Option<Vec<u8>>;
@@ -50,6 +54,9 @@ struct State {
     sites: BTreeSet<String>,
     /// The visits that aren't in the file.
     visits: History,
+    /// The websites that someone opened last, and whether the file has them.
+    recent: Recent,
+    has_new_recent: bool,
     /// When to write next.
     due: Option<Instant>,
     ends: bool,
@@ -63,11 +70,23 @@ struct Folders {
     history: SealedFolder,
 }
 
+impl Folders {
+    fn forget_recent(&self, address: &Url) -> io::Result<()> {
+        self.history.change(RECENT, |file| {
+            let mut recent = Recent::read(&file?);
+            recent.forget(address);
+            Some(recent.write())
+        })
+    }
+}
+
 impl State {
     fn has_work(&self) -> bool {
         self.folders.is_some()
             && match self.mode {
-                Mode::Everyday => !self.sites.is_empty() || !self.visits.is_empty(),
+                Mode::Everyday => {
+                    !self.sites.is_empty() || !self.visits.is_empty() || self.has_new_recent
+                }
                 Mode::ShortMemory => !self.sites.is_empty(),
                 Mode::CleanSlate => false,
             }
@@ -95,13 +114,19 @@ impl Keeper {
     pub fn set(&mut self, place: Option<Place>, mode: Mode) -> bool {
         // Without a place, nobody chose another one. The last one still has what websites need.
         let new = place.filter(|place| self.place.as_ref() != Some(place));
+        let folders = new.as_ref().map(|place| Folders {
+            sites: SealedFolder::new(place.sites.clone(), &place.key),
+            history: SealedFolder::new(place.history.clone(), &place.key),
+            place: place.clone(),
+        });
+        let known = folders.as_ref().and_then(|folders| folders.history.read(RECENT));
         let mut state = lock(&self.shared.state);
-        if let Some(place) = &new {
-            state.folders = Some(Arc::new(Folders {
-                sites: SealedFolder::new(place.sites.clone(), &place.key),
-                history: SealedFolder::new(place.history.clone(), &place.key),
-                place: place.clone(),
-            }));
+        if let Some(folders) = folders {
+            state.folders = Some(Arc::new(folders));
+            // Someone may have opened a website before they typed the passphrase.
+            let mut recent = known.map_or_else(Recent::default, |file| Recent::read(&file));
+            recent.merge(std::mem::take(&mut state.recent));
+            state.recent = recent;
         }
         let is_new = new.is_some();
         if is_new || state.mode != mode {
@@ -120,8 +145,33 @@ impl Keeper {
 
     pub fn visit(&self, visit: Visit) {
         let mut state = lock(&self.shared.state);
+        state.recent.add(visit.clone());
+        state.has_new_recent = true;
         state.visits.add(visit);
         self.shared.write_soon(&mut state);
+    }
+
+    /// The websites that someone opened last.
+    pub fn recent(&self) -> Recent {
+        lock(&self.shared.state).recent.clone()
+    }
+
+    /// Remembers the icon of a page, if its website is one of the last.
+    pub fn add_icon(&self, address: &Url, icon: &Icon) {
+        let mut state = lock(&self.shared.state);
+        if state.recent.add_icon(address, icon) {
+            state.has_new_recent = true;
+            self.shared.write_soon(&mut state);
+        }
+    }
+
+    /// Takes a website off the last ones. The history keeps its pages.
+    pub fn forget_recent(&self, address: &Url) {
+        self.shared.delete(|state| {
+            state.recent.forget(address);
+            let folders = state.folders.clone();
+            move || folders.map_or(Ok(()), |folders| folders.forget_recent(address))
+        });
     }
 
     /// Everything that the browser remembers now, whether or not it stays.
@@ -139,9 +189,11 @@ impl Keeper {
     pub fn forget_visit(&self, address: &Url) {
         self.shared.delete(|state| {
             state.visits.forget(address);
+            state.recent.forget(address);
             let folders = state.folders.clone();
             move || {
                 let Some(folders) = folders else { return Ok(()) };
+                folders.forget_recent(address)?;
                 folders.history.change(PAGES, |file| {
                     let mut history = History::read(&file?);
                     history.forget(address);
@@ -154,6 +206,8 @@ impl Keeper {
     pub fn forget_history(&self) {
         self.shared.delete(|state| {
             state.visits = History::default();
+            state.recent = Recent::default();
+            state.has_new_recent = false;
             let folders = state.folders.clone();
             move || folders.map_or(Ok(()), |folders| delete(&folders.place.history))
         });
@@ -220,7 +274,7 @@ impl Shared {
     /// Writes everything that is new and that should stay.
     fn save(&self) {
         let _turn = lock(&self.files);
-        let (folders, sites, visits) = {
+        let (folders, sites, visits, recent) = {
             let mut state = lock(&self.state);
             if !state.has_work() {
                 return;
@@ -229,7 +283,9 @@ impl Shared {
             let keeps_history = state.mode == Mode::Everyday;
             let visits =
                 if keeps_history { std::mem::take(&mut state.visits) } else { History::default() };
-            (folders, std::mem::take(&mut state.sites), visits)
+            let is_new = keeps_history && std::mem::take(&mut state.has_new_recent);
+            let recent = is_new.then(|| state.recent.clone());
+            (folders, std::mem::take(&mut state.sites), visits, recent)
         };
 
         let mut problem = None;
@@ -262,7 +318,19 @@ impl Shared {
             }
         }
 
+        let mut has_new_recent = false;
+        if let Some(recent) = recent {
+            let result = folders.history.change(RECENT, |file| {
+                let mut all = file.map_or_else(Recent::default, |file| Recent::read(&file));
+                all.merge(recent);
+                Some(all.write())
+            });
+            has_new_recent = result.is_err();
+            problem = problem.or(result.err());
+        }
+
         let mut state = lock(&self.state);
+        state.has_new_recent |= has_new_recent;
         // They get another try once something else changes.
         state.sites.extend(left);
         if let Some(visits) = unsaved {
@@ -331,6 +399,11 @@ mod tests {
         keeper.history().visits().iter().map(|visit| visit.title.clone()).collect()
     }
 
+    /// The websites that the sidebar shows.
+    fn recent(keeper: &Keeper) -> Vec<String> {
+        keeper.recent().sites().iter().map(|site| site.title.clone()).collect()
+    }
+
     fn place() -> (TempDir, Place) {
         let folder = tempfile::tempdir().unwrap();
         let [sites, history] = ["sites", "history"].map(|name| folder.path().join(name));
@@ -364,6 +437,7 @@ mod tests {
             let next = self::keeper(&place, mode);
             assert_eq!(next.store().load("one.example").is_some(), keeps_sites);
             assert_eq!(titles(&next).len(), usize::from(keeps_history));
+            assert_eq!(recent(&next).len(), usize::from(keeps_history));
         }
     }
 
@@ -400,15 +474,31 @@ mod tests {
         keeper.forget_visit(&visit("two").address);
         keeper.forget_visit(&visit("four").address);
         assert_eq!(titles(&keeper), ["one", "three"]);
+        assert_eq!(recent(&keeper), ["three", "one"]);
+        keeper.forget_recent(&visit("one").address);
         keeper.finish();
-        assert_eq!(titles(&self::keeper(&place, Mode::Everyday)), ["one", "three"]);
-
         let mut keeper = self::keeper(&place, Mode::Everyday);
+        assert_eq!(titles(&keeper), ["one", "three"]);
+        assert_eq!(recent(&keeper), ["three"]);
+
         keeper.visit(visit("five"));
         keeper.forget_history();
-        assert!(titles(&keeper).is_empty());
+        assert!(titles(&keeper).is_empty() && recent(&keeper).is_empty());
         keeper.finish();
         assert!(!place.history.exists());
+    }
+
+    #[test]
+    fn an_icon_is_there_the_next_time() {
+        let (_folder, place) = place();
+        let mut keeper = keeper(&place, Mode::Everyday);
+        keeper.visit(visit("one"));
+        thread::sleep(WAIT * 10);
+        // It comes after the page, and is all that is new.
+        keeper.add_icon(&visit("one").address, &Icon::filled(1));
+        keeper.finish();
+        let next = self::keeper(&place, Mode::Everyday);
+        assert_eq!(next.recent().sites()[0].icon, Some(Icon::filled(1)));
     }
 
     #[test]

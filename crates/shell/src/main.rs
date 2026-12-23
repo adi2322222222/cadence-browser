@@ -27,6 +27,7 @@ mod mode;
 mod news;
 mod parts;
 mod programs;
+mod recent;
 mod rights;
 mod rules;
 mod scenery;

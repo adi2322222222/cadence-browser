@@ -93,10 +93,10 @@ fn a_widget_cannot_recognise_a_visitor_on_two_sites() {
     assert!(run(visit(&site, &visits)).status.success());
 
     let requests: Vec<_> = site.requests.try_iter().collect();
-    let asked_by_others = |request: &&String| {
-        let path = path(request);
-        is_for(request, "widget") && !path.contains("in=widget")
-    };
+    // On its own page, the widget asks for its icon with its cookies. Only the header `Referer` says
+    // whose page that is.
+    let asked_by_others =
+        |request: &&String| is_for(request, "widget") && !request.contains("in=widget");
     for request in requests.iter().filter(asked_by_others) {
         assert_eq!(header(request, "Cookie"), "", "{request}");
         assert_eq!(header(request, "If-None-Match"), "", "{request}");

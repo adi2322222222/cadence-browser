@@ -7,7 +7,7 @@ use egui::{
 
 use crate::inks::{Inks, TONES};
 use crate::look::{self, CONTROL, LINE, faded, ink, shade};
-use crate::memory::{Light, Look, Memory, Picture, Side, Title};
+use crate::memory::{Bar, Light, Look, Memory, Picture, Side, Title};
 use crate::parts::{GAP, check, segments, side_panel};
 use crate::scenery::{SCENES, SMALL, Scenery};
 
@@ -91,13 +91,25 @@ pub fn choices(ui: &mut Ui, look: &mut Look, scenery: &mut Scenery) {
     segments(ui, &mut look.light, &light);
 
     ui.add_space(8.0);
-    ui.label(look::heading("Above the address"));
-    let title = [(Title::Name, "Name"), (Title::Time, "Time"), (Title::Nothing, "Nothing")];
-    segments(ui, &mut look.title, &title);
+    ui.label(look::heading("Search bar"));
+    segments(ui, &mut look.bar, &[(Bar::Top, "On top"), (Bar::Sidebar, "In the sidebar")]);
 
     ui.add_space(8.0);
     ui.label(look::heading("Sidebar"));
     segments(ui, &mut look.side, &[(Side::Left, "Left"), (Side::Right, "Right")]);
+    let mut shows_strip = !look.hides_strip;
+    if look.picture != Picture::Nothing && check(ui, &mut shows_strip, "Picture at the top") {
+        look.hides_strip = !shows_strip;
+    }
+    let mut shows_recent = !look.hides_recent;
+    if check(ui, &mut shows_recent, "Icons of the websites you opened last") {
+        look.hides_recent = !shows_recent;
+    }
+
+    ui.add_space(8.0);
+    ui.label(look::heading("On the start page"));
+    let title = [(Title::Name, "Name"), (Title::Time, "Time"), (Title::Nothing, "Nothing")];
+    segments(ui, &mut look.title, &title);
 
     if *look != Look::default() {
         ui.add_space(8.0);

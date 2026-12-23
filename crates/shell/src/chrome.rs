@@ -8,12 +8,12 @@ use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use egui::text_edit::TextEditState;
 use egui::{
     Align, Button, CentralPanel, Color32, Context, CornerRadius, Frame, Id, Key, Margin, Painter,
-    Panel, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, WidgetInfo, pos2,
-    vec2,
+    Panel, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder, Vec2,
+    WidgetInfo, pos2, vec2,
 };
 use egui_glow::CallbackFn;
-use hedgewren_core::{AddressError, Search, Tabs, Url, is_program, parse_address, site};
-use hedgewren_engine::{CopyPage, Download, Failure, Found};
+use hedgewren_core::{AddressError, Tabs, Url, is_program, parse_address, site};
+use hedgewren_engine::{CopyPage, Download, Failure, Found, Page};
 use winit::dpi::PhysicalSize;
 
 use crate::controls;
@@ -21,18 +21,20 @@ use crate::dots;
 use crate::downloads::{self, Downloads, State};
 use crate::keeper::Keeper;
 use crate::look::{self, CARD, CONTROL, LARGE, LINE, accent, faded, ground, ink, paper, shade};
-use crate::memory::{Memory, Preset, Side};
-use crate::parts::{BUTTON, icon_button};
+use crate::memory::{Bar, Kept, Memory, Preset, Side};
+use crate::parts::{self, BUTTON, icon_button};
 use crate::sidebar::Sidebar;
 use crate::start::{Front, StartPage};
 use crate::tab::{RequestLog, Tab};
 use crate::updates::Updates;
 
 const FIELD_HEIGHT: f32 = 37.0;
+/// How wide the address in the sidebar gets at most while someone types in it.
+const WIDEST_FIELD: f32 = 640.0;
 /// Room for about four files. The rest can be scrolled to.
 const FILES_HEIGHT: f32 = 168.0;
 /// The steps of the page's size with the strict preset. They are the ones of Tor Browser.
-const ROUND_SIZE: egui::Vec2 = vec2(200.0, 100.0);
+const ROUND_SIZE: Vec2 = vec2(200.0, 100.0);
 const TIME_TO_READ: Duration = Duration::from_millis(700);
 
 /// Something the person asked for with the browser's own buttons.
@@ -42,6 +44,16 @@ pub enum Action {
     /// Goes to the tab that this bookmark opened, or opens one.
     OpenBookmark(Url),
     OpenInNewTab(Url),
+    /// Goes to a tab with this website, or opens this page of it.
+    OpenRecent(Url),
+    /// Takes a website off the ones that someone opened last.
+    ForgetRecent(Url),
+    /// Puts a page into a folder of this space, together with the tab that it is in.
+    Keep {
+        page: Kept,
+        folder: String,
+        tab: Option<usize>,
+    },
     NewTab,
     SelectTab(usize),
     CloseTab(usize),
@@ -106,12 +118,24 @@ pub struct Chrome {
     find: FindBar,
 }
 
-/// The field for an address or a search. There is only one, on the start page or above the page.
-#[derive(Default)]
+/// The field for an address or a search. There is only one: on the start page and above other pages,
+/// or always in the sidebar.
 pub struct AddressField {
     text: String,
     error: Option<AddressError>,
     pub wants_keyboard: bool,
+    pub is_in_sidebar: bool,
+    /// The part of the window that it covers in the sidebar, and next to it while someone types.
+    area: Rect,
+}
+
+/// Where the address is, and the tab that it belongs to.
+#[derive(Clone, Copy)]
+pub enum Spot<'a> {
+    StartPage,
+    Toolbar(&'a Tab),
+    /// The tab in front, and its space.
+    Sidebar(&'a Tab, u32),
 }
 
 /// The files that the tab in front offers, and since when.
@@ -143,7 +167,13 @@ impl Default for Chrome {
     fn default() -> Self {
         Self {
             wants_to_close: false,
-            address: AddressField::default(),
+            address: AddressField {
+                text: String::new(),
+                error: None,
+                wants_keyboard: false,
+                is_in_sidebar: false,
+                area: Rect::NOTHING,
+            },
             sidebar: Sidebar::default(),
             letters: look::MoreLetters::default(),
             start: StartPage::default(),
@@ -181,6 +211,11 @@ impl Chrome {
         self.address.wants_keyboard = true;
     }
 
+    /// Forgets that the address should get the cursor, because something else comes after all.
+    pub fn stay_out_of_address(&mut self) {
+        self.address.wants_keyboard = false;
+    }
+
     pub fn toggle_sidebar(&mut self, window_width: f32) {
         self.sidebar.toggle(window_width);
     }
@@ -188,7 +223,7 @@ impl Chrome {
     /// Asks for the name of the space the next time the window is drawn.
     pub fn name_space(&mut self) {
         // A new tab would send what the person types to the address.
-        self.address.wants_keyboard = false;
+        self.stay_out_of_address();
         self.sidebar.ask_for_name();
     }
 
@@ -209,8 +244,10 @@ impl Chrome {
     }
 
     /// Gives the window its colours. `is_dark` says whether other programs are dark.
-    pub fn set_colours(&self, ctx: &Context, memory: &Memory, is_dark: bool) {
-        self.start.set_colours(ctx, &memory.contents().look, is_dark);
+    pub fn set_colours(&mut self, ctx: &Context, memory: &Memory, space: u32, is_dark: bool) {
+        let spaces = memory.contents().spaces();
+        let space = spaces.iter().position(|other| other.id == space).unwrap_or(0);
+        self.start.set_colours(ctx, &memory.contents().look, space, is_dark);
     }
 
     /// Draws everything and returns what the person asked for.
@@ -222,21 +259,35 @@ impl Chrome {
         sources: &Sources,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
-        if self.sidebar.is_shown(root.ctx().content_rect().width()) {
-            self.sidebar.front = self.start.name(memory);
-            let Self { sidebar, letters, .. } = self;
-            sidebar.show(root, tabs, memory, sources.updates, letters, &mut actions);
+        let has_page = tabs.front().is_some_and(|tab| tab.page.is_some());
+        let has_sidebar = self.sidebar.is_shown(root.ctx().content_rect().width());
+        self.address.is_in_sidebar = has_sidebar && memory.contents().look.bar == Bar::Sidebar;
+        self.address.area = Rect::NOTHING;
+        if !has_page {
+            self.start.share_keyboard(root.ctx(), memory, &mut self.address);
+        }
+        // The place of the large picture, which is behind the top of the sidebar too.
+        let back = root.painter().add(Shape::Noop);
+        let mut strip = None;
+        if has_sidebar {
+            let Self { sidebar, start, address, letters, .. } = self;
+            let has_trouble = tabs.front().is_some_and(|tab| Trouble::with(tab).is_some());
+            sidebar.front = (!has_page && !has_trouble).then(|| start.name(memory));
+            strip =
+                sidebar.show(root, tabs, memory, sources, start, address, letters, &mut actions);
         }
         let space = tabs.space();
         if let Some(tab) = tabs.front_mut() {
             if tab.page.is_none() && Trouble::with(tab).is_none() {
                 // The scene also goes behind the toolbar, so it comes first.
                 self.start.show_aside(root, memory);
-                self.start.show_scene(root, memory);
+                self.start.show_scene(root, back, strip, memory);
             } else {
                 self.start.put_away();
             }
-            self.toolbar(root, tab, space, memory, &mut actions);
+            if !self.address.is_in_sidebar {
+                self.toolbar(root, tab, space, memory, &mut actions);
+            }
             self.files(root, tab, sources.downloads, &mut actions);
             self.page(root, tab, memory, sources, &mut actions);
         }
@@ -278,17 +329,7 @@ impl Chrome {
                         ui.add_space(ui.available_width());
                         return;
                     }
-                    let back = page.is_some_and(|page| page.can_go_back());
-                    if icon_button(ui, "Back (Alt+Left)", back, dots::BACK).clicked() {
-                        actions.push(Action::Back);
-                    }
-                    let forward = page.is_some_and(|page| page.can_go_forward());
-                    if icon_button(ui, "Forward (Alt+Right)", forward, dots::FORWARD).clicked() {
-                        actions.push(Action::Forward);
-                    }
-                    if icon_button(ui, "Reload (Ctrl+R)", page.is_some(), dots::RELOAD).clicked() {
-                        actions.push(Action::Reload);
-                    }
+                    move_buttons(ui, page, [0, 1, 2], actions);
                     ui.add_space(6.0);
 
                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -306,25 +347,18 @@ impl Chrome {
                         }
                         if tab.page.is_some() {
                             ui.add_space(4.0);
-                            blocked_count(ui, tab.requests());
+                            let (count, color, help) = blocked(tab.requests());
+                            ui.label(RichText::new(count).color(color)).on_hover_text(help);
                         }
                         ui.add_space(8.0);
                         if let Some(address) = tab.address() {
-                            let (name, icon) = if memory.contents().has_bookmark(space, &address) {
-                                ("Remove from bookmarks (Ctrl+D)", dots::FULL_RIBBON)
-                            } else {
-                                ("Add to bookmarks (Ctrl+D)", dots::RIBBON)
-                            };
-                            if icon_button(ui, name, true, icon).clicked() {
-                                actions.push(Action::Bookmark);
-                            }
+                            ribbon(ui, &address, space, memory, actions);
                             if let Some(site) = site(&address) {
                                 fast_scripts(ui, site, memory, actions);
                             }
                             ui.add_space(2.0);
                         }
-                        let search = memory.contents().search;
-                        self.address.show(ui, Some(tab), search, actions);
+                        self.address.show(ui, Spot::Toolbar(tab), memory, actions);
                     });
                 });
                 let (row, _) =
@@ -445,51 +479,84 @@ impl Chrome {
 }
 
 impl AddressField {
-    /// Shows the field, large on the start page and small above a page.
-    pub fn show(
-        &mut self,
-        ui: &mut Ui,
-        tab: Option<&Tab>,
-        search: Search,
-        actions: &mut Vec<Action>,
-    ) {
+    pub fn show(&mut self, ui: &mut Ui, spot: Spot, memory: &Memory, actions: &mut Vec<Action>) {
         let id = Id::new("address");
         let editing = ui.memory(|memory| memory.has_focus(id));
-        let current = tab.and_then(Tab::address);
-        let is_large = tab.is_none();
-        if !editing && self.error.is_none() {
-            self.text = current.as_ref().map_or_else(String::new, ToString::to_string);
-        }
+        let current = match spot {
+            Spot::StartPage => None,
+            Spot::Toolbar(tab) | Spot::Sidebar(tab, _) => tab.address(),
+        };
         let known_site = current.as_ref().and_then(site).map(str::to_owned);
+        let whole = current.as_ref().map_or_else(String::new, ToString::to_string);
+        let (corners, margin) = match spot {
+            // Room for the magnifying glass.
+            Spot::StartPage => (LARGE, Margin { left: 48, right: 18, top: 15, bottom: 15 }),
+            // Room for the ribbon.
+            Spot::Sidebar(..) if current.is_some() && !editing => {
+                (CARD, Margin { left: 12, right: 32, top: 7, bottom: 7 })
+            }
+            Spot::Toolbar(_) | Spot::Sidebar(..) => (CARD, Margin::symmetric(12, 7)),
+        };
+        if !editing && self.error.is_none() {
+            self.text = match (spot, &current) {
+                (Spot::Sidebar(..), Some(address)) => {
+                    let room = ui.available_width() - f32::from(margin.left + margin.right);
+                    short_address(ui, address, room)
+                }
+                _ => whole.clone(),
+            };
+        }
         let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
             let job = address_text(text.as_str(), known_site.as_deref().filter(|_| !editing));
             ui.fonts_mut(|fonts| fonts.layout_job(job))
         };
-        let (corners, mut margin) = if is_large {
-            (LARGE, Margin::symmetric(18, 15))
-        } else {
-            (CARD, Margin::symmetric(12, 7))
-        };
-        if is_large {
-            // Room for the magnifying glass.
-            margin.left = 48;
-        }
         let frame = Frame::new()
             .fill(paper())
             .corner_radius(corners)
             .inner_margin(margin)
             .stroke(Stroke::new(LINE, if editing { faded() } else { paper() }));
         ui.visuals_mut().weak_text_color = Some(faded());
+        let needed = parts::width(ui, &self.text, look::body()) + 12.0;
         let field = TextEdit::singleline(&mut self.text)
             .id(id)
             .hint_text("Search or type an address")
             .frame(frame)
             .desired_width(f32::INFINITY)
             .layouter(&mut layouter);
-        let output = field.show(ui);
+        let output = if let Spot::Sidebar(_, space) = spot {
+            let size = vec2(ui.available_width(), FIELD_HEIGHT);
+            let (place, _) = ui.allocate_exact_size(size, Sense::hover());
+            let window = ui.ctx().content_rect().shrink(8.0);
+            let is_left = place.center().x < window.center().x;
+            let room =
+                if is_left { window.right() - place.left() } else { place.right() - window.left() };
+            // What someone types would hardly fit into the sidebar, so the field grows with it.
+            let wide = if editing { needed + f32::from(margin.left + margin.right) } else { 0.0 };
+            let wide = wide.min(WIDEST_FIELD).min(room).max(place.width());
+            let left = if is_left { place.left() } else { place.right() - wide };
+            let area = egui::Area::new(id.with("area"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos2(left, place.top()))
+                .constrain(false);
+            let area = area.show(ui.ctx(), |ui| {
+                ui.set_width(wide);
+                let output = field.show(ui);
+                if let Some(address) = current.filter(|_| !editing) {
+                    let end = output.response.response.rect.right_center();
+                    let place = Rect::from_center_size(end - vec2(18.0, 0.0), Vec2::splat(BUTTON));
+                    let mut ui = ui.new_child(UiBuilder::new().max_rect(place));
+                    ribbon(&mut ui, &address, space, memory, actions);
+                }
+                output
+            });
+            self.area = area.response.rect;
+            area.inner
+        } else {
+            field.show(ui)
+        };
         let response = output.response.response;
         response.widget_info(|| WidgetInfo::text_edit(true, "", &self.text, "Address"));
-        if is_large {
+        if let Spot::StartPage = spot {
             let glass = pos2(response.rect.left() + 26.0, response.rect.center().y);
             dots::draw(ui.painter(), glass, faded(), dots::SEARCH);
         }
@@ -498,15 +565,21 @@ impl AddressField {
             response.request_focus();
         }
         if response.gained_focus() {
+            if !editing && self.error.is_none() {
+                // The sidebar showed only a part of it.
+                self.text = whole;
+            }
             select_everything(ui, id, &self.text);
         }
         if response.changed() {
             self.error = None;
+            // Now the field may need another width.
+            ui.ctx().request_repaint();
         }
         if response.lost_focus() {
             self.error = None;
             if ui.input(|input| input.key_pressed(Key::Enter)) {
-                match parse_address(&self.text, search) {
+                match parse_address(&self.text, memory.contents().search) {
                     Ok(url) => actions.push(Action::Open(url)),
                     Err(AddressError::Empty) => {}
                     Err(error) => {
@@ -624,6 +697,117 @@ fn rounded(area: Rect, scale: f32) -> Rect {
     Rect::from_min_size(pos2(corner.x.floor(), corner.y.floor()) / scale, size)
 }
 
+/// Everything about the page in front on one card, for the sidebar: its address, the buttons for it,
+/// and what was blocked. It has the same height without a page, so that nothing below it moves.
+pub fn side_controls(
+    ui: &mut Ui,
+    address: &mut AddressField,
+    tab: &Tab,
+    space: u32,
+    memory: &Memory,
+    actions: &mut Vec<Action>,
+) {
+    let page = tab.page.as_ref();
+    let back = ui.painter().add(Shape::Noop);
+    let card = ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        address.show(ui, Spot::Sidebar(tab, space), memory, actions);
+        let row = ui.horizontal(|ui| {
+            ui.add_space(2.0);
+            move_buttons(ui, page, [0, 1, 2], actions);
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(2.0);
+                let current = tab.address();
+                let more = icon_button(ui, "More for this page", current.is_some(), dots::MORE);
+                if let Some(address) = &current {
+                    more_choices(&more, address, memory, actions);
+                }
+                if page.is_some() {
+                    let (count, color, help) = blocked(tab.requests());
+                    let count = RichText::new(count).font(look::small()).color(color);
+                    ui.label(count).on_hover_text(help);
+                }
+            });
+        });
+        let width = row.response.rect.width();
+        let (row, _) = ui.allocate_exact_size(vec2(width, 14.0), Sense::hover());
+        if page.is_some() {
+            ticks(ui.painter(), row.shrink2(vec2(12.0, 0.0)), tab.requests().latest(), 4.0);
+        }
+    });
+    ui.painter().set(back, Shape::rect_filled(card.response.rect, CARD, paper()));
+}
+
+/// Back, forward and reload. `order` says in which order to add them.
+fn move_buttons(ui: &mut Ui, page: Option<&Page>, order: [usize; 3], actions: &mut Vec<Action>) {
+    let buttons = [
+        ("Back (Alt+Left)", page.is_some_and(Page::can_go_back), dots::BACK, Action::Back),
+        (
+            "Forward (Alt+Right)",
+            page.is_some_and(Page::can_go_forward),
+            dots::FORWARD,
+            Action::Forward,
+        ),
+        ("Reload (Ctrl+R)", page.is_some(), dots::RELOAD, Action::Reload),
+    ];
+    for (name, is_enabled, icon, action) in order.map(|index| buttons[index].clone()) {
+        if icon_button(ui, name, is_enabled, icon).clicked() {
+            actions.push(action);
+        }
+    }
+}
+
+/// The button that adds a page to the bookmarks, or removes it.
+fn ribbon(ui: &mut Ui, address: &Url, space: u32, memory: &Memory, actions: &mut Vec<Action>) {
+    let (name, icon) = if memory.contents().has_bookmark(space, address) {
+        ("Remove from bookmarks (Ctrl+D)", dots::FULL_RIBBON)
+    } else {
+        ("Add to bookmarks (Ctrl+D)", dots::RIBBON)
+    };
+    if icon_button(ui, name, true, icon).clicked() {
+        actions.push(Action::Bookmark);
+    }
+}
+
+/// What someone can do with a page that the sidebar has no room for.
+fn more_choices(button: &egui::Response, page: &Url, memory: &Memory, actions: &mut Vec<Action>) {
+    let popup = egui::Popup::from_toggle_button_response(button)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(Frame::popup(&button.ctx.global_style()).inner_margin(14))
+        .gap(6.0)
+        .width(320.0);
+    popup.show(|ui| {
+        if ui.button("Open in system browser").clicked() {
+            actions.push(Action::OpenInSystemBrowser);
+            ui.close();
+        }
+        if let Some(site) = site(page) {
+            ui.separator();
+            fast_scripts_choice(ui, site, memory, actions);
+        }
+    });
+}
+
+/// The address in few letters. Where not even the site fits, its end counts: everyone can choose
+/// the beginning, and it can look like the name of another site.
+fn short_address(ui: &Ui, address: &Url, room: f32) -> String {
+    let (Some(host), Some(site)) = (address.host_str(), site(address)) else {
+        return address.to_string();
+    };
+    let start = if address.scheme() == "https" { "" } else { "http://" };
+    let port = address.port().map_or_else(String::new, |port| format!(":{port}"));
+    let fits = |text: &String| parts::width(ui, text, look::bold(look::body())) <= room;
+    [host, site]
+        .map(|name| format!("{start}{name}{port}"))
+        .into_iter()
+        .find(fits)
+        .or_else(|| {
+            let letters = site.char_indices().skip(1);
+            letters.map(|(index, _)| format!("…{}{port}", &site[index..])).find(fits)
+        })
+        .unwrap_or_default()
+}
+
 /// The button for the JIT, and what it says about it.
 fn fast_scripts(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut Vec<Action>) {
     let is_on = memory.contents().has_fast_scripts(site);
@@ -638,44 +822,45 @@ fn fast_scripts(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut Vec<Acti
         .frame(Frame::popup(ui.style()).inner_margin(14))
         .gap(6.0)
         .width(320.0);
-    popup.show(|ui| {
-        let title = if is_on { "on" } else { "off" };
-        let title = format!("Faster scripts are {title} for {site}");
-        ui.label(look::heading(title));
-        ui.label(
-            "Games, editors and other heavy pages need them to run well, and some don't work \
-             without them. They also give an attacker more to work with, so turn them on only for \
-             sites you trust.",
-        );
-        if memory.contents().preset == Preset::Strict {
-            ui.label(
-                "Strict protection keeps them off everywhere. You can change that in Settings.",
-            );
-            return;
-        }
-        ui.add_space(6.0);
-        if ui.button(if is_on { "Turn off and reload" } else { "Turn on and reload" }).clicked() {
-            actions.push(Action::FastScripts(!is_on));
-            ui.close();
-        }
-    });
+    popup.show(|ui| fast_scripts_choice(ui, site, memory, actions));
 }
 
-/// How many requests of this page were ads or trackers.
-fn blocked_count(ui: &mut Ui, requests: &RequestLog) {
+fn fast_scripts_choice(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut Vec<Action>) {
+    let is_on = memory.contents().has_fast_scripts(site);
+    let title = if is_on { "on" } else { "off" };
+    let title = format!("Faster scripts are {title} for {site}");
+    ui.label(look::heading(title));
+    ui.label(
+        "Games, editors and other heavy pages need them to run well, and some don't work without \
+         them. They also give an attacker more to work with, so turn them on only for sites you \
+         trust.",
+    );
+    if memory.contents().preset == Preset::Strict {
+        ui.label("Strict protection keeps them off everywhere. You can change that in Settings.");
+        return;
+    }
+    ui.add_space(6.0);
+    if ui.button(if is_on { "Turn off and reload" } else { "Turn on and reload" }).clicked() {
+        actions.push(Action::FastScripts(!is_on));
+        ui.close();
+    }
+}
+
+/// How many requests of this page were ads or trackers, in which colour, and what that means.
+fn blocked(requests: &RequestLog) -> (String, Color32, String) {
     let color = if requests.blocked > 0 { accent() } else { faded() };
-    let text = RichText::new(format!("{} blocked", requests.blocked)).color(color);
-    ui.label(text).on_hover_text(match requests.blocked {
+    let help = match requests.blocked {
         0 => format!(
             "This page asked for {} addresses. None of them is on the block lists.",
             requests.total
         ),
         blocked => format!(
-            "This page asked for {} addresses. {blocked} of them belong to ads or trackers, so Hedgewren \
-             never contacted them.",
+            "This page asked for {} addresses. {blocked} of them belong to ads or trackers, so \
+             Hedgewren never contacted them.",
             requests.total
         ),
-    });
+    };
+    (format!("{} blocked", requests.blocked), color, help)
 }
 
 /// One tick for every request, in order: up if it was sent, down and in the accent if it was blocked.
@@ -904,7 +1089,7 @@ fn address_text(text: &str, site: Option<&str>) -> LayoutJob {
 }
 
 /// Shows or hides the sidebar. On a picture, the button has the colour of the sidebar.
-fn sidebar_button(ui: &mut Ui, has_scene: bool, actions: &mut Vec<Action>) {
+pub fn sidebar_button(ui: &mut Ui, has_scene: bool, actions: &mut Vec<Action>) {
     let back = ui.painter().add(Shape::Noop);
     let button = icon_button(ui, "Sidebar (F9)", true, dots::SIDEBAR);
     if has_scene && !button.hovered() {
@@ -926,6 +1111,7 @@ pub fn wants_pointer(ctx: &Context, chrome: &Chrome, tab: Option<&Tab>, position
         || dragging
         || !chrome.page_area.contains(position)
         || chrome.find.area.contains(position)
+        || chrome.address.area.contains(position)
 }
 
 #[cfg(test)]
@@ -933,6 +1119,7 @@ mod tests {
     use hedgewren_engine::EventLoopWaker;
 
     use super::*;
+    use crate::memory::Look;
 
     struct Waker;
 
@@ -949,10 +1136,15 @@ mod tests {
     #[test]
     fn nothing_covers_the_picture_on_the_start_page() {
         let window = Rect::from_min_size(Pos2::ZERO, vec2(1240.0, 765.0));
-        for preset in [Preset::Standard, Preset::Strict] {
+        let presets = [Preset::Standard, Preset::Strict].into_iter();
+        for (preset, bar) in presets.flat_map(|preset| [(preset, Bar::Top), (preset, Bar::Sidebar)])
+        {
             let folder = tempfile::tempdir().unwrap();
             let mut memory = Memory::open_at(folder.path().to_owned());
             memory.set_preset(preset);
+            memory.set_look(Look { bar, ..Look::default() });
+            // On Windows, the news would be next to the page.
+            memory.set_news(crate::news::latest());
             let ctx = Context::default();
             look::apply(&ctx);
             let (mut chrome, mut tabs) = (Chrome::default(), Tabs::new(Tab::default()));
@@ -963,22 +1155,48 @@ mod tests {
                 keeper: &Keeper::new(),
                 copy_page: &|| None,
             };
-            let input = egui::RawInput { screen_rect: Some(window), ..Default::default() };
-            let output = ctx.run_ui(input, |root| {
-                chrome.show(root, &mut tabs, &mut memory, &sources);
-            });
+            let mut show = || {
+                let input = egui::RawInput { screen_rect: Some(window), ..Default::default() };
+                ctx.run_ui(input, |root| {
+                    chrome.show(root, &mut tabs, &mut memory, &sources);
+                })
+            };
+            show();
+            let output = show();
+            // A sidebar that is only a little wider costs a page a lot with the strict preset.
+            assert_eq!(chrome.page_area.width(), 1000.0, "{preset:?}, {bar:?}");
 
             let shapes: Vec<_> = output.shapes.into_iter().map(|shape| shape.shape).collect();
             // Letters and icons are all in the default texture.
             let picture = shapes.iter().position(|shape| shape.texture_id() != Default::default());
             let picture = picture.expect("there is no picture");
-            assert!(shapes[picture].visual_bounding_rect().height() >= window.height());
+            assert!(shapes[picture].visual_bounding_rect().contains_rect(window));
             for shape in &shapes[picture + 1..] {
-                let area = shape.visual_bounding_rect();
-                let is_small = !area.is_positive() || area.area() < 100_000.0;
-                assert!(is_small, "{preset:?}: something at {area:?} covers the picture");
+                // An empty text has no size at all. The sidebar has a ground of its own.
+                let shape = shape.visual_bounding_rect();
+                let area = shape.intersect(chrome.page_area);
+                let is_small = !shape.is_positive() || !area.is_positive() || area.area() < 1e5;
+                assert!(is_small, "{preset:?}, {bar:?}: {area:?} covers the picture");
             }
         }
+    }
+
+    /// Whatever the width is, someone sees whose page it is, and not only what that site chose to
+    /// put in front of its name.
+    #[test]
+    fn a_short_address_ends_with_the_site() {
+        let ctx = Context::default();
+        look::apply(&ctx);
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let short =
+                |address: &str, room| short_address(ui, &Url::parse(address).unwrap(), room);
+            let address = "https://www.bank.com.evil.example/bank.com?q=1";
+            assert_eq!(short(address, 500.0), "www.bank.com.evil.example");
+            assert_eq!(short(address, 120.0), "evil.example");
+            assert_eq!(short("http://evil.example:8080/", 500.0), "http://evil.example:8080");
+            let end = short("https://www-bank-com-sign-in-here.example/", 120.0);
+            assert!(end.starts_with('…') && end.ends_with("here.example"), "{end}");
+        });
     }
 
     #[test]

@@ -134,8 +134,10 @@ fn serve(host: [u8; 4], around: Option<String>) -> String {
             let sent = headers.find(|(name, _)| name.eq_ignore_ascii_case("cookie"));
             let sent = sent.map_or("", |(_, cookies)| cookies);
             let body = match &around {
+                // It names an icon, so that Servo doesn't ask for `/favicon.ico`. The answer to that
+                // could bring a cookie right after the person deleted them all.
                 None => format!(
-                    "<body><script>const SENT = '{sent}';{SCRIPT}
+                    "<link rel=icon href='data:,'><body><script>const SENT = '{sent}';{SCRIPT}
                          if (parent !== window) parent.postMessage(document.title, '*');</script>"
                 ),
                 Some(address) => format!(

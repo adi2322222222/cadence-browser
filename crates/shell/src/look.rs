@@ -54,6 +54,11 @@ pub fn faded() -> Color32 {
     colours().faded
 }
 
+/// Behind selected text, and the front of a folio.
+pub fn picked() -> Color32 {
+    colours().picked
+}
+
 /// Requests that were blocked.
 pub fn accent() -> Color32 {
     colours().accent
@@ -63,8 +68,8 @@ pub fn accent() -> Color32 {
 /// is what someone needs to notice a fake address.
 const LETTERS: &[u8] = include_bytes!("../fonts/AtkinsonHyperlegibleNext.ttf");
 
-/// Redaction is printed in dots, like the pictures. It is only for words that Hedgewren itself
-/// chooses, because its letters are harder to tell apart.
+/// Redaction is printed in dots, like the pictures. Its letters are harder to tell apart, so it is
+/// never for anything that a website chooses.
 const PRINTED: &[u8] = include_bytes!("../fonts/Redaction35-Bold.ttf");
 /// The size at which one of its dots is as wide as one unit of egui.
 const PRINTED_DOT: f32 = 1000.0 / 35.0;
@@ -119,6 +124,11 @@ fn printed() -> FontFamily {
 /// A title in printed letters, whose dots are `dot` wide.
 pub fn title(text: impl Into<String>, dot: f32) -> RichText {
     RichText::new(text).font(FontId::new(PRINTED_DOT * dot, printed()))
+}
+
+/// The letters of a title, for the name of a space. No website can choose that one.
+pub fn printed_name() -> FontId {
+    FontId::new(PRINTED_DOT, printed())
 }
 
 /// The name of what is below it.
@@ -229,7 +239,7 @@ impl MoreLetters {
         }
         self.tried += 1;
         if let Ok(data) = std::fs::read(path) {
-            let families = [FontFamily::Proportional, strong()]
+            let families = [FontFamily::Proportional, strong(), printed()]
                 .map(|family| InsertFontFamily { family, priority: FontPriority::Lowest });
             ctx.add_font(FontInsert::new(path, FontData::from_owned(data), families.into()));
         }
