@@ -11,6 +11,7 @@ mod asker;
 mod cookies;
 mod download;
 mod gate;
+mod home;
 mod news;
 #[cfg(test)]
 mod test_requests;
@@ -19,10 +20,11 @@ use net_traits::pub_domains::{Site, reg_suffix};
 use net_traits::request::{Destination, Request};
 use servo_url::{Host, ImmutableOrigin};
 
-pub use asker::{Asker, headers_with_asker};
+pub use asker::{Asker, headers_with_asker, is_stranger};
 pub use cookies::Cookies;
 pub use download::{Arriving, Download, Progress, show_text};
 pub use gate::{Gate, Load, Move, Next, Tab, after, allow_fast_scripts};
+pub use home::{learn, unknown_name};
 pub use news::{Failure, Mailbox, News, listen, report_failure};
 
 /// The part of an origin that belongs to one owner: `example.co.uk` for

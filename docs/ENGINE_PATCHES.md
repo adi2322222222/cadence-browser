@@ -40,7 +40,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 4. Files go to the person, and the browser hears what happens
 
-- **Where:** `third_party/servo-net`, one call in `third_party/servo-constellation`, and `download.rs`, `news.rs` and `asker.rs` in `crates/gate`. Changed places are marked "Cadence patch 4".
+- **Where:** `third_party/servo-net`, one call in `third_party/servo-constellation`, and `download.rs`, `news.rs`, `asker.rs` and `home.rs` in `crates/gate`. Changed places are marked "Cadence patch 4".
 - **Why:** Servo has no downloads. It showed a file as text or as a broken page. It also gave us no way to know that a page failed to load, except by the title of its own error page, and that page has a button to go on in spite of a wrong certificate. When one address led to another, Servo asked the browser about the first one again, so a tracker behind a redirect wasn't blocked. It also doesn't say whether the person or a page wants to open something.
 - **What changed:**
   - An answer that is a file goes to a temporary folder instead of the page. The page can't read it, stop it or learn what happens to it. It is deleted unless the person saves it.
@@ -49,6 +49,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - A broken connection now counts as an error. Servo took the part that had arrived for the whole file.
   - If Servo refuses to follow a redirect, for example the 21st in a row, the page hears about it. It waited forever.
   - The browser hears the address that a redirect leads to, and who asked: the person, a page, or a website that wants something from the person's own computer or network. It blocks the last kind, and it lets only the person open the page of a tracker.
+  - A device at home can have a name on the internet, as many storage boxes do. If the rules allow a request to a name that the browser hasn't looked up in the last minute, it looks it up and asks again if the name leads home. A name that ever led to the internet never gets the rights of a page from home until the browser restarts, because its owner could lead it to a device later.
   - The gate refuses a request in the name of a tab that the page process has no part in. Otherwise a hacked page could show a file or an error in another tab.
 - **Not there yet:** the `download` attribute of links (its name is ignored, and a file that a tab can show opens in the tab), "Save link as", and going on after a broken connection.
 - **Tests:** `crates/gate`, `crates/core/src/files.rs`, and the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`.

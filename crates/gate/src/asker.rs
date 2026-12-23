@@ -2,9 +2,9 @@
 
 use http::{HeaderMap, HeaderName, HeaderValue};
 use net_traits::request::{Destination, Origin, Request};
-use servo_url::Host;
 
-use crate::{host, site, tab};
+use crate::home::{is_from_home, leads_home};
+use crate::{site, tab};
 
 /// Only the browser's copy of a request has this. It never goes to a website.
 const NOTE: HeaderName = HeaderName::from_static("cadence-asker");
@@ -25,29 +25,31 @@ pub enum Asker {
 impl Asker {
     fn of(request: &Request) -> Self {
         let client = request.client.as_ref();
-        let asked_by = client.and_then(|client| match &client.origin {
-            Origin::Origin(origin) => site(origin),
+        let page = client.and_then(|client| match &client.origin {
+            Origin::Origin(origin) => Some(origin),
             Origin::Client => None,
         });
-        let is_at_home = |host: Option<Host>| host.is_some_and(|host| is_nearby(&host));
-        let to_home = is_at_home(site(&request.current_url().origin()));
+        let is_page_from_home = page.and_then(|page| page.host()).is_some_and(is_from_home);
+        let to_home = request.current_url().host().is_some_and(|host| leads_home(&host.to_owned()));
 
         if request.destination == Destination::Document {
             // The gate writes down which site asked for a page, unless the person did.
-            let Some(asked_by) = client.and_then(|client| client.network_partition_key.as_ref())
-            else {
+            if client.is_none_or(|client| client.network_partition_key.is_none()) {
                 return Self::Person;
-            };
+            }
             // Some sign-ins end with a visit to a program on this computer. The person sees that,
             // and a visit alone changes nothing there.
             let is_visit = request.method == http::Method::GET;
-            return if to_home && !is_visit && !is_at_home(host(asked_by).cloned()) {
+            return if to_home && !is_visit && !is_page_from_home {
                 Self::Stranger
             } else {
                 Self::Page
             };
         }
-        if to_home && !(is_at_home(tab(request)) && is_at_home(asked_by)) {
+        // The page around it has to be from home too, or belong to the same owner.
+        let is_tab_from_home =
+            tab(request).is_some_and(|tab| is_from_home(&tab) || page.and_then(site) == Some(tab));
+        if to_home && !(is_page_from_home && is_tab_from_home) {
             Self::Stranger
         } else {
             Self::Page
@@ -64,6 +66,11 @@ impl Asker {
     }
 }
 
+/// Whether a website wants something from the person's home. Looking up a name can change this.
+pub fn is_stranger(request: &Request) -> bool {
+    Asker::of(request) == Asker::Stranger
+}
+
 /// The headers of a request with a note about who asked, for the browser and nobody else.
 pub fn headers_with_asker(request: &Request) -> HeaderMap {
     let mut headers = request.headers.clone();
@@ -77,38 +84,12 @@ pub fn headers_with_asker(request: &Request) -> HeaderMap {
     headers
 }
 
-/// Whether this is the person's own computer or something in the same house or office.
-fn is_nearby(host: &Host) -> bool {
-    match host {
-        Host::Domain(name) => {
-            let name = name.trim_end_matches('.');
-            let ending = name.rsplit('.').next().unwrap_or(name);
-            // A name without a dot can't be on the internet.
-            ending == name || ["localhost", "local", "internal"].contains(&ending)
-        }
-        Host::Ipv4(address) => {
-            address.is_loopback()
-                || address.is_private()
-                || address.is_link_local()
-                || address.is_unspecified()
-        }
-        Host::Ipv6(address) => match address.to_ipv4_mapped() {
-            Some(address) => is_nearby(&Host::Ipv4(address)),
-            None => {
-                address.is_loopback()
-                    || address.is_unique_local()
-                    || address.is_unicast_link_local()
-                    || address.is_unspecified()
-            }
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use http::Method;
 
     use super::*;
+    use crate::home::{learn, unknown_name};
     use crate::test_requests::{request, site};
 
     const NEWS: &str = "https://www.news.example/";
@@ -131,6 +112,8 @@ mod tests {
             "http://app.localhost/",
             "https://printer.local/",
             "https://printer/",
+            "https://router.home.arpa/",
+            "https://100.101.102.103/",
             "http://[::1]/",
             "http://[::ffff:127.0.0.1]/",
             "https://0.0.0.0/",
@@ -149,6 +132,37 @@ mod tests {
     }
 
     #[test]
+    fn a_name_on_the_internet_can_belong_to_a_device_at_home() {
+        const NAS: &str = "https://nas.family.example/";
+        const FAMILY: &str = "https://www.family.example/";
+        let ask = |kind, page, tab| asker(NAS, kind, page, tab);
+        assert_eq!(ask(Destination::Image, NEWS, NEWS), Asker::Page);
+        assert_eq!(
+            unknown_name(&request(NAS, Destination::Image, NEWS).build()).as_deref(),
+            Some("nas.family.example")
+        );
+        learn("nas.family.example", &["192.168.0.7".parse().unwrap()]);
+        learn("www.family.example", &["203.0.113.7".parse().unwrap()]);
+        assert_eq!(unknown_name(&request(NAS, Destination::Image, NEWS).build()), None);
+
+        for kind in [Destination::None, Destination::Image, Destination::IFrame] {
+            assert_eq!(ask(kind, NEWS, NEWS), Asker::Stranger);
+            assert_eq!(ask(kind, FAMILY, FAMILY), Asker::Stranger);
+            assert_eq!(ask(kind, NAS, NEWS), Asker::Stranger);
+            assert_eq!(ask(kind, NAS, NAS), Asker::Page);
+            assert_eq!(asker(HOME, kind, NAS, NAS), Asker::Page);
+        }
+        let form = |from| {
+            let mut form = request(NAS, Destination::Document, from).method(Method::POST).build();
+            form.client.as_mut().unwrap().network_partition_key = Some(site(from));
+            Asker::read(&headers_with_asker(&form))
+        };
+        assert_eq!(form(NAS), Asker::Page);
+        assert_eq!(form(FAMILY), Asker::Stranger);
+        assert_eq!(form(NEWS), Asker::Stranger);
+    }
+
+    #[test]
     fn a_page_without_an_address_is_a_stranger_at_home() {
         let nameless = "data:text/html,";
         assert_eq!(asker(HOME, Destination::Image, nameless, nameless), Asker::Stranger);
@@ -157,7 +171,8 @@ mod tests {
     #[test]
     fn a_website_may_lead_home_but_not_send_anything_there() {
         let page = |method: Method, asked_by: Option<&str>| {
-            let mut request = request(HOME, Destination::Document, NEWS).method(method).build();
+            let from = asked_by.unwrap_or(NEWS);
+            let mut request = request(HOME, Destination::Document, from).method(method).build();
             request.client.as_mut().unwrap().network_partition_key = asked_by.map(site);
             Asker::read(&headers_with_asker(&request))
         };

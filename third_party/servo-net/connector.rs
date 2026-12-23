@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::hash_map::HashMap;
 use std::convert::TryFrom;
 use std::error::Error;
+use std::net::SocketAddr;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use std::{fmt, io};
@@ -22,8 +23,10 @@ use hyper_util::client::legacy::connect::proxy::Tunnel;
 use hyper_util::client::legacy::connect::{
     Connected, Connection, HttpConnector as HyperHttpConnector,
 };
+use hyper_util::client::legacy::connect::dns::Name;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use log::warn;
+use net_traits::request::Request;
 use parking_lot::Mutex;
 use rustls::client::danger::ServerCertVerifier;
 use rustls::client::{ClientConnection, EchStatus};
@@ -46,12 +49,48 @@ const HTTP2_MAX_HEADER_LIST_SIZE: u32 = 64 * 1024;
 
 #[derive(Clone)]
 pub struct ServoHttpConnector {
-    inner: HyperHttpConnector,
+    inner: HyperHttpConnector<Lookup>,
+}
+
+/// Cadence patch 4: looks up names, and tells the gate where they lead. This is the lookup whose
+/// answer the browser connects to, so no website can show the gate another one.
+#[derive(Clone)]
+struct Lookup;
+
+impl Service<Name> for Lookup {
+    type Response = std::vec::IntoIter<SocketAddr>;
+    type Error = io::Error;
+    type Future = std::pin::Pin<Box<dyn Future<Output = io::Result<Self::Response>> + Send>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, name: Name) -> Self::Future {
+        Box::pin(async move { Ok(look_up(name.as_str()).await?.into_iter()) })
+    }
+}
+
+async fn look_up(name: &str) -> io::Result<Vec<SocketAddr>> {
+    let addresses: Vec<_> = tokio::net::lookup_host((name, 0)).await?.collect();
+    let ips: Vec<_> = addresses.iter().map(SocketAddr::ip).collect();
+    cadence_gate::learn(name, &ips);
+    Ok(addresses)
+}
+
+/// Cadence patch 4: whether a website wants something from the person's home, which only came out
+/// when we looked up the name. A name in the list of hosts for tests counts as the internet.
+pub(crate) async fn turned_out_to_lead_home(request: &Request) -> bool {
+    let Some(name) = cadence_gate::unknown_name(request) else {
+        return false;
+    };
+    // If nobody knows the name, the connection fails too.
+    replace_host(&name) == name && look_up(&name).await.is_ok() && cadence_gate::is_stranger(request)
 }
 
 impl ServoHttpConnector {
     fn new() -> ServoHttpConnector {
-        let mut inner = HyperHttpConnector::new();
+        let mut inner = HyperHttpConnector::new_with_resolver(Lookup);
         inner.enforce_http(false);
         inner.set_happy_eyeballs_timeout(None);
         inner.set_connect_timeout(Some(Duration::from_secs(pref!(network_connection_timeout))));

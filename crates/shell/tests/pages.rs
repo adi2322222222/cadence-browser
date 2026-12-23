@@ -2,15 +2,15 @@
 
 mod common;
 
-use std::fs;
 use std::io::{BufRead, BufReader, Read};
-use std::net::TcpListener;
+use std::net::{TcpListener, ToSocketAddrs};
 use std::path::Path;
 use std::process::{Output, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
+use std::{env, fs};
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -200,6 +200,43 @@ fn a_website_reaches_no_program_on_this_computer() {
         paths.contains(&"/visit".to_owned()) && !paths.contains(&"/form".to_owned()),
         "{paths:?}"
     );
+}
+
+/// The name has to be in the computer's own list of hosts, because the browser sees no difference
+/// to a name on the internet then. `.github/workflows/ci.yml` puts it there.
+#[test]
+fn a_website_reaches_no_device_with_a_name_on_the_internet() {
+    let name = "nas.cadence.example";
+    if (name, 443).to_socket_addrs().is_err() {
+        assert!(env::var_os("CI").is_none(), "{name} is missing in the list of hosts");
+        println!("skipped, because {name} leads nowhere");
+        return;
+    }
+    let device = Site::new("");
+    let there = format!("{name}:{}", device.port);
+    let from_outside = |html: &str| {
+        let output = check(&format!("data:text/html,{html}"));
+        // The device doesn't speak HTTPS, so there are no paths. Any connection counts.
+        (stdout(&output), device.requests.try_iter().count())
+    };
+
+    let (_, connections) = from_outside(&format!(
+        "<img src='https://{there}/image'><iframe src='https://{there}/frame'></iframe>
+         <script>
+             fetch('https://{there}/fetch', {{ method: 'POST', mode: 'no-cors', body: 'x' }});
+             new WebSocket('wss://{there}/socket');
+         </script>"
+    ));
+    assert_eq!(connections, 0);
+    let (said, connections) = from_outside(&format!(
+        "<form method='post' action='https://{there}/form'></form>
+         <script>document.forms[0].submit()</script>"
+    ));
+    assert!(said.contains("Blocked"), "{said}");
+    assert_eq!(connections, 0);
+    let (_, connections) =
+        from_outside(&format!("<script>location = 'https://{there}/visit'</script>"));
+    assert_ne!(connections, 0);
 }
 
 #[test]

@@ -569,6 +569,16 @@ pub async fn main_fetch(
         .await
         .intercept_request(request, &mut response, &fetch_params.timing_info)
         .await;
+    // Cadence patch 4: where the name leads can change the answer. The first question comes before
+    // the lookup, because nobody should even look up the name of a tracker.
+    if response.is_none() && crate::connector::turned_out_to_lead_home(request).await {
+        context
+            .request_interceptor
+            .lock()
+            .await
+            .intercept_request(request, &mut response, &fetch_params.timing_info)
+            .await;
+    }
 
     let mut response = match response {
         Some(response) => response,
