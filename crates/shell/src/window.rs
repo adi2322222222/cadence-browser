@@ -20,8 +20,6 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
-#[cfg(windows)]
-use winit::window::Icon;
 use winit::window::{Window, WindowId};
 
 use crate::chrome::{Action, Chrome, Sources, wants_pointer};
@@ -114,7 +112,7 @@ impl Browser {
         let attributes = {
             use winit::platform::windows::IconExtWindows;
             // `build.rs` puts the picture there.
-            attributes.with_window_icon(Icon::from_resource(1, None).ok())
+            attributes.with_window_icon(winit::window::Icon::from_resource(1, None).ok())
         };
         let window = event_loop.create_window(attributes)?;
         let surface = WindowSurface::new(&window, window.inner_size())?;
