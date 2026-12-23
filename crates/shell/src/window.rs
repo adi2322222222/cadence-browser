@@ -579,6 +579,10 @@ impl Browser {
             self.title = title;
         }
 
+        self.chrome.set_colours(&self.ui.egui_ctx, &self.memory, self.is_dark());
+        #[cfg(windows)]
+        self.colour_title_bar();
+
         self.surface.activate();
         let mut actions = Vec::new();
         let sources = Sources {
@@ -587,9 +591,6 @@ impl Browser {
             updates: &self.updates,
             surface: &self.surface,
         };
-        self.chrome.set_colours(&self.ui.egui_ctx, &self.memory, self.is_dark());
-        #[cfg(windows)]
-        self.colour_title_bar();
         self.ui.run(&self.window, |root| {
             actions = self.chrome.show(root, &mut self.tabs, &mut self.memory, &sources);
         });
