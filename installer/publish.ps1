@@ -44,7 +44,7 @@ try {
         Invoke-Tool gh release upload $tag update.json.minisig2 --repo $repository
         Invoke-Tool gh release edit $tag --repo $repository --draft=false --latest
     }
-    "$tag is out. Installed copies find it within a day."
+    "$tag is out. Installed copies find it at their next start, or within a day."
 } finally {
     Pop-Location
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
