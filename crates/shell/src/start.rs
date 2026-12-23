@@ -1,23 +1,29 @@
-//! What a tab without a page shows: the start page with the bookmarks, and the settings. The
-//! browser draws both itself, so they load nothing.
+//! What a tab without a page shows: the start page and the settings. The browser draws both
+//! itself, so they load nothing.
+
+use std::time::Duration;
 
 use egui::text_edit::TextEditState;
 use egui::{
-    Align, CentralPanel, Color32, FontId, Frame, Id, Key, RichText, ScrollArea, Sense, Stroke,
-    TextEdit, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Align, CentralPanel, Context, FontId, Frame, Id, Key, Layout, Margin, Panel, RichText,
+    ScrollArea, Sense, Stroke, TextEdit, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
-use hedgewren_core::{Search, site};
+use hedgewren_core::Search;
 use hedgewren_vault::Error;
 use zeroize::Zeroizing;
 
-use crate::chrome::{Action, Sources, focus_ring, ticks};
-use crate::look::{self, CHALK, DEEP, INK, LIFTED, MIST};
-use crate::memory::{Bookmark, Memory, Preset};
+use crate::chrome::{Action, AddressField, Sources, focus_ring};
+use crate::customise::{self, check};
+use crate::dots::{self, Icon};
+use crate::look::{self, faded, ground, ink, paper, shade};
+use crate::memory::{Light, Look, Memory, Preset, Title};
+use crate::scenery::{SCENES, Scenery};
 use crate::tab::RequestLog;
 use crate::updates::{Updates, VERSION};
 
 const WIDTH: f32 = 620.0;
-const ROW: f32 = 36.0;
+/// How wide the address is.
+const FIELD_WIDTH: f32 = 560.0;
 /// Short passphrases can be guessed by trying them all.
 const SHORTEST_PASSPHRASE: usize = 12;
 
@@ -33,6 +39,11 @@ const PROTECTION: &str = if cfg!(windows) {
 pub struct StartPage {
     /// Whether it shows the settings.
     settings: bool,
+    /// Whether the choices for the look of the window are open.
+    customises: bool,
+    /// Whether the lower edge has two rows, because the window is narrow.
+    has_two_rows: bool,
+    scenery: Scenery,
     current: Zeroizing<String>,
     new: Zeroizing<String>,
     again: Zeroizing<String>,
@@ -42,7 +53,64 @@ pub struct StartPage {
 
 impl StartPage {
     pub fn show_settings(&mut self, settings: bool) {
-        *self = Self { settings, ..Self::default() };
+        let scenery = std::mem::take(&mut self.scenery);
+        *self = Self { settings, scenery, ..Self::default() };
+    }
+
+    pub fn set_colours(&self, ctx: &Context, look: &Look, is_dark: bool) {
+        let is_night = match look.light {
+            Light::Day => false,
+            Light::Night => true,
+            Light::Computer => is_dark,
+        };
+        look::set(ctx, self.scenery.inks(look), is_night);
+    }
+
+    /// Called when the window shows something else.
+    pub fn put_away(&mut self) {
+        self.scenery.put_away();
+    }
+
+    pub fn has_scene(&self) -> bool {
+        self.scenery.title().is_some()
+    }
+
+    /// Draws the scenery behind everything else that `show` puts there.
+    pub fn show_scene(&mut self, root: &Ui, memory: &Memory) {
+        let area = root.available_rect_before_wrap();
+        let look = &memory.contents().look;
+        match self.scenery.scene(look).filter(|_| !self.shows_settings(memory)) {
+            Some(scene) => {
+                self.scenery.show(root.painter(), area, scene, look::colours());
+                // The colour of what is next to the picture runs out into it.
+                let window = root.ctx().content_rect();
+                if area.left() > window.left() {
+                    dots::edge(root.painter(), area, true, ground());
+                }
+                if area.right() < window.right() {
+                    dots::edge(root.painter(), area, false, ground());
+                }
+            }
+            None => {
+                self.put_away();
+                root.painter().rect_filled(area, 0.0, ground());
+            }
+        }
+    }
+
+    /// Shows the choices for the look of the window next to the start page.
+    pub fn customise(&mut self, root: &mut Ui, memory: &mut Memory) {
+        // While the file is locked, nothing can be kept.
+        self.customises &= memory.is_open() && !self.settings;
+        if self.customises {
+            self.customises = customise::show(root, memory, &mut self.scenery);
+        } else {
+            self.scenery.put_small_away();
+        }
+    }
+
+    fn shows_settings(&self, memory: &Memory) -> bool {
+        self.settings && memory.is_open()
     }
 
     pub fn show(
@@ -50,69 +118,121 @@ impl StartPage {
         root: &mut Ui,
         memory: &mut Memory,
         sources: &Sources,
+        address: &mut AddressField,
         actions: &mut Vec<Action>,
     ) {
-        CentralPanel::default().frame(Frame::new().fill(DEEP)).show(root, |ui| {
+        let shows_settings = self.shows_settings(memory);
+        if !shows_settings {
+            self.bottom(root, memory);
+        }
+        CentralPanel::default().frame(Frame::new()).show(root, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                if self.settings && memory.is_open() {
-                    ui.add_space(48.0);
+                if shows_settings {
+                    ui.add_space(24.0);
                     column(ui, |ui| self.settings(ui, memory, sources.updates));
+                    ui.add_space(24.0);
                 } else {
-                    self.start(ui, sources.session, memory, actions);
+                    self.start(ui, sources.session, memory, address, actions);
                 }
-                ui.add_space(24.0);
             });
         });
     }
 
+    /// The name, the address, and at most one line about what was blocked.
     fn start(
         &mut self,
         ui: &mut Ui,
         session: &RequestLog,
         memory: &mut Memory,
+        address: &mut AddressField,
         actions: &mut Vec<Action>,
     ) {
-        let height = ui.ctx().content_rect().height();
-        let few = memory.contents().bookmarks.len() < 4;
-        ui.add_space((height * if few { 0.2 } else { 0.06 }).max(24.0));
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::hover());
-        ticks(ui.painter(), row, session.latest(), 7.0);
-        ui.add_space(28.0);
-
-        column(ui, |ui| {
-            ui.label(RichText::new(summary(session)).heading().color(CHALK));
-            ui.add_space(14.0);
-            if memory.is_open() {
-                for bookmark in memory.contents().bookmarks.clone() {
-                    show_bookmark(ui, &bookmark, memory, actions);
+        // The upper part of every scene is calm.
+        ui.add_space((ui.available_height() * 0.03).max(4.0));
+        let width = FIELD_WIDTH.min(ui.available_width() - 48.0);
+        let side = (ui.available_width() - width) / 2.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(side);
+            ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
+                let title = match memory.contents().look.title {
+                    Title::Name => Some("Hedgewren".to_owned()),
+                    Title::Time => Some(time(ui)),
+                    Title::Nothing => None,
+                };
+                if let Some(title) = title {
+                    let color = self.scenery.title().unwrap_or(ink());
+                    ui.label(look::title(title, 2.0).color(color));
+                    ui.add_space(4.0);
                 }
-                if let Some(problem) = memory.problem() {
-                    ui.label(not_saved(problem));
+                address.show(ui, None, memory.contents().search, actions);
+                if let Some(blocked) = blocked(session) {
+                    note(ui, |ui| ui.label(RichText::new(blocked).small().color(ink())));
                 }
-            } else {
-                self.closed(ui, memory);
-            }
-            ui.add_space(14.0);
-            ui.spacing_mut().item_spacing.y = 10.0;
-            ui.label(
-                "Hedgewren forgets when it closes. History, cookies and site data are deleted, and \
-                 only your bookmarks and settings stay.",
-            );
-            ui.label(
-                "This is an early version. It can't stop every harmful page from breaking out yet, \
-                 so don't use it for banking or important accounts.",
-            );
-            if memory.is_open() {
-                ui.add_space(4.0);
-                if ui.button("Settings").clicked() {
-                    self.show_settings(true);
+                if let Some(problem) = memory.problem().filter(|_| memory.is_open()) {
+                    note(ui, |ui| ui.label(RichText::new(not_saved(problem)).small().color(ink())));
                 }
-            }
-            ui.add_space(18.0);
-            let credit = "Blocks ads and trackers with EasyList and EasyPrivacy by the EasyList \
-                          authors (easylist.to), used under CC BY-SA 3.0.";
-            ui.label(RichText::new(credit).small().color(MIST));
+                if !memory.is_open() {
+                    ui.add_space(6.0);
+                    let frame = Frame::new().fill(ground()).corner_radius(12).inner_margin(18);
+                    frame.show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        let layout = Layout::top_down(Align::Min);
+                        ui.with_layout(layout, |ui| self.closed(ui, memory));
+                    });
+                }
+            });
         });
+    }
+
+    /// A warning that stays until someone outside has checked the browser, and what can be changed.
+    fn bottom(&mut self, root: &mut Ui, memory: &mut Memory) {
+        let frame = Frame::new().inner_margin(Margin::symmetric(14, 12));
+        let panel = Panel::bottom("bottom").frame(frame).show_separator_line(false);
+        panel.resizable(false).show(root, |ui| {
+            let warning = "Early version. Don't use it for banking or important accounts yet.";
+            let warning = RichText::new(warning).small().color(ink());
+            let has_two_rows = ui.available_width() < WIDTH;
+            if std::mem::replace(&mut self.has_two_rows, has_two_rows) != has_two_rows {
+                // The panel only knows how high it has to be after it was drawn once.
+                ui.ctx().request_discard("the lower edge has another height");
+            }
+            if has_two_rows {
+                ui.vertical_centered(|ui| note(ui, |ui| ui.label(warning)));
+                ui.horizontal(|ui| {
+                    let layout = Layout::right_to_left(Align::Center);
+                    ui.with_layout(layout, |ui| self.choices(ui, memory));
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    note(ui, |ui| ui.label(warning));
+                    let layout = Layout::right_to_left(Align::Center);
+                    ui.with_layout(layout, |ui| self.choices(ui, memory));
+                });
+            }
+        });
+    }
+
+    /// Opens the choices for the look, and says what the scene shows.
+    fn choices(&mut self, ui: &mut Ui, memory: &mut Memory) {
+        if !self.customises
+            && memory.is_open()
+            && chip(ui, "Customise", "Choose the picture and the colours", dots::BRUSH, 22.0)
+        {
+            self.customises = true;
+        }
+        let look = &memory.contents().look;
+        if let Some(scene) = self.scenery.scene(look) {
+            let help = "Show another picture";
+            if chip(ui, SCENES[scene].name, help, dots::SMALL_RIGHT, 10.0) {
+                let look = self.scenery.next(look);
+                if look != memory.contents().look {
+                    memory.set_look(look);
+                }
+                ui.ctx().request_repaint();
+            }
+        }
     }
 
     /// Shown in place of the bookmarks when their file can't be opened.
@@ -130,7 +250,7 @@ impl StartPage {
                 if self.answer.is_empty() {
                     return;
                 }
-                ui.label(RichText::new(self.answer).color(CHALK));
+                ui.label(RichText::new(self.answer).color(ink()));
                 "If you forgot it, nobody can open the file. You can begin with a new one, and the \
                  locked file stays next to it."
                     .to_owned()
@@ -156,9 +276,26 @@ impl StartPage {
     }
 
     fn settings(&mut self, ui: &mut Ui, memory: &mut Memory, updates: &Updates) {
-        ui.label(RichText::new("Settings").heading().color(CHALK));
+        // Without a line around them, choices that aren't selected are hard to see.
+        let choice = &mut ui.visuals_mut().widgets.inactive;
+        choice.bg_stroke = Stroke::new(2.0, faded());
+        choice.bg_fill = paper();
+        ui.label(look::title("Settings", 1.0).color(ink()));
+        ui.add_space(14.0);
+        ui.label(look::heading("Look"));
+        ui.label(
+            "Choose the picture of the start page, the colours of the window, and day or night.",
+        );
+        ui.add_space(2.0);
+        if ui.button("Customise").clicked() {
+            self.forget(ui);
+            self.show_settings(false);
+            self.customises = true;
+            return;
+        }
+
         ui.add_space(18.0);
-        ui.label(RichText::new("Search with").family(look::strong()).color(CHALK));
+        ui.label(look::heading("Search with"));
         let mut search = memory.contents().search;
         ui.horizontal_wrapped(|ui| {
             for choice in Search::ALL {
@@ -171,7 +308,7 @@ impl StartPage {
         }
 
         ui.add_space(18.0);
-        ui.label(RichText::new("Protection").family(look::strong()).color(CHALK));
+        ui.label(look::heading("Protection"));
         let mut preset = memory.contents().preset;
         ui.radio_value(&mut preset, Preset::Standard, "Standard");
         ui.label(
@@ -190,11 +327,11 @@ impl StartPage {
         self.fast_sites(ui, memory);
 
         ui.add_space(18.0);
-        ui.label(RichText::new("Updates").family(look::strong()).color(CHALK));
+        ui.label(look::heading("Updates"));
         show_updates(ui, memory, updates);
 
         ui.add_space(18.0);
-        ui.label(RichText::new("Passphrase").family(look::strong()).color(CHALK));
+        ui.label(look::heading("Passphrase"));
         ui.label(PROTECTION);
         ui.label(
             "It can't keep them from a harmful program on this computer. If you forget the \
@@ -219,11 +356,26 @@ impl StartPage {
                 self.remove_passphrase(ui, memory);
             }
         });
-        ui.label(RichText::new(self.answer).color(CHALK));
+        ui.label(RichText::new(self.answer).color(ink()));
         // The text above says already what happens without protection.
         if let Some(problem) = memory.problem().filter(|why| !matches!(why, Error::Unprotected)) {
             ui.label(not_saved(problem));
         }
+
+        ui.add_space(18.0);
+        ui.label(look::heading("About"));
+        ui.label(
+            "Hedgewren forgets when it closes. History, cookies and site data are deleted, and \
+             only your spaces, bookmarks and settings stay.",
+        );
+        ui.label(
+            "This is an early version. It can't stop every harmful page from breaking out yet, so \
+             don't use it for banking or important accounts.",
+        );
+        ui.label(
+            "It blocks ads and trackers with EasyList and EasyPrivacy by the EasyList authors \
+             (easylist.to), used under CC BY-SA 3.0.",
+        );
         ui.add_space(18.0);
         if ui.button("Done").clicked() {
             self.forget(ui);
@@ -241,7 +393,7 @@ impl StartPage {
         ui.label("Faster scripts are on for these sites:");
         for site in sites {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&site).color(CHALK));
+                ui.label(RichText::new(&site).color(ink()));
                 let button = ui.button("Turn off and reload");
                 let name = format!("Turn off and reload {site}");
                 button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
@@ -283,7 +435,7 @@ impl StartPage {
         for name in ["Passphrase", "Current passphrase", "New passphrase", "The same again"] {
             ui.data_mut(|data| data.remove::<TextEditState>(Id::new(name)));
         }
-        *self = Self { settings: self.settings, ..Self::default() };
+        self.show_settings(self.settings);
     }
 }
 
@@ -297,7 +449,7 @@ fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) {
         return;
     }
     let mut allowed = memory.contents().updates;
-    ui.checkbox(&mut allowed, "Look for a new version once a day");
+    check(ui, &mut allowed, "Look for a new version once a day");
     if allowed != memory.contents().updates {
         memory.set_updates(allowed);
     }
@@ -313,7 +465,7 @@ fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) {
     } else {
         return;
     };
-    ui.label(RichText::new(news).color(CHALK));
+    ui.label(RichText::new(news).color(ink()));
 }
 
 fn column(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
@@ -327,6 +479,38 @@ fn column(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// A small text on the scenery. Without something behind it, the dots would make it hard to read.
+fn note(ui: &mut Ui, text: impl FnOnce(&mut Ui) -> egui::Response) {
+    let frame = Frame::new().fill(ground()).corner_radius(4);
+    frame.inner_margin(Margin::symmetric(10, 6)).show(ui, text);
+}
+
+/// A small button on the scenery, with an icon that is `room` wide behind its name. Returns whether
+/// someone clicked it.
+fn chip(ui: &mut Ui, name: &str, help: &str, icon: Icon, room: f32) -> bool {
+    let font = FontId::proportional(12.5);
+    let text = ui.painter().layout_no_wrap(name.to_owned(), font, ink());
+    let size = text.size() + vec2(20.0 + room, 12.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let label = format!("{name}. {help}");
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+    let fill = if response.hovered() { shade() } else { ground() };
+    ui.painter().rect_filled(rect, 4.0, fill);
+    focus_ring(ui, &response, rect);
+    ui.painter().galley(rect.min + vec2(10.0, 6.0), text, ink());
+    let center = pos2(rect.right() - 6.0 - room / 2.0, rect.center().y);
+    dots::draw(ui.painter(), center, ink(), icon);
+    response.on_hover_text(help).clicked()
+}
+
+/// The time of day. The window is drawn again when it changes, and not before.
+fn time(ui: &Ui) -> String {
+    let now = jiff::ZonedDateTime::now();
+    let left = 60 - now.second().unsigned_abs().min(59);
+    ui.ctx().request_repaint_after(Duration::from_secs(left.into()));
+    now.strftime("%H:%M").to_string()
+}
+
 /// A field for a passphrase, with its name in front. Returns whether someone pressed Enter in it.
 fn field(ui: &mut Ui, name: &str, text: &mut String) -> bool {
     ui.horizontal(|ui| {
@@ -338,65 +522,19 @@ fn field(ui: &mut Ui, name: &str, text: &mut String) -> bool {
                 ui.label(name)
             },
         );
+        let border = Stroke::new(2.0, faded());
+        let frame = Frame::new().fill(paper()).stroke(border).corner_radius(5);
+        let frame = frame.inner_margin(Margin::symmetric(10, 6));
         let field = TextEdit::singleline(text)
             .id(Id::new(name))
             .password(true)
-            .text_color(INK)
-            .margin(vec2(10.0, 6.0))
+            .text_color(ink())
+            .frame(frame)
             .desired_width(300.0);
         let response = ui.add(field).labelled_by(label.inner.id);
         response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))
     })
     .inner
-}
-
-fn show_bookmark(ui: &mut Ui, bookmark: &Bookmark, memory: &mut Memory, actions: &mut Vec<Action>) {
-    let name = if bookmark.name.is_empty() { bookmark.address.as_str() } else { &bookmark.name };
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, name));
-    let center = pos2(rect.right() - 18.0, rect.center().y);
-    let remove_rect = egui::Rect::from_center_size(center, vec2(24.0, 24.0));
-    let remove = ui.interact(remove_rect, response.id.with("remove"), Sense::click());
-    remove.widget_info(|| {
-        WidgetInfo::labeled(WidgetType::Button, true, format!("Remove {name} from bookmarks"))
-    });
-
-    let active = response.hovered() || remove.hovered() || remove.has_focus();
-    if active {
-        ui.painter().rect_filled(rect, 5.0, LIFTED);
-        let color = if remove.hovered() || remove.has_focus() { CHALK } else { MIST };
-        for side in [-1.0, 1.0] {
-            let corner = vec2(4.0, 4.0 * side);
-            ui.painter().line_segment([center - corner, center + corner], Stroke::new(1.4, color));
-        }
-    }
-    focus_ring(ui, &response, rect);
-    focus_ring(ui, &remove, remove_rect);
-
-    let site = site(&bookmark.address).unwrap_or_default();
-    let quiet = Color32::PLACEHOLDER;
-    let site = ui.painter().layout_no_wrap(site.to_owned(), FontId::proportional(13.5), quiet);
-    let room = rect.width() - 24.0 - 40.0 - site.size().x - 12.0;
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        name.to_owned(),
-        FontId::new(14.5, look::strong()),
-        CHALK,
-    );
-    job.wrap.max_width = room.max(80.0);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let title = ui.fonts_mut(|fonts| fonts.layout_job(job));
-    let left = rect.left() + 12.0;
-    let after = left + title.size().x + 12.0;
-    let place = |height: f32| rect.center().y - height / 2.0;
-    ui.painter().galley(pos2(left, place(title.size().y)), title, CHALK);
-    ui.painter().galley(pos2(after, place(site.size().y)), site, MIST);
-
-    if remove.clicked() {
-        memory.toggle_bookmark("", &bookmark.address);
-    } else if response.on_hover_text(bookmark.address.as_str()).clicked() {
-        actions.push(Action::Open(bookmark.address.clone()));
-    }
 }
 
 fn not_saved(problem: &Error) -> String {
@@ -411,13 +549,10 @@ fn not_saved(problem: &Error) -> String {
     }
 }
 
-fn summary(session: &RequestLog) -> String {
-    match (session.total, session.blocked) {
-        (0, _) => "No website has heard from you yet.".to_owned(),
-        (_, 0) => "No ads or trackers so far.".to_owned(),
-        (total, 1) => format!("1 of {total} requests was for an ad or a tracker. It was blocked."),
-        (total, blocked) => {
-            format!("{blocked} of {total} requests were for ads or trackers. All were blocked.")
-        }
+fn blocked(session: &RequestLog) -> Option<String> {
+    match session.blocked {
+        0 => None,
+        1 => Some("1 ad or tracker blocked since you opened Hedgewren".to_owned()),
+        count => Some(format!("{count} ads and trackers blocked since you opened Hedgewren")),
     }
 }

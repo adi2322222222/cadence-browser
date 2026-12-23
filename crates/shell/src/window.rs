@@ -20,13 +20,12 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
-#[cfg(windows)]
-use winit::window::Icon;
-use winit::window::{Window, WindowId};
+use winit::window::{Theme, Window, WindowId};
 
 use crate::chrome::{Action, Chrome, Sources, wants_pointer};
 use crate::downloads::{Downloads, State};
-use crate::memory::Memory;
+use crate::icon::Icon;
+use crate::memory::{Light, Memory};
 use crate::tab::{Counted, RequestLog, Tab};
 use crate::updates::Updates;
 use crate::{controls, look, rules};
@@ -70,6 +69,8 @@ struct Browser {
     engine: Engine,
     /// The sites whose scripts may use the JIT, as the engine knows them.
     fast_sites: Vec<String>,
+    /// Whether the title bar is light or dark.
+    light: Light,
     ui: EguiGlow,
     surface: WindowSurface,
     window: Window,
@@ -109,15 +110,15 @@ impl Browser {
         // Screen readers have to be connected before the window appears.
         let attributes = Window::default_attributes()
             .with_title("Hedgewren")
-            // This leaves 1200 by 700 for the page, which the strict preset doesn't have to round.
-            .with_inner_size(LogicalSize::new(1200.0, 805.0))
+            // This leaves 1000 by 700 for the page, which the strict preset doesn't have to round.
+            .with_inner_size(LogicalSize::new(1240.0, 765.0))
             .with_min_inner_size(LogicalSize::new(420.0, 320.0))
             .with_visible(false);
         #[cfg(windows)]
         let attributes = {
             use winit::platform::windows::IconExtWindows;
             // `build.rs` puts the picture there.
-            attributes.with_window_icon(Icon::from_resource(1, None).ok())
+            attributes.with_window_icon(winit::window::Icon::from_resource(1, None).ok())
         };
         let window = event_loop.create_window(attributes)?;
         let surface = WindowSurface::new(&window, window.inner_size())?;
@@ -143,6 +144,7 @@ impl Browser {
             tabs: Tabs::new(Tab::default()),
             engine,
             fast_sites: Vec::new(),
+            light: Light::default(),
             ui,
             surface,
             window,
@@ -191,6 +193,14 @@ impl Browser {
         }
         self.page_has_keyboard = true;
         self.request_redraw();
+    }
+
+    /// Opens a bookmark in the tab in front, which belongs to it from then on.
+    fn open_bookmark(&mut self, url: Url) {
+        self.go_to(url.clone());
+        if let Some(tab) = self.tabs.front_mut() {
+            tab.opened_by = Some(url);
+        }
     }
 
     fn select_tab(&mut self, choose: impl FnOnce(&mut Tabs<Tab>)) {
@@ -253,6 +263,40 @@ impl Browser {
                 self.chrome.show_settings(false);
                 self.select_tab(|tabs| tabs.open_last(Tab::default()));
             }
+            Action::OpenBookmark(url) => {
+                let is_there = |tab: &Tab| tab.belongs_to(&url);
+                let place = self.tabs.places().find(|&i| self.tabs.get(i).is_some_and(is_there));
+                if let Some(index) = place {
+                    self.select_tab(|tabs| tabs.select(index));
+                } else if self.tabs.front().is_some_and(|tab| tab.page.is_some()) {
+                    self.act(Action::OpenInNewTab(url));
+                } else {
+                    self.open_bookmark(url);
+                }
+            }
+            Action::OpenInNewTab(url) => {
+                self.act(Action::NewTab);
+                self.open_bookmark(url);
+            }
+            Action::GoToSpace(space) => {
+                self.select_tab(|tabs| tabs.go_to_space(space, Tab::default));
+            }
+            Action::NewSpace => {
+                if let Some(space) = self.memory.add_space() {
+                    self.act(Action::GoToSpace(space));
+                    self.chrome.name_space();
+                }
+            }
+            Action::ToggleSidebar => {
+                let width = self.window.inner_size().to_logical(self.window.scale_factor()).width;
+                self.chrome.toggle_sidebar(width);
+            }
+            Action::Settings => {
+                if self.tabs.front().is_some_and(|tab| tab.page.is_some()) {
+                    self.act(Action::NewTab);
+                }
+                self.chrome.show_settings(true);
+            }
             Action::SelectTab(index) => self.select_tab(|tabs| tabs.select(index)),
             Action::CloseTab(index) => self.close_tab(index),
             Action::Back => self.move_in_tab(Page::go_back),
@@ -271,7 +315,8 @@ impl Browser {
                 } else if let Some(tab) = self.tabs.front()
                     && let Some(address) = tab.address()
                 {
-                    self.memory.toggle_bookmark(&tab.label(), &address);
+                    let icon = tab.icon().cloned();
+                    self.memory.toggle_bookmark(self.tabs.space(), &tab.label(), &address, icon);
                 }
             }
             Action::Find(text) => self.with_page(|page| page.find(&text)),
@@ -340,6 +385,19 @@ impl Browser {
     /// Does what the person allows.
     fn apply_settings(&mut self) {
         let contents = self.memory.contents();
+        let spaces: Vec<_> = contents.spaces().iter().map(|space| space.id).collect();
+        if self.tabs.keep_spaces(&spaces) {
+            self.request_redraw();
+        }
+        if self.light != contents.look.light {
+            self.light = contents.look.light;
+            // The title bar follows, where it isn't ours.
+            self.window.set_theme(match self.light {
+                Light::Day => Some(Theme::Light),
+                Light::Night => Some(Theme::Dark),
+                Light::Computer => None,
+            });
+        }
         if self.fast_sites != contents.fast_sites() {
             let before = std::mem::replace(&mut self.fast_sites, contents.fast_sites().to_vec());
             self.engine.allow_fast_scripts(self.fast_sites.iter().map(String::as_str));
@@ -417,6 +475,12 @@ impl Browser {
                 match event {
                     PageEvent::NewFrame => redraw |= index == front,
                     PageEvent::Changed => tab.page_changed(),
+                    PageEvent::Icon { address, icon } => {
+                        tab.icon = icon.and_then(Icon::new);
+                        if let (Some(address), Some(icon)) = (address, &tab.icon) {
+                            self.memory.add_icon(&address, icon);
+                        }
+                    }
                     PageEvent::Loaded => tab.arrived(),
                     PageEvent::Leaving(address) => {
                         tab.leave(&address);
@@ -453,12 +517,15 @@ impl Browser {
                     PageEvent::Control(Control::InputMethod(field)) => {
                         if index == front {
                             let place = field.position();
-                            let top =
-                                self.chrome.page_area().top() * self.window.scale_factor() as f32;
+                            let corner =
+                                self.chrome.page_area().min * self.window.scale_factor() as f32;
                             self.text_field = Some(field.id());
                             self.window.set_ime_allowed(true);
                             self.window.set_ime_cursor_area(
-                                PhysicalPosition::new(place.min.x, place.min.y + top as i32),
+                                PhysicalPosition::new(
+                                    place.min.x + corner.x as i32,
+                                    place.min.y + corner.y as i32,
+                                ),
                                 PhysicalSize::new(place.width(), place.height()),
                             );
                         }
@@ -500,7 +567,7 @@ impl Browser {
 
     fn draw(&mut self) {
         *self.next_drawing.lock().unwrap_or_else(|error| error.into_inner()) = None;
-        let title = self.tabs.front().map(Tab::label).filter(|label| label != "New tab");
+        let title = self.tabs.front().filter(|tab| tab.page.is_some()).map(Tab::label);
         let title = title.unwrap_or_else(|| "Hedgewren".to_owned());
         if self.title != title {
             self.window.set_title(&title);
@@ -515,6 +582,7 @@ impl Browser {
             updates: &self.updates,
             surface: &self.surface,
         };
+        self.chrome.set_colours(&self.ui.egui_ctx, &self.memory, self.is_dark());
         self.ui.run(&self.window, |root| {
             actions = self.chrome.show(root, &mut self.tabs, &mut self.memory, &sources);
         });
@@ -527,6 +595,11 @@ impl Browser {
             self.act(action);
         }
         self.update_cursor();
+    }
+
+    /// Whether other programs on this computer are dark.
+    fn is_dark(&self) -> bool {
+        self.window.theme() == Some(Theme::Dark)
     }
 
     /// Lets the page choose the pointer while it is over the page.
@@ -696,6 +769,7 @@ impl Browser {
                 }
             }
             Key::Named(NamedKey::F6) if plain => self.edit_address(),
+            Key::Named(NamedKey::F9) if plain => self.act(Action::ToggleSidebar),
             Key::Character(text) if control || control_shift => {
                 match text.to_lowercase().as_str() {
                     "t" if control => self.act(Action::NewTab),
@@ -703,20 +777,23 @@ impl Browser {
                     "l" if control => self.edit_address(),
                     "f" if control => self.start_finding(),
                     "d" if control => self.act(Action::Bookmark),
-                    "," if control => {
-                        if self.page().is_some() {
-                            self.act(Action::NewTab);
-                        }
-                        self.chrome.show_settings(true);
-                        self.request_redraw();
-                    }
+                    "," if control => self.act(Action::Settings),
                     "r" => self.act(Action::Reload),
                     "+" | "=" => self.zoom(|zoom| zoom * ZOOM_STEP),
                     "-" => self.zoom(|zoom| zoom / ZOOM_STEP),
                     "0" if control => self.zoom(|_| 1.0),
-                    "9" if control => self.select_tab(|tabs| tabs.select(tabs.len() - 1)),
+                    "9" if control => {
+                        if let Some(last) = self.tabs.places().last() {
+                            self.act(Action::SelectTab(last));
+                        }
+                    }
                     _ => match digit(event.physical_key).filter(|_| control) {
-                        Some(number) => self.select_tab(|tabs| tabs.select(number - 1)),
+                        Some(number) => {
+                            let place = self.tabs.places().nth(number - 1);
+                            if let Some(index) = place {
+                                self.act(Action::SelectTab(index));
+                            }
+                        }
                         None => return false,
                     },
                 }
@@ -732,6 +809,8 @@ impl Browser {
 
     fn edit_address(&mut self) {
         self.page_has_keyboard = false;
+        // On an empty tab, the field is on the start page.
+        self.chrome.show_settings(false);
         self.chrome.go_to_address();
         self.request_redraw();
     }

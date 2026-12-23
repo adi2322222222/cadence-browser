@@ -40,8 +40,9 @@ These are goals. The list below is what works today, and each line has a test.
 - A page process gets only the cookies, stored data and pages of its own website. [A test with a hacked page next to a bank](crates/engine/tests/hacked_page.rs) checks that it can't read the bank's data, change the bank's title or address, draw over it, or read the clipboard.
 - Scripts run without the JIT, the part of a JavaScript engine that attackers use most, and without WebAssembly. The lightning bolt next to the address turns both on for [one site that you trust](crates/engine/tests/fast_scripts.rs), and for no other site inside its pages.
 - Websites don't learn the size of your screen or where your window is. The Strict setting also rounds the size of the page, and keeps the JIT off everywhere.
+- Tabs and bookmarks are on the left. You can put bookmarks into folders, and keep work and private things apart in spaces. The icons come only from pages that you open.
 - Ctrl+F finds text in a page, also across bold words and links.
-- Bookmarks and settings are kept in an encrypted file that only your Windows account can open. You can add a passphrase. If the file is damaged, Hedgewren says so and doesn't use it.
+- Spaces, bookmarks and settings are kept in an encrypted file that only your Windows account can open. You can add a passphrase. If the file is damaged, Hedgewren says so and doesn't use it.
 - Cookies, history and everything else a website stores are thrown away when you close the browser. If the browser is killed, the next start cleans up.
 - The browser sends nothing by itself, with one exception: an installed copy asks GitHub for a newer version once a day. [The question](crates/updater/src/lib.rs) has no ID and no version in it, and you can turn it off. There are no statistics and no suggestions while you type.
 - It rests when there is nothing to do: a page in a minimized window or another tab stops drawing, and only the last three pages behind the Back button stay in memory. [A test](crates/shell/tests/light.rs) opens the window, measures the processor time and counts the processes on every change.
