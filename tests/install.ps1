@@ -1,0 +1,65 @@
+# Installs Hedgewren like a person does, on a PC that has nothing but Windows: opens the setup
+# program, presses Enter once, and expects the browser. Then it removes everything again.
+param([Parameter(Mandatory)][string]$Setup)
+$ErrorActionPreference = "Stop"
+
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+$installed = "$env:LOCALAPPDATA\Programs\Hedgewren\hedgewren.exe"
+$icons = "Desktop", "Programs" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "Hedgewren.lnk" }
+
+# The picture goes into the log as text, so that anyone who can read the log can see it.
+function Show-Screen([string]$Name) {
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $picture = [Drawing.Bitmap]::new($screen.Width, $screen.Height)
+    [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+    $bytes = [IO.MemoryStream]::new()
+    $picture.Save($bytes, [Drawing.Imaging.ImageFormat]::Jpeg)
+    [Convert]::ToBase64String($bytes.ToArray()) -split "(.{4000})" -ne "" | ForEach-Object { "PICTURE $Name $_" } | Out-Host
+}
+
+function Wait-Window([string]$Program) {
+    for ($wait = 0; $wait -lt 120; $wait++) {
+        $window = Get-Process $Program -ErrorAction SilentlyContinue | Where-Object MainWindowTitle | Select-Object -First 1
+        if ($window) { return $window }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "No window of $Program appeared."
+}
+
+# Build servers have Microsoft's C++ runtime, and a new PC doesn't.
+$runtime = @(Get-Item "$env:SystemRoot\System32\vcruntime140*.dll", "$env:SystemRoot\System32\msvcp140*.dll")
+foreach ($file in $runtime) {
+    takeown /F $file.FullName | Out-Null
+    icacls $file.FullName /grant "${env:USERNAME}:F" | Out-Null
+    Rename-Item $file.FullName "$($file.Name).hidden"
+}
+# Other programs on a build server bring their own copy, which Windows would find through this.
+$env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+"Hidden for this test: $($runtime.Name -join ', ')"
+try {
+    Start-Process $Setup
+    $window = Wait-Window "hedgewren-setup*"
+    Start-Sleep 2
+    Show-Screen setup
+    [void](New-Object -ComObject WScript.Shell).AppActivate($window.MainWindowTitle)
+    [Windows.Forms.SendKeys]::SendWait("{ENTER}")
+    try { $browser = Wait-Window hedgewren; Start-Sleep 3 } finally { Show-Screen installed }
+    "ok: one key press installs the browser and opens it"
+
+    foreach ($icon in $icons) { if (-not (Test-Path $icon)) { throw "There is no $icon." } }
+    "ok: there is an icon on the desktop and in the Start menu"
+
+    $page = Start-Process $installed "--check", "https://www.rust-lang.org/" -Wait -PassThru
+    if ($page.ExitCode -ne 0) { throw "The installed browser can't open a page." }
+    "ok: it opens a page without Microsoft's runtime in Windows"
+
+    [void]$browser.CloseMainWindow()
+    if (-not $browser.WaitForExit(20000)) { throw "The browser didn't close." }
+    Start-Process (Join-Path (Split-Path $installed) unins000.exe) "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
+    for ($wait = 0; $wait -lt 30 -and (Test-Path $installed); $wait++) { Start-Sleep 1 }
+    foreach ($left in @($installed) + $icons) { if (Test-Path $left) { throw "$left is still there after removing Hedgewren." } }
+    "ok: removing it takes the program and both icons away"
+} finally {
+    Get-Process hedgewren* -ErrorAction SilentlyContinue | Stop-Process -Force
+    foreach ($file in $runtime) { Rename-Item "$($file.FullName).hidden" $file.Name }
+}

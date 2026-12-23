@@ -2,6 +2,10 @@
 
 GitHub builds the program, and a person signs it. So nobody who breaks into the GitHub account can send an update to people who have Hedgewren already. They could still replace the file that new people download, until Windows itself checks a certificate of ours.
 
+## Without a key: a test version
+
+As long as `installer/update-key.txt` doesn't exist, **Actions**, **Release**, **Run workflow** makes a draft of a test version. It installs like any other, but it never updates itself, and its start page and the release say so. Try the setup program from the draft, then publish it. Everyone who installs a test version has to install the first real one by hand, so make the key before many people use Hedgewren.
+
 ## Once: make the key
 
 Do this on your own computer, not on GitHub and not in a cloud session.
@@ -43,6 +47,6 @@ For a new version, `cargo vet` prints the command that shows what changed. If yo
 
 ## Not solved yet
 
-- Windows warns about the setup program, because no certificate says who made it.
+- Windows warns about the setup program, because no certificate says who made it. With Smart App Control turned on, Windows can refuse it altogether. Even with a certificate, the warning [goes away only after weeks and many installs](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation). [SignPath](https://signpath.org/terms) signs open source programs for free, but only once they are released and have some reputation.
 - The person who signs trusts the build server. To check it, two builds of the same code would have to give the same file, and they don't yet.
 - One person holds the key. If they are away, a fix waits.

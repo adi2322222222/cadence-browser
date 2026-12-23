@@ -16,6 +16,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      updates: ${{ steps.version.outputs.updates }}
     env:
       AWS_LC_SYS_PREBUILT_NASM: "1"
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
@@ -28,11 +29,12 @@ jobs:
         id: version
         run: |
           $ErrorActionPreference = "Stop"
-          if (-not (Test-Path installer/update-key.txt)) {
-            throw "There is no public key yet. docs/RELEASING.md says how to make one."
+          # Without a key the program can't check an update, so it doesn't look for any and says so.
+          if (Test-Path installer/update-key.txt) {
+            $key = (Get-Content -Raw installer/update-key.txt).Trim()
+            "HEDGEWREN_UPDATE_KEY=$key" >> $env:GITHUB_ENV
+            "updates=true" >> $env:GITHUB_OUTPUT
           }
-          $key = (Get-Content -Raw installer/update-key.txt).Trim()
-          "HEDGEWREN_UPDATE_KEY=$key" >> $env:GITHUB_ENV
           $package = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq hedgewren
           "version=$($package.version)" >> $env:GITHUB_OUTPUT
       # No cache here: a pull request could have put something into it.
@@ -46,14 +48,13 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          New-Item -ItemType Directory release | Out-Null
-          Copy-Item target/release/build/mozangle-*/out/libEGL.dll, target/release/build/mozangle-*/out/libGLESv2.dll target/release/
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$env:VERSION" "/DProgram=$(Resolve-Path target/release)" "/O$(Resolve-Path release)" installer/hedgewren.iss
+          installer/build.ps1 -Version $env:VERSION -Out release
           cargo run --release --locked -p hedgewren-updater --example release -- note $env:VERSION release
           cargo install --locked cargo-cyclonedx@0.5.10
           cargo cyclonedx --manifest-path crates/shell/Cargo.toml --format json --target x86_64-pc-windows-msvc --override-filename hedgewren-parts.cdx
           Copy-Item crates/shell/hedgewren-parts.cdx.json release/
           Get-ChildItem release
+          tests/install.ps1 -Setup release/hedgewren-setup.exe
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release
@@ -82,6 +83,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
+          UPDATES: ${{ needs.build.outputs.updates }}
         run: |
+          notes="To install it, download **hedgewren-setup.exe** below and open it. If Windows warns you, the [install steps](https://github.com/$GITHUB_REPOSITORY#install-it) say what to do."
+          if [ "$UPDATES" != true ]; then
+            notes+=$'\n\n'"This is a test version. It doesn't update itself, so come back here for the next one."
+          fi
           gh release create "v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --draft --title "Hedgewren $VERSION" --generate-notes
+            --draft --title "Hedgewren $VERSION" --notes "$notes" --generate-notes

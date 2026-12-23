@@ -4,6 +4,21 @@ A private, lightweight web browser for Windows, written in Rust on the [Servo](h
 
 > **Status: early experiment.** You can build it and look around the web with it. Pages run in a sandbox, but nobody outside this project has checked it, so don't use it for banking or important accounts.
 
+## Install it
+
+You need a 64-bit PC with Windows 10 (version 1809 or newer) or Windows 11.
+
+1. [Download Hedgewren](https://github.com/adi2322222222/cadence-browser/releases/latest/download/hedgewren-setup.exe) and open the file.
+2. Press **Install**. The browser opens by itself.
+
+You don't need administrator rights or anything else. To remove it, open **Settings**, **Apps**, **Installed apps** in Windows.
+
+**Windows will probably warn you**, because Hedgewren has no paid certificate yet that says who made it:
+
+- If the browser you download with holds the file back, choose to keep it.
+- If Windows says "Windows protected your PC", choose **More info**, then **Run anyway**. Do this only if you got the file from the link above.
+- If Smart App Control blocks it, there is no such button. Please don't turn that protection off just to try Hedgewren.
+
 ## Goals
 
 - **Safe:** run every website in its own locked-down process, and ship security fixes quickly.
@@ -34,7 +49,7 @@ These are goals. The list below is what works today, and each line has a test.
 ## What is missing
 
 - An independent check. The sandbox and the rules around it have only our own tests.
-- A first release. The setup program and the updates are built and tested, but nobody has signed and published one.
+- Signed updates. They are built and tested, but the first test version comes without them. It says so on its start page.
 - Protection against websites that recognise your device by details such as fonts, screen scaling and time zone.
 - Video and sound, file uploads, and screen reader support for page content.
 
