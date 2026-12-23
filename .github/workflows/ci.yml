@@ -62,7 +62,7 @@ jobs:
       - name: Build
         run: cargo build --release --locked --workspace --all-targets
       - name: Test
-        run: cargo test --release --locked --workspace -- --nocapture
+        run: cargo test --release --locked --workspace --no-fail-fast -- --nocapture
       # `cargo test` finds these by itself, but the finished program looks for them next to it.
       - name: Put the graphics libraries next to the program
         if: ${{ !cancelled() }}

@@ -400,7 +400,8 @@ fn fetch(state: &InitialScriptState, request: RequestBuilder) -> String {
     let ask = CoreResourceMsg::Fetch(request, FetchChannels::ResponseMsg(answer.unwrap()));
     state.resource_threads.send(ask).unwrap();
     let mut body = Vec::new();
-    while let Ok(Ok(message)) = receiver.recv_timeout(Duration::from_millis(500)) {
+    // Windows looks for `localhost` in the wrong place first, which takes a few seconds.
+    while let Ok(Ok(message)) = receiver.recv_timeout(Duration::from_secs(5)) {
         match message {
             FetchResponseMsg::ProcessResponseChunk(_, bytes) => body.extend_from_slice(&bytes),
             FetchResponseMsg::ProcessResponseEOF(..) => break,
