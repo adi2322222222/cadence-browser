@@ -31,7 +31,7 @@ pub enum Failure {
     Circles,
     /// There was no answer that makes sense.
     NoAnswer,
-    /// Cadence didn't ask for the page, because a website had no business opening it.
+    /// Hedgewren didn't ask for the page, because a website had no business opening it.
     Blocked,
 }
 

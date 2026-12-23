@@ -1,6 +1,6 @@
 [package]
-name = "cadence"
-description = "The Cadence browser window."
+name = "hedgewren"
+description = "The Hedgewren browser window."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,12 +9,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-cadence-blocker.workspace = true
-cadence-core.workspace = true
-cadence-engine.workspace = true
-cadence-sandbox.workspace = true
-cadence-updater.workspace = true
-cadence-vault.workspace = true
+hedgewren-blocker.workspace = true
+hedgewren-core.workspace = true
+hedgewren-engine.workspace = true
+hedgewren-sandbox.workspace = true
+hedgewren-updater.workspace = true
+hedgewren-vault.workspace = true
 dirs.workspace = true
 egui.workspace = true
 egui_glow.workspace = true

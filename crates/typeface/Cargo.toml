@@ -1,5 +1,5 @@
 [package]
-name = "cadence-typeface"
+name = "hedgewren-typeface"
 description = "Measures fonts the way Windows does, without using Windows."
 version.workspace = true
 edition.workspace = true

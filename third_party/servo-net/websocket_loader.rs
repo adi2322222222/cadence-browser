@@ -37,7 +37,7 @@ use tungstenite::handshake::client::Response;
 use tungstenite::protocol::CloseFrame;
 use tungstenite::{ClientRequestBuilder, Message};
 
-use cadence_gate::Cookies;
+use hedgewren_gate::Cookies;
 
 use crate::async_runtime::spawn_task;
 use crate::connector::{TlsConfig, look_up};
@@ -102,7 +102,7 @@ pub fn create_handshake_request(
         headers.insert("Sec-WebSocket-Protocol", HeaderValue::from_str(&protocols)?);
     }
 
-    // Cadence patch 2: the fetch that sends this request adds the cookies that are allowed.
+    // Hedgewren patch 2: the fetch that sends this request adds the cookies that are allowed.
 
     if request.url.password().is_some() || request.url.username() != "" {
         headers.typed_insert(Authorization::basic(
@@ -122,7 +122,7 @@ fn process_ws_response(
     response: &Response,
     resource_url: &ServoUrl,
     protocols: &[String],
-    // Cadence patch 2
+    // Hedgewren patch 2
     cookies: Cookies,
 ) -> Result<Option<String>, Error> {
     trace!("processing websocket http response for {}", resource_url);
@@ -338,7 +338,7 @@ pub(crate) async fn start_websocket(
     // Race the entire connection attempt (including DNS, TCP and TLS) against
     // cancellation, so a stalled handshake cannot retain the DOM callback.
     let connection = async {
-        // Cadence patch 4: the same rules about names as for any other connection.
+        // Hedgewren patch 4: the same rules about names as for any other connection.
         let mut addresses = match domain {
             Host::Domain(name) => look_up(name).await.map_err(Error::Io)?,
             Host::Ipv4(address) => vec![(address, port).into()],

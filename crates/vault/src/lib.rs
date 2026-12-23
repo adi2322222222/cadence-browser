@@ -26,7 +26,7 @@ use zeroize::Zeroizing;
 
 /// The first bytes of the file. The number goes up when anything about the format changes, and
 /// that includes the numbers below.
-const FORMAT: &[u8] = b"CADENCE VAULT 1\n";
+const FORMAT: &[u8] = b"HEDGEWREN VAULT 1\n";
 /// What protects the key.
 const BY_WINDOWS: u8 = 1;
 const BY_PASSPHRASE: u8 = 2;
@@ -36,7 +36,7 @@ const BY_PASSPHRASE: u8 = 2;
 const MEMORY: u32 = if cfg!(test) { 64 } else { 128 * 1024 };
 const ROUNDS: u32 = 3;
 
-/// Nothing that Cadence writes comes close to this.
+/// Nothing that Hedgewren writes comes close to this.
 const LONGEST_FILE: u64 = 64 << 20;
 
 type Key = Zeroizing<[u8; 32]>;
@@ -46,7 +46,7 @@ type Salt = [u8; 16];
 pub enum Error {
     /// The file needs a passphrase, or a different one.
     Locked,
-    /// The file isn't as Cadence wrote it.
+    /// The file isn't as Hedgewren wrote it.
     Damaged,
     /// Windows doesn't decrypt the key for this account.
     OtherAccount,
@@ -353,7 +353,7 @@ mod tests {
     /// A file with [`SECRET`] in it.
     fn file(passphrase: Option<&str>) -> (TempDir, PathBuf) {
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("Cadence/vault");
+        let path = folder.path().join("Hedgewren/vault");
         let (mut vault, contents) = Vault::open(&path, None).unwrap();
         assert!(contents.is_empty());
         vault.set_passphrase(passphrase).unwrap();

@@ -1,4 +1,4 @@
-# What Cadence can't do
+# What Hedgewren can't do
 
 A browser that hides its weak spots gives you a false sense of safety. These are the ones we know of in the current version. What it does well is in the [README](../README.md#what-works-today).
 
@@ -6,17 +6,17 @@ A browser that hides its weak spots gives you a false sense of safety. These are
 
 The sandbox and the code that decides what a page may do have tests, but no independent expert has reviewed them. Servo, the engine underneath, is young, and its makers don't promise that it is safe to browse with. There is no release yet, so a copy that you built yourself gets no security fixes by itself.
 
-Don't use Cadence for banking or important accounts for now.
+Don't use Hedgewren for banking or important accounts for now.
 
 ## You are not anonymous
 
 - **Internet address:** every website sees it. Use [Tor Browser](https://www.torproject.org) if your safety depends on being anonymous, or a VPN if you only want to hide the address from websites.
 - **Names of websites:** Windows looks them up, usually without encryption. Your internet provider or the owner of the network can see which websites you visit, but not what you read there.
-- **Your device looks special:** a website can ask for the time zone, the language, the number of processor cores, the scaling of the screen, the installed fonts, the size of the page, and how a drawing comes out. Together they can point to you. Strict only rounds the size of the page. Cadence also tells websites that it runs on Servo, and few people use that.
+- **Your device looks special:** a website can ask for the time zone, the language, the number of processor cores, the scaling of the screen, the installed fonts, the size of the page, and how a drawing comes out. Together they can point to you. Strict only rounds the size of the page. Hedgewren also tells websites that it runs on Servo, and few people use that.
 - **Shared connections:** two websites that load something from the same company can use one connection to it. The company could tell that both visits are yours. Cookies, stored data and cached files are separate for every website, so they don't give this away.
 - **Forms:** a new cookie without a `SameSite` rule goes along for two minutes when another website sends you to its owner with a form. The web standard allows that, and some sign-ins need it.
-- **Updates:** an installed copy asks GitHub for a newer version once a day, so GitHub sees your internet address and that you use Cadence. You can turn that off, but then security holes stay open until you update by hand.
-- **Trackers that no list knows:** Cadence blocks what is on EasyList and EasyPrivacy. A website can also pass on by itself what you do there.
+- **Updates:** an installed copy asks GitHub for a newer version once a day, so GitHub sees your internet address and that you use Hedgewren. You can turn that off, but then security holes stay open until you update by hand.
+- **Trackers that no list knows:** Hedgewren blocks what is on EasyList and EasyPrivacy. A website can also pass on by itself what you do there.
 
 ## What a hacked page can still do
 
@@ -36,22 +36,22 @@ There is no sandbox on Linux. We only use Linux for testing.
 
 ## Devices at home and at work
 
-If a name led to the internet and later leads to a device in your network, for example because you joined the network of your office, it doesn't open until you restart Cadence. Without this rule, a website could lead its own name to one of your devices and send something there.
+If a name led to the internet and later leads to a device in your network, for example because you joined the network of your office, it doesn't open until you restart Hedgewren. Without this rule, a website could lead its own name to one of your devices and send something there.
 
 ## Your own computer
 
-A harmful program that you run can read your bookmarks and settings, because Windows opens the encrypted file for every program of yours. A passphrase helps only while Cadence is closed. Such a program can also change Cadence itself, because it is installed in your own folder. Files that you download stay on the disk, and Cadence doesn't scan them for viruses.
+A harmful program that you run can read your bookmarks and settings, because Windows opens the encrypted file for every program of yours. A passphrase helps only while Hedgewren is closed. Such a program can also change Hedgewren itself, because it is installed in your own folder. Files that you download stay on the disk, and Hedgewren doesn't scan them for viruses.
 
 ## What doesn't work yet
 
-- **Screen readers** can read the buttons and menus of Cadence, but not the pages. If you need one, you can't use Cadence yet.
+- **Screen readers** can read the buttons and menus of Hedgewren, but not the pages. If you need one, you can't use Hedgewren yet.
 - **Video and sound**, 3D graphics (WebGL), video calls, and web apps that work offline.
 - **Encryption by websites themselves** (`crypto.subtle`). Some sign-ins, password managers and messengers need it.
 - **Choosing a file or a colour**, printing, showing PDF files, and the sign-in window that some company websites and routers use.
 - **Find in page** doesn't search frames of other websites. A page can notice which match is selected, so it can guess what you look for.
 - **A page process that is killed** leaves its page frozen until you reload it.
 
-If a page doesn't work, the button at the right end of the toolbar opens it in your usual browser. The protections of Cadence don't apply there.
+If a page doesn't work, the button at the right end of the toolbar opens it in your usual browser. The protections of Hedgewren don't apply there.
 
 ## Found another one?
 

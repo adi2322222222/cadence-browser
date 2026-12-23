@@ -102,7 +102,7 @@ use accesskit::{ActionRequest, TreeId};
 use background_hang_monitor_api::{
     BackgroundHangMonitorControlMsg, BackgroundHangMonitorRegister, HangAlert,
 };
-use cadence_gate::{Gate, Tab, Way};
+use hedgewren_gate::{Gate, Tab, Way};
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use crossbeam_channel::{Receiver, Select, Sender, unbounded};
 #[cfg(feature = "devtools")]
@@ -264,7 +264,7 @@ pub(crate) struct BrowsingContextGroup {
     /// share an event loop, since they can use `document.domain`
     /// to become same-origin, at which point they can share DOM objects.
     ///
-    /// Cadence patches 3 and 9: a site that is inside another one gets its own event loop there,
+    /// Hedgewren patches 3 and 9: a site that is inside another one gets its own event loop there,
     /// and so does a site that may or may no longer use the JIT. The second part of the key is
     /// what the tab shows.
     event_loops: HashMap<(Host, Tab), Weak<EventLoop>>,
@@ -330,14 +330,14 @@ pub struct Constellation<STF, SWF> {
     /// can be stopped when they are no longer used.
     event_loops: Vec<Weak<EventLoop>>,
 
-    /// Cadence patch 8: every page process has a channel of its own, and its `Gate` notes on each
+    /// Hedgewren patch 8: every page process has a channel of its own, and its `Gate` notes on each
     /// message which process it is from.
     pub(crate) script_sender: Sender<FromPages>,
 
-    /// Cadence patch 8: which page has to answer each script that the browser asked it to run.
+    /// Hedgewren patch 8: which page has to answer each script that the browser asked it to run.
     evaluations: HashMap<JavaScriptEvaluationId, PipelineId>,
 
-    /// Cadence patch 8
+    /// Hedgewren patch 8
     channel_owners: page_orders::ChannelOwners,
 
     /// A channel for the constellation to receive messages from script threads.
@@ -656,7 +656,7 @@ where
             .name("Constellation".to_owned())
             .spawn(move || {
                 servo_base::threadboost::boost_thread(ThreadPriority::Elevated, BoostAffinity::Boost);
-                // Cadence patch 8
+                // Hedgewren patch 8
                 let (script_sender, script_receiver) = unbounded();
 
                 let (namespace_ipc_sender, namespace_ipc_receiver) =
@@ -989,7 +989,7 @@ where
         } else {
             registered_domain_name(&load_data.url)
         };
-        // Cadence patches 3 and 9: what the tab shows. That is this page, unless it is part of
+        // Hedgewren patches 3 and 9: what the tab shows. That is this page, unless it is part of
         // another one.
         let tab = parent_pipeline_id
             .and_then(|pipeline_id| self.pipelines.get(&pipeline_id))
@@ -1006,7 +1006,7 @@ where
             return Ok(event_loop);
         }
 
-        // Cadence patch 8
+        // Hedgewren patch 8
         let sender = self.script_sender.clone();
         let gate = Gate::new(&load_data.url, tab, move |page| {
             let _ = sender.send(FromPages::Move(page));
@@ -1057,7 +1057,7 @@ where
         self.start_pipeline(new_pipeline_info, is_private, Way::default());
     }
 
-    /// Cadence patch 8: the second half of `new_pipeline`. `way` tells which addresses led
+    /// Hedgewren patch 8: the second half of `new_pipeline`. `way` tells which addresses led
     /// to this one.
     fn start_pipeline(
         &mut self,
@@ -1085,7 +1085,7 @@ where
             Ok(event_loop) => event_loop,
             Err(error) => return self.handle_send_error(new_pipeline_id, error),
         };
-        // Cadence patch 4
+        // Hedgewren patch 4
         event_loop.gate().add_tab(webview_id);
         let load = self.load_of(&new_pipeline_info, way);
         event_loop.gate().open(new_pipeline_id, load);
@@ -1302,7 +1302,7 @@ where
             },
             Request::Embedder(message) => self.handle_request_from_embedder(message),
             Request::Script(message) => {
-                // Cadence patch 8
+                // Hedgewren patch 8
                 self.handle_from_pages(message);
             },
             Request::BackgroundHangMonitor(message) => {
@@ -2206,7 +2206,7 @@ where
         }
     }
 
-    /// Cadence patch 3: the origin under which this page stores things.
+    /// Hedgewren patch 3: the origin under which this page stores things.
     fn storage_origin(&self, pipeline_id: PipelineId, origin: ImmutableOrigin) -> ImmutableOrigin {
         match self.pipelines.get(&pipeline_id) {
             Some(pipeline) => pipeline.event_loop.gate().storage_origin(origin),
@@ -2409,7 +2409,7 @@ where
                     while let Some(task) = transfer_info.port_message_queue.pop_back() {
                         current_buffer.push_front(task);
                     }
-                    // Cadence patch 8
+                    // Hedgewren patch 8
                     self.channel_owners
                         .give_to_router(&current_buffer, &target_router_id);
                     // Forward the buffered message-queue to complete the current transfer.
@@ -2504,7 +2504,7 @@ where
         }
 
         if !response.is_empty() {
-            // Cadence patch 8
+            // Hedgewren patch 8
             let messages = response.values().flat_map(|port| &port.port_message_queue);
             self.channel_owners.give_to_router(messages, &router_id);
             // Forward the buffered message-queue.
@@ -2534,7 +2534,7 @@ where
                 // In both the managed and completion of a transfer case, we forward the message.
                 // Note that in both cases, if the port is transferred before the message is handled,
                 // it will be sent back here and buffered while the transfer is ongoing.
-                // Cadence patch 8
+                // Hedgewren patch 8
                 self.channel_owners.give_to_router([&task], router_id);
                 if let Some(ipc_sender) = self.message_port_routers.get(router_id) {
                     let _ = ipc_sender.send(MessagePortMsg::NewTask(port_id, task));
@@ -2814,7 +2814,7 @@ where
             if pipeline.id == pipeline_id || pipeline.url.origin() != origin {
                 continue;
             }
-            // Cadence patch 3
+            // Hedgewren patch 3
             if self.storage_origin(pipeline.id, origin.clone()) !=
                 self.storage_origin(pipeline_id, origin.clone())
             {
@@ -3962,7 +3962,7 @@ where
                     );
                 },
             };
-        // Cadence patch 4
+        // Hedgewren patch 4
         script_sender.gate().add_tab(new_webview_id);
         let new_pipeline_id = PipelineId::new();
         let pipeline = Pipeline::new_already_spawned(
@@ -4701,7 +4701,7 @@ where
         &mut self,
         traversal_request: SessionHistoryTraversalRequest,
     ) -> Option<SessionHistoryTraversalRequest> {
-        // Cadence patch 9
+        // Hedgewren patch 9
         self.trim_history(traversal_request.webview_id);
         let mut browsing_context_changes = FxHashMap::<BrowsingContextId, NeedsToReload>::default();
         let mut pipeline_changes =
@@ -5280,7 +5280,7 @@ where
                 .parent_pipeline_id
                 .and_then(browsing_context_for_pipeline);
         }
-        // Cadence patch 8: the page compares the origin too, but by then its process has the message.
+        // Hedgewren patch 8: the page compares the origin too, but by then its process has the message.
         let Some(target) = self.pipelines.get(&pipeline_id) else {
             return warn!("{pipeline_id}: PostMessage to closed pipeline");
         };
@@ -5970,7 +5970,7 @@ where
                 return warn!("Not trimming history for non-existent WebView ({webview_id:}");
             };
             let history_length = pref!(session_history_max_length) as usize;
-            // Cadence patch 9: a page that has a JIT and may no longer have it doesn't come back.
+            // Hedgewren patch 9: a page that has a JIT and may no longer have it doesn't come back.
             // It loads again instead.
             let pipelines = &self.pipelines;
             let is_outdated = |id: &PipelineId| {
@@ -6013,7 +6013,7 @@ where
             let Some(mut load_data) = self.refresh_load_data(evicted_id) else {
                 continue;
             };
-            // Cadence patch 9: going back never sends a form for a second time.
+            // Hedgewren patch 9: going back never sends a form for a second time.
             load_data.method = Method::GET;
             load_data.data = None;
 

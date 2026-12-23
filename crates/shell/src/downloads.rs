@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
-use cadence_core::site;
-use cadence_engine::{Download, EventLoopWaker, Progress};
+use hedgewren_core::site;
+use hedgewren_engine::{Download, EventLoopWaker, Progress};
 
 /// How a file is doing.
 pub enum State {
@@ -107,8 +107,8 @@ fn keep(download: Download) -> State {
     match download.keep(&folder) {
         Ok(place) => State::Saved(place),
         Err(error) => {
-            eprintln!("cadence: can't save a file: {error}");
-            State::Failed("Cadence can't write to the Downloads folder.")
+            eprintln!("hedgewren: can't save a file: {error}");
+            State::Failed("Hedgewren can't write to the Downloads folder.")
         }
     }
 }

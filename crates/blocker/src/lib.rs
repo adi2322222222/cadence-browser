@@ -2,7 +2,7 @@
 //!
 //! See `lists/README.md` for the lists, their licence and how to update them.
 
-use cadence_core::{Request, RequestKind};
+use hedgewren_core::{Request, RequestKind};
 
 /// The lists, prepared by the build script.
 static RULES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rules.dat"));
@@ -43,7 +43,7 @@ impl Blocker {
 
 #[cfg(test)]
 mod tests {
-    use cadence_core::Url;
+    use hedgewren_core::Url;
 
     use super::*;
 

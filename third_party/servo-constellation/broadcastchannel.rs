@@ -94,7 +94,7 @@ impl BroadcastChannels {
     pub fn schedule_broadcast(
         &self,
         router_id: BroadcastChannelRouterId,
-        // Cadence patch 3: where the channel was added, which can differ from the message's origin.
+        // Hedgewren patch 3: where the channel was added, which can differ from the message's origin.
         origin: ImmutableOrigin,
         message: BroadcastChannelMsg,
     ) {

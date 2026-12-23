@@ -221,7 +221,7 @@ impl ServoCookie {
         // TODO: Step 16, Ignore cookies from insecure request uris based on existing cookies
 
         // TODO: Steps 17-19, same-site-flag
-        // Cadence patch 2: `SameSite=None` counts only together with `Secure`.
+        // Hedgewren patch 2: `SameSite=None` counts only together with `Secure`.
         if cookie.same_site() == Some(SameSite::None) && !secure_only {
             return None;
         }

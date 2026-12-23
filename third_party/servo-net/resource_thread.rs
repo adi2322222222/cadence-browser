@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::thread;
 
-use cadence_gate::Cookies;
+use hedgewren_gate::Cookies;
 use cookie::Cookie;
 use embedder_traits::GenericEmbedderProxy;
 use hyper_serde::Serde;
@@ -875,11 +875,11 @@ impl CoreResourceManager {
                         &context,
                     )
                     .await;
-                    // Cadence patch 4: if Servo didn't follow the redirect, nobody told the page,
+                    // Hedgewren patch 4: if Servo didn't follow the redirect, nobody told the page,
                     // which would wait forever.
                     let request = &fetch_params.request;
                     if request.url_list.len() == addresses {
-                        cadence_gate::report_failure(request, &response);
+                        hedgewren_gate::report_failure(request, &response);
                         sender.process_response(request, &response);
                         sender.process_response_eof(request, &response);
                     }

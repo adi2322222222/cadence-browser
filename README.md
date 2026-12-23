@@ -1,6 +1,6 @@
-# Cadence (working name)
+# Hedgewren
 
-A private, lightweight web browser for Windows, written in Rust on the [Servo](https://servo.org) engine.
+A private, lightweight web browser for Windows, written in Rust on the [Servo](https://servo.org) engine. Its working name was Cadence, so the repository still has that name.
 
 > **Status: early experiment.** You can build it and look around the web with it. Pages run in a sandbox, but nobody outside this project has checked it, so don't use it for banking or important accounts.
 
@@ -26,7 +26,7 @@ These are goals. The list below is what works today, and each line has a test.
 - Scripts run without the JIT, the part of a JavaScript engine that attackers use most, and without WebAssembly. The lightning bolt next to the address turns both on for [one site that you trust](crates/engine/tests/fast_scripts.rs), and for no other site inside its pages.
 - Websites don't learn the size of your screen or where your window is. The Strict setting also rounds the size of the page, and keeps the JIT off everywhere.
 - Ctrl+F finds text in a page, also across bold words and links.
-- Bookmarks and settings are kept in an encrypted file that only your Windows account can open. You can add a passphrase. If the file is damaged, Cadence says so and doesn't use it.
+- Bookmarks and settings are kept in an encrypted file that only your Windows account can open. You can add a passphrase. If the file is damaged, Hedgewren says so and doesn't use it.
 - Cookies, history and everything else a website stores are thrown away when you close the browser. If the browser is killed, the next start cleans up.
 - The browser sends nothing by itself, with one exception: an installed copy asks GitHub for a newer version once a day. [The question](crates/updater/src/lib.rs) has no ID and no version in it, and you can turn it off. There are no statistics and no suggestions while you type.
 - Updates install themselves when you close the window. [A test](tests/update.ps1) offers an installed copy an older version, a changed one and a genuine one, and it takes only the last. New lists of ads and trackers come with them.
@@ -38,7 +38,7 @@ These are goals. The list below is what works today, and each line has a test.
 - Protection against websites that recognise your device by details such as fonts, screen scaling and time zone.
 - Video and sound, file uploads, and screen reader support for page content.
 
-[What Cadence can't do](docs/LIMITS.md) has the full list, including what a hacked page could still do.
+[What Hedgewren can't do](docs/LIMITS.md) has the full list, including what a hacked page could still do.
 
 ## What it won't do
 

@@ -8,7 +8,7 @@ fn main() {}
 fn main() {
     use std::ptr::null_mut;
 
-    use cadence_sandbox::{MachineCode, PageProcess, enter_page_process};
+    use hedgewren_sandbox::{MachineCode, PageProcess, enter_page_process};
     use ipc_channel::ipc::IpcOneShotServer;
     use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
     use windows_sys::Win32::Graphics::Gdi::GetDC;
@@ -18,7 +18,7 @@ fn main() {
 
     // SAFETY: null stands for the whole screen.
     let sees_the_screen = || unsafe { !GetDC(null_mut()).is_null() };
-    if std::env::var("CADENCE_DESK").is_ok() {
+    if std::env::var("HEDGEWREN_DESK").is_ok() {
         // SAFETY: a thread number that no thread has gives null, which can't be waited for.
         let is_running = |id| unsafe {
             WaitForSingleObject(OpenThread(THREAD_SYNCHRONIZE, 0, id), 0) == WAIT_TIMEOUT

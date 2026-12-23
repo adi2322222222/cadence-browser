@@ -5,13 +5,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{fs, process, thread};
 
-use cadence_core::{Tabs, Url, site};
-use cadence_engine::{
+use egui_glow::EguiGlow;
+use egui_winit::accesskit_winit;
+use hedgewren_core::{Tabs, Url, site};
+use hedgewren_engine::{
     Control, ControlId, Download, Engine, EventLoopWaker, Page, PageEvent, SurfaceError,
     WindowSurface,
 };
-use egui_glow::EguiGlow;
-use egui_winit::accesskit_winit;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::error::EventLoopError;
@@ -104,7 +104,7 @@ impl Browser {
     ) -> Result<Self, SurfaceError> {
         // Screen readers have to be connected before the window appears.
         let attributes = Window::default_attributes()
-            .with_title("Cadence")
+            .with_title("Hedgewren")
             // This leaves 1200 by 700 for the page, which the strict preset doesn't have to round.
             .with_inner_size(LogicalSize::new(1200.0, 805.0))
             .with_min_inner_size(LogicalSize::new(420.0, 320.0))
@@ -276,7 +276,7 @@ impl Browser {
                     && let Some(folder) = file.parent()
                     && let Err(error) = open::that_detached(folder)
                 {
-                    eprintln!("cadence: can't show the folder: {error}");
+                    eprintln!("hedgewren: can't show the folder: {error}");
                 }
             }
             Action::CloseNow => self.closes = true,
@@ -412,7 +412,7 @@ impl Browser {
                         }
                     }
                     PageEvent::Crashed(reason) => {
-                        eprintln!("cadence: a page crashed: {reason}");
+                        eprintln!("hedgewren: a page crashed: {reason}");
                         tab.crashed = true;
                         tab.controls.clear();
                     }
@@ -469,7 +469,7 @@ impl Browser {
     fn draw(&mut self) {
         *self.next_drawing.lock().unwrap_or_else(|error| error.into_inner()) = None;
         let title = self.tabs.front().map(Tab::label).filter(|label| label != "New tab");
-        self.window.set_title(title.as_deref().unwrap_or("Cadence"));
+        self.window.set_title(title.as_deref().unwrap_or("Hedgewren"));
 
         self.surface.activate();
         let mut actions = Vec::new();
@@ -716,7 +716,7 @@ fn open_in_system_browser(url: &Url) {
     if matches!(url.scheme(), "http" | "https")
         && let Err(error) = open::that_detached(url.as_str())
     {
-        eprintln!("cadence: can't open the system browser: {error}");
+        eprintln!("hedgewren: can't open the system browser: {error}");
     }
 }
 
@@ -735,7 +735,7 @@ impl ApplicationHandler<Signal> for App {
                 self.browser = Some(browser);
             }
             Err(error) => {
-                eprintln!("cadence: {error}");
+                eprintln!("hedgewren: {error}");
                 event_loop.exit();
             }
         }
@@ -808,7 +808,7 @@ impl ApplicationHandler<Signal> for App {
 fn end_soon(temporary_folder: PathBuf) {
     thread::spawn(move || {
         thread::sleep(CLOSING_TIME);
-        eprintln!("cadence: a page didn't end, so the browser ends without it");
+        eprintln!("hedgewren: a page didn't end, so the browser ends without it");
         // What can't be deleted now, the next browser deletes when it starts.
         let _ = fs::remove_dir_all(temporary_folder);
         process::exit(0);

@@ -28,6 +28,6 @@ fn work_and_end(work: impl FnOnce()) -> ! {
 }
 
 fn cannot_start(error: &Error) -> ! {
-    eprintln!("cadence: a page process can't start: {error}");
+    eprintln!("hedgewren: a page process can't start: {error}");
     process::exit(1)
 }

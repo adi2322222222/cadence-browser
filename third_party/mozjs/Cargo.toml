@@ -1,4 +1,4 @@
-# Cadence patch 1: SpiderMonkey 153.9.
+# Hedgewren patch 1: SpiderMonkey 153.9.
 #
 # servo 0.9.0 requires mozjs =0.28.0, which is tied to SpiderMonkey 153.8. This is
 # the source of mozjs 0.29.1 (SpiderMonkey 153.9) with only the version number

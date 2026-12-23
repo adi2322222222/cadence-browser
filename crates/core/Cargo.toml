@@ -1,5 +1,5 @@
 [package]
-name = "cadence-core"
+name = "hedgewren-core"
 description = "Rules that need neither the engine nor a window: addresses, tabs, tracking codes, the temporary profile."
 version.workspace = true
 edition.workspace = true

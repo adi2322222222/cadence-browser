@@ -53,8 +53,8 @@ mod tests {
 
     #[test]
     fn finds_the_token_only_when_servo_passed_one() {
-        assert_eq!(token(&["cadence", "--content-process", "abc"]), Some("abc".to_owned()));
-        assert_eq!(token(&["cadence", "https://example.com"]), None);
-        assert_eq!(token(&["cadence", "--content-process"]), None);
+        assert_eq!(token(&["hedgewren", "--content-process", "abc"]), Some("abc".to_owned()));
+        assert_eq!(token(&["hedgewren", "https://example.com"]), None);
+        assert_eq!(token(&["hedgewren", "--content-process"]), None);
     }
 }

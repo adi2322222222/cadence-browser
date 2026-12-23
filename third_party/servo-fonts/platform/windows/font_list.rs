@@ -40,7 +40,7 @@ where
                 continue;
             };
             let template_descriptor = font_template_descriptor_from_font(&font);
-            // Cadence patch 7: page processes can't look up the file themselves.
+            // Hedgewren patch 7: page processes can't look up the file themselves.
             let Some(local_font_identifier) = local_font_identifier(&font) else {
                 continue;
             };
@@ -53,7 +53,7 @@ where
     }
 }
 
-/// Cadence patch 7: finds the file of a font. `None` if Windows lists a font whose file is gone,
+/// Hedgewren patch 7: finds the file of a font. `None` if Windows lists a font whose file is gone,
 /// or if the file is outside the fonts folder.
 fn local_font_identifier(font: &Font) -> Option<LocalFontIdentifier> {
     let mut face = std::ptr::null_mut();

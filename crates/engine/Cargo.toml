@@ -1,6 +1,6 @@
 [package]
-name = "cadence-engine"
-description = "The only Cadence crate that talks to Servo."
+name = "hedgewren-engine"
+description = "The only Hedgewren crate that talks to Servo."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,8 +10,8 @@ publish.workspace = true
 
 [dependencies]
 arboard.workspace = true
-cadence-core.workspace = true
-cadence-gate.workspace = true
+hedgewren-core.workspace = true
+hedgewren-gate.workspace = true
 euclid.workspace = true
 glow.workspace = true
 http.workspace = true
@@ -27,7 +27,7 @@ servo = { workspace = true, features = ["no-wgl"] }
 
 # `tests/hacked_page.rs` talks to the browser the way a page process does.
 [dev-dependencies]
-cadence-sandbox.workspace = true
+hedgewren-sandbox.workspace = true
 content-security-policy = { version = "0.9", features = ["serde"] }
 embedder_traits = { package = "servo-embedder-traits", version = "=0.9.0" }
 ipc-channel = "0.23.2"

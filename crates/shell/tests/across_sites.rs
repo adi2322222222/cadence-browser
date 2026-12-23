@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use common::{
-    Site, answer, cadence, header, lead_here, page, page_processes, path, redirect, run, stdout,
+    Site, answer, header, hedgewren, lead_here, page, page_processes, path, redirect, run, stdout,
 };
 use tempfile::TempDir;
 
@@ -44,7 +44,7 @@ fn visit(site: &Site, paths: &[&str]) -> Command {
         .map(|(name, path)| format!("http://{name}.localhost:{}/{path}", site.port))
         .collect();
     let addresses: Vec<_> = addresses.iter().map(String::as_str).collect();
-    let mut browser = cadence(&addresses, folder.path());
+    let mut browser = hedgewren(&addresses, folder.path());
     lead_here(
         &mut browser,
         folder.path(),

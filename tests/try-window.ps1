@@ -2,7 +2,7 @@
 param([string]$Address = "https://www.rust-lang.org/")
 $ErrorActionPreference = "Stop"
 
-$program = Get-Item target/release/cadence.exe
+$program = Get-Item target/release/hedgewren.exe
 "Program size: {0:N0} MB" -f ($program.Length / 1MB)
 
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -16,7 +16,7 @@ while (-not $browser.HasExited -and -not $browser.MainWindowTitle -and $clock.El
 Start-Sleep 12
 
 $total = 0
-foreach ($process in Get-Process cadence) {
+foreach ($process in Get-Process hedgewren) {
     $kind = if ($process.Id -eq $browser.Id) { "browser" } else { "page process" }
     "Memory of the {0}: {1:N0} MB" -f $kind, ($process.PrivateMemorySize64 / 1MB)
     $total += $process.PrivateMemorySize64
@@ -44,5 +44,5 @@ if ($browser.HasExited) {
     }
 }
 Get-Content window.log -Tail 20
-Get-Process cadence -ErrorAction SilentlyContinue | Stop-Process
+Get-Process hedgewren -ErrorAction SilentlyContinue | Stop-Process
 if ($browser.ExitCode -ne 0) { exit 1 }

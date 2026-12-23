@@ -1,5 +1,5 @@
 [package]
-name = "cadence-gate"
+name = "hedgewren-gate"
 description = "Keeps websites apart, so that they can't recognise people on other websites."
 version.workspace = true
 edition.workspace = true
@@ -9,7 +9,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-cadence-core.workspace = true
+hedgewren-core.workspace = true
 cookie = "0.18"
 crossbeam-channel = "0.5"
 http.workspace = true

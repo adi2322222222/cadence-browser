@@ -59,7 +59,7 @@ impl fmt::Display for AddressError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Empty => "Type an address or a search.",
-            Self::Refused => "Cadence opens only web addresses that start with http or https.",
+            Self::Refused => "Hedgewren opens only web addresses that start with http or https.",
         })
     }
 }

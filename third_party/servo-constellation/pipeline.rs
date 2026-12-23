@@ -84,7 +84,7 @@ pub struct Pipeline {
     /// not update animations and their timers are slowed.
     has_active_document: bool,
 
-    /// Cadence patch 8: how this pipeline was started, and whether it is private. If it turns out
+    /// Hedgewren patch 8: how this pipeline was started, and whether it is private. If it turns out
     /// to belong to another website, it starts again in a process of that website.
     pub start: Option<(NewPipelineInfo, bool)>,
 }
@@ -128,7 +128,7 @@ impl Pipeline {
         webview_hidden: bool,
         load_data: LoadData,
     ) -> Self {
-        // Cadence patch 8
+        // Hedgewren patch 8
         event_loop.gate().add_page(id);
         let pipeline = Self {
             id,

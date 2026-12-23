@@ -7,7 +7,7 @@ use std::error::Error;
 use std::fs::{self, File};
 use std::path::Path;
 
-use cadence_updater::{NOTE, Note, SETUP, SIGNATURE};
+use hedgewren_updater::{NOTE, Note, SETUP, SIGNATURE};
 use minisign::{KeyAlgorithm, KeyPair, PublicKey, SecretKeyBox};
 
 fn main() -> Result<(), Box<dyn Error>> {

@@ -42,6 +42,6 @@ Every lock below holds while the 20 sites load, and nothing broke. They only wor
 
 - **SpiderMonkey was behind on security fixes.** Patch 1 moves it from 153.8 to 153.9.
 - **The browser crashed when it closed at the wrong moment on Windows.** Patch 6 fixes this.
-- **A page process can wait forever if its tab closes while it is sending a picture of the page.** The browser then doesn't end either. Patch 6 fixes this on Linux and part of it on Windows. On Windows, `cadence --check` still froze in our test after it had opened its 20 sites and reported them. The rest comes with the sandbox in phase 4, because the cause is how pipes are passed on. The window closed normally in every test.
+- **A page process can wait forever if its tab closes while it is sending a picture of the page.** The browser then doesn't end either. Patch 6 fixes this on Linux and part of it on Windows. On Windows, `hedgewren --check` still froze in our test after it had opened its 20 sites and reported them. The rest comes with the sandbox in phase 4, because the cause is how pipes are passed on. The window closed normally in every test.
 
 The patches are explained in [ENGINE_PATCHES.md](ENGINE_PATCHES.md).

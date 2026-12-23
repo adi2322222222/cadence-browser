@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use cadence_gate::Asker;
+use hedgewren_gate::Asker;
 use content_security_policy::Destination;
 use embedder_traits::{GenericEmbedderProxy, WebResourceRequest, WebResourceResponseMsg};
 use log::error;
@@ -23,7 +23,7 @@ impl RequestInterceptor {
         RequestInterceptor { embedder_proxy }
     }
 
-    /// Cadence patch 4: returns whether the browser heard that a website wants something from the
+    /// Hedgewren patch 4: returns whether the browser heard that a website wants something from the
     /// person's home.
     pub(crate) async fn intercept_request(
         &self,
@@ -35,9 +35,9 @@ impl RequestInterceptor {
         let is_for_main_frame = matches!(request.destination, Destination::Document);
         let web_resource_request = WebResourceRequest {
             method: request.method.clone(),
-            // Cadence patch 4: the address after a redirect, and a note about who asked.
+            // Hedgewren patch 4: the address after a redirect, and a note about who asked.
             url: request.current_url(),
-            headers: cadence_gate::headers_with_asker(request),
+            headers: hedgewren_gate::headers_with_asker(request),
             destination: request.destination,
             referrer_url: request.referrer.to_url().cloned(),
             is_for_main_frame,

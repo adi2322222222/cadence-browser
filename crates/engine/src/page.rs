@@ -4,8 +4,8 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use cadence_core::{RequestKind, Url};
-use cadence_gate::{Asker, Download, Failure, Mailbox, News};
+use hedgewren_core::{RequestKind, Url};
+use hedgewren_gate::{Asker, Download, Failure, Mailbox, News};
 use servo::{
     CompositionEvent, CompositionState, ContextMenuAction, CreateNewWebViewRequest, Cursor,
     DeviceIntPoint, DeviceIntRect, DevicePoint, EmbedderControl, EmbedderControlId, ImeEvent,

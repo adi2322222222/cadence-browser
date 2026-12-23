@@ -14,13 +14,13 @@ publish = false
 [workspace.dependencies]
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 adblock = "0.14"
-cadence-blocker = { path = "crates/blocker" }
-cadence-core = { path = "crates/core" }
-cadence-engine = { path = "crates/engine" }
-cadence-gate = { path = "crates/gate" }
-cadence-sandbox = { path = "crates/sandbox" }
-cadence-updater = { path = "crates/updater" }
-cadence-vault = { path = "crates/vault" }
+hedgewren-blocker = { path = "crates/blocker" }
+hedgewren-core = { path = "crates/core" }
+hedgewren-engine = { path = "crates/engine" }
+hedgewren-gate = { path = "crates/gate" }
+hedgewren-sandbox = { path = "crates/sandbox" }
+hedgewren-updater = { path = "crates/updater" }
+hedgewren-vault = { path = "crates/vault" }
 dirs = "6"
 # 0.36 is the last line that shares its accessibility library with Servo 0.9.0.
 egui = { version = "0.36.2", default-features = false }

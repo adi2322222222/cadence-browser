@@ -44,14 +44,14 @@ use windows_sys::Win32::System::WindowsProgramming::{
 };
 
 /// Tells a page process which of its handles is the desk.
-const DESK: &str = "CADENCE_DESK";
+const DESK: &str = "HEDGEWREN_DESK";
 
 /// The only variables that a page process gets to see. The others tell a lot about the person.
 ///
 /// Windows insists on `LOCALAPPDATA` and changes it to the folder of the container, which is gone
 /// by the time the process runs. The name of the person is part of it.
 const VARIABLES: [&str; 5] =
-    ["SystemRoot", "LOCALAPPDATA", "RUST_LOG", "RUST_BACKTRACE", "CADENCE_REPORT_PROCESSES"];
+    ["SystemRoot", "LOCALAPPDATA", "RUST_LOG", "RUST_BACKTRACE", "HEDGEWREN_REPORT_PROCESSES"];
 
 /// Windows' protections against programs that get taken over. The names are those of the
 /// `PROCESS_CREATION_MITIGATION_POLICY_*` constants in `winbase.h`.
@@ -347,7 +347,7 @@ impl Container {
     fn new() -> io::Result<Self> {
         static NUMBER: AtomicU32 = AtomicU32::new(0);
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-        let name = wide(format!("Cadence.Page.{}.{number}", process::id()).as_ref());
+        let name = wide(format!("Hedgewren.Page.{}.{number}", process::id()).as_ref());
         // An earlier browser with the same process id can have left this one behind if it was killed
         // at this very point.
         delete(&name);

@@ -108,9 +108,9 @@ pub fn redirect(status: &str, address: &str) -> String {
 }
 
 /// The browser program, set up to use `temporary` for its temporary files.
-pub fn cadence(addresses: &[&str], temporary: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_cadence"));
-    command.arg("--check").args(addresses).env("CADENCE_REPORT_PROCESSES", "1");
+pub fn hedgewren(addresses: &[&str], temporary: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hedgewren"));
+    command.arg("--check").args(addresses).env("HEDGEWREN_REPORT_PROCESSES", "1");
     for name in ["TMPDIR", "TMP", "TEMP"] {
         command.env(name, temporary);
     }

@@ -1,6 +1,6 @@
 [package]
-name = "cadence-vault"
-description = "The encrypted file with what Cadence remembers."
+name = "hedgewren-vault"
+description = "The encrypted file with what Hedgewren remembers."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

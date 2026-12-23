@@ -1,4 +1,4 @@
-//! The only part of Cadence that talks to Servo.
+//! The only part of Hedgewren that talks to Servo.
 //!
 //! The rest of the browser uses [`Engine`] and [`Page`], so a breaking Servo release
 //! should only need changes here.
@@ -15,9 +15,9 @@ mod surface;
 use std::path::Path;
 use std::rc::Rc;
 
-use cadence_core::Url;
-pub use cadence_gate::{Download, Failure, Progress};
 pub use find::Found;
+use hedgewren_core::Url;
+pub use hedgewren_gate::{Download, Failure, Progress};
 pub use page::{Control, ControlId, Page, PageEvent};
 pub use page_process::{page_process_token, run_page_process};
 pub use requests::Rules;
@@ -41,7 +41,7 @@ impl Engine {
     /// writes to disk goes to `temporary_folder`, and `rules` decides about every request.
     pub fn start(waker: Box<dyn EventLoopWaker>, temporary_folder: &Path, rules: Rules) -> Self {
         let wake = waker.clone_box();
-        cadence_gate::listen(temporary_folder, move || wake.wake());
+        hedgewren_gate::listen(temporary_folder, move || wake.wake());
         // This fails only if a provider is already set, and we never set another one.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         page_process::report_panics();
@@ -64,7 +64,7 @@ impl Engine {
     /// Sets the sites whose scripts may use the JIT and WebAssembly. A page that is open keeps what
     /// it has until it loads again. Another site inside such a page never gets this.
     pub fn allow_fast_scripts<'a>(&self, sites: impl IntoIterator<Item = &'a str>) {
-        cadence_gate::allow_fast_scripts(sites);
+        hedgewren_gate::allow_fast_scripts(sites);
     }
 
     /// Opens `url` as a new page that draws on `surface`. It stays hidden until [`Page::show`].

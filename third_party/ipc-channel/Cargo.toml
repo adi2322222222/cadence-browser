@@ -1,4 +1,4 @@
-# Cadence patch 6: closing no longer crashes or freezes.
+# Hedgewren patch 6: closing no longer crashes or freezes.
 #
 # The published source of ipc-channel 0.23.2 with small fixes in src/platform.
 # See docs/ENGINE_PATCHES.md.

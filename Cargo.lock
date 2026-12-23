@@ -965,146 +965,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cadence"
-version = "0.0.1"
-dependencies = [
- "cadence-blocker",
- "cadence-core",
- "cadence-engine",
- "cadence-sandbox",
- "cadence-updater",
- "cadence-vault",
- "dirs",
- "egui",
- "egui-winit",
- "egui_glow",
- "open",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "winit",
- "winresource",
- "zeroize",
-]
-
-[[package]]
-name = "cadence-blocker"
-version = "0.0.1"
-dependencies = [
- "adblock",
- "cadence-core",
-]
-
-[[package]]
-name = "cadence-core"
-version = "0.0.1"
-dependencies = [
- "percent-encoding",
- "psl",
- "serde",
- "tempfile",
- "url",
-]
-
-[[package]]
-name = "cadence-engine"
-version = "0.0.1"
-dependencies = [
- "arboard",
- "cadence-core",
- "cadence-gate",
- "cadence-sandbox",
- "content-security-policy",
- "euclid",
- "glow",
- "http",
- "ipc-channel",
- "log",
- "rustls",
- "serde_json",
- "servo",
- "servo-base",
- "servo-config",
- "servo-constellation",
- "servo-constellation-traits",
- "servo-embedder-traits",
- "servo-net-traits",
- "servo-paint-api",
- "servo-script-traits",
- "servo-storage-traits",
- "servo-url",
- "tempfile",
- "webrender_api",
- "winit",
-]
-
-[[package]]
-name = "cadence-gate"
-version = "0.0.1"
-dependencies = [
- "cadence-core",
- "cookie 0.18.4",
- "crossbeam-channel",
- "http",
- "log",
- "mime",
- "serde",
- "servo-base",
- "servo-default-resources",
- "servo-net-traits",
- "servo-storage-traits",
- "servo-url",
- "tempfile",
- "uuid",
-]
-
-[[package]]
-name = "cadence-sandbox"
-version = "0.0.1"
-dependencies = [
- "dwrote",
- "ipc-channel",
- "libc",
- "serde",
- "tempfile",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "cadence-typeface"
-version = "0.0.1"
-dependencies = [
- "dwrote",
- "skrifa 0.49.0",
-]
-
-[[package]]
-name = "cadence-updater"
-version = "0.0.1"
-dependencies = [
- "aws-lc-rs",
- "minisign",
- "minisign-verify",
- "semver",
- "serde",
- "serde_json",
- "tempfile",
- "ureq",
-]
-
-[[package]]
-name = "cadence-vault"
-version = "0.0.1"
-dependencies = [
- "argon2",
- "aws-lc-rs",
- "tempfile",
- "windows-sys 0.61.2",
- "zeroize",
-]
-
-[[package]]
 name = "calendrical_calculations"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2852,6 +2712,146 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
+name = "hedgewren"
+version = "0.0.1"
+dependencies = [
+ "dirs",
+ "egui",
+ "egui-winit",
+ "egui_glow",
+ "hedgewren-blocker",
+ "hedgewren-core",
+ "hedgewren-engine",
+ "hedgewren-sandbox",
+ "hedgewren-updater",
+ "hedgewren-vault",
+ "open",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "winit",
+ "winresource",
+ "zeroize",
+]
+
+[[package]]
+name = "hedgewren-blocker"
+version = "0.0.1"
+dependencies = [
+ "adblock",
+ "hedgewren-core",
+]
+
+[[package]]
+name = "hedgewren-core"
+version = "0.0.1"
+dependencies = [
+ "percent-encoding",
+ "psl",
+ "serde",
+ "tempfile",
+ "url",
+]
+
+[[package]]
+name = "hedgewren-engine"
+version = "0.0.1"
+dependencies = [
+ "arboard",
+ "content-security-policy",
+ "euclid",
+ "glow",
+ "hedgewren-core",
+ "hedgewren-gate",
+ "hedgewren-sandbox",
+ "http",
+ "ipc-channel",
+ "log",
+ "rustls",
+ "serde_json",
+ "servo",
+ "servo-base",
+ "servo-config",
+ "servo-constellation",
+ "servo-constellation-traits",
+ "servo-embedder-traits",
+ "servo-net-traits",
+ "servo-paint-api",
+ "servo-script-traits",
+ "servo-storage-traits",
+ "servo-url",
+ "tempfile",
+ "webrender_api",
+ "winit",
+]
+
+[[package]]
+name = "hedgewren-gate"
+version = "0.0.1"
+dependencies = [
+ "cookie 0.18.4",
+ "crossbeam-channel",
+ "hedgewren-core",
+ "http",
+ "log",
+ "mime",
+ "serde",
+ "servo-base",
+ "servo-default-resources",
+ "servo-net-traits",
+ "servo-storage-traits",
+ "servo-url",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "hedgewren-sandbox"
+version = "0.0.1"
+dependencies = [
+ "dwrote",
+ "ipc-channel",
+ "libc",
+ "serde",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "hedgewren-typeface"
+version = "0.0.1"
+dependencies = [
+ "dwrote",
+ "skrifa 0.49.0",
+]
+
+[[package]]
+name = "hedgewren-updater"
+version = "0.0.1"
+dependencies = [
+ "aws-lc-rs",
+ "minisign",
+ "minisign-verify",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
+name = "hedgewren-vault"
+version = "0.0.1"
+dependencies = [
+ "argon2",
+ "aws-lc-rs",
+ "tempfile",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
 
 [[package]]
 name = "hermit-abi"
@@ -6619,12 +6619,12 @@ dependencies = [
  "accesskit",
  "backtrace",
  "base64 0.23.1",
- "cadence-gate",
- "cadence-sandbox",
  "content-security-policy",
  "crossbeam-channel",
  "euclid",
  "gaol",
+ "hedgewren-gate",
+ "hedgewren-sandbox",
  "http",
  "ipc-channel",
  "keyboard-types",
@@ -6766,7 +6766,6 @@ dependencies = [
  "app_units",
  "atomic_refcell",
  "bitflags 2.13.2",
- "cadence-typeface",
  "content-security-policy",
  "dwrote",
  "euclid",
@@ -6775,6 +6774,7 @@ dependencies = [
  "freetype-sys",
  "harfrust 0.15.0",
  "hashlink",
+ "hedgewren-typeface",
  "icu_locale_core",
  "icu_properties",
  "itertools 0.15.0",
@@ -7231,7 +7231,6 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "bytes",
- "cadence-gate",
  "content-security-policy",
  "cookie 0.18.4",
  "crossbeam-channel",
@@ -7241,6 +7240,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "headers",
+ "hedgewren-gate",
  "http",
  "http-body-util",
  "hyper",

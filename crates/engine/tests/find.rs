@@ -7,8 +7,8 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cadence_core::{Url, Verdict};
-use cadence_engine::{Engine, EventLoopWaker, Found, Surface};
+use hedgewren_core::{Url, Verdict};
+use hedgewren_engine::{Engine, EventLoopWaker, Found, Surface};
 use winit::dpi::PhysicalSize;
 
 const TIME_LIMIT: Duration = Duration::from_secs(50);
@@ -53,8 +53,8 @@ const PAGE: &str =
     </script>";
 
 fn main() {
-    if let Some(token) = cadence_engine::page_process_token(std::env::args()) {
-        cadence_sandbox::enter_page_process(|| cadence_engine::run_page_process(token));
+    if let Some(token) = hedgewren_engine::page_process_token(std::env::args()) {
+        hedgewren_sandbox::enter_page_process(|| hedgewren_engine::run_page_process(token));
     }
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

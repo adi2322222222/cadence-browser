@@ -4,8 +4,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cadence_core::{AddressError, Search, Tabs, Url, is_program, parse_address, site};
-use cadence_engine::{Download, Failure, Found, WindowSurface};
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use egui::text_edit::TextEditState;
 use egui::{
@@ -14,6 +12,8 @@ use egui::{
     WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_glow::CallbackFn;
+use hedgewren_core::{AddressError, Search, Tabs, Url, is_program, parse_address, site};
+use hedgewren_engine::{Download, Failure, Found, WindowSurface};
 use winit::dpi::PhysicalSize;
 
 use crate::controls;
@@ -44,7 +44,7 @@ pub enum Action {
     Back,
     Forward,
     Reload,
-    /// Opens the page that Cadence stopped.
+    /// Opens the page that Hedgewren stopped.
     OpenAnyway,
     OpenInSystemBrowser,
     /// Adds the page to the bookmarks, or removes it.
@@ -215,7 +215,7 @@ impl Chrome {
                     button.show_separator_line(false).exact_size(72.0).show(ui, |ui| {
                         ui.add_space(1.0);
                         let help = format!(
-                            "Cadence {} is ready. It is installed when you close the window. This \
+                            "Hedgewren {} is ready. It is installed when you close the window. This \
                              button closes it now, with all tabs, and opens the new version.",
                             update.version
                         );
@@ -358,8 +358,10 @@ impl Chrome {
             |ui| {
                 if self.wants_to_close {
                     let text = match downloads.unfinished() {
-                        1 => "Cadence closes as soon as this file is here.".to_owned(),
-                        count => format!("Cadence closes as soon as these {count} files are here."),
+                        1 => "Hedgewren closes as soon as this file is here.".to_owned(),
+                        count => {
+                            format!("Hedgewren closes as soon as these {count} files are here.")
+                        }
                     };
                     file_row(ui, &[RichText::new(text).color(CHALK)], |ui| {
                         if ui.button("Close now").clicked() {
@@ -701,7 +703,7 @@ fn blocked_count(ui: &mut Ui, requests: &RequestLog) {
             requests.total
         ),
         blocked => format!(
-            "This page asked for {} addresses. {blocked} of them belong to ads or trackers, so Cadence \
+            "This page asked for {} addresses. {blocked} of them belong to ads or trackers, so Hedgewren \
              never contacted them.",
             requests.total
         ),
@@ -842,24 +844,24 @@ impl Trouble {
             Self::Failed(Failure::Certificate) => (
                 format!("{site} can't prove who it is"),
                 "Someone could be pretending to be this site to read what you type, or its owner \
-                 let its certificate run out. Cadence can't tell which, so it doesn't open the \
+                 let its certificate run out. Hedgewren can't tell which, so it doesn't open the \
                  page. Try again later, or from another network."
                     .to_owned(),
             ),
             Self::Failed(Failure::Circles) => (
                 format!("{site} leads nowhere"),
-                "The site keeps sending Cadence from one address to the next, and none of them \
+                "The site keeps sending Hedgewren from one address to the next, and none of them \
                  has a page."
                     .to_owned(),
             ),
             Self::Failed(Failure::NoAnswer) => (
                 format!("{site} didn't answer"),
                 "Check the address and your internet connection. The site may also be down, or \
-                 not encrypt its connections, which Cadence insists on."
+                 not encrypt its connections, which Hedgewren insists on."
                     .to_owned(),
             ),
             Self::Failed(Failure::Blocked) => (
-                "Cadence stopped this page".to_owned(),
+                "Hedgewren stopped this page".to_owned(),
                 format!(
                     "Another page wanted to take you to {site}. It is on the lists of ads and \
                      trackers, or it belongs to your own computer or network, which websites \

@@ -5,8 +5,8 @@
 use std::env;
 use std::time::Instant;
 
-use cadence_sandbox::{MachineCode, PageProcess};
 use dwrote::{DWRITE_FONT_SIMULATIONS_NONE, FontCollection, FontFile};
+use hedgewren_sandbox::{MachineCode, PageProcess};
 use ipc_channel::ipc::{IpcOneShotServer, IpcSender};
 
 const FONTS: [&str; 4] = ["arial.ttf", "bahnschrift.ttf", "cambria.ttc", "segoeui.ttf"];
@@ -39,8 +39,8 @@ fn look_at_all() -> Vec<Option<String>> {
 
 #[test]
 fn a_page_process_can_use_font_files() {
-    if env::var("CADENCE_DESK").is_ok() {
-        cadence_sandbox::enter_page_process(|| {
+    if env::var("HEDGEWREN_DESK").is_ok() {
+        hedgewren_sandbox::enter_page_process(|| {
             let report = IpcSender::connect(env::args().next_back().unwrap()).unwrap();
             let families = FontCollection::system().get_font_family_count();
             report.send((families, look_at_all())).unwrap();

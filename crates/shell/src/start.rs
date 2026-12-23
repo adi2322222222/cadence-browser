@@ -1,13 +1,13 @@
 //! What a tab without a page shows: the start page with the bookmarks, and the settings. The
 //! browser draws both itself, so they load nothing.
 
-use cadence_core::{Search, site};
-use cadence_vault::Error;
 use egui::text_edit::TextEditState;
 use egui::{
     Align, CentralPanel, Color32, FontId, Frame, Id, Key, RichText, ScrollArea, Sense, Stroke,
     TextEdit, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
+use hedgewren_core::{Search, site};
+use hedgewren_vault::Error;
 use zeroize::Zeroizing;
 
 use crate::chrome::{Action, Sources, focus_ring, ticks};
@@ -26,7 +26,7 @@ const PROTECTION: &str = if cfg!(windows) {
      A passphrase also keeps them from other people who use your account."
 } else {
     "Your bookmarks and settings are kept in an encrypted file, but only if you set a passphrase. \
-     Without one, Cadence forgets them when it closes."
+     Without one, Hedgewren forgets them when it closes."
 };
 
 #[derive(Default)]
@@ -95,7 +95,7 @@ impl StartPage {
             ui.add_space(14.0);
             ui.spacing_mut().item_spacing.y = 10.0;
             ui.label(
-                "Cadence forgets when it closes. History, cookies and site data are deleted, and \
+                "Hedgewren forgets when it closes. History, cookies and site data are deleted, and \
                  only your bookmarks and settings stay.",
             );
             ui.label(
@@ -136,7 +136,7 @@ impl StartPage {
                     .to_owned()
             }
             Some(Error::Damaged) => "The file with your bookmarks and settings is damaged, so \
-                                     Cadence doesn't use it. You can begin with a new one, and the \
+                                     Hedgewren doesn't use it. You can begin with a new one, and the \
                                      damaged file stays next to it."
                 .to_owned(),
             Some(Error::OtherAccount) => {
@@ -146,7 +146,7 @@ impl StartPage {
                     .to_owned()
             }
             Some(Error::File(error)) => {
-                format!("Cadence can't read the file with your bookmarks and settings: {error}")
+                format!("Hedgewren can't read the file with your bookmarks and settings: {error}")
             }
         };
         ui.label(text);
@@ -261,7 +261,7 @@ impl StartPage {
             "The two new passphrases are different."
         } else if memory.set_passphrase(Some(&self.new)).is_ok() {
             self.forget(ui);
-            "The passphrase is set. Cadence asks for it the next time it starts."
+            "The passphrase is set. Hedgewren asks for it the next time it starts."
         } else {
             "The passphrase couldn't be saved, so nothing changed."
         };
@@ -288,7 +288,7 @@ impl StartPage {
 }
 
 fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) {
-    ui.label(format!("This is Cadence {VERSION}."));
+    ui.label(format!("This is Hedgewren {VERSION}."));
     if !updates.is_possible() {
         ui.label("This copy can't update itself, because no setup program installed it.");
         return;
@@ -299,12 +299,12 @@ fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) {
         memory.set_updates(allowed);
     }
     ui.label(
-        "Cadence asks GitHub, where its versions are kept. GitHub sees your internet address, and \
+        "Hedgewren asks GitHub, where its versions are kept. GitHub sees your internet address, and \
          the question says nothing else about you. Updates close security holes that others know \
          about, so leave this on unless you update by hand.",
     );
     let news = if let Some(update) = updates.ready() {
-        format!("Cadence {} is ready. It is installed when you close the window.", update.version)
+        format!("Hedgewren {} is ready. It is installed when you close the window.", update.version)
     } else if let Some(problem) = updates.problem() {
         format!("The last check didn't work. {problem}")
     } else {
@@ -399,7 +399,7 @@ fn show_bookmark(ui: &mut Ui, bookmark: &Bookmark, memory: &mut Memory, actions:
 fn not_saved(problem: &Error) -> String {
     match problem {
         Error::Unprotected => {
-            "Cadence forgets your bookmarks and settings when it closes, because \
+            "Hedgewren forgets your bookmarks and settings when it closes, because \
                                nothing protects their file here. Set a passphrase in the settings \
                                to keep them."
                 .to_owned()

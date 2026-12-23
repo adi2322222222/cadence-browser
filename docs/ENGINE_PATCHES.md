@@ -25,14 +25,14 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 2. Cookies stay with their website
 
-- **Where:** `third_party/servo-net`, a copy of the published `servo-net` 0.9.0. The rules are in our own crate, `crates/gate`. Changed places are marked "Cadence patch 2".
+- **Where:** `third_party/servo-net`, a copy of the published `servo-net` 0.9.0. The rules are in our own crate, `crates/gate`. Changed places are marked "Hedgewren patch 2".
 - **Why:** Servo sends every website its cookies wherever it is embedded, so an advertiser recognises you on every page it is part of. Servo also ignores `SameSite`, the rule that stops one website from acting as you on another.
 - **What changed:** a website inside another one neither gets nor sets cookies, and gets no saved sign-in. All other requests follow the [cookie standard](https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-20.html). WebSockets no longer add cookies on their own.
 - **Delete it when:** Servo has third-party cookie blocking and `SameSite`.
 
 ## 3. Stored data stays with the website in the tab
 
-- **Where:** `third_party/servo-constellation`, a copy of the published `servo-constellation` 0.9.0, and `crates/gate`. Changed places are marked "Cadence patch 3".
+- **Where:** `third_party/servo-constellation`, a copy of the published `servo-constellation` 0.9.0, and `crates/gate`. Changed places are marked "Hedgewren patch 3".
 - **Why:** a widget that is part of two websites found the same `localStorage` on both, and could also send messages from one to the other.
 - **What changed:** every page process reaches the network and the storage only through a gate in the browser process, which notes the website in the tab on every request. Stored data, `BroadcastChannel` and storage events are separate for every website in the tab. A widget also gets a page process of its own for each. The gate refuses orders that a page has no reason to give, such as listing all cookies.
 - **Off for now:** IndexedDB, the cache for service workers and `cookieStore`. Servo switches them off itself, and the gate leads them nowhere.
@@ -40,7 +40,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 4. Files go to the person, and the browser hears what happens
 
-- **Where:** `third_party/servo-net`, one call in `third_party/servo-constellation`, and `download.rs`, `news.rs`, `asker.rs` and `home.rs` in `crates/gate`. Changed places are marked "Cadence patch 4".
+- **Where:** `third_party/servo-net`, one call in `third_party/servo-constellation`, and `download.rs`, `news.rs`, `asker.rs` and `home.rs` in `crates/gate`. Changed places are marked "Hedgewren patch 4".
 - **Why:** Servo has no downloads. It showed a file as text or as a broken page. It also gave us no way to know that a page failed to load, except by the title of its own error page, and that page has a button to go on in spite of a wrong certificate. When one address led to another, Servo asked the browser about the first one again, so a tracker behind a redirect wasn't blocked. It also doesn't say whether the person or a page wants to open something.
 - **What changed:**
   - An answer that is a file goes to a temporary folder instead of the page. The page can't read it, stop it or learn what happens to it. It is deleted unless the person saves it.
@@ -58,14 +58,14 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 5. Page processes start in a container
 
-- **Where:** two places in `third_party/servo-constellation` (`sandboxing.rs` and `process_manager.rs`), marked "Cadence patch 5". The container itself is `crates/sandbox/src/windows.rs`.
+- **Where:** two places in `third_party/servo-constellation` (`sandboxing.rs` and `process_manager.rs`), marked "Hedgewren patch 5". The container itself is `crates/sandbox/src/windows.rs`.
 - **Why:** on Windows, Servo starts page processes with all the rights of the person.
 - **What changed:** Servo asks our crate to start the process. If a page process ends before it has said hello, that tab fails and not the whole browser. If one doesn't end when it should, it is ended after five seconds.
 - **Delete it when:** Servo lets its host start page processes.
 
 ## 6. Safe pipes
 
-- **Where:** `third_party/ipc-channel`, switched on by `[patch.crates-io]` in `Cargo.toml`. Changed places are marked "Cadence patch 6".
+- **Where:** `third_party/ipc-channel`, switched on by `[patch.crates-io]` in `Cargo.toml`. Changed places are marked "Hedgewren patch 6".
 - **Why:** the browser and its page processes talk through `ipc-channel`. Version 0.23.2 has five faults:
   - On Windows, every process opens the others with the right to copy handles. With that right, a hacked page can [take over the browser](https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights).
   - On Windows it believes the size that a message gives for shared memory. A hacked page could give a bigger one, and the browser then read and wrote in its own memory behind it.
@@ -82,7 +82,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 7. Fonts from inside the container
 
-- **Where:** `font_identifier.rs` in `third_party/servo-fonts-traits`, two files in `platform/windows` in `third_party/servo-fonts` (copies of the published 0.9.0), and `crates/typeface`. Changed places are marked "Cadence patch 7".
+- **Where:** `font_identifier.rs` in `third_party/servo-fonts-traits`, two files in `platform/windows` in `third_party/servo-fonts` (copies of the published 0.9.0), and `crates/typeface`. Changed places are marked "Hedgewren patch 7".
 - **Why:** Servo's page processes ask Windows for a font by its name. In the container, Windows answers that there are no fonts, so pages had no text. Its font library is slow there too: up to 0.7 seconds for each new font on the build server.
 - **What changed:**
   - The browser looks up the file of each font, and the page process opens that file itself. It can only read the shared fonts folder. Fonts that a person installed only for themselves are left out: the container can't read them, and websites could recognise the person by them.
@@ -94,7 +94,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 8. A page process speaks only for its own pages
 
-- **Where:** `page_orders.rs` and small changes in `third_party/servo-constellation`, one call in `third_party/servo-net/fetch/methods.rs`, and `crates/gate`. Changed places are marked "Cadence patch 8".
+- **Where:** `page_orders.rs` and small changes in `third_party/servo-constellation`, one call in `third_party/servo-net/fetch/methods.rs`, and `crates/gate`. Changed places are marked "Hedgewren patch 8".
 - **Why:** Servo believes a page process when it says which page and which website a message is about. A hacked page could ask for the cookies, the stored data and the pages of your bank, and could change what another tab shows. The sandbox doesn't help against that.
 - **What changed:**
   - Every page process has a channel of its own, so the browser knows who is speaking. It ignores what a process says about a page that runs in another one, and doesn't tell it which websites are open in other tabs.
@@ -115,7 +115,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 9. The JIT is a setting of each page process
 
-- **Where:** `constellation.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, marked "Cadence patch 9". Which sites get it is decided in `crates/gate`.
+- **Where:** `constellation.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, marked "Hedgewren patch 9". Which sites get it is decided in `crates/gate`.
 - **Why:** Servo has one JIT setting for the whole browser. We keep the JIT off, but a few pages need it.
 - **What changed:**
   - A page process gets the JIT and WebAssembly only if the person allowed them for its website, and only if that website is the one in the tab. Another website inside the page never gets them.
@@ -128,7 +128,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 10. The cache is separate for every website
 
-- **Where:** `http_cache.rs` and `disk_cache.rs` in `third_party/servo-net`, marked "Cadence patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
+- **Where:** `http_cache.rs` and `disk_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
 - **Why:** a widget could give every visitor a slightly different file, and recognise them by the copy in the cache.
 - **What changed:** the website in the tab is part of the key. The list of permitted cross-site requests has a place for the same note, so it is separate too. Servo's cache on disk ignores the note, so it is off. Servo switched it on by itself for browsers that keep nothing.
 - **Delete it when:** Servo does the same.
