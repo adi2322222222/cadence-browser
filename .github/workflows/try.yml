@@ -1,0 +1,19 @@
+name: Try github.com
+on: {push: {branches: [claude/try-github]}}
+permissions: {contents: read, actions: read}
+jobs:
+  t:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with: {name: hedgewren-windows, path: p, run-id: 51350137557, github-token: "${{ github.token }}"}
+      - shell: bash
+        run: |
+          curl -sL -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0" https://github.com/ -o gh.html; wc -c gh.html
+          grep -oE '<(video|source|iframe|img|script|link)[^>]*>' gh.html | cut -c1-260 | grep -iE "video|source|iframe|eager|autoplay" | head -40
+          exe=$(find p -name hedgewren.exe); ls p
+          RUST_LOG="warn,net=debug,script::document_loader=trace,servo_script::document_loader=trace" timeout 80 "$exe" --check https://github.com/ > out.txt 2> err.txt; cat out.txt; wc err.txt
+          grep -oE "^\[?[^]]*(ERROR|WARN|DEBUG|TRACE) [a-z_:]+" err.txt | grep -oE "(ERROR|WARN|DEBUG|TRACE) [a-z_:]+" | sort | uniq -c | sort -rn | head -30
+          grep -E "ERROR|WARN" err.txt | cut -c1-300 | sort | uniq -c | sort -rn | head -40
+          tail -40 err.txt | cut -c1-400
