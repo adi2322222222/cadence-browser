@@ -38,20 +38,23 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Off for now:** IndexedDB, the cache for service workers and `cookieStore`. Servo switches them off itself, and the gate leads them nowhere.
 - **Delete it when:** Servo separates storage by the website in the tab. The gate has to stay for patch 8.
 
-## 4. Files go to the person, and errors get their own page
+## 4. Files go to the person, and the browser hears what happens
 
-- **Where:** `third_party/servo-net`, one call in `third_party/servo-constellation`, and `download.rs` and `news.rs` in `crates/gate`. Changed places are marked "Cadence patch 4".
-- **Why:** Servo has no downloads. It showed a file as text or as a broken page. It also gave us no way to know that a page failed to load, except by the title of its own error page, and that page has a button to go on in spite of a wrong certificate.
+- **Where:** `third_party/servo-net`, one call in `third_party/servo-constellation`, and `download.rs`, `news.rs`, `asker.rs` and `home.rs` in `crates/gate`. Changed places are marked "Cadence patch 4".
+- **Why:** Servo has no downloads. It showed a file as text or as a broken page. It also gave us no way to know that a page failed to load, except by the title of its own error page, and that page has a button to go on in spite of a wrong certificate. When one address led to another, Servo asked the browser about the first one again, so a tracker behind a redirect wasn't blocked. It also doesn't say whether the person or a page wants to open something.
 - **What changed:**
   - An answer that is a file goes to a temporary folder instead of the page. The page can't read it, stop it or learn what happens to it. It is deleted unless the person saves it.
   - The browser hears why a page in a tab didn't load: a wrong certificate, a site that leads in circles, or no answer.
   - Text that Servo can't show, such as `text/markdown`, is passed on as plain text.
-  - A broken connection now counts as an error. Servo took the part that had arrived for the whole file.
+  - A broken connection now counts as an error. Servo took the part that had arrived for the whole file. The part of a page that is here stays in the tab, as in other browsers, and if there is none, a message says that the site didn't answer.
   - If Servo refuses to follow a redirect, for example the 21st in a row, the page hears about it. It waited forever.
+  - The browser hears the address that a redirect leads to, and who asked: the person, a page, or a website that wants something from the person's own computer or network. It blocks the last kind, and it lets only the person open the page of a tracker. If an address on the internet leads to the person's own network, its owner asked and not the person.
+  - A device at home can have a name on the internet, as many storage boxes do. If the rules allow a request to a name that the browser has not seen before, it looks up the name and asks again if it leads home. A name that ever led to the internet leads nowhere else until the browser restarts, because its owner could lead it to a device after the check. If nobody finds the name, the request ends there. After 50,000 names, every new one counts as being on the internet, so that no page can fill the memory with names.
+  - The gate drops the request for `/favicon.ico` that Servo makes for every page without an icon. The browser shows no icons, and even the empty page in place of a blocked one asked the site for it.
   - The gate refuses a request in the name of a tab that the page process has no part in. Otherwise a hacked page could show a file or an error in another tab.
 - **Not there yet:** the `download` attribute of links (its name is ignored, and a file that a tab can show opens in the tab), "Save link as", and going on after a broken connection.
-- **Tests:** `crates/gate`, `crates/core/src/files.rs`, and the tests about files and failures in `crates/shell/tests/pages.rs`.
-- **Delete it when:** Servo tells its host about downloads and failed pages.
+- **Tests:** `crates/gate`, `crates/core/src/files.rs`, and the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`.
+- **Delete it when:** Servo tells its host about downloads, failed pages, redirects and who asked.
 
 ## 5. Page processes start in a container
 
@@ -70,7 +73,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - On Windows it ends the whole program with an error if it closes while a message has arrived that nobody has read yet. Servo's own tests [run into this too](https://github.com/servo/servo/issues/37187).
   - A process that sends a big message, such as a drawn page, waits forever if the other side closes without reading it. The browser then waits forever for that process.
 - **What changed:**
-  - Only the browser copies handles now. `cloakroom.rs` explains how. It also closes handles in messages that nobody can read any more.
+  - Only the browser copies handles now. `cloakroom.rs` explains how. It also closes handles in messages that nobody can read any more, and one page process can't leave more than 16,384 at a time.
   - `from_handle` asks Windows for the real size of shared memory, and `fetch_iocp_result` accepts only reports about its own reads.
   - An `if` in `issue_async_cancel` ends the crash.
   - `write_all` on Windows checks ten times a second whether the other side still listens. On Linux, `send` closes its own copy of the receiving end.
@@ -84,6 +87,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **What changed:**
   - The browser looks up the file of each font, and the page process opens that file itself. It can only read the shared fonts folder. Fonts that a person installed only for themselves are left out: the container can't read them, and websites could recognise the person by them.
   - Page processes measure fonts with `skrifa`, a library written in Rust that Servo already uses. `crates/typeface` follows the rules of Windows, so pages look the same.
+  - The answer with a new font waits until the painter has it. Otherwise a picture of the page could overtake the font, and that ended the whole browser. It happened in about one of a hundred short sessions on a busy computer.
 - **A hacked page** can put another file name in its answer. The browser then opens a different font from the shared folder and nothing else.
 - **Tests:** `crates/sandbox/tests/fonts.rs`, and `crates/typeface/tests/like_windows.rs`, which compares every font that comes with Windows.
 - **Delete it when:** Servo looks up fonts in the browser process on Windows.
@@ -98,12 +102,14 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - A process can draw only its own pages. All tabs share one painter, so a hacked page could draw a false page over your bank's.
   - The gate knows which websites a process belongs to: those whose pages the browser opened in it. It gives cookies, stored data and saved history entries only to them.
   - When the browser runs a script in a page, for example to find text, only that page can answer. A made-up answer ended the browser.
-  - A page can send messages to another page through a channel. Only the process that opened a channel can listen on it, and a channel can move only between tabs that opened each other. Servo numbers the channels one after the other, so a hacked page could guess the numbers and hear what your bank's pages tell each other.
+  - A page can send messages to another page through a channel. Only the process that opened a channel can use it, and those that got one end of it in a message. Servo numbers the channels one after the other, so a hacked page, or a part of the same page from another website, could guess the numbers and hear what your bank's pages tell each other. One rare case doesn't work any more: if a page sends a channel on while a message with another channel waits in it, that other channel is lost.
+  - A message that a page sends to one website doesn't reach the process of another one. In Servo, only the page that gets it finds out that it was meant for someone else.
   - A process can load a page only once and only if the browser has announced it, with exactly that address.
-  - If the answer to a request leads to another website, the page moves to a process of that website before it learns anything about the answer. Servo loaded it in the process where the visit began.
+  - If the answer to a request leads to another website, the page moves to a process of that website before it learns anything about the answer. Servo loaded it in the process where the visit began. The page process can't ask the network to follow by itself either.
+  - Service workers are off, so the browser refuses what a page says about them. Before, a hacked page could still start one.
   - A page can read the clipboard only in the five seconds after the person pastes, and change it only after a click or a key. Servo hands it over whenever a page process asks. This part is in `crates/engine/src/clipboard.rs` and changes nothing in Servo.
   - A request that one website sends to another one inside the same tab brings no cookies, whatever its `SameSite` rule says. The answer would arrive in the process that asked.
-- **A hacked page can still** crash the browser, send requests without cookies to any website, and read what its own website stored. It can also **swap a single picture or font in another tab**: all tabs share one store for them, and their numbers are easy to guess. An advertiser that has taken over its process can do the things above to the tab it is in, such as changing the title or reading what is pasted there.
+- **A hacked page can still** crash the browser, keep other pages from opening channels by taking their numbers first, send requests without cookies to any website, and read what its own website stored. It can also **swap a single picture or font in another tab**: all tabs share one store for them, and their numbers are easy to guess. An advertiser that has taken over its process can do the things above to the tab it is in, such as changing the title or reading what is pasted there.
 - **Tests:** `crates/engine/tests/hacked_page.rs` runs a false page process next to a tab with a bank. It fails if any of the guards is taken out: for messages about pages, for the network, for whose data it is, for which websites are open, for message channels, and for drawing. `crates/gate` has a test for each rule, and `crates/shell/tests/across_sites.rs` checks redirects.
 - **Delete it when:** Servo checks the same things.
 
@@ -114,16 +120,17 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **What changed:**
   - A page process gets the JIT and WebAssembly only if the person allowed them for its website, and only if that website is the one in the tab. Another website inside the page never gets them.
   - Only such a process may create machine code. For all others, Windows forbids it.
-  - Servo uses one process for all pages of a website that belong together. Now it starts a new one if the setting has changed since. Pages that are open, and those that someone goes back to, keep what they had until they load again.
+  - Servo uses one process for all pages of a website that belong together. Now it starts a new one if the setting has changed since. An open page keeps what it had until it loads again, so the browser loads the pages of a site again when the site loses the JIT.
+  - Going back to a page that has the JIT and may no longer have it loads the page again, without sending a form for a second time. Servo would show the old page with its old process.
 - **What it is worth:** on the Linux build computer, a page that only calculates went from 947 to 38 ms, one that makes many objects from 104 to 37 ms, and one that changes its own content from 9 to 6 ms. These are single runs of a small test and not a benchmark.
 - **Tests:** `crates/engine/tests/fast_scripts.rs`, and `crates/sandbox/tests/escape.rs`, which checks that a process with the JIT can still do nothing else.
 - **Delete it when:** Servo lets its host choose this for each website.
 
 ## 10. The cache is separate for every website
 
-- **Where:** `third_party/servo-net/http_cache.rs`, marked "Cadence patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
+- **Where:** `http_cache.rs` and `disk_cache.rs` in `third_party/servo-net`, marked "Cadence patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
 - **Why:** a widget could give every visitor a slightly different file, and recognise them by the copy in the cache.
-- **What changed:** the website in the tab is part of the key. The list of permitted cross-site requests has a place for the same note, so it is separate too. Servo's cache on disk ignores the note, so it stays off.
+- **What changed:** the website in the tab is part of the key. The list of permitted cross-site requests has a place for the same note, so it is separate too. Servo's cache on disk ignores the note, so it is off. Servo switched it on by itself for browsers that keep nothing.
 - **Delete it when:** Servo does the same.
 
 ### How patches 2, 3 and 10 were tested

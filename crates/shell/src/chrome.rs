@@ -1,5 +1,6 @@
 //! The browser's own parts of the window: tabs, buttons, the address, and the start page.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,8 @@ pub enum Action {
     Back,
     Forward,
     Reload,
+    /// Opens the page that Cadence stopped.
+    OpenAnyway,
     OpenInSystemBrowser,
     /// Adds the page to the bookmarks, or removes it.
     Bookmark,
@@ -86,12 +89,27 @@ pub struct Chrome {
     wants_address: bool,
     letters: look::MoreLetters,
     start: StartPage,
-    /// The tab in front and how many files it offers, and since when.
-    questions: (usize, usize),
-    asked: Instant,
+    questions: Questions,
     /// Where the page goes, in egui's units.
     page_area: Rect,
     find: FindBar,
+}
+
+/// The files that the tab in front offers, and since when.
+struct Questions {
+    files: Vec<Arc<Path>>,
+    asked: Instant,
+}
+
+impl Questions {
+    /// How long the person has to wait before they can answer. Otherwise a page could make someone
+    /// click in a place where a question then appears, or swap the file under their pointer.
+    fn wait(&mut self, files: Vec<Arc<Path>>) -> Duration {
+        if self.files != files {
+            *self = Self { files, asked: Instant::now() };
+        }
+        TIME_TO_READ.saturating_sub(self.asked.elapsed())
+    }
 }
 
 /// The field over the page that looks for text in it.
@@ -111,8 +129,7 @@ impl Default for Chrome {
             wants_address: false,
             letters: look::MoreLetters::default(),
             start: StartPage::default(),
-            questions: (0, 0),
-            asked: Instant::now(),
+            questions: Questions { files: Vec::new(), asked: Instant::now() },
             // Until the window is drawn, nobody knows the real place.
             page_area: Rect::from_min_size(Pos2::ZERO, ROUND_SIZE * 5.0),
             find: FindBar {
@@ -172,10 +189,9 @@ impl Chrome {
     ) -> Vec<Action> {
         let mut actions = Vec::new();
         self.tab_strip(root, tabs, sources.updates, &mut actions);
-        let front = tabs.front_index();
         if let Some(tab) = tabs.front_mut() {
             self.toolbar(root, tab, memory, &mut actions);
-            self.files(root, front, tab, sources.downloads, &mut actions);
+            self.files(root, tab, sources.downloads, &mut actions);
             self.page(root, tab, memory, sources, &mut actions);
         }
         actions
@@ -320,34 +336,22 @@ impl Chrome {
         );
     }
 
-    /// Whether the questions about files are there long enough to answer. Otherwise a page could
-    /// make someone click in a place where a question then appears. `questions` tells whether
-    /// they are still the same ones.
-    fn can_answer(&mut self, ctx: &Context, questions: (usize, usize)) -> bool {
-        if self.questions != questions {
-            self.questions = questions;
-            self.asked = Instant::now();
-        }
-        let wait = TIME_TO_READ.saturating_sub(self.asked.elapsed());
-        if !wait.is_zero() {
-            ctx.request_repaint_after(wait);
-        }
-        wait.is_zero()
-    }
-
     /// One row for every file: what the person can decide, and how far it is.
     fn files(
         &mut self,
         root: &mut Ui,
-        front: usize,
         tab: &Tab,
         downloads: &Downloads,
         actions: &mut Vec<Action>,
     ) {
+        let wait = self.questions.wait(tab.offers.iter().map(|offer| offer.id().clone()).collect());
         if tab.offers.is_empty() && downloads.items().is_empty() {
             return;
         }
-        let can_answer = self.can_answer(root.ctx(), (front, tab.offers.len()));
+        let can_answer = wait.is_zero();
+        if !can_answer {
+            root.ctx().request_repaint_after(wait);
+        }
         let frame = Frame::new().fill(DEEP).inner_margin(Margin::symmetric(16, 8));
         Panel::top("files").frame(frame).show_separator_line(true).resizable(false).show(
             root,
@@ -854,6 +858,15 @@ impl Trouble {
                  not encrypt its connections, which Cadence insists on."
                     .to_owned(),
             ),
+            Self::Failed(Failure::Blocked) => (
+                "Cadence stopped this page".to_owned(),
+                format!(
+                    "Another page wanted to take you to {site}. It is on the lists of ads and \
+                     trackers, or it belongs to your own computer or network, which websites \
+                     should leave alone. Nothing was sent there. If you were just signing in to a \
+                     program, open it."
+                ),
+            ),
         };
         CentralPanel::default().frame(Frame::new().fill(DEEP).inner_margin(48)).show(root, |ui| {
             ui.vertical(|ui| {
@@ -863,7 +876,12 @@ impl Trouble {
             });
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button("Reload").clicked() {
+                let is_blocked = matches!(self, Self::Failed(Failure::Blocked));
+                if is_blocked {
+                    if ui.button("Open anyway").clicked() {
+                        actions.push(Action::OpenAnyway);
+                    }
+                } else if ui.button("Reload").clicked() {
                     actions.push(Action::Reload);
                 }
                 let can_go_back = tab.page.as_ref().is_some_and(|page| page.can_go_back());
@@ -1039,6 +1057,21 @@ pub fn wants_pointer(ctx: &Context, chrome: &Chrome, tab: Option<&Tab>, position
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swapped_file_makes_the_person_wait_again() {
+        let file = |name: &str| Arc::from(Path::new(name));
+        let mut questions = Questions { files: Vec::new(), asked: Instant::now() };
+        for files in [vec![file("a")], vec![file("b")], vec![file("b"), file("c")], vec![]] {
+            questions.wait(files.clone());
+            questions.asked -= TIME_TO_READ;
+            assert_eq!(questions.wait(files), Duration::ZERO);
+        }
+        // Going to another tab and back counts as a new question.
+        assert!(questions.wait(vec![file("a")]) > Duration::ZERO);
+        questions.asked -= TIME_TO_READ;
+        assert!(questions.wait(vec![file("b")]) > Duration::ZERO);
+    }
 
     /// The part of an address that is drawn to stand out.
     fn standing_out(text: &str) -> String {

@@ -93,10 +93,9 @@ fn a_widget_cannot_recognise_a_visitor_on_two_sites() {
     assert!(run(visit(&site, &visits)).status.success());
 
     let requests: Vec<_> = site.requests.try_iter().collect();
-    // The browser asks for `/favicon.ico` only for the page in the tab.
     let asked_by_others = |request: &&String| {
         let path = path(request);
-        is_for(request, "widget") && !path.contains("in=widget") && path != "/favicon.ico"
+        is_for(request, "widget") && !path.contains("in=widget")
     };
     for request in requests.iter().filter(asked_by_others) {
         assert_eq!(header(request, "Cookie"), "", "{request}");

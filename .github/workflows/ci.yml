@@ -63,6 +63,9 @@ jobs:
           cache-on-failure: true
       - name: Build
         run: cargo build --release --locked --workspace --all-targets
+      # For the test about devices at home that have a name on the internet.
+      - name: Give this computer a name
+        run: Add-Content C:\Windows\System32\drivers\etc\hosts "`n127.0.0.1 nas.cadence.example"
       - name: Test
         run: cargo test --release --locked --workspace --no-fail-fast -- --nocapture
       # `cargo test` finds these by itself, but the finished program looks for them next to it.

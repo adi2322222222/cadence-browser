@@ -15,19 +15,33 @@ const TIME_LIMIT: Duration = Duration::from_secs(50);
 const SIZE: PhysicalSize<u32> = PhysicalSize::new(400, 300);
 
 /// The title tells what is selected, and whether that is in sight. The last text changes as soon as
-/// something in it is selected.
+/// something in it is selected, and another "news" comes after the first one was. The frame is part
+/// of the same website.
 const PAGE: &str =
     "<!DOCTYPE html><title>start</title><body style='margin: 0; font: 16px/20px monospace'>
     <p>Say <b>hel</b>lo   World to the world.</p><p hidden>hidden world</p>
     <script>const world = 1</script><textarea>world</textarea>
     <p id=long></p><div style='height: 3000px'></div>
     <div style='height: 100px; overflow: auto'><div style='height: 900px'></div>deep down</div>
-    <div style='height: 3000px'></div><p id=changing>The first text</p>
+    <div style='height: 3000px'></div><p id=changing>The first text</p><p id=news>news</p>
+    <div style='height: 3000px'></div><iframe srcdoc=\"<div style='height: 900px'></div>
+        <p>part of a frame</p><script>
+            document.onselectionchange = () => {
+                if (!getSelection().rangeCount) return;
+                const { top, bottom } = document.querySelector('p').getBoundingClientRect();
+                const frame = frameElement.getBoundingClientRect();
+                const isShown = top < innerHeight && bottom > 0
+                    && frame.top + top < parent.innerHeight && frame.top + bottom > 0;
+                parent.document.title = `${getSelection()} ${isShown}`;
+            };
+        </script>\"></iframe>
     <script>
         long.textContent = 'many words '.repeat(3000) + 'needle' + ' more words'.repeat(3000);
         document.addEventListener('selectionchange', () => {
             const node = getSelection().anchorNode;
-            if (node === changing) return;
+            if (!node || node === changing) return;
+            if (node.parentElement === news && !news.nextElementSibling.id)
+                news.insertAdjacentHTML('afterend', '<p id=more>news</p>');
             if (node.parentElement === changing) {
                 document.title = changing.textContent;
                 changing.textContent = `Now ${document.title}`;
@@ -50,12 +64,18 @@ fn main() {
             let mut stream = stream.unwrap();
             let lines = BufReader::new(&stream).lines().map_while(Result::ok);
             lines.take_while(|line| !line.is_empty()).for_each(drop);
-            let length = PAGE.len();
+            let length = PAGE.len() + 2000;
+            // The search starts as soon as there is a title, so before there is any text. Servo
+            // shows nothing before it has 1,024 bytes.
+            let space = " ".repeat(2000);
+            let (title, text) = PAGE.split_at(PAGE.find("<p>Say").unwrap());
             let _ = write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\n\
-                 Connection: close\r\n\r\n{PAGE}"
+                 Connection: close\r\n\r\n{title}{space}"
             );
+            thread::sleep(Duration::from_millis(500));
+            let _ = stream.write_all(text.as_bytes());
         }
     });
 
@@ -102,6 +122,13 @@ fn main() {
     expect("before a change", 1, 1, "The first text");
     page.find_next(true);
     expect("after a change", 1, 1, "Now The first text");
+    page.find("of a frame");
+    expect("in a frame", 1, 1, "of a frame true");
+    page.find("news");
+    expect("before more comes", 1, 1, "news true");
+    thread::sleep(Duration::from_secs(6));
+    page.find_next(true);
+    expect("after more came", 2, 2, "news true");
     println!("test finds_text ... ok");
 }
 

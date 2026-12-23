@@ -88,12 +88,10 @@ fn storage_dir() -> Option<PathBuf> {
         disk_storage_path.is_empty(),
     ) {
         (false, false) => Some(disk_storage_path.into()),
-        (true, true) => {
-            let tmp_dir = tempfile::tempdir().unwrap();
-            let mut path = tmp_dir.path().to_path_buf();
-            path.set_file_name("cache.sqlite3");
-            Some(path)
-        },
+        // Cadence patch 10: Servo put a cache in the temporary folder. A cache on disk knows only
+        // the address of a file and not the site in the tab, so a site inside several others
+        // could find its own marked files again.
+        (true, true) => None,
         (true, false) => {
             error!(
                 "Temporary storage cannot be set with explicit disk storage path. Disabling http_disk_cache"

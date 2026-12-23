@@ -2,21 +2,21 @@
 
 mod common;
 
-use std::fs;
 use std::io::{BufRead, BufReader, Read};
-use std::net::TcpListener;
+use std::net::{TcpListener, ToSocketAddrs};
 use std::path::Path;
 use std::process::{Output, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
+use std::{env, fs};
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
-use common::{Site, answer, cadence, lead_here, page, page_processes, path, run, stdout};
+use common::{Site, answer, cadence, lead_here, page, page_processes, path, redirect, run, stdout};
 
 fn check(address: &str) -> Output {
     let temporary = tempfile::tempdir().unwrap();
@@ -48,6 +48,20 @@ fn an_unreachable_page_counts_as_a_failure() {
     assert!(!output.status.success());
     assert!(stdout(&output).contains("NoAnswer"));
     assert!(stdout(&output).contains("0 of 1 pages loaded"));
+}
+
+#[test]
+fn a_page_that_breaks_off_before_it_starts_is_a_failure() {
+    for (start, arrives) in [("", false), ("<title>a start</title>", true)] {
+        let site = Site::answering(move |_| {
+            // The site promises more than it sends.
+            answer(&["Content-Type: text/html"], start)
+                .replace(&format!("Content-Length: {}", start.len()), "Content-Length: 999")
+        });
+        let output = check(&site.address());
+        assert_eq!(output.status.success(), arrives);
+        assert_eq!(stdout(&output).contains("NoAnswer"), !arrives);
+    }
 }
 
 #[test]
@@ -127,6 +141,140 @@ fn trackers_are_never_contacted() {
     assert!(paths.contains(&"/story.js".to_owned()), "{paths:?}");
     assert!(!paths.contains(&"/bottomads.js".to_owned()), "{paths:?}");
     assert!(!paths.contains(&"/topad.html".to_owned()), "{paths:?}");
+}
+
+#[test]
+fn a_tracker_behind_a_redirect_is_never_contacted() {
+    let site = Site::answering(|request| match path(request) {
+        "/" => page("<script src='/to-ads'></script><script src='/to-story'></script>"),
+        "/to-ads" => redirect("302 Found", "/bottomads.js"),
+        "/to-story" => redirect("302 Found", "/story.js"),
+        _ => page(""),
+    });
+    assert!(check(&site.address()).status.success());
+    let paths = site.paths();
+    assert!(paths.contains(&"/to-ads".to_owned()), "{paths:?}");
+    assert!(paths.contains(&"/story.js".to_owned()), "{paths:?}");
+    assert!(!paths.contains(&"/bottomads.js".to_owned()), "{paths:?}");
+}
+
+#[test]
+fn only_the_person_can_open_the_page_of_a_tracker() {
+    // The block lists have this address, but only for whole pages.
+    let tracker = "zclkredirect?to=shop";
+    let site = Site::answering(move |request| {
+        page(match path(request) {
+            "/" => "<img src='/wait'><script>location = '/zclkredirect?to=shop'</script>",
+            "/redirect" => "<img src='/wait'><script>location = '/to-tracker'</script>",
+            "/to-tracker" => return redirect("302 Found", "/zclkredirect?to=shop"),
+            _ => "<title>a tracker</title>",
+        })
+    });
+    let address = site.address();
+    for start in ["", "redirect"] {
+        let output = check(&format!("{address}{start}"));
+        assert!(!output.status.success());
+        assert!(stdout(&output).contains("Blocked"));
+        let paths = site.paths();
+        assert!(!paths.iter().any(|path| path.contains(tracker)), "{paths:?}");
+    }
+
+    let output = check(&format!("{address}{tracker}"));
+    assert!(output.status.success());
+    assert!(stdout(&output).contains("a tracker"));
+}
+
+/// Servo asked for the icon of every page, even of the empty one in place of a blocked page.
+#[test]
+fn a_blocked_page_asks_for_nothing() {
+    let site = Site::answering(|request| {
+        page(match path(request) {
+            "/" => "<script>location = '/zclkredirect?to=shop'</script>",
+            // Keeps the browser open for a while.
+            "/later" => {
+                "<img src='/until-done'>
+                <script>setTimeout(() => { new Image().src = '/done'; }, 500)</script>"
+            }
+            _ => "",
+        })
+    });
+    let temporary = tempfile::tempdir().unwrap();
+    let addresses = [site.address(), format!("{}later", site.address())];
+    let output = run(cadence(&addresses.each_ref().map(String::as_str), temporary.path()));
+    assert!(stdout(&output).contains("Blocked"));
+    let mut paths = site.paths();
+    paths.sort();
+    assert_eq!(paths, ["/", "/done", "/later", "/until-done"]);
+}
+
+#[test]
+fn a_website_reaches_no_program_on_this_computer() {
+    let program = Site::new("<title>a program</title>");
+    let there = format!("127.0.0.1:{}", program.port);
+    // This page belongs to no site, so it isn't from this computer either.
+    let from_outside = |html: &str| {
+        let output = check(&format!("data:text/html,{html}"));
+        (stdout(&output), program.paths())
+    };
+
+    let (_, paths) = from_outside(&format!(
+        "<img src='http://{there}/image'><iframe src='http://{there}/frame'></iframe>
+         <script>
+             fetch('http://{there}/fetch', {{ method: 'POST', mode: 'no-cors', body: 'x' }});
+             new WebSocket('ws://{there}/socket');
+         </script>"
+    ));
+    assert!(paths.is_empty(), "{paths:?}");
+
+    // It can't take the person there either. They can still open the page themselves.
+    let to_form = format!(
+        "<form method='post' action='http://{there}/form'></form>
+         <script>document.forms[0].submit()</script>"
+    );
+    for html in [to_form, format!("<script>location = 'http://{there}/visit'</script>")] {
+        let (said, paths) = from_outside(&html);
+        assert!(said.contains("Blocked"), "{said}");
+        assert!(paths.is_empty(), "{paths:?}");
+    }
+    assert!(check(&program.address()).status.success());
+    assert!(!program.paths().is_empty());
+}
+
+/// The name has to be in the computer's own list of hosts, because the browser sees no difference
+/// to a name on the internet then. `.github/workflows/ci.yml` puts it there.
+#[test]
+fn a_website_reaches_no_device_with_a_name_on_the_internet() {
+    let name = "nas.cadence.example";
+    if (name, 443).to_socket_addrs().is_err() {
+        assert!(env::var_os("CI").is_none(), "{name} is missing in the list of hosts");
+        println!("skipped, because {name} leads nowhere");
+        return;
+    }
+    let device = Site::new("");
+    let there = format!("{name}:{}", device.port);
+    let from_outside = |html: &str| {
+        let output = check(&format!("data:text/html,{html}"));
+        // The device doesn't speak HTTPS, so there are no paths. Any connection counts.
+        (stdout(&output), device.requests.try_iter().count())
+    };
+
+    // Many at once, so that some are on their way while the browser looks up the name.
+    let (_, connections) = from_outside(&format!(
+        "<img src='https://{there}/image'><iframe src='https://{there}/frame'></iframe>
+         <script>
+             fetch('https://{there}/fetch', {{ method: 'POST', mode: 'no-cors', body: 'x' }});
+             new WebSocket('wss://{there}/socket');
+             for (let i = 0; i < 50; i++) new Image().src = 'https://{there}/' + i;
+         </script>"
+    ));
+    assert_eq!(connections, 0);
+    let (said, connections) =
+        from_outside(&format!("<script>location = 'https://{there}/visit'</script>"));
+    assert!(said.contains("Blocked"), "{said}");
+    assert_eq!(connections, 0);
+    // The person can go there.
+    check(&format!("https://{there}/"));
+    assert_ne!(device.requests.try_iter().count(), 0);
 }
 
 #[test]
@@ -334,6 +482,26 @@ fn left_behind(temporary: &Path) -> Vec<String> {
     let entries = entries.iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten();
     let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
     names.filter(|name| name != "Cadence" && name != "turn").collect()
+}
+
+/// Servo keeps no note there of which website a file belongs to, so a widget could find its own
+/// marked file again on every website.
+#[test]
+fn the_cache_is_never_on_the_disk() {
+    let temporary = tempfile::tempdir().unwrap();
+    let folder = temporary.path().to_owned();
+    let (sender, names) = channel();
+    let site = Site::answering(move |_| {
+        for folder in fs::read_dir(folder.join("Cadence")).unwrap() {
+            for entry in fs::read_dir(folder.unwrap().path()).into_iter().flatten() {
+                let _ = sender.send(entry.unwrap().file_name().into_string().unwrap());
+            }
+        }
+        page("")
+    });
+    assert!(run(cadence(&[&site.address()], temporary.path())).status.success());
+    let names: Vec<_> = names.try_iter().collect();
+    assert!(!names.iter().any(|name| name.contains("cache")), "{names:?}");
 }
 
 #[test]

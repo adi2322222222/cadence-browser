@@ -562,13 +562,34 @@ pub async fn main_fetch(
     let current_url = request.current_url();
     let current_scheme = current_url.scheme();
 
+    // Cadence patch 4: a name can lead somewhere else after a while.
+    crate::connector::learn(cadence_gate::outdated_name(request)).await;
+
     // Intercept the request and maybe override the response.
-    context
+    let was_stranger = context
         .request_interceptor
         .lock()
         .await
         .intercept_request(request, &mut response, &fetch_params.timing_info)
         .await;
+    // Cadence patch 4: where the name leads can change the answer. The first question comes before
+    // the lookup, because nobody should even look up the name of a tracker. Another request may
+    // also have looked it up since the question.
+    if response.is_none() && !was_stranger {
+        crate::connector::learn(cadence_gate::unknown_name(request)).await;
+        // This has to be the first of the two. Another request may find the name at any moment, and
+        // then the second one has the right answer.
+        if crate::connector::leads_nowhere(request) {
+            response = Some(Response::network_error(NetworkError::ConnectionFailure));
+        } else if cadence_gate::is_stranger(request) {
+            context
+                .request_interceptor
+                .lock()
+                .await
+                .intercept_request(request, &mut response, &fetch_params.timing_info)
+                .await;
+        }
+    }
 
     let mut response = match response {
         Some(response) => response,
@@ -983,12 +1004,14 @@ async fn wait_for_response(
             .devtools_chan
             .as_ref()
             .map(|_| DevtoolsBodyBuffer::default());
+        let mut is_empty = true;
         loop {
             match ch.1.recv().await {
                 Some(Data::ContentLength(length)) => {
                     target.process_response_length_hint(request, length);
                 },
                 Some(Data::Payload(bytes)) => {
+                    is_empty &= bytes.is_empty();
                     #[cfg(feature = "devtools")]
                     if let Some(body) = devtools_body.as_mut() {
                         body.append_chunk(&bytes);
@@ -1012,6 +1035,12 @@ async fn wait_for_response(
                     break;
                 },
                 Some(Data::Cancelled) => {
+                    // Cadence patch 4: the connection broke before anything of the page was here.
+                    // If a part is here, it stays, as in other browsers.
+                    if is_empty && !context.cancellation_listener.cancelled() {
+                        let error = Response::network_error(NetworkError::ConnectionFailure);
+                        cadence_gate::report_failure(request, &error);
+                    }
                     response.aborted.store(true, Ordering::Release);
                     break;
                 },

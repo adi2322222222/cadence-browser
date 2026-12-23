@@ -9,8 +9,8 @@ use http::StatusCode;
 use log::warn;
 use net_traits::pub_domains::Site;
 use net_traits::request::{
-    Destination, InsecureRequestsPolicy, Origin, PreloadedResources, Request, RequestBuilder,
-    RequestClient, RequestMode,
+    Destination, InsecureRequestsPolicy, Origin, PreloadedResources, RedirectMode, Request,
+    RequestBuilder, RequestClient, RequestMode,
 };
 use net_traits::response::Response;
 use net_traits::{CookieSource, CoreResourceMsg, ReferrerPolicy, ResourceThreads};
@@ -21,6 +21,7 @@ use storage_traits::StorageThreads;
 use storage_traits::webstorage_thread::WebStorageThreadMsg;
 use uuid::Uuid;
 
+use crate::home::is_at_home;
 use crate::site;
 
 /// Servo's limit for how often an address may lead to another one.
@@ -90,8 +91,15 @@ pub struct Load {
     pub in_tab: bool,
     /// Whether the person asked for it. If not, a website did.
     pub asked_by_person: bool,
-    /// How many addresses led to this one.
+    pub way: Way,
+}
+
+/// The addresses that led to the address of a page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Way {
     pub redirects: u32,
+    /// Whether one of them is on the internet. Its owner chose where to go from there.
+    pub is_from_outside: bool,
 }
 
 struct Loading {
@@ -107,8 +115,8 @@ pub struct Move {
     /// The address that led away.
     pub from: ServoUrl,
     pub to: ServoUrl,
-    /// How many addresses led to `to`.
-    pub redirects: u32,
+    /// The addresses that led to `to`.
+    pub way: Way,
     pub status: StatusCode,
     pub referrer: Option<ServoUrl>,
     pub referrer_policy: ReferrerPolicy,
@@ -185,6 +193,11 @@ impl Gate {
     pub fn has_fast_scripts(&self) -> bool {
         let pages = self.pages();
         pages.tab.has_fast_scripts && pages.is_in_tab()
+    }
+
+    /// Whether the person took the machine code back from this site after the process started.
+    pub fn is_outdated(&self) -> bool {
+        self.has_fast_scripts() && !lock(&FAST_SITES).contains(&self.tab().site)
     }
 
     /// Whether these pages may say that this is their address or origin.
@@ -268,6 +281,9 @@ impl Gate {
         let allowed = match &mut message {
             Fetch(request, _) => {
                 let address = request.url.url();
+                if is_guessed_icon(request, &address) {
+                    return None;
+                }
                 self.pages().note_tab(request, &address)
             }
             FetchRedirect(request, answer, _) => match &answer.location_url {
@@ -368,9 +384,12 @@ pub fn after(request: &Request, response: &Response) -> Next {
         }
     };
     let Some(loading) = pages.loading.get_mut(&page) else { return Next::Show };
-    loading.load.redirects += 1;
-    let redirects = loading.load.redirects;
-    if redirects > MOST_REDIRECTS {
+    let from = request.current_url();
+    loading.load.way.redirects += 1;
+    loading.load.way.is_from_outside |=
+        !from.host().is_some_and(|host| is_at_home(&host.to_owned()));
+    let way = loading.load.way;
+    if way.redirects > MOST_REDIRECTS {
         return Next::GiveUp;
     }
     loading.load.address = to.clone();
@@ -384,14 +403,33 @@ pub fn after(request: &Request, response: &Response) -> Next {
     drop(pages);
     on_move(Move {
         page,
-        from: request.current_url(),
+        from,
         to,
-        redirects,
+        way,
         status: answer.status.try_code().unwrap_or(StatusCode::FOUND),
         referrer: answer.referrer.clone(),
         referrer_policy: answer.referrer_policy,
     });
     Next::Move
+}
+
+/// Whether an address on the internet led to the page that `request` asks for.
+pub(crate) fn is_led_from_outside(request: &Request) -> bool {
+    let gate = request.pipeline_id.and_then(|page| lock(&LOADING).get(&page).cloned());
+    request.mode == RequestMode::Navigate
+        && gate.is_some_and(|gate| {
+            let page = request.pipeline_id.expect("has a gate");
+            gate.pages().loading.get(&page).is_some_and(|page| page.load.way.is_from_outside)
+        })
+}
+
+/// Whether this asks for `/favicon.ico` because the page named no icon. Servo leaves out the client
+/// then. The browser shows no icons, and even the empty page in place of a blocked one would ask,
+/// and tell the site which page it is for.
+fn is_guessed_icon(request: &RequestBuilder, address: &ServoUrl) -> bool {
+    request.client.is_none()
+        && request.destination == Destination::Image
+        && address.path() == "/favicon.ico"
 }
 
 impl Pages {
@@ -422,7 +460,7 @@ impl Pages {
         if request.target_webview_id.is_some_and(|tab| !self.tab_names.contains(&tab)) {
             return false;
         }
-        // Servo leaves out the client for a few requests, such as the one for `/favicon.ico`.
+        // Servo leaves out the client for a few requests.
         if request.client.is_none() && matches!(request.origin, Origin::Client) {
             return false;
         }
@@ -452,6 +490,9 @@ impl Pages {
             return false;
         }
         loading.is_asked = true;
+        // Otherwise the network would follow a redirect by itself, and the page of another site
+        // would arrive in this process.
+        request.redirect_mode = RedirectMode::Manual;
         if load.in_tab {
             request.destination = Destination::Document;
             client.network_partition_key = match &client.origin {
@@ -545,6 +586,7 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::mpsc::{Receiver as Moves, channel as moves};
 
+    use net_traits::blob_url_store::UrlWithBlobClaim;
     use net_traits::response::ResponseInit;
     use net_traits::{FetchChannels, ResourceTimingType};
     use servo_base::generic_channel::GenericCallback;
@@ -552,8 +594,8 @@ mod tests {
     use storage_traits::webstorage_thread::WebStorageType;
 
     use super::*;
-    use crate::Cookies;
     use crate::test_requests::{origin, request, site as noted, url};
+    use crate::{Asker, Cookies, headers_with_asker, is_stranger, learn};
 
     const NEWS: &str = "https://www.news.example/";
     const SHOP: &str = "https://shop.example/";
@@ -597,7 +639,8 @@ mod tests {
             allow_names();
             let page = PipelineId::new();
             let address = url(address);
-            self.gate.open(page, Load { address, in_tab, asked_by_person, redirects: 0 });
+            let way = Way::default();
+            self.gate.open(page, Load { address, in_tab, asked_by_person, way });
             page
         }
 
@@ -654,6 +697,10 @@ mod tests {
         assert_eq!(news.note(without_client.clone()), Some(Some(noted(NEWS))));
         without_client.origin = Origin::Client;
         assert_eq!(news.note(without_client), None);
+        let mut icon = request("https://news.example/favicon.ico", Destination::Image, NEWS);
+        assert!(news.note(icon.clone()).is_some());
+        icon.client = None;
+        assert_eq!(news.note(icon), None);
         // The page itself has no say in this.
         let mut lie = picture(WIDGET);
         lie.client.as_mut().unwrap().network_partition_key = Some(noted(WIDGET));
@@ -691,6 +738,16 @@ mod tests {
         }
         assert!(process.ask(navigate(page, NEWS, NEWS)).is_some());
         assert!(process.ask(navigate(page, NEWS, NEWS)).is_none());
+    }
+
+    #[test]
+    fn a_page_cant_let_the_network_follow_a_redirect() {
+        let process = Process::in_tab(NEWS);
+        for mode in [RedirectMode::Follow, RedirectMode::Error, RedirectMode::Manual] {
+            let page = process.open(NEWS, true, true);
+            let request = process.ask(navigate(page, NEWS, NEWS).redirect_mode(mode)).unwrap();
+            assert_eq!(request.redirect_mode, RedirectMode::Manual);
+        }
     }
 
     #[test]
@@ -744,9 +801,43 @@ mod tests {
 
         assert_eq!(after(&asked, &redirect(sports, SHOP)), Next::Move);
         let moved = process.moved.try_recv().unwrap();
-        assert_eq!((moved.page, moved.to, moved.redirects), (page, url(SHOP), 2));
+        assert_eq!((moved.page, moved.to, moved.way.redirects), (page, url(SHOP), 2));
         assert!(!follow(SHOP));
         assert!(process.ask(navigate(page, SHOP, NEWS)).is_none());
+    }
+
+    #[test]
+    fn an_address_on_the_internet_leads_nobody_home() {
+        const HOME: &str = "http://127.0.0.1:3000/";
+        const ROUTER: &str = "https://192.168.0.1/";
+        /// Who asks for `to` if the person opens `from`, and that leads there.
+        fn asker(from: &str, to: &str) -> Asker {
+            let process = Process::in_tab(from);
+            let page = process.open(from, true, true);
+            let asked = process.ask(navigate(page, from, from)).unwrap().build();
+            assert!(!is_stranger(&asked));
+            assert_eq!(after(&asked, &redirect(from, to)), Next::Move);
+            let Move { page, way, .. } = process.moved.try_recv().unwrap();
+            let next = Process::in_tab(to);
+            next.gate
+                .open(page, Load { address: url(to), in_tab: true, asked_by_person: true, way });
+            let asked = next.ask(navigate(page, to, from)).unwrap().build();
+            Asker::read(&headers_with_asker(&asked))
+        }
+        assert_eq!(asker(NEWS, HOME), Asker::Stranger);
+        assert_eq!(asker(NEWS, SHOP), Asker::Person);
+        assert_eq!(asker(ROUTER, HOME), Asker::Person);
+
+        // The same without a new process, because the device has a name of the same owner.
+        learn("nas.led.example", vec!["192.168.0.7:0".parse().unwrap()]);
+        let (from, nas) = ("https://www.led.example/", "https://nas.led.example/");
+        let process = Process::in_tab(from);
+        let page = process.open(from, true, true);
+        let mut asked = process.ask(navigate(page, from, from)).unwrap().build();
+        assert_eq!(after(&asked, &redirect(from, nas)), Next::Show);
+        // A hacked page doesn't have to say how it got there.
+        asked.url_list = vec![UrlWithBlobClaim::new(url(nas), None)];
+        assert!(is_stranger(&asked));
     }
 
     #[test]

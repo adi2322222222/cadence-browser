@@ -42,6 +42,8 @@ struct Coat {
     /// more, nobody will ever come for this handle.
     pipe: Arc<WinHandle>,
     since: Instant,
+    /// Counts how many handles the same process has here.
+    _of: Arc<()>,
 }
 
 type Coats = HashMap<Ticket, Coat>;
@@ -65,6 +67,9 @@ const PATIENCE: Duration = Duration::from_secs(1);
 const LONGEST_PAUSE: Duration = Duration::from_secs(32);
 /// How many handles one request to the desk may be about.
 const MOST_HANDLES: usize = 4096;
+/// How many handles of one page process may wait at the same time. A hacked page could otherwise
+/// leave more and more of them until the browser has no room for others.
+const MOST_WAITING: usize = 4 * MOST_HANDLES;
 /// Windows never gives out handles as large as this. Larger numbers have special meanings, such
 /// as "the process that asks", which would be the browser.
 const HANDLE_LIMIT: u64 = 1 << 28;
@@ -87,7 +92,7 @@ pub(super) fn leave(handles: Vec<WinHandle>, pipe: &WinHandle) -> Result<Vec<Tic
         let mut desk = desk.lock().unwrap_or_else(PoisonError::into_inner);
         return desk.leave(handles, pipe).map_err(to_win_error);
     }
-    Ok(keep(handles, dup_handle(pipe)?))
+    Ok(keep(handles, dup_handle(pipe)?, &Arc::default()))
 }
 
 /// Trades tickets for handles that work in this process.
@@ -107,7 +112,7 @@ fn to_win_error(error: io::Error) -> WinError {
     WinError::from_hresult(HRESULT::from_win32(code))
 }
 
-fn keep(handles: Vec<WinHandle>, pipe: WinHandle) -> Vec<Ticket> {
+fn keep(handles: Vec<WinHandle>, pipe: WinHandle, of: &Arc<()>) -> Vec<Ticket> {
     LazyLock::force(&CLEANER);
     let pipe = Arc::new(pipe);
     let since = Instant::now();
@@ -123,6 +128,7 @@ fn keep(handles: Vec<WinHandle>, pipe: WinHandle) -> Vec<Ticket> {
                     handle,
                     pipe: pipe.clone(),
                     since,
+                    _of: of.clone(),
                 },
             );
             ticket
@@ -247,7 +253,11 @@ fn read_numbers<const N: usize>(from: &mut File, count: usize) -> io::Result<Vec
 }
 
 /// The browser's end of a desk.
-pub struct Counter(File);
+pub struct Counter {
+    desk: File,
+    /// Every handle that this page process has in the cloakroom holds a copy.
+    waiting: Arc<()>,
+}
 
 /// Opens a desk for a page process that is about to start. The first part belongs in that
 /// process, which has to pass it to [`use_desk`].
@@ -256,7 +266,9 @@ pub fn open_desk() -> io::Result<(OwnedHandle, Counter)> {
     // Questions and answers take turns, so there is no need for overlapped reading and writing.
     let ours = open_pipe_receiver(&name, FILE_FLAGS_AND_ATTRIBUTES(0))?;
     let theirs = open_pipe_sender(&name, FILE_ATTRIBUTE_NORMAL)?;
-    Ok((theirs.into(), Counter(File::from(OwnedHandle::from(ours)))))
+    let desk = File::from(OwnedHandle::from(ours));
+    let waiting = Arc::default();
+    Ok((theirs.into(), Counter { desk, waiting }))
 }
 
 /// Makes this a page process: from now on it asks the browser for every copy of a handle.
@@ -290,26 +302,27 @@ impl Counter {
     /// The page can be hostile, so nothing in a question can be trusted.
     fn answer(&mut self, page: &WinHandle) -> io::Result<()> {
         let mut start = [0; 5];
-        self.0.read_exact(&mut start)?;
+        self.desk.read_exact(&mut start)?;
         let count = u32::from_le_bytes([start[1], start[2], start[3], start[4]]) as usize;
         if count > MOST_HANDLES {
             return Err(io::Error::other("too many handles at once"));
         }
         let numbers = match start[0] {
             LEAVE => {
-                let numbers = read_numbers::<8>(&mut self.0, count + 1)?;
+                let numbers = read_numbers::<8>(&mut self.desk, count + 1)?;
                 let mut numbers = numbers.into_iter().map(u64::from_le_bytes);
                 let pipe = numbers.next().and_then(|pipe| copy_from(page, pipe));
                 // Moves all of them, even if one doesn't work, so that none stays behind.
                 let moved: Vec<_> = numbers.map(|handle| move_from(page, handle)).collect();
                 let moved: Option<Vec<_>> = moved.into_iter().collect();
-                pipe.zip(moved).map(|(pipe, handles)| {
-                    let tickets = keep(handles, pipe).into_iter();
+                let has_room = Arc::strong_count(&self.waiting) + count <= MOST_WAITING;
+                pipe.zip(moved).filter(|_| has_room).map(|(pipe, handles)| {
+                    let tickets = keep(handles, pipe, &self.waiting).into_iter();
                     tickets.flat_map(u128::to_le_bytes).collect::<Vec<u8>>()
                 })
             },
             COLLECT => {
-                let tickets = read_numbers::<16>(&mut self.0, count)?;
+                let tickets = read_numbers::<16>(&mut self.desk, count)?;
                 let tickets: Vec<_> = tickets.into_iter().map(u128::from_le_bytes).collect();
                 take(&tickets).and_then(|handles| {
                     let handles: Vec<_> = handles
@@ -323,7 +336,7 @@ impl Counter {
         };
         let mut answer = vec![numbers.is_some() as u8];
         answer.extend(numbers.unwrap_or_default());
-        self.0.write_all(&answer)
+        self.desk.write_all(&answer)
     }
 }
 

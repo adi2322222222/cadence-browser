@@ -5,7 +5,7 @@
 //! goes to the network and the storage; this checks what goes to the constellation, the window and the
 //! painter.
 
-use cadence_gate::{Gate, Load, Move};
+use cadence_gate::{Gate, Load, Move, Way};
 use http::header::{
     AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION,
     CONTENT_TYPE,
@@ -35,8 +35,46 @@ pub(crate) type PageOrder = (WebViewId, PipelineId, ScriptToConstellationMessage
 pub(super) struct ChannelOwners {
     port_routers: HashMap<MessagePortRouterId, ScriptEventLoopId>,
     broadcast_routers: HashMap<BroadcastChannelRouterId, ScriptEventLoopId>,
-    /// The tabs that a port can get to. They are those that one opened from the other.
-    ports: HashMap<MessagePortId, Weak<RefCell<BrowsingContextGroup>>>,
+    /// The processes that may use a port: the one that made it, and every one that got it in a
+    /// message. One that gave a port away could have read along anyway, so it stays here.
+    ports: HashMap<MessagePortId, HashSet<ScriptEventLoopId>>,
+}
+
+impl ChannelOwners {
+    /// Whether this process may use the port. A port that nobody has does nothing.
+    fn holds(&self, event_loop: ScriptEventLoopId, port: &MessagePortId) -> bool {
+        let owners = self.ports.get(port);
+        owners.is_none_or(|owners| owners.contains(&event_loop))
+    }
+
+    /// Whether this process may use all ports that it sends along.
+    fn holds_all_in(&self, event_loop: ScriptEventLoopId, data: &StructuredSerializedData) -> bool {
+        let mut ports = data.ports.iter().flat_map(|ports| ports.keys());
+        ports.all(|port| self.holds(event_loop, port))
+    }
+
+    /// Notes that a process gets the ports in this message. If a port has messages waiting in it
+    /// when a page sends it away, Servo keeps the ports in those to itself, and they are lost.
+    pub(super) fn give(&mut self, data: &StructuredSerializedData, event_loop: ScriptEventLoopId) {
+        for port in data.ports.iter().flat_map(|ports| ports.keys()) {
+            if let Some(owners) = self.ports.get_mut(port) {
+                owners.insert(event_loop);
+            }
+        }
+    }
+
+    /// Notes that the process behind this router gets the ports in these messages.
+    pub(super) fn give_to_router<'a>(
+        &mut self,
+        messages: impl IntoIterator<Item = &'a PortMessageTask>,
+        router: &MessagePortRouterId,
+    ) {
+        if let Some(event_loop) = self.port_routers.get(router).copied() {
+            for message in messages {
+                self.give(&message.data, event_loop);
+            }
+        }
+    }
 }
 
 impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<STF, SWF> {
@@ -44,7 +82,7 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
         match message {
             FromPages::Order(event_loop, gate, mut order) => {
                 if self.may_order(event_loop, &gate, &mut order) &&
-                    self.may_use_channels(event_loop, &order)
+                    self.may_use_channels(event_loop, &mut order)
                 {
                     self.handle_request_from_script(order);
                 } else if !matches!(order.2, ScriptToConstellationMessage::PipelineExited) {
@@ -156,35 +194,30 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
             FinishJavaScriptEvaluation(id, _) => self.evaluations.get(id) == Some(page),
             // This would name the addresses in all tabs.
             ReportMemory(_) => false,
+            // Service workers are off, and these would start a process for one or talk to it.
+            ServiceWorkerAlgorithm(_) | ForwardDOMMessage(..) | ServiceWorkerStateUpdateDone(..) => {
+                false
+            },
             _ => true,
         }
     }
 
-    /// Whether a page process may use the channels that it names. A page of another tab could
-    /// otherwise listen in on them.
-    fn may_use_channels(&mut self, event_loop: ScriptEventLoopId, order: &PageOrder) -> bool {
+    /// Whether a page process may use the channels that it names. Another page, even one in the
+    /// same tab, could otherwise listen in on them.
+    fn may_use_channels(&mut self, event_loop: ScriptEventLoopId, order: &mut PageOrder) -> bool {
         use ScriptToConstellationMessage::*;
 
-        let (tab, _, message) = order;
-        // A tab that is closed is near nothing.
-        let group = self.webviews.get(tab);
-        let group = group.map_or_else(Weak::new, |tab| {
-            Rc::downgrade(&tab.browsing_context_group())
-        });
         let owners = &mut self.channel_owners;
-        let is_near = |port: &MessagePortId| {
-            owners
-                .ports
-                .get(port)
-                .is_none_or(|owner| owner.ptr_eq(&group))
-        };
+        let holds = |port: &MessagePortId| owners.holds(event_loop, port);
         let is_own = |router: &MessagePortRouterId| {
             owners
                 .port_routers
                 .get(router)
                 .is_none_or(|owner| *owner == event_loop)
         };
-        match message {
+        // The two ends of a channel know each other.
+        let other_end = |port: &MessagePortId| self.message_ports.get(port)?.entangled_with;
+        match &mut order.2 {
             NewMessagePortRouter(router, _) => {
                 *owners.port_routers.entry(*router).or_insert(event_loop) == event_loop
             },
@@ -192,29 +225,45 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
                 let is_own = is_own(router);
                 if is_own {
                     owners.port_routers.remove(router);
-                    owners.ports.retain(|_, group| group.strong_count() > 0);
+                    let known = &self.message_ports;
+                    owners.ports.retain(|port, _| known.contains_key(port));
                 }
                 is_own
             },
             NewMessagePort(router, port) => {
-                let is_allowed = is_own(router) && is_near(port);
+                let is_allowed = is_own(router) && holds(port);
                 if is_allowed {
-                    owners.ports.insert(*port, group);
+                    owners.ports.entry(*port).or_default().insert(event_loop);
                 }
                 is_allowed
             },
             CompleteMessagePortTransfer(router, ports) => {
-                is_own(router) && ports.iter().all(is_near)
+                // Servo asks for all ports at once, and some may have come from another page that
+                // had no right to send them.
+                ports.retain(holds);
+                is_own(router)
             },
             MessagePortTransferResult(router, moved, failed) => {
+                let mut messages = failed.values().flat_map(|port| &port.port_message_queue);
                 router.as_ref().is_none_or(is_own) &&
-                    moved.iter().all(is_near) &&
-                    failed.keys().all(is_near)
+                    moved.iter().all(holds) &&
+                    failed.keys().all(holds) &&
+                    messages.all(|message| owners.holds_all_in(event_loop, &message.data))
             },
-            RerouteMessagePort(port, _) | MessagePortShipped(port) => is_near(port),
-            EntanglePorts(port, other) => is_near(port) && is_near(other),
+            MessagePortShipped(port) => holds(port),
+            RerouteMessagePort(port, message) => {
+                (holds(port) || other_end(port).is_some_and(|other| holds(&other))) &&
+                    owners.holds_all_in(event_loop, &message.data)
+            },
+            PostMessage { data, .. } => owners.holds_all_in(event_loop, data),
+            EntanglePorts(port, other) => holds(port) && holds(other),
             DisentanglePorts(port, other) => {
-                is_near(port) && other.as_ref().is_none_or(is_near)
+                let is_allowed = holds(port) &&
+                    other.is_none_or(|other| holds(&other) || other_end(&other) == Some(*port));
+                if is_allowed {
+                    owners.ports.remove(port);
+                }
+                is_allowed
             },
             NewBroadcastChannelRouter(router, ..) |
             RemoveBroadcastChannelRouter(router, _) |
@@ -244,16 +293,16 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
             page.webview_state = webview.state();
         }
         follow(&mut page.load_data, &to);
-        self.start_pipeline(page, is_private, to.redirects);
+        self.start_pipeline(page, is_private, to.way);
     }
 
     /// What the page process of a new page may load.
-    pub(super) fn load_of(&self, page: &NewPipelineInfo, redirects: u32) -> Load {
+    pub(super) fn load_of(&self, page: &NewPipelineInfo, way: Way) -> Load {
         Load {
             address: page.load_data.url.clone(),
             in_tab: page.parent_info.is_none(),
             asked_by_person: !matches!(page.load_data.load_origin, LoadOrigin::Script(_)),
-            redirects,
+            way,
         }
     }
 }

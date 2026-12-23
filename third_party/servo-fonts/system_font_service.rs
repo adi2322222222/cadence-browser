@@ -313,6 +313,9 @@ impl SystemFontService {
                 options,
                 variations,
             );
+            // Cadence patch 7: waits until the painter has the font. The page can draw as soon as
+            // it gets the answer, and its picture could overtake the font. That ends the browser.
+            paint_api.fetch_font_keys(0, 0, painter_id);
             font_instance_key
         })
     }

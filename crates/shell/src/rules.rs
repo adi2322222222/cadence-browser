@@ -12,6 +12,9 @@ pub fn rules() -> Rules {
 }
 
 fn decide(blocker: &Blocker, request: &Request) -> Verdict {
+    if blocker.blocks(request) {
+        return Verdict::Block;
+    }
     // Anything but a plain visit carries data that a second visit would lose.
     if request.kind == RequestKind::Page
         && request.method == "GET"
@@ -19,7 +22,7 @@ fn decide(blocker: &Blocker, request: &Request) -> Verdict {
     {
         return Verdict::OpenInstead(clean);
     }
-    if blocker.blocks(request) { Verdict::Block } else { Verdict::Allow }
+    Verdict::Allow
 }
 
 #[cfg(test)]
@@ -36,6 +39,7 @@ mod tests {
                 page: Url::parse("https://news.example/").ok(),
                 kind,
                 method: method.to_owned(),
+                asked_by_person: false,
             },
         )
     }

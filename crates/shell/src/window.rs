@@ -27,7 +27,7 @@ use winit::window::{Window, WindowId};
 use crate::chrome::{Action, Chrome, Sources, wants_pointer};
 use crate::downloads::{Downloads, State};
 use crate::memory::Memory;
-use crate::tab::{RequestLog, Tab};
+use crate::tab::{Counted, RequestLog, Tab};
 use crate::updates::Updates;
 use crate::{controls, look, rules};
 
@@ -68,6 +68,8 @@ struct App {
 struct Browser {
     tabs: Tabs<Tab>,
     engine: Engine,
+    /// The sites whose scripts may use the JIT, as the engine knows them.
+    fast_sites: Vec<String>,
     ui: EguiGlow,
     surface: WindowSurface,
     window: Window,
@@ -136,6 +138,7 @@ impl Browser {
         let mut browser = Self {
             tabs: Tabs::new(Tab::default()),
             engine,
+            fast_sites: Vec::new(),
             ui,
             surface,
             window,
@@ -227,6 +230,7 @@ impl Browser {
             Action::Back => self.move_in_tab(Page::go_back),
             Action::Forward => self.move_in_tab(Page::go_forward),
             Action::Reload => self.move_in_tab(Page::reload),
+            Action::OpenAnyway => self.move_in_tab(Page::open_anyway),
             Action::OpenInSystemBrowser => {
                 if let Some(url) = self.tabs.front().and_then(Tab::address) {
                     open_in_system_browser(&url);
@@ -254,7 +258,9 @@ impl Browser {
                 {
                     self.memory.set_fast_scripts(site, allowed);
                     self.apply_settings();
-                    self.move_in_tab(Page::reload);
+                    if allowed {
+                        self.move_in_tab(Page::reload);
+                    }
                 }
             }
             Action::LeaveAddress => self.page_has_keyboard = self.page().is_some(),
@@ -306,7 +312,16 @@ impl Browser {
     /// Does what the person allows.
     fn apply_settings(&mut self) {
         let contents = self.memory.contents();
-        self.engine.allow_fast_scripts(contents.fast_sites().iter().map(String::as_str));
+        if self.fast_sites != contents.fast_sites() {
+            let before = std::mem::replace(&mut self.fast_sites, contents.fast_sites().to_vec());
+            self.engine.allow_fast_scripts(self.fast_sites.iter().map(String::as_str));
+            // An open page keeps its JIT until it loads again.
+            let lost: Vec<_> =
+                before.into_iter().filter(|site| !self.fast_sites.contains(site)).collect();
+            for tab in self.tabs.iter_mut().filter(|tab| tab.may_be_of(&lost)) {
+                tab.load_again();
+            }
+        }
         // Until the file is open, nobody knows whether the person wants updates.
         self.updates.allow(self.memory.is_open() && contents.updates);
     }
@@ -389,9 +404,11 @@ impl Browser {
                             tab.offers.push(download);
                         }
                     }
-                    PageEvent::Requested { url, blocked } => {
-                        if tab.add_request(url, blocked) {
-                            self.session.add(blocked);
+                    PageEvent::Requested { url, blocked, is_page } => {
+                        match tab.add_request(url, blocked, is_page) {
+                            Counted::New => self.session.add(blocked),
+                            Counted::BlockedLater => self.session.blocked += 1,
+                            Counted::Again => {}
                         }
                     }
                     PageEvent::Crashed(reason) => {

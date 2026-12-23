@@ -1,8 +1,9 @@
 //! What the browser remembers about one tab.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
-use cadence_core::{Url, site};
+use cadence_core::{Position, Url, site};
 use cadence_engine::{Control, Download, Failure, Page};
 
 /// How many of the latest requests the row of ticks can show.
@@ -27,16 +28,46 @@ impl RequestLog {
         self.blocked += usize::from(blocked);
     }
 
+    /// Counts the request after which there were `total` as blocked after all.
+    fn block(&mut self, total: usize) {
+        self.blocked += 1;
+        let place = (self.latest.len() + total).checked_sub(self.total + 1);
+        if let Some(place) = place {
+            self.latest[place] = true;
+        }
+    }
+
     pub fn latest(&self) -> &[bool] {
         &self.latest
     }
+}
+
+/// What a request means for the numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counted {
+    New,
+    /// It counted as sent, but then the browser looked up the name and found that it leads home.
+    BlockedLater,
+    Again,
 }
 
 /// The requests of one page.
 #[derive(Default)]
 struct PageLog {
     log: RequestLog,
-    seen: HashSet<Url>,
+    /// How many requests there were after the first one for an address, and whether it was blocked.
+    seen: HashMap<Url, (usize, bool)>,
+    /// The addresses that were asked for as the page itself and not as a part of it. There are
+    /// several if one led to the next.
+    pages: Vec<Url>,
+}
+
+impl PageLog {
+    fn is_for(&self, address: Option<&Url>) -> bool {
+        // The part behind the `#` never goes to a site.
+        let sent = |url: &Url| url[..Position::AfterQuery].to_owned();
+        address.map(sent).is_some_and(|address| self.pages.iter().any(|url| sent(url) == address))
+    }
 }
 
 /// The requests of the page in a tab, and of the pages someone can go back to.
@@ -51,14 +82,29 @@ struct PageLogs {
 }
 
 impl PageLogs {
-    /// Counts a request. Returns false if the page asked for the same address before, because
-    /// Servo looks for addresses while a page is still arriving and often asks again later.
-    fn add(&mut self, url: Url, blocked: bool) -> bool {
-        let is_first = self.current.seen.insert(url);
-        if is_first {
-            self.current.log.add(blocked);
+    /// Counts a request, unless the page asked for the same address before. Servo looks for
+    /// addresses while a page is still arriving and often asks again later.
+    fn add(&mut self, url: Url, blocked: bool, is_page: bool) -> Counted {
+        if is_page {
+            self.current.pages.push(url.clone());
         }
-        is_first
+        let PageLog { log, seen, .. } = &mut self.current;
+        match seen.entry(url) {
+            Entry::Vacant(entry) => {
+                log.add(blocked);
+                entry.insert((log.total, blocked));
+                Counted::New
+            }
+            Entry::Occupied(mut entry) => {
+                let (total, was_blocked) = entry.get_mut();
+                if !blocked || *was_blocked {
+                    return Counted::Again;
+                }
+                *was_blocked = true;
+                log.block(*total);
+                Counted::BlockedLater
+            }
+        }
     }
 
     /// A new page is on its way.
@@ -88,12 +134,17 @@ impl PageLogs {
             return;
         }
         let before = std::mem::replace(&mut self.address, address);
+        // An address without a log means that the same page only changed its own address.
         let earlier = self.address.as_ref().and_then(|address| self.earlier.remove(address));
         if std::mem::take(&mut self.is_new) {
-            return;
-        }
-        // An address without a log means that the same page only changed its own address.
-        if let (Some(earlier), Some(before)) = (earlier, before) {
+            // Someone can also go back while another page is on its way. Then nobody asked for the
+            // address that the tab shows now, and the other page never came.
+            if let Some(earlier) = earlier
+                && !self.current.is_for(self.address.as_ref())
+            {
+                self.current = earlier;
+            }
+        } else if let (Some(earlier), Some(before)) = (earlier, before) {
             let left = std::mem::replace(&mut self.current, earlier);
             self.earlier.insert(before, left);
         }
@@ -126,6 +177,28 @@ impl Tab {
     pub fn ask_for(&mut self, url: Url) {
         self.asked_for = Some((url, self.page_address()));
         self.crashed = false;
+    }
+
+    /// Whether the tab shows a page of one of these sites, or is on its way there. Pages without
+    /// a site, such as an empty one that a website opened, may belong to any of them.
+    pub fn may_be_of(&self, sites: &[String]) -> bool {
+        let is_of = |address: Option<Url>| {
+            let site = address.as_ref().and_then(site);
+            site.is_none_or(|site| sites.iter().any(|other| other == site))
+        };
+        self.page.is_some()
+            && !sites.is_empty()
+            && (is_of(self.address()) || is_of(self.page_address()))
+    }
+
+    /// Loads the page again, or starts again if it is still on its way.
+    pub fn load_again(&mut self) {
+        self.crashed = false;
+        let Some(page) = &self.page else { return };
+        match &self.asked_for {
+            Some((url, _)) => page.load(url.clone()),
+            None => page.reload(),
+        }
     }
 
     pub fn arrived(&mut self) {
@@ -168,8 +241,8 @@ impl Tab {
     }
 
     /// Counts a request, unless this page asked for the same address before.
-    pub fn add_request(&mut self, url: Url, blocked: bool) -> bool {
-        self.logs.add(url, blocked)
+    pub fn add_request(&mut self, url: Url, blocked: bool, is_page: bool) -> Counted {
+        self.logs.add(url, blocked, is_page)
     }
 
     /// The requests of the page that is open now.
@@ -216,10 +289,11 @@ mod tests {
 
     fn visit(logs: &mut PageLogs, address: &str, requests: usize) {
         logs.leave();
+        logs.add(Url::parse(address).unwrap(), false, true);
         for number in 0..requests {
             let url = Url::parse(&format!("https://ads.example/{number}")).unwrap();
-            assert!(logs.add(url.clone(), true));
-            assert!(!logs.add(url, true), "counted twice");
+            assert_eq!(logs.add(url.clone(), true, false), Counted::New);
+            assert_eq!(logs.add(url, true, false), Counted::Again);
         }
         move_to(logs, address);
     }
@@ -229,11 +303,47 @@ mod tests {
     }
 
     #[test]
+    fn a_request_can_be_blocked_after_it_counted_as_sent() {
+        let mut logs = PageLogs::default();
+        let mut add = |number: usize, blocked| {
+            let url = Url::parse(&format!("https://nas.example/{number}")).unwrap();
+            (logs.add(url, blocked, false), logs.current.log.blocked)
+        };
+        for number in 0..=REMEMBERED {
+            assert_eq!(add(number, false), (Counted::New, 0));
+        }
+        // The first one has no tick any more.
+        assert_eq!(add(0, true), (Counted::BlockedLater, 1));
+        assert_eq!(add(1, true), (Counted::BlockedLater, 2));
+        assert_eq!(add(REMEMBERED, true), (Counted::BlockedLater, 3));
+        assert_eq!(add(1, true), (Counted::Again, 3));
+        assert_eq!(add(1, false), (Counted::Again, 3));
+        let latest = logs.current.log.latest();
+        assert!(latest[0] && latest[REMEMBERED - 1]);
+        assert_eq!(latest.iter().filter(|&&blocked| blocked).count(), 2);
+    }
+
+    #[test]
     fn going_back_brings_back_the_requests_of_that_page() {
         let mut logs = PageLogs::default();
         visit(&mut logs, "https://a.example/", 3);
         visit(&mut logs, "https://b.example/", 1);
         assert_eq!(logs.current.log.blocked, 1);
+        move_to(&mut logs, "https://a.example/");
+        assert_eq!(logs.current.log.blocked, 3);
+        move_to(&mut logs, "https://b.example/");
+        assert_eq!(logs.current.log.blocked, 1);
+    }
+
+    #[test]
+    fn going_back_from_a_page_that_never_came_brings_back_the_requests() {
+        let mut logs = PageLogs::default();
+        visit(&mut logs, "https://a.example/", 3);
+        visit(&mut logs, "https://b.example/", 1);
+        logs.leave();
+        logs.add(Url::parse("https://slow.example/").unwrap(), true, true);
+        // It can also show the page before in a frame.
+        logs.add(Url::parse("https://a.example/").unwrap(), false, false);
         move_to(&mut logs, "https://a.example/");
         assert_eq!(logs.current.log.blocked, 3);
         move_to(&mut logs, "https://b.example/");

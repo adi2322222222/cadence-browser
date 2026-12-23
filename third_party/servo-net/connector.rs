@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::hash_map::HashMap;
 use std::convert::TryFrom;
 use std::error::Error;
+use std::net::SocketAddr;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use std::{fmt, io};
@@ -22,8 +23,10 @@ use hyper_util::client::legacy::connect::proxy::Tunnel;
 use hyper_util::client::legacy::connect::{
     Connected, Connection, HttpConnector as HyperHttpConnector,
 };
+use hyper_util::client::legacy::connect::dns::Name;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use log::warn;
+use net_traits::request::Request;
 use parking_lot::Mutex;
 use rustls::client::danger::ServerCertVerifier;
 use rustls::client::{ClientConnection, EchStatus};
@@ -46,12 +49,59 @@ const HTTP2_MAX_HEADER_LIST_SIZE: u32 = 64 * 1024;
 
 #[derive(Clone)]
 pub struct ServoHttpConnector {
-    inner: HyperHttpConnector,
+    inner: HyperHttpConnector<Lookup>,
+}
+
+/// Cadence patch 4: looks up names, tells the gate where they lead, and connects only to the
+/// addresses that the gate leaves.
+#[derive(Clone)]
+struct Lookup;
+
+impl Service<Name> for Lookup {
+    type Response = std::vec::IntoIter<SocketAddr>;
+    type Error = io::Error;
+    type Future = std::pin::Pin<Box<dyn Future<Output = io::Result<Self::Response>> + Send>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, name: Name) -> Self::Future {
+        Box::pin(async move { Ok(look_up(name.as_str()).await?.into_iter()) })
+    }
+}
+
+pub(crate) async fn look_up(name: &str) -> io::Result<Vec<SocketAddr>> {
+    let found = tokio::net::lookup_host((name, 0)).await?.collect();
+    Ok(cadence_gate::learn(name, found))
+}
+
+/// Cadence patch 4: finds out where a name leads. A name in the list of hosts for tests counts as
+/// the internet.
+pub(crate) async fn learn(name: Option<String>) {
+    if let Some(name) = name &&
+        replace_host(&name) == name
+    {
+        let _ = look_up(&name).await;
+    }
+}
+
+/// Cadence patch 4: whether nobody found out where the name in the address of `request` leads. The
+/// next lookup could lead it home, and by then nobody asks any more. A proxy looks up names itself,
+/// but not for WebSockets.
+pub(crate) fn leads_nowhere(request: &Request) -> bool {
+    let url = request.current_url();
+    let has_proxy = || {
+        let address = url.as_str().parse::<Destination>();
+        address.is_ok_and(|address| proxy_matcher().intercept(&address).is_some())
+    };
+    cadence_gate::unknown_name(request).is_some_and(|name| replace_host(&name) == name) &&
+        (matches!(url.scheme(), "ws" | "wss") || !has_proxy())
 }
 
 impl ServoHttpConnector {
     fn new() -> ServoHttpConnector {
-        let mut inner = HyperHttpConnector::new();
+        let mut inner = HyperHttpConnector::new_with_resolver(Lookup);
         inner.enforce_http(false);
         inner.set_happy_eyeballs_timeout(None);
         inner.set_connect_timeout(Some(Duration::from_secs(pref!(network_connection_timeout))));
@@ -617,15 +667,19 @@ pub struct ProxyConnector {
     matcher: std::sync::Arc<hyper_util::client::proxy::matcher::Matcher>,
 }
 
+fn proxy_matcher() -> hyper_util::client::proxy::matcher::Matcher {
+    hyper_util::client::proxy::matcher::Matcher::builder()
+        .http(servo_config::pref!(network_http_proxy_uri))
+        .https(servo_config::pref!(network_https_proxy_uri))
+        .no(servo_config::pref!(network_http_no_proxy))
+        .build()
+}
+
 impl ProxyConnector {
     fn new() -> Self {
-        let matcher_builder = hyper_util::client::proxy::matcher::Matcher::builder()
-            .http(servo_config::pref!(network_http_proxy_uri))
-            .https(servo_config::pref!(network_https_proxy_uri))
-            .no(servo_config::pref!(network_http_no_proxy));
         ProxyConnector {
             client: ServoHttpConnector::new(),
-            matcher: std::sync::Arc::new(matcher_builder.build()),
+            matcher: std::sync::Arc::new(proxy_matcher()),
         }
     }
 }
