@@ -143,6 +143,22 @@ pub fn option(ui: &mut Ui, is_chosen: bool, name: &str, meaning: &str) -> bool {
     response.clicked()
 }
 
+/// A button that deletes something. Because nobody can bring that back, it asks first, and `asks`
+/// says whether it does now. Returns whether the person is sure.
+pub fn deletes(ui: &mut Ui, asks: &mut bool, name: &str, question: &str) -> bool {
+    if !*asks {
+        *asks = ui.button(name).clicked();
+        return false;
+    }
+    ui.label(question);
+    let is_sure = ui.horizontal(|ui| {
+        let is_sure = ui.button("Delete").clicked();
+        *asks = !(ui.button("Keep").clicked() || is_sure);
+        is_sure
+    });
+    is_sure.inner
+}
+
 /// The keys of a shortcut, as they are on a keyboard.
 pub fn keys(ui: &mut Ui, names: &[&str]) {
     ui.spacing_mut().item_spacing.x = 4.0;

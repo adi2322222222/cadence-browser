@@ -2715,7 +2715,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hedgewren"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -2743,7 +2743,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-agent"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2751,7 +2751,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-blocker"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "adblock",
  "hedgewren-core",
@@ -2759,7 +2759,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-core"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "percent-encoding",
  "psl",
@@ -2770,7 +2770,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-engine"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "arboard",
  "content-security-policy",
@@ -2803,7 +2803,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-gate"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "cookie 0.18.4",
  "crossbeam-channel",
@@ -2812,6 +2812,7 @@ dependencies = [
  "log",
  "mime",
  "serde",
+ "serde_json",
  "servo-base",
  "servo-default-resources",
  "servo-net-traits",
@@ -2823,7 +2824,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-sandbox"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "dwrote",
  "ipc-channel",
@@ -2835,7 +2836,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-typeface"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "dwrote",
  "skrifa 0.49.0",
@@ -2843,7 +2844,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-updater"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "aws-lc-rs",
  "minisign",
@@ -2857,10 +2858,12 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-vault"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "argon2",
  "aws-lc-rs",
+ "serde",
+ "serde_json",
  "tempfile",
  "windows-sys 0.61.2",
  "zeroize",
@@ -7282,6 +7285,7 @@ dependencies = [
  "sea-query",
  "sea-query-rusqlite",
  "serde",
+ "serde_json",
  "servo-base",
  "servo-config",
  "servo-embedder-traits",
