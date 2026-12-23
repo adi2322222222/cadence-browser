@@ -148,6 +148,8 @@ pub(crate) struct Finder {
     current: Cell<usize>,
     /// When we asked the page for its text, until it answers.
     asked: Cell<Option<Instant>>,
+    /// Whether the page couldn't answer. Early on, it may have no place for scripts yet.
+    has_failed: Cell<bool>,
     /// How many matches to go on, or back, once the page has sent its text.
     steps: Cell<isize>,
     /// Whether the text turned out to be old when we wanted to show a match in it.
@@ -182,7 +184,8 @@ impl Finder {
 
     /// The page is complete. Someone may have searched before the text was there.
     pub fn complete(&self, view: &WebView) {
-        let was_asked = self.asked.get().is_some() || self.text.borrow().is_some();
+        let was_asked =
+            self.asked.get().is_some() || self.text.borrow().is_some() || self.has_failed.take();
         if was_asked && self.matches.borrow().is_empty() && !self.wanted.borrow().is_empty() {
             self.asked.take();
             self.ask(view);
@@ -200,6 +203,7 @@ impl Finder {
         self.text.take();
         self.matches.take();
         self.asked.take();
+        self.has_failed.set(false);
         self.current.set(0);
         self.steps.set(0);
     }
@@ -231,7 +235,10 @@ impl Finder {
                 }
                 Answer::Selected(true) => self.is_old.set(false),
                 Answer::Selected(false) => {}
-                Answer::Nothing => drop(self.asked.take()),
+                Answer::Nothing => {
+                    self.asked.take();
+                    self.has_failed.set(true);
+                }
             }
         }
         changed
