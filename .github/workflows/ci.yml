@@ -24,8 +24,14 @@ jobs:
 
   # Doesn't need Servo, so it finishes in minutes.
   sandbox:
-    name: Sandbox, encrypted file and updates (Windows)
-    runs-on: windows-2022
+    name: Sandbox, encrypted file and updates (${{ matrix.windows }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The kernels of Windows 10 and early Windows 11, and of Windows 11 24H2 and newer. The
+        # sandbox leans on what they allow, and that differs.
+        windows: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.windows }}
     timeout-minutes: 20
     env:
       AWS_LC_SYS_PREBUILT_NASM: "1"
@@ -141,6 +147,23 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 40
         run: tests/update.ps1
+
+  newer:
+    name: Open pages on newer Windows
+    needs: windows
+    if: ${{ !cancelled() }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: hedgewren-windows
+          path: program
+      - run: |
+          $page = Start-Process program/hedgewren.exe "--check", "https://www.rust-lang.org/" -PassThru -RedirectStandardError errors -RedirectStandardOutput pages
+          if (-not $page.WaitForExit(90000)) { Get-Content errors; throw "The page never opened." }
+          Get-Content pages, errors
+          exit $page.ExitCode
 
   # Phase 1 promises that the browser sends nothing by itself.
   idle:
