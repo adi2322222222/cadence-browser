@@ -151,7 +151,7 @@ jobs:
   newer:
     name: Open pages on newer Windows
     needs: windows
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.windows.result != 'cancelled' }}
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -169,7 +169,7 @@ jobs:
   idle:
     name: Idle browser sends nothing (Windows)
     needs: windows
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.windows.result != 'cancelled' }}
     runs-on: windows-2022
     timeout-minutes: 50
     steps:

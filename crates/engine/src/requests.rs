@@ -27,6 +27,9 @@ pub(crate) enum Outcome {
 
 /// Answers a request according to `rules`. `page` is the page in the tab, if there is one.
 /// `asker` is who really asked, if the request itself can't tell.
+///
+/// Hedgewren can't play video or sound yet, so it never loads them. Servo would wait forever for a
+/// player to start, and the page would never finish loading.
 pub(crate) fn answer(
     rules: &Rules,
     load: WebResourceLoad,
@@ -35,7 +38,12 @@ pub(crate) fn answer(
 ) -> Outcome {
     let request = load.request();
     match request.url.scheme() {
-        "about" | "blob" | "data" => return Outcome::Internal,
+        "about" | "blob" | "data" => {
+            if kind(request) == RequestKind::Media {
+                block(load);
+            }
+            return Outcome::Internal;
+        }
         "http" | "https" | "ws" | "wss" => {}
         // A website must never reach local files or anything else.
         _ => {
@@ -56,6 +64,10 @@ pub(crate) fn answer(
         asked_by_person: asker == Asker::Person,
     };
     match rules(&request) {
+        Verdict::Allow if request.kind == RequestKind::Media => {
+            block(load);
+            Outcome::Internal
+        }
         Verdict::Allow => Outcome::Sent,
         Verdict::Block => {
             block(load);

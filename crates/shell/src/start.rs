@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use std::time::SystemTime;
+
 use egui::text_edit::TextEditState;
 use egui::{
     Align, CentralPanel, Context, FontId, Frame, Id, Key, Layout, Margin, Panel, RichText,
@@ -458,14 +460,37 @@ fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) {
          the question says nothing else about you. Updates close security holes that others know \
          about, so leave this on unless you update by hand.",
     );
+    if allowed && updates.ready().is_none() {
+        ui.add_enabled_ui(!updates.is_checking(), |ui| {
+            if ui.button("Look now").clicked() {
+                updates.check_now();
+            }
+        });
+    }
     let news = if let Some(update) = updates.ready() {
         format!("Hedgewren {} is ready. It is installed when you close the window.", update.version)
+    } else if updates.is_checking() {
+        "Looking for a new version.".to_owned()
     } else if let Some(problem) = updates.problem() {
         format!("The last check didn't work. {problem}")
+    } else if let Some(last) = updates.last_check() {
+        format!("You have the newest version. Hedgewren looked {}.", ago(last))
     } else {
         return;
     };
     ui.label(RichText::new(news).color(ink()));
+}
+
+/// How long ago something was, in words.
+fn ago(time: SystemTime) -> String {
+    let minutes = time.elapsed().unwrap_or_default().as_secs() / 60;
+    let (count, unit) = match minutes {
+        0 => return "just now".to_owned(),
+        1..60 => (minutes, "minute"),
+        60..1440 => (minutes / 60, "hour"),
+        _ => (minutes / 1440, "day"),
+    };
+    format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" })
 }
 
 fn column(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
