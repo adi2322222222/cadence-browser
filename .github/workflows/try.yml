@@ -1,0 +1,98 @@
+# Makes Hedgewren Dev quickly, and tries it next to Hedgewren. Not meant for the main branch.
+name: Try it
+on:
+  push:
+    branches: [claude/try-dev]
+permissions:
+  actions: read
+  contents: read
+env:
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+jobs:
+  setup:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      HEDGEWREN_DEV: 1
+      HEDGEWREN_VERSION: 0.0.3-dev.0
+      HEDGEWREN_UPDATE_ADDRESS: https://github.com/${{ github.repository }}/releases/download/hedgewren-dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+        with:
+          shared-key: windows
+          save-if: false
+      - run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:HEDGEWREN_UPDATE_KEY = (Get-Content -Raw installer/update-key.txt).Trim()
+          cargo build --release --locked --workspace
+          installer/build.ps1 -Version 0.0.3-dev.0 -Out setup
+          "SHA256 $((Get-FileHash setup/hedgewren-setup.exe).Hash.ToLower())"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: hedgewren-setup-dev
+          path: setup/hedgewren-setup.exe
+          retention-days: 14
+  install:
+    needs: setup
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: hedgewren-setup-dev
+          path: setup
+      - run: tests/install.ps1 -Setup setup/hedgewren-setup.exe -Name "Hedgewren Dev"
+      - run: gh run download 51394678504 --repo ${{ github.repository }} --name hedgewren-setup-preview --dir stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # Both at once, and then only one of them.
+      - run: |
+          $ErrorActionPreference = "Stop"
+          $names = "Hedgewren", "Hedgewren Dev"
+          foreach ($setup in "stable", "setup") { Start-Process $setup/hedgewren-setup.exe "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait }
+          Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall | Get-ItemProperty | Where-Object DisplayName -like "Hedgewren*" | ForEach-Object { "$($_.PSChildName) $($_.DisplayName) $($_.DisplayVersion)" }
+          $windows = foreach ($name in $names) { Start-Process "$env:LOCALAPPDATA\Programs\$name\hedgewren.exe" -PassThru }
+          Start-Sleep 15
+          foreach ($window in $windows) { $window.Refresh(); "$($window.HasExited) $($window.MainWindowTitle) $($window.Path)" }
+          foreach ($name in $names) { "$env:LOCALAPPDATA\$name", "$env:TEMP\$name" | ForEach-Object { "$_"; Get-ChildItem $_ | ForEach-Object { "  $($_.Name)" } } }
+          foreach ($window in $windows) {
+            if ($window.HasExited) { throw "A window closed by itself." }
+            [void]$window.CloseMainWindow(); if (-not $window.WaitForExit(20000)) { throw "It didn't close." }
+          }
+          foreach ($name in $names) {
+            $page = Start-Process "$env:LOCALAPPDATA\Programs\$name\hedgewren.exe" "--check","https://www.wikipedia.org/","https://github.com/" -PassThru -Wait -RedirectStandardOutput pages; Get-Content pages
+            if ($page.ExitCode -ne 0) { throw "$name can't open pages." }
+          }
+          Start-Process "$env:LOCALAPPDATA\Programs\Hedgewren Dev\unins000.exe" "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait; Start-Sleep 5
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Hedgewren Dev\hedgewren.exe") { throw "Dev is still there." }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Hedgewren\vault*") -or -not (Test-Path "$env:LOCALAPPDATA\Programs\Hedgewren\hedgewren.exe")) { throw "Removing Dev harmed Hedgewren." }
+          "ok: both work next to each other"
+  # The same tests as in ci.yml.
+  tests:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      HEDGEWREN_DEV: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+        with:
+          shared-key: windows
+          save-if: false
+      - run: cargo build --release --locked --workspace --all-targets
+      - run: Add-Content C:\Windows\System32\drivers\etc\hosts "`n127.0.0.1 nas.hedgewren.example"
+      - run: cargo test --release --locked --workspace --no-fail-fast -- --nocapture
