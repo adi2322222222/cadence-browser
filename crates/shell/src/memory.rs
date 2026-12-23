@@ -671,6 +671,35 @@ mod tests {
         assert!(memory.problem().is_none());
     }
 
+    /// After a crash or a power cut, nothing ran that could have deleted anything.
+    #[test]
+    fn the_next_start_deletes_what_a_crash_left() {
+        for (mode, left) in [
+            (Mode::Everyday, &["history", "mode", "sites", "vault", "vault.lock"][..]),
+            (Mode::ShortMemory, &["mode", "sites", "vault", "vault.lock"]),
+            (Mode::CleanSlate, &["mode", "vault.lock"]),
+        ] {
+            let (_folder, mut memory) = memory();
+            memory.set_passphrase(Some(PASSPHRASE)).unwrap();
+            memory.set_mode(Mode::Everyday);
+            memory.toggle_bookmark(0, "One", &address(1), None);
+            let Place { sites, history, .. } = memory.place().unwrap();
+            for folder in [sites, history] {
+                std::fs::create_dir(&folder).unwrap();
+                std::fs::write(folder.join("file"), "something").unwrap();
+            }
+            memory.set_mode(mode);
+            assert_eq!(files(&memory).len(), 5);
+
+            let mut next = Memory::open_at(memory.folder.clone());
+            // This is before anyone could type the passphrase, and before there is a window.
+            assert_eq!(files(&next), left, "{mode:?}");
+            next.unlock(PASSPHRASE);
+            let has_bookmark = next.contents().has_bookmark(0, &address(1));
+            assert_eq!(has_bookmark, mode != Mode::CleanSlate, "{mode:?}");
+        }
+    }
+
     #[test]
     fn someone_can_change_their_mind() {
         let (_folder, mut memory) = memory();
