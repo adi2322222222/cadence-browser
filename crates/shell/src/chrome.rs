@@ -21,6 +21,7 @@ use crate::look::{self, BAIZE, BRASS, CHALK, DEEP, FADED, INK, LIFTED, MIST};
 use crate::memory::{Memory, Preset};
 use crate::start::StartPage;
 use crate::tab::{RequestLog, Tab};
+use crate::updates::Updates;
 
 const TAB_HEIGHT: f32 = 34.0;
 const TAB_WIDTH: std::ops::RangeInclusive<f32> = 84.0..=220.0;
@@ -45,7 +46,6 @@ pub enum Action {
     OpenInSystemBrowser,
     /// Adds the page to the bookmarks, or removes it.
     Bookmark,
-    /// The person is done with the address, so typing goes to the page again.
     /// Looks for this text in the page.
     Find(String),
     /// Goes to the next match, or to the one before.
@@ -53,6 +53,7 @@ pub enum Action {
     StopFinding,
     /// Turns faster scripts on or off for the site in the tab.
     FastScripts(bool),
+    /// The person is done with the address, so typing goes to the page again.
     LeaveAddress,
     /// The answer to a file that a website offers.
     SaveFile(usize),
@@ -63,6 +64,16 @@ pub enum Action {
     /// The answer when closing would lose files.
     CloseNow,
     KeepOpen,
+    /// Closes the window, installs the new version and opens that.
+    Update,
+}
+
+/// What the browser's own parts only show.
+pub struct Sources<'a> {
+    pub session: &'a RequestLog,
+    pub downloads: &'a Downloads,
+    pub updates: &'a Updates,
+    pub surface: &'a WindowSurface,
 }
 
 /// What the browser's own parts need to remember between two pictures.
@@ -125,12 +136,12 @@ impl Chrome {
         PhysicalSize::new(size.x.round() as u32, size.y.round() as u32)
     }
 
-    /// Puts the cursor in the address field the next time the window is drawn.
     /// Whether tabs without a page show the settings or the start page.
     pub fn show_settings(&mut self, settings: bool) {
         self.start.show_settings(settings);
     }
 
+    /// Puts the cursor in the address field the next time the window is drawn.
     pub fn go_to_address(&mut self) {
         self.wants_address = true;
     }
@@ -156,29 +167,47 @@ impl Chrome {
         &mut self,
         root: &mut Ui,
         tabs: &mut Tabs<Tab>,
-        session: &RequestLog,
-        downloads: &Downloads,
         memory: &mut Memory,
-        surface: &WindowSurface,
+        sources: &Sources,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
-        self.tab_strip(root, tabs, &mut actions);
+        self.tab_strip(root, tabs, sources.updates, &mut actions);
         let front = tabs.front_index();
         if let Some(tab) = tabs.front_mut() {
             self.toolbar(root, tab, memory, &mut actions);
-            self.files(root, front, tab, downloads, &mut actions);
-            self.page(root, tab, session, memory, surface, &mut actions);
+            self.files(root, front, tab, sources.downloads, &mut actions);
+            self.page(root, tab, memory, sources, &mut actions);
         }
         actions
     }
 
-    fn tab_strip(&mut self, root: &mut Ui, tabs: &Tabs<Tab>, actions: &mut Vec<Action>) {
+    fn tab_strip(
+        &mut self,
+        root: &mut Ui,
+        tabs: &Tabs<Tab>,
+        updates: &Updates,
+        actions: &mut Vec<Action>,
+    ) {
         let frame =
             Frame::new().fill(DEEP).inner_margin(Margin { left: 8, right: 8, top: 6, bottom: 0 });
         Panel::top("tabs").frame(frame).show_separator_line(false).resizable(false).show(
             root,
             |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
+                if let Some(update) = updates.ready() {
+                    let button = Panel::right("update").frame(Frame::NONE);
+                    button.show_separator_line(false).exact_size(72.0).show(ui, |ui| {
+                        ui.add_space(1.0);
+                        let help = format!(
+                            "Cadence {} is ready. It is installed when you close the window. This \
+                             button closes it now, with all tabs, and opens the new version.",
+                            update.version
+                        );
+                        if ui.button("Update").on_hover_text(help).clicked() {
+                            actions.push(Action::Update);
+                        }
+                    });
+                }
                 let space = (ui.available_width() - BUTTON) / tabs.len().max(1) as f32 - 2.0;
                 let width = space.clamp(*TAB_WIDTH.start(), *TAB_WIDTH.end());
                 ScrollArea::horizontal()
@@ -417,9 +446,8 @@ impl Chrome {
         &mut self,
         root: &mut Ui,
         tab: &mut Tab,
-        session: &RequestLog,
         memory: &mut Memory,
-        surface: &WindowSurface,
+        sources: &Sources,
         actions: &mut Vec<Action>,
     ) {
         let scale = root.ctx().pixels_per_point();
@@ -433,13 +461,13 @@ impl Chrome {
             return;
         }
         let Some(page) = &tab.page else {
-            self.start.show(root, session, memory, actions);
+            self.start.show(root, memory, sources, actions);
             return;
         };
 
         page.resize(self.page_size(scale));
         page.paint();
-        if let Some(copy) = surface.copy_page() {
+        if let Some(copy) = sources.surface.copy_page() {
             root.painter().add(egui::PaintCallback {
                 rect: self.page_area,
                 callback: Arc::new(CallbackFn::new(move |info, painter| {

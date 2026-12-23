@@ -16,6 +16,7 @@ mod memory;
 mod rules;
 mod start;
 mod tab;
+mod updates;
 mod window;
 
 use std::process::ExitCode;

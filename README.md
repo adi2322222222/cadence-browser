@@ -27,12 +27,13 @@ These are goals. The list below is what works today, and each line has a test.
 - Ctrl+F finds text in a page, also across bold words and links.
 - Bookmarks and settings are kept in an encrypted file that only your Windows account can open. You can add a passphrase. If the file is damaged, Cadence says so and doesn't use it.
 - Cookies, history and everything else a website stores are thrown away when you close the browser. If the browser is killed, the next start cleans up.
-- The browser sends nothing by itself: no updates, no statistics, no suggestions while you type.
+- The browser sends nothing by itself, with one exception: an installed copy asks GitHub for a newer version once a day. [The question](crates/updater/src/lib.rs) has no ID and no version in it, and you can turn it off. There are no statistics and no suggestions while you type.
+- Updates install themselves when you close the window. [A test](tests/update.ps1) offers an installed copy an older version, a changed one and a genuine one, and it takes only the last. New lists of ads and trackers come with them.
 
 ## What is missing
 
 - An independent check. The sandbox and the rules around it have only our own tests.
-- An installer and automatic updates.
+- A first release. The setup program and the updates are built and tested, but nobody has signed and published one.
 - Protection against websites that recognise your device by details such as fonts, screen scaling and time zone.
 - Video and sound, file uploads, and screen reader support for page content.
 
@@ -60,6 +61,12 @@ Read the [build plan](docs/PLAN.md) for the decisions, the phases, the test each
    ```
 
 To run the tests, use `cargo test --release --workspace`. The program in `target\release` needs `libEGL.dll` and `libGLESv2.dll` next to it if you move it. The [build server's steps](.github/workflows/ci.yml) show where they are.
+
+The setup program and the updates are described in [How to make a release](docs/RELEASING.md). A copy that you build yourself doesn't look for updates.
+
+## Security problems
+
+Please [report them in private](SECURITY.md).
 
 ## License
 
