@@ -225,7 +225,7 @@ impl Memory {
         Self::open_at(mode::folder())
     }
 
-    fn open_at(folder: PathBuf) -> Self {
+    pub fn open_at(folder: PathBuf) -> Self {
         let choice = Choice::read(&folder);
         let mut memory = Self {
             choice,
