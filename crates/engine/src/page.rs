@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cadence_core::{RequestKind, Url};
-use cadence_gate::{Download, Failure, Mailbox, News};
+use cadence_gate::{Asker, Download, Failure, Mailbox, News};
 use servo::{
     CompositionEvent, CompositionState, ContextMenuAction, CreateNewWebViewRequest, Cursor,
     DeviceIntPoint, DeviceIntRect, DevicePoint, EmbedderControl, EmbedderControlId, ImeEvent,
@@ -124,6 +124,8 @@ impl Page {
         let mut events = self.listener.events.take();
         if events.iter().any(|event| matches!(event, PageEvent::Leaving(_))) {
             self.finder.forget();
+        } else if events.iter().any(|event| matches!(event, PageEvent::Loaded)) {
+            self.finder.complete(&self.view);
         }
         if self.finder.work(&self.view) {
             events.push(PageEvent::Changed);
@@ -193,7 +195,7 @@ impl Page {
 
     /// Loads the page that [`Failure::Blocked`] is about after all, just this once.
     pub fn open_anyway(&self) {
-        self.listener.allowed.replace(self.address());
+        self.listener.allowed.replace(self.address().map(|address| (address, Asker::Person)));
         self.view.reload();
     }
 
@@ -365,8 +367,9 @@ struct Listener {
     shown: RefCell<Option<Url>>,
     /// The address the tab is at or on its way to.
     address: RefCell<Option<Url>>,
-    /// The page that opens next even if the rules are against it.
-    allowed: RefCell<Option<Url>>,
+    /// The page that opens next, and who asked for it. If that was the person, it opens even if the
+    /// rules are against it.
+    allowed: RefCell<Option<(Url, Asker)>>,
     /// Whether the tab holds only the tiny page that leads to an address without tracking codes.
     moving_on: Cell<bool>,
     /// Whether a file came in place of the page that the tab was on its way to.
@@ -493,8 +496,9 @@ impl WebViewDelegate for Listener {
         }
         let page = self.address.borrow().clone();
         let url = load.request().url.clone().into_url();
-        let is_allowed = is_page && self.allowed.take().is_some_and(|allowed| allowed == url);
-        let outcome = answer(&self.rules, load, page, is_allowed);
+        let allowed = if is_page { self.allowed.take() } else { None };
+        let asker = allowed.filter(|(allowed, _)| *allowed == url).map(|(_, asker)| asker);
+        let outcome = answer(&self.rules, load, page, asker);
         if is_page {
             self.moving_on.set(matches!(outcome, Outcome::Replaced { .. }));
         }
@@ -507,9 +511,10 @@ impl WebViewDelegate for Listener {
                 }
                 self.push(PageEvent::Requested { url, blocked: true, is_page });
             }
-            Outcome::Replaced { by, asked_by_person } => {
-                if asked_by_person {
-                    self.allowed.replace(Some(by));
+            Outcome::Replaced { by, asker } => {
+                // The tiny page belongs to no site, so it would look like a stranger.
+                if matches!(asker, Asker::Person | Asker::Neighbor) {
+                    self.allowed.replace(Some((by, asker)));
                 }
             }
             Outcome::Internal => {}

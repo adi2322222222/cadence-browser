@@ -180,6 +180,15 @@ impl Finder {
         self.search_fresh(view);
     }
 
+    /// The page is complete. Someone may have searched before the text was there.
+    pub fn complete(&self, view: &WebView) {
+        let was_asked = self.asked.get().is_some() || self.text.borrow().is_some();
+        if was_asked && self.matches.borrow().is_empty() && !self.wanted.borrow().is_empty() {
+            self.asked.take();
+            self.ask(view);
+        }
+    }
+
     /// Searches in the text that we have, or first asks for it again.
     fn search_fresh(&self, view: &WebView) {
         let is_fresh = matches!(&*self.text.borrow(), Some((when, _)) if when.elapsed() < FRESH);

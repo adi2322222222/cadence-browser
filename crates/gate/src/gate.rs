@@ -273,6 +273,9 @@ impl Gate {
         let allowed = match &mut message {
             Fetch(request, _) => {
                 let address = request.url.url();
+                if is_guessed_icon(request, &address) {
+                    return None;
+                }
                 self.pages().note_tab(request, &address)
             }
             FetchRedirect(request, answer, _) => match &answer.location_url {
@@ -399,6 +402,15 @@ pub fn after(request: &Request, response: &Response) -> Next {
     Next::Move
 }
 
+/// Whether this asks for `/favicon.ico` because the page named no icon. Servo leaves out the client
+/// then. The browser shows no icons, and even the empty page in place of a blocked one would ask,
+/// and tell the site which page it is for.
+fn is_guessed_icon(request: &RequestBuilder, address: &ServoUrl) -> bool {
+    request.client.is_none()
+        && request.destination == Destination::Image
+        && address.path() == "/favicon.ico"
+}
+
 impl Pages {
     fn owns(&self, origin: &ImmutableOrigin) -> bool {
         self.own.is_some() && site(origin) == self.own
@@ -427,7 +439,7 @@ impl Pages {
         if request.target_webview_id.is_some_and(|tab| !self.tab_names.contains(&tab)) {
             return false;
         }
-        // Servo leaves out the client for a few requests, such as the one for `/favicon.ico`.
+        // Servo leaves out the client for a few requests.
         if request.client.is_none() && matches!(request.origin, Origin::Client) {
             return false;
         }
@@ -662,6 +674,10 @@ mod tests {
         assert_eq!(news.note(without_client.clone()), Some(Some(noted(NEWS))));
         without_client.origin = Origin::Client;
         assert_eq!(news.note(without_client), None);
+        let mut icon = request("https://news.example/favicon.ico", Destination::Image, NEWS);
+        assert!(news.note(icon.clone()).is_some());
+        icon.client = None;
+        assert_eq!(news.note(icon), None);
         // The page itself has no say in this.
         let mut lie = picture(WIDGET);
         lie.client.as_mut().unwrap().network_partition_key = Some(noted(WIDGET));

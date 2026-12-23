@@ -64,12 +64,18 @@ fn main() {
             let mut stream = stream.unwrap();
             let lines = BufReader::new(&stream).lines().map_while(Result::ok);
             lines.take_while(|line| !line.is_empty()).for_each(drop);
-            let length = PAGE.len();
+            let length = PAGE.len() + 2000;
+            // The search starts as soon as there is a title, so before there is any text. Servo
+            // shows nothing before it has 1,024 bytes.
+            let space = " ".repeat(2000);
+            let (title, text) = PAGE.split_at(PAGE.find("<p>Say").unwrap());
             let _ = write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\n\
-                 Connection: close\r\n\r\n{PAGE}"
+                 Connection: close\r\n\r\n{title}{space}"
             );
+            thread::sleep(Duration::from_millis(500));
+            let _ = stream.write_all(text.as_bytes());
         }
     });
 

@@ -10,6 +10,7 @@ use crate::{site, tab};
 const NOTE: HeaderName = HeaderName::from_static("cadence-asker");
 const PERSON: HeaderValue = HeaderValue::from_static("person");
 const PAGE: HeaderValue = HeaderValue::from_static("page");
+const NEIGHBOR: HeaderValue = HeaderValue::from_static("neighbor");
 
 /// Who wants something from the network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +18,8 @@ pub enum Asker {
     /// The person typed the address of this page, or opened it from a list.
     Person,
     Page,
+    /// A page from the person's own computer or home network that wants something there.
+    Neighbor,
     /// A website that wants something from the person's own computer or home network. The programs
     /// there often do whatever they are asked, because they don't expect anyone else.
     Stranger,
@@ -37,22 +40,21 @@ impl Asker {
             if client.is_none_or(|client| client.network_partition_key.is_none()) {
                 return Self::Person;
             }
-            // Some sign-ins end with a visit to a program on this computer. The person sees that,
-            // and a visit alone changes nothing there.
-            let is_visit = request.method == http::Method::GET;
-            return if to_home && !is_visit && !is_page_from_home {
-                Self::Stranger
-            } else {
-                Self::Page
+            // Even a visit can change something there. Some sign-ins end with one, so the person
+            // can still open the page.
+            return match (to_home, is_page_from_home) {
+                (false, _) => Self::Page,
+                (true, true) => Self::Neighbor,
+                (true, false) => Self::Stranger,
             };
         }
         // The page around it has to be from home too, or belong to the same owner.
         let is_tab_from_home =
             tab(request).is_some_and(|tab| is_at_home(&tab) || page.and_then(site) == Some(tab));
-        if to_home && !(is_page_from_home && is_tab_from_home) {
-            Self::Stranger
-        } else {
-            Self::Page
+        match (to_home, is_page_from_home && is_tab_from_home) {
+            (false, _) => Self::Page,
+            (true, true) => Self::Neighbor,
+            (true, false) => Self::Stranger,
         }
     }
 
@@ -61,6 +63,7 @@ impl Asker {
         match headers.get(NOTE) {
             Some(note) if note == PERSON => Self::Person,
             Some(note) if note == PAGE => Self::Page,
+            Some(note) if note == NEIGHBOR => Self::Neighbor,
             _ => Self::Stranger,
         }
     }
@@ -77,6 +80,7 @@ pub fn headers_with_asker(request: &Request) -> HeaderMap {
     let note = match Asker::of(request) {
         Asker::Person => PERSON,
         Asker::Page => PAGE,
+        Asker::Neighbor => NEIGHBOR,
         Asker::Stranger => HeaderValue::from_static("stranger"),
     };
     // Replaces what a page may have written there.
@@ -124,7 +128,7 @@ mod tests {
                 // An advertiser inside a page at home, and a frame from home inside a website.
                 assert_eq!(asker(address, kind, NEWS, HOME), Asker::Stranger, "{address}");
                 assert_eq!(asker(address, kind, HOME, NEWS), Asker::Stranger, "{address}");
-                assert_eq!(asker(address, kind, HOME, HOME), Asker::Page, "{address}");
+                assert_eq!(asker(address, kind, HOME, HOME), Asker::Neighbor, "{address}");
             }
         }
         assert_eq!(asker(NEWS, Destination::Image, NEWS, NEWS), Asker::Page);
@@ -149,15 +153,15 @@ mod tests {
             assert_eq!(ask(kind, NEWS, NEWS), Asker::Stranger);
             assert_eq!(ask(kind, FAMILY, FAMILY), Asker::Stranger);
             assert_eq!(ask(kind, NAS, NEWS), Asker::Stranger);
-            assert_eq!(ask(kind, NAS, NAS), Asker::Page);
-            assert_eq!(asker(HOME, kind, NAS, NAS), Asker::Page);
+            assert_eq!(ask(kind, NAS, NAS), Asker::Neighbor);
+            assert_eq!(asker(HOME, kind, NAS, NAS), Asker::Neighbor);
         }
         let form = |from| {
             let mut form = request(NAS, Destination::Document, from).method(Method::POST).build();
             form.client.as_mut().unwrap().network_partition_key = Some(site(from));
             Asker::read(&headers_with_asker(&form))
         };
-        assert_eq!(form(NAS), Asker::Page);
+        assert_eq!(form(NAS), Asker::Neighbor);
         assert_eq!(form(FAMILY), Asker::Stranger);
         assert_eq!(form(NEWS), Asker::Stranger);
     }
@@ -169,18 +173,19 @@ mod tests {
     }
 
     #[test]
-    fn a_website_may_lead_home_but_not_send_anything_there() {
-        let page = |method: Method, asked_by: Option<&str>| {
-            let from = asked_by.unwrap_or(NEWS);
-            let mut request = request(HOME, Destination::Document, from).method(method).build();
-            request.client.as_mut().unwrap().network_partition_key = asked_by.map(site);
-            Asker::read(&headers_with_asker(&request))
-        };
-        assert_eq!(page(Method::GET, None), Asker::Person);
-        assert_eq!(page(Method::POST, None), Asker::Person);
-        assert_eq!(page(Method::GET, Some(NEWS)), Asker::Page);
-        assert_eq!(page(Method::POST, Some(NEWS)), Asker::Stranger);
-        assert_eq!(page(Method::POST, Some(HOME)), Asker::Page);
+    fn only_the_person_can_go_from_a_website_to_home() {
+        for method in [Method::GET, Method::POST] {
+            let page = |asked_by: Option<&str>| {
+                let from = asked_by.unwrap_or(NEWS);
+                let request = request(HOME, Destination::Document, from).method(method.clone());
+                let mut request = request.build();
+                request.client.as_mut().unwrap().network_partition_key = asked_by.map(site);
+                Asker::read(&headers_with_asker(&request))
+            };
+            assert_eq!(page(None), Asker::Person);
+            assert_eq!(page(Some(NEWS)), Asker::Stranger);
+            assert_eq!(page(Some(HOME)), Asker::Neighbor);
+        }
     }
 
     #[test]

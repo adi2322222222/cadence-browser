@@ -862,8 +862,9 @@ impl Trouble {
                 "Cadence stopped this page".to_owned(),
                 format!(
                     "Another page wanted to take you to {site}. It is on the lists of ads and \
-                     trackers, or it is a device in your own network that websites should leave \
-                     alone. Nothing was sent there."
+                     trackers, or it belongs to your own computer or network, which websites \
+                     should leave alone. Nothing was sent there. If you were just signing in to a \
+                     program, open it."
                 ),
             ),
         };

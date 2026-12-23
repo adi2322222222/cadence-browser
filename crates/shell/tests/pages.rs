@@ -184,6 +184,29 @@ fn only_the_person_can_open_the_page_of_a_tracker() {
     assert!(stdout(&output).contains("a tracker"));
 }
 
+/// Servo asked for the icon of every page, even of the empty one in place of a blocked page.
+#[test]
+fn a_blocked_page_asks_for_nothing() {
+    let site = Site::answering(|request| {
+        page(match path(request) {
+            "/" => "<script>location = '/zclkredirect?to=shop'</script>",
+            // Keeps the browser open for a while.
+            "/later" => {
+                "<img src='/until-done'>
+                <script>setTimeout(() => { new Image().src = '/done'; }, 500)</script>"
+            }
+            _ => "",
+        })
+    });
+    let temporary = tempfile::tempdir().unwrap();
+    let addresses = [site.address(), format!("{}later", site.address())];
+    let output = run(cadence(&addresses.each_ref().map(String::as_str), temporary.path()));
+    assert!(stdout(&output).contains("Blocked"));
+    let mut paths = site.paths();
+    paths.sort();
+    assert_eq!(paths, ["/", "/done", "/later", "/until-done"]);
+}
+
 #[test]
 fn a_website_reaches_no_program_on_this_computer() {
     let program = Site::new("<title>a program</title>");
@@ -203,17 +226,18 @@ fn a_website_reaches_no_program_on_this_computer() {
     ));
     assert!(paths.is_empty(), "{paths:?}");
 
-    // It can lead there, as some sign-ins do, but it can't send anything along.
-    let (said, _) = from_outside(&format!(
-        "<img src='http://{there}/image'><form method='post' action='http://{there}/form'></form>
+    // It can't take the person there either. They can still open the page themselves.
+    let to_form = format!(
+        "<form method='post' action='http://{there}/form'></form>
          <script>document.forms[0].submit()</script>"
-    ));
-    let (_, paths) = from_outside(&format!("<script>location = 'http://{there}/visit'</script>"));
-    assert!(said.contains("Blocked"), "{said}");
-    assert!(
-        paths.contains(&"/visit".to_owned()) && !paths.contains(&"/form".to_owned()),
-        "{paths:?}"
     );
+    for html in [to_form, format!("<script>location = 'http://{there}/visit'</script>")] {
+        let (said, paths) = from_outside(&html);
+        assert!(said.contains("Blocked"), "{said}");
+        assert!(paths.is_empty(), "{paths:?}");
+    }
+    assert!(check(&program.address()).status.success());
+    assert!(!program.paths().is_empty());
 }
 
 /// The name has to be in the computer's own list of hosts, because the browser sees no difference
@@ -244,15 +268,13 @@ fn a_website_reaches_no_device_with_a_name_on_the_internet() {
          </script>"
     ));
     assert_eq!(connections, 0);
-    let (said, connections) = from_outside(&format!(
-        "<form method='post' action='https://{there}/form'></form>
-         <script>document.forms[0].submit()</script>"
-    ));
+    let (said, connections) =
+        from_outside(&format!("<script>location = 'https://{there}/visit'</script>"));
     assert!(said.contains("Blocked"), "{said}");
     assert_eq!(connections, 0);
-    let (_, connections) =
-        from_outside(&format!("<script>location = 'https://{there}/visit'</script>"));
-    assert_ne!(connections, 0);
+    // The person can go there.
+    check(&format!("https://{there}/"));
+    assert_ne!(device.requests.try_iter().count(), 0);
 }
 
 #[test]

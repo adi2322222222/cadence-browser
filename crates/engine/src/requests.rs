@@ -18,21 +18,20 @@ pub(crate) enum Outcome {
     Internal,
     Sent,
     Blocked,
-    /// A tiny page takes its place and moves on to this address. If the person asked for the page,
-    /// they also want this one.
+    /// A tiny page takes its place and moves on to this address.
     Replaced {
         by: Url,
-        asked_by_person: bool,
+        asker: Asker,
     },
 }
 
 /// Answers a request according to `rules`. `page` is the page in the tab, if there is one.
-/// `is_allowed` says that the person wants this page, whoever asked for it.
+/// `asker` is who really asked, if the request itself can't tell.
 pub(crate) fn answer(
     rules: &Rules,
     load: WebResourceLoad,
     page: Option<Url>,
-    is_allowed: bool,
+    asker: Option<Asker>,
 ) -> Outcome {
     let request = load.request();
     match request.url.scheme() {
@@ -44,7 +43,7 @@ pub(crate) fn answer(
             return Outcome::Blocked;
         }
     }
-    let asker = if is_allowed { Asker::Person } else { Asker::read(&request.headers) };
+    let asker = asker.unwrap_or_else(|| Asker::read(&request.headers));
     if asker == Asker::Stranger {
         block(load);
         return Outcome::Blocked;
@@ -73,7 +72,7 @@ pub(crate) fn answer(
             let mut answer = load.intercept(WebResourceResponse::new(request.url).headers(headers));
             answer.send_body_data(page_that_opens(&address).into_bytes());
             answer.finish();
-            Outcome::Replaced { by: address, asked_by_person: request.asked_by_person }
+            Outcome::Replaced { by: address, asker }
         }
     }
 }
@@ -125,6 +124,6 @@ pub(crate) struct Workers(pub(crate) Rules);
 impl ServoDelegate for Workers {
     fn load_web_resource(&self, load: WebResourceLoad) {
         let page = load.request().referrer_url.clone().map(|url| url.into_url());
-        answer(&self.0, load, page, false);
+        answer(&self.0, load, page, None);
     }
 }

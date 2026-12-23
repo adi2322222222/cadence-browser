@@ -20,7 +20,7 @@ These are goals. The list below is what works today, and each line has a test.
 - An advertiser or widget that is part of several websites can't recognise you through cookies, stored data or cached files. Every website gets its own copy, and embedded ones get no cookies at all.
 - A website whose certificate is wrong doesn't open, and there is no way around it.
 - A file is saved only if you say so. Its name can't pretend to be a different kind of file, programs come with a warning, and Windows is told that the file is from the internet.
-- A website can't send anything to programs on your computer or devices in your home network. It can only lead you to their pages, which some sign-ins need.
+- A website can't send anything to programs on your computer or devices in your home network. It can't open their pages either, unless you say so. Some sign-ins of programs need that.
 - Every website runs in its own process, and a widget inside it in another one. On Windows, each process is in a sandbox: [a test that plays a hacked page](crates/sandbox/tests/escape.rs) can't read or write files, use the network, start a program, reach the browser process, use the clipboard or draw on the screen.
 - A page process gets only the cookies, stored data and pages of its own website. [A test with a hacked page next to a bank](crates/engine/tests/hacked_page.rs) checks that it can't read the bank's data, change the bank's title or address, draw over it, or read the clipboard.
 - Scripts run without the JIT, the part of a JavaScript engine that attackers use most, and without WebAssembly. The lightning bolt next to the address turns both on for [one site that you trust](crates/engine/tests/fast_scripts.rs), and for no other site inside its pages.
