@@ -26,6 +26,32 @@ struct Change {
 /// nobody can forget to say what is new.
 pub const VERSIONS: &[Version] = &[
     Version {
+        number: "0.0.4",
+        changes: &[
+            Change {
+                icon: dots::FOLDER,
+                what: "Folios",
+                how: "A folio keeps pages together. Make one with the button next to the name of \
+                      your space, and drag tabs into it.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::SIDEBAR,
+                what: "A calmer sidebar",
+                how: "The websites you opened last are icons at the top. A page that you keep has \
+                      one row, whether or not it is open.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::SEARCH,
+                what: "A search bar where you want it",
+                how: "It can stay above the page or move into the sidebar, which leaves more room \
+                      for the page.",
+                offers_look: true,
+            },
+        ],
+    },
+    Version {
         number: "0.0.3",
         changes: &[
             Change {

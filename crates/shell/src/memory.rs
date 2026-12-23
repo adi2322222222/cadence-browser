@@ -24,6 +24,8 @@ pub struct Contents {
     pub bookmarks: Vec<Bookmark>,
     /// There is always at least one.
     spaces: Vec<Space>,
+    /// Every folder that a bookmark is in, and the empty ones.
+    folders: Vec<Folder>,
     pub search: Search,
     pub preset: Preset,
     /// The sites whose scripts may use the JIT.
@@ -43,6 +45,7 @@ impl Default for Contents {
         Self {
             bookmarks: Vec::new(),
             spaces: vec![Space { id: 0, name: "Personal".to_owned() }],
+            folders: Vec::new(),
             search: Search::default(),
             preset: Preset::default(),
             fast_sites: Vec::new(),
@@ -81,7 +84,10 @@ pub struct Look {
     pub inks: Option<Inks>,
     pub light: Light,
     pub title: Title,
+    pub bar: Bar,
     pub side: Side,
+    /// Whether the sidebar leaves out the websites that someone opened last.
+    pub hides_recent: bool,
 }
 
 /// What is behind the start page.
@@ -113,6 +119,15 @@ pub enum Title {
     Nothing,
 }
 
+/// Where the address of a page is, which is also where someone searches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Bar {
+    #[default]
+    Top,
+    /// While the sidebar is hidden, it is at the top.
+    Sidebar,
+}
+
 /// Where the sidebar is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Side {
@@ -135,11 +150,30 @@ pub struct Bookmark {
     /// The number of its space.
     #[serde(default)]
     pub space: u32,
-    /// The name of its folder. Bookmarks without one are at the top of the sidebar.
+    /// The name of its folder. Bookmarks without one are above all folders.
     #[serde(default)]
     pub folder: String,
     #[serde(default)]
     pub icon: Option<Icon>,
+}
+
+/// A page that someone wants to keep as a bookmark.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kept {
+    pub name: String,
+    pub address: Url,
+    pub icon: Option<Icon>,
+}
+
+/// A group of bookmarks in a space. People know it as a folio.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Folder {
+    /// No other folder in the space has the same one.
+    pub name: String,
+    /// The number of its space.
+    space: u32,
+    /// Whether the sidebar shows what is in it.
+    pub is_open: bool,
 }
 
 /// A group of tabs and bookmarks, for example for work. Only one is on the screen.
@@ -158,6 +192,12 @@ impl Contents {
         if contents.spaces.is_empty() {
             contents.spaces = Self::default().spaces;
         }
+        // Until 0.0.3, a folder was only a name on its bookmarks.
+        let mut used: Vec<_> = contents.bookmarks.iter().map(Bookmark::place).collect();
+        used.sort_unstable();
+        for (space, folder) in used {
+            contents.add_folder(space, &folder);
+        }
         Some(contents)
     }
 
@@ -175,22 +215,24 @@ impl Contents {
         self.bookmarks.iter().filter(move |bookmark| bookmark.space == space)
     }
 
-    /// The names of the folders in a space, in order.
-    pub fn folders(&self, space: u32) -> Vec<&str> {
-        let folders = self.bookmarks_in(space).map(|bookmark| bookmark.folder.as_str());
-        let mut folders: Vec<_> = folders.filter(|folder| !folder.is_empty()).collect();
-        folders.sort_unstable();
-        folders.dedup();
-        folders
+    /// The folders in a space, in the order in which someone made them.
+    pub fn folders(&self, space: u32) -> impl Iterator<Item = &Folder> {
+        self.folders.iter().filter(move |folder| folder.space == space)
+    }
+
+    fn folder_mut(&mut self, space: u32, name: &str) -> Option<&mut Folder> {
+        self.folders.iter_mut().find(|folder| folder.space == space && folder.name == name)
+    }
+
+    /// Makes a folder, unless there is one with this name or the name is empty.
+    fn add_folder(&mut self, space: u32, name: &str) {
+        if !name.is_empty() && self.folder_mut(space, name).is_none() {
+            self.folders.push(Folder { name: name.to_owned(), space, is_open: false });
+        }
     }
 
     pub fn spaces(&self) -> &[Space] {
         &self.spaces
-    }
-
-    fn bookmark_mut(&mut self, space: u32, address: &Url) -> Option<&mut Bookmark> {
-        let mut bookmarks = self.bookmarks.iter_mut();
-        bookmarks.find(|bookmark| bookmark.space == space && bookmark.address == *address)
     }
 
     /// The sites whose scripts may use the JIT now.
@@ -203,6 +245,13 @@ impl Contents {
 
     pub fn has_fast_scripts(&self, site: &str) -> bool {
         self.fast_sites().iter().any(|other| other == site)
+    }
+}
+
+impl Bookmark {
+    /// Its space and its folder.
+    fn place(&self) -> (u32, String) {
+        (self.space, self.folder.clone())
     }
 }
 
@@ -385,12 +434,26 @@ impl Memory {
         });
     }
 
-    /// Puts a bookmark into a folder, or at the top if the folder has no name.
-    pub fn move_bookmark(&mut self, space: u32, address: &Url, folder: &str) {
+    /// Puts a bookmark into a folder, or above all folders if the name is empty. If there is no such
+    /// bookmark or no such folder yet, there is afterwards.
+    pub fn keep(&mut self, space: u32, page: &Kept, folder: &str) {
+        let folder = short(folder);
         self.change(|contents| {
-            if let Some(bookmark) = contents.bookmark_mut(space, address) {
-                bookmark.folder = short(folder);
+            contents.add_folder(space, &folder);
+            // Whoever puts something there wants to see it there.
+            if let Some(folder) = contents.folder_mut(space, &folder) {
+                folder.is_open = true;
             }
+            let is_it = |other: &Bookmark| other.space == space && other.address == page.address;
+            let bookmark = match contents.bookmarks.iter().position(is_it) {
+                Some(index) if contents.bookmarks[index].folder == folder => return,
+                Some(index) => Bookmark { folder, ..contents.bookmarks.remove(index) },
+                None => {
+                    let Kept { name, address, icon } = page.clone();
+                    Bookmark { name: short(&name), address, space, folder, icon }
+                }
+            };
+            contents.bookmarks.push(bookmark);
         });
     }
 
@@ -407,13 +470,56 @@ impl Memory {
         }
     }
 
-    /// Renames a folder. If the new name is empty, its bookmarks go to the top.
+    /// Makes an empty folder and returns its name, or nothing while the file is locked.
+    pub fn add_folder(&mut self, space: u32) -> Option<String> {
+        let is_free = |name: &String| self.contents.folders(space).all(|other| other.name != *name);
+        let mut names = (1..).map(|number| match number {
+            1 => "Folio".to_owned(),
+            _ => format!("Folio {number}"),
+        });
+        let name = names.find(is_free).filter(|_| self.is_open())?;
+        self.change(|contents| {
+            contents.add_folder(space, &name);
+            if let Some(folder) = contents.folder_mut(space, &name) {
+                folder.is_open = true;
+            }
+        });
+        Some(name)
+    }
+
+    /// Shows what is in a folder, or hides it.
+    pub fn toggle_folder(&mut self, space: u32, folder: &str) {
+        self.change(|contents| {
+            if let Some(folder) = contents.folder_mut(space, folder) {
+                folder.is_open = !folder.is_open;
+            }
+        });
+    }
+
+    /// Renames a folder. If another one has that name, the two become one.
     pub fn rename_folder(&mut self, space: u32, folder: &str, name: &str) {
+        let name = short(name);
+        if !name.is_empty() && name != folder {
+            self.move_folder(space, folder, &name);
+        }
+    }
+
+    /// Removes a folder. Its bookmarks stay, above all folders.
+    pub fn remove_folder(&mut self, space: u32, folder: &str) {
+        self.move_folder(space, folder, "");
+    }
+
+    fn move_folder(&mut self, space: u32, folder: &str, name: &str) {
         self.change(|contents| {
             for bookmark in &mut contents.bookmarks {
                 if bookmark.space == space && bookmark.folder == folder {
-                    bookmark.folder = short(name);
+                    name.clone_into(&mut bookmark.folder);
                 }
+            }
+            if name.is_empty() || contents.folder_mut(space, name).is_some() {
+                contents.folders.retain(|other| other.space != space || other.name != folder);
+            } else if let Some(folder) = contents.folder_mut(space, folder) {
+                name.clone_into(&mut folder.name);
             }
         });
     }
@@ -436,8 +542,8 @@ impl Memory {
         });
     }
 
-    /// Removes a space, unless it is the last one. Its bookmarks go to the first space that is
-    /// left, and the ones without a folder get one with the name of the old space.
+    /// Removes a space, unless it is the last one. Its bookmarks and folders go to the first space
+    /// that is left, and bookmarks without a folder get one with the name of the old space.
     pub fn remove_space(&mut self, id: u32) {
         self.change(|contents| {
             let Some(next) = contents.spaces.iter().find(|space| space.id != id) else { return };
@@ -446,12 +552,20 @@ impl Memory {
                 return;
             };
             let old = contents.spaces.remove(index);
+            let folders = std::mem::take(&mut contents.folders);
+            let (moving, staying): (Vec<_>, Vec<_>) =
+                folders.into_iter().partition(|folder| folder.space == id);
+            contents.folders = staying;
+            for folder in moving {
+                contents.add_folder(next, &folder.name);
+            }
             let (moving, mut staying): (Vec<_>, Vec<_>) =
                 contents.bookmarks.drain(..).partition(|bookmark| bookmark.space == id);
             for mut bookmark in moving {
                 bookmark.space = next;
                 if bookmark.folder.is_empty() {
                     bookmark.folder.clone_from(&old.name);
+                    contents.add_folder(next, &old.name);
                 }
                 let is_there =
                     |other: &Bookmark| other.space == next && other.address == bookmark.address;
@@ -804,20 +918,56 @@ mod tests {
         assert!(contents.has_bookmark(0, &address(1)));
     }
 
+    /// The names of the folders in the first space.
+    fn folders(memory: &Memory) -> Vec<&str> {
+        memory.contents().folders(0).map(|folder| folder.name.as_str()).collect()
+    }
+
+    fn kept(number: usize) -> Kept {
+        Kept { name: "Name".to_owned(), address: address(number), icon: None }
+    }
+
     #[test]
-    fn folders_exist_as_long_as_something_is_in_them() {
+    fn folders_stay_when_they_are_empty() {
         let (_folder, mut memory) = memory();
-        for number in 0..3 {
-            memory.toggle_bookmark(0, "Name", &address(number), None);
-        }
-        memory.move_bookmark(0, &address(1), "Work");
-        memory.move_bookmark(0, &address(2), " Games ");
-        assert_eq!(memory.contents().folders(0), ["Games", "Work"]);
-        memory.rename_folder(0, "Games", "Work");
-        assert_eq!(memory.contents().folders(0), ["Work"]);
-        memory.rename_folder(0, "Work", "");
-        assert!(memory.contents().folders(0).is_empty());
-        assert_eq!(memory.contents().bookmarks_in(0).count(), 3);
+        assert_eq!(memory.add_folder(0).as_deref(), Some("Folio"));
+        assert_eq!(memory.add_folder(0).as_deref(), Some("Folio 2"));
+        memory.toggle_bookmark(0, "Name", &address(0), None);
+        memory.keep(0, &kept(0), " Work ");
+        memory.keep(0, &kept(1), "Folio");
+        memory.keep(0, &kept(1), "Folio");
+        assert_eq!(folders(&memory), ["Folio", "Folio 2", "Work"]);
+        assert_eq!(memory.contents().bookmarks_in(0).count(), 2);
+        assert!(memory.contents().folders(0).all(|folder| folder.is_open));
+        memory.toggle_folder(0, "Work");
+        assert!(
+            !memory.contents().folders(0).any(|folder| folder.is_open && folder.name == "Work")
+        );
+
+        memory.rename_folder(0, "Folio 2", " ");
+        memory.rename_folder(0, "Folio 2", "Games");
+        assert_eq!(folders(&memory), ["Folio", "Games", "Work"]);
+        // Two folders with the same name would be impossible to tell apart.
+        memory.rename_folder(0, "Folio", "Work");
+        assert_eq!(folders(&memory), ["Games", "Work"]);
+        assert!(memory.contents().bookmarks_in(0).all(|bookmark| bookmark.folder == "Work"));
+        memory.remove_folder(0, "Work");
+        assert_eq!(folders(&memory), ["Games"]);
+        assert!(memory.contents().bookmarks_in(0).all(|bookmark| bookmark.folder.is_empty()));
+        assert_eq!(memory.contents().bookmarks_in(0).count(), 2);
+    }
+
+    #[test]
+    fn folders_from_before_they_could_be_empty_are_there() {
+        let old = br#"{"bookmarks":[
+            {"name":"One","address":"https://site1.example/","folder":"Work"},
+            {"name":"Two","address":"https://site2.example/","folder":"Games"},
+            {"name":"Three","address":"https://site3.example/","folder":"Work"},
+            {"name":"Four","address":"https://site4.example/"}]}"#;
+        let contents = Contents::read(old).unwrap();
+        let folders: Vec<_> = contents.folders(0).map(|folder| folder.name.as_str()).collect();
+        assert_eq!(folders, ["Games", "Work"]);
+        assert_eq!(Contents::read(&contents.write()), Some(contents));
     }
 
     #[test]
@@ -829,11 +979,12 @@ mod tests {
         for number in 0..3 {
             memory.toggle_bookmark(work, "There", &address(number), None);
         }
-        memory.move_bookmark(work, &address(2), "Games");
+        memory.keep(work, &kept(2), "Games");
+        assert_eq!(memory.add_folder(work).as_deref(), Some("Folio"));
         memory.remove_space(work);
         let contents = memory.contents();
         assert_eq!(contents.spaces().len(), 1);
-        assert_eq!(contents.folders(0), ["Games", "Work"]);
+        assert_eq!(folders(&memory), ["Games", "Folio", "Work"]);
         assert_eq!(contents.bookmarks_in(0).count(), 3);
         // The last one stays.
         memory.remove_space(0);

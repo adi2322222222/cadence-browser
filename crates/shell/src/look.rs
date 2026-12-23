@@ -54,6 +54,11 @@ pub fn faded() -> Color32 {
     colours().faded
 }
 
+/// Behind selected text, and the front of a folio.
+pub fn picked() -> Color32 {
+    colours().picked
+}
+
 /// Requests that were blocked.
 pub fn accent() -> Color32 {
     colours().accent

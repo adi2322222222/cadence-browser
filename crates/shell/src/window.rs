@@ -27,10 +27,11 @@ use crate::downloads::{Downloads, State};
 use crate::icon::Icon;
 use crate::keeper::Keeper;
 use crate::memory::{Light, Memory};
+use crate::recent::is_same;
 use crate::start::Front;
 use crate::tab::{Counted, RequestLog, Tab};
 use crate::updates::Updates;
-use crate::{controls, look, rules};
+use crate::{controls, look, rules, sidebar};
 
 /// How far one notch of a mouse wheel scrolls.
 const PIXELS_PER_LINE: f64 = 76.0;
@@ -202,6 +203,8 @@ impl Browser {
             tab.page = Some(page);
         }
         self.page_has_keyboard = true;
+        // A new tab asks for the keyboard before it gets this page.
+        self.chrome.stay_out_of_address();
         self.request_redraw();
     }
 
@@ -216,10 +219,32 @@ impl Browser {
     fn select_tab(&mut self, choose: impl FnOnce(&mut Tabs<Tab>)) {
         self.leave_front_tab();
         choose(&mut self.tabs);
+        // A start page is there only as long as someone looks at it.
+        self.tabs.close_empty(|tab| tab.page.is_none());
         self.show_front_tab();
     }
 
+    /// Goes to the tab that is `steps` further down in the sidebar.
+    fn move_through_tabs(&mut self, steps: isize) {
+        let order = sidebar::order(&self.tabs, self.memory.contents());
+        let front = order.iter().position(|&index| index == self.tabs.front_index());
+        // The start page is above the first tab.
+        let next = match front {
+            Some(front) => front as isize + steps,
+            None => steps.min(0),
+        };
+        if !order.is_empty() {
+            let index = order[next.rem_euclid(order.len() as isize) as usize];
+            self.select_tab(|tabs| tabs.select(index));
+        }
+    }
+
     fn close_tab(&mut self, index: usize) {
+        let is_last = self.tabs.places().eq([index]);
+        if is_last && self.tabs.get(index).is_some_and(|tab| tab.page.is_some()) {
+            // The window stays, and so does the space.
+            self.act(Action::NewTab);
+        }
         self.select_tab(|tabs| drop(tabs.close(index)));
     }
 
@@ -274,10 +299,16 @@ impl Browser {
                 self.select_tab(|tabs| tabs.open_last(Tab::default()));
             }
             Action::OpenBookmark(url) => {
-                let is_there = |tab: &Tab| tab.belongs_to(&url);
-                let place = self.tabs.places().find(|&i| self.tabs.get(i).is_some_and(is_there));
+                let find = |is_it: &dyn Fn(&Tab) -> bool| {
+                    self.tabs.places().find(|&index| self.tabs.get(index).is_some_and(is_it))
+                };
+                let place = find(&|tab| tab.opened_by.as_ref() == Some(&url))
+                    .or_else(|| find(&|tab| tab.address().as_ref() == Some(&url)));
                 if let Some(index) = place {
                     self.select_tab(|tabs| tabs.select(index));
+                    if let Some(tab) = self.tabs.front_mut() {
+                        tab.opened_by = Some(url);
+                    }
                 } else if self.tabs.front().is_some_and(|tab| tab.page.is_some()) {
                     self.act(Action::OpenInNewTab(url));
                 } else {
@@ -288,7 +319,31 @@ impl Browser {
                 self.select_tab(|tabs| tabs.open_last(Tab::default()));
                 self.open_bookmark(url);
             }
+            Action::OpenRecent(url) => {
+                let is_there = |tab: &Tab| tab.address().is_some_and(|other| is_same(&other, &url));
+                let front = Some(self.tabs.front_index());
+                let mut places = front.into_iter().chain(self.tabs.places());
+                let place = places.find(|&index| self.tabs.get(index).is_some_and(is_there));
+                drop(places);
+                if let Some(index) = place {
+                    self.select_tab(|tabs| tabs.select(index));
+                } else {
+                    if self.tabs.front().is_some_and(|tab| tab.page.is_some()) {
+                        self.act(Action::NewTab);
+                    }
+                    self.go_to(url);
+                }
+            }
+            Action::ForgetRecent(url) => self.keeper.forget_recent(&url),
+            Action::Keep { page, folder, tab } => {
+                self.memory.keep(self.tabs.space(), &page, &folder);
+                // From now on, the tab belongs to the bookmark.
+                if let Some(tab) = tab.and_then(|index| self.tabs.get_mut(index)) {
+                    tab.opened_by = Some(page.address);
+                }
+            }
             Action::GoToSpace(space) => {
+                self.chrome.bring_to_front(Front::Start);
                 self.select_tab(|tabs| tabs.go_to_space(space, Tab::default));
             }
             Action::NewSpace => {
@@ -328,6 +383,9 @@ impl Browser {
                 {
                     let icon = tab.icon().cloned();
                     self.memory.toggle_bookmark(self.tabs.space(), &tab.label(), &address, icon);
+                    if let Some(tab) = self.tabs.front_mut() {
+                        tab.opened_by = Some(address);
+                    }
                 }
             }
             Action::Find(text) => self.with_page(|page| page.find(&text)),
@@ -503,6 +561,7 @@ impl Browser {
                         tab.icon = icon.and_then(Icon::new);
                         if let (Some(address), Some(icon)) = (address, &tab.icon) {
                             self.memory.add_icon(&address, icon);
+                            self.keeper.add_icon(&address, icon);
                         }
                     }
                     PageEvent::Loaded => tab.arrived(),
@@ -801,8 +860,8 @@ impl Browser {
         let plain = self.modifiers.is_empty();
         let front = self.tabs.front_index();
         match &event.logical_key {
-            Key::Named(NamedKey::Tab) if control => self.select_tab(Tabs::select_next),
-            Key::Named(NamedKey::Tab) if control_shift => self.select_tab(Tabs::select_previous),
+            Key::Named(NamedKey::Tab) if control => self.move_through_tabs(1),
+            Key::Named(NamedKey::Tab) if control_shift => self.move_through_tabs(-1),
             Key::Named(NamedKey::ArrowLeft) if alt => self.act(Action::Back),
             Key::Named(NamedKey::ArrowRight) if alt => self.act(Action::Forward),
             Key::Named(NamedKey::BrowserBack) => self.act(Action::Back),
@@ -831,14 +890,15 @@ impl Browser {
                     "-" => self.zoom(|zoom| zoom / ZOOM_STEP),
                     "0" if control => self.zoom(|_| 1.0),
                     "9" if control => {
-                        if let Some(last) = self.tabs.places().last() {
+                        let order = sidebar::order(&self.tabs, self.memory.contents());
+                        if let Some(&last) = order.last() {
                             self.act(Action::SelectTab(last));
                         }
                     }
                     _ => match digit(event.physical_key).filter(|_| control) {
                         Some(number) => {
-                            let place = self.tabs.places().nth(number - 1);
-                            if let Some(index) = place {
+                            let order = sidebar::order(&self.tabs, self.memory.contents());
+                            if let Some(&index) = order.get(number - 1) {
                                 self.act(Action::SelectTab(index));
                             }
                         }

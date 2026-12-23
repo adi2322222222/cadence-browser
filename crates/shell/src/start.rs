@@ -9,7 +9,7 @@ use egui::{
 use hedgewren_vault::Error;
 use zeroize::Zeroizing;
 
-use crate::chrome::{Action, AddressField, Sources};
+use crate::chrome::{Action, AddressField, Sources, Spot};
 use crate::customise;
 use crate::dots;
 use crate::history_page::HistoryPage;
@@ -157,6 +157,18 @@ impl StartPage {
         }
     }
 
+    /// Decides whether the address gets the keyboard, wherever it is. Called before anything is
+    /// drawn.
+    pub fn share_keyboard(&mut self, ctx: &Context, memory: &Memory, address: &mut AddressField) {
+        if !self.is_start(memory) {
+            address.wants_keyboard = false;
+        } else if !memory.is_open() && !std::mem::replace(&mut self.has_asked, true) {
+            // Whoever types the passphrase right away must not send it to a search engine.
+            address.wants_keyboard = false;
+            ctx.memory_mut(|memory| memory.request_focus(Id::new(PASSPHRASE)));
+        }
+    }
+
     /// Until the file is open, the start page asks for the passphrase.
     fn is_start(&self, memory: &Memory) -> bool {
         self.front.is_start() || !memory.is_open()
@@ -180,10 +192,6 @@ impl StartPage {
         letters: &mut look::MoreLetters,
         actions: &mut Vec<Action>,
     ) {
-        if !self.is_start(memory) {
-            // The field isn't here, and the next page shouldn't lose the keyboard to it.
-            address.wants_keyboard = false;
-        }
         match &mut self.front {
             _ if !memory.is_open() => {}
             Front::Start => {}
@@ -242,12 +250,9 @@ impl StartPage {
                     ui.label(look::title(title, 2.0).color(color));
                     ui.add_space(4.0);
                 }
-                if !memory.is_open() && !std::mem::replace(&mut self.has_asked, true) {
-                    // Whoever types the passphrase right away must not send it to a search engine.
-                    address.wants_keyboard = false;
-                    ui.memory_mut(|memory| memory.request_focus(Id::new(PASSPHRASE)));
+                if !address.is_in_sidebar {
+                    address.show(ui, Spot::StartPage, memory, actions);
                 }
-                address.show(ui, None, memory.contents().search, actions);
                 if let Some(blocked) = blocked(session) {
                     note(ui, |ui| ui.label(RichText::new(blocked).small().color(ink())));
                 }

@@ -19,11 +19,11 @@ A person chooses one of six sets, by day or by night. Each set is one row of ink
 | Name | Use it for |
 | --- | --- |
 | ground | Behind everything that isn't a page. |
-| shade | Buttons, bookmarks, and what is under the pointer. |
+| shade | Buttons, icons of websites, and what is under the pointer. |
 | paper | What can be written in, menus, and the one thing in front, such as the open tab. |
 | ink | Text and icons. A button that is chosen is filled with it. |
 | faded | Quiet text, and the lines around fields. |
-| picked | Behind selected text, and a button that is being pressed. |
+| picked | Behind selected text, a button that is being pressed, and the front of a folio. |
 | accent | Blocked requests. |
 
 | Set | ground | shade | paper | ink | faded | picked | accent |
@@ -81,7 +81,18 @@ Redaction is printed in dots. At its two sizes, one of its dots is exactly 1 or 
 | `deletes` | For a button that deletes something nobody can bring back. It asks first. |
 | `keys` | For a keyboard shortcut. |
 
+A place where nothing is yet has a veil of a few dots in shade, from `dots::veil`.
+
 Everything that can be pressed gets a line in ink when it has the keyboard, and a name for screen readers. Every change shows at once, so there is no button to save settings.
+
+## The sidebar
+
+From top to bottom, and each thing is in only one of these places:
+
+1. **The search bar**, if someone chose to have it here. It shows whose page it is. While someone types, it grows over the page as far as the text needs.
+2. **Websites that were opened last**, as six icons at most. A new one comes first, and the others keep their order, because nobody finds an icon that moves.
+3. **What someone keeps in this space**: bookmarks, and then folios. While a bookmark is open, its row is also the row of its tab.
+4. **Tabs**, below a line and the button for a new one. The start page is no tab, so that button stands for it.
 
 ## Pictures
 
@@ -96,6 +107,7 @@ The app icon is a wren in a hedge, from [`tools/icon`](../tools/icon). It has th
 - Only the first word gets a capital letter. No word is all capitals.
 - A message about a problem says what is wrong and what to do. It doesn't say sorry.
 - Say what Hedgewren can't do as clearly as what it can.
+- What someone puts pages into is a folio, and never a folder. It is an old word for a folded sheet of paper, and it leaves "folder" to the files on the computer. Only the code says `folder`.
 
 ## A new version
 

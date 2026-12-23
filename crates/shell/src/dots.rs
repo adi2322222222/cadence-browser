@@ -20,7 +20,6 @@ pub const FORWARD: Icon = &["#...", ".#..", "..#.", "...#", "..#.", ".#..", "#..
 pub const UP: Icon = &["...#...", "..#.#..", ".#...#.", "#.....#"];
 pub const DOWN: Icon = &["#.....#", ".#...#.", "..#.#..", "...#..."];
 pub const SMALL_RIGHT: Icon = &["#.", ".#", "#."];
-pub const SMALL_DOWN: Icon = &["#.#", ".#."];
 pub const RELOAD: Icon = &[
     "..####.#", ".#....##", "#....###", "#.......", "#......#", "#......#", ".#....#.", "..####..",
 ];
@@ -36,7 +35,18 @@ pub const BOLT: Icon =
     &["...##..", "..#.#..", ".#..##.", "#.....#", ".##..#.", "..#.#..", "..##..."];
 pub const FULL_BOLT: Icon =
     &["....##.", "...##..", "..##...", ".#####.", "...##..", "..##...", ".##...."];
-pub const FOLDER: Icon = &["####....", "#..#####", "#......#", "#......#", "#......#", "########"];
+pub const MORE: Icon = &["##.##.##", "##.##.##"];
+/// A folder is drawn twice: its front in a quiet colour, and the lines on top of that.
+pub const FOLDER: Icon =
+    &["####....", "#..#####", "#......#", "#......#", "#......#", "#......#", "########"];
+pub const FOLDER_FRONT: Icon =
+    &["........", "........", ".######.", ".######.", ".######.", ".######.", "........"];
+pub const OPEN_FOLDER: Icon =
+    &["####.....", "#..####..", "#.....#..", "#..######", "#.#....#.", "##....#..", "#######.."];
+pub const OPEN_FOLDER_FRONT: Icon =
+    &[".........", ".........", ".........", ".........", "...####..", "..####...", "........."];
+pub const NEW_FOLDER: Icon =
+    &["####.....", "#..####..", "#.....#..", "#........", "#......#.", "#.....###", "#####..#."];
 pub const SLIDERS: Icon =
     &[".....##.", "#####..#", ".....##.", "........", ".##.....", "#..#####", ".##....."];
 pub const SEARCH: Icon = &[
@@ -103,6 +113,21 @@ pub fn edge(painter: &Painter, area: Rect, from_left: bool, color: Color32) {
             let x = column as f32 * dot;
             let x = if from_left { left + x } else { right - x - dot };
             add(&mut mesh, scale, [x, y, x + dot, (y + dot).min(bottom)], color);
+        }
+    }
+    painter.add(mesh);
+}
+
+/// Covers `area` with a few dots, for a place where nothing is yet.
+pub fn veil(painter: &Painter, area: Rect, color: Color32) {
+    let scale = painter.pixels_per_point();
+    let dot = dot(scale);
+    let mut mesh = Mesh::default();
+    let area = Rect::from_min_max((area.min * scale).round(), (area.max * scale).round());
+    for row in 0..(area.height() / dot) as usize {
+        for column in (0..(area.width() / dot) as usize).filter(|&x| threshold(x, row) < 0.25) {
+            let corner = area.min + vec2(column as f32, row as f32) * dot;
+            add(&mut mesh, scale, [corner.x, corner.y, corner.x + dot, corner.y + dot], color);
         }
     }
     painter.add(mesh);
@@ -261,7 +286,6 @@ mod tests {
             UP,
             DOWN,
             SMALL_RIGHT,
-            SMALL_DOWN,
             RELOAD,
             LEAVE,
             CROSS,
@@ -271,7 +295,12 @@ mod tests {
             FULL_RIBBON,
             BOLT,
             FULL_BOLT,
+            MORE,
             FOLDER,
+            FOLDER_FRONT,
+            OPEN_FOLDER,
+            OPEN_FOLDER_FRONT,
+            NEW_FOLDER,
             SLIDERS,
             SEARCH,
             BRUSH,

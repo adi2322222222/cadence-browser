@@ -25,6 +25,7 @@ mod memory;
 mod mode;
 mod news;
 mod parts;
+mod recent;
 mod rules;
 mod scenery;
 mod settings;

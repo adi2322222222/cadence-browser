@@ -188,7 +188,8 @@ pub struct Tab {
     pub crashed: bool,
     /// The icon that the page in the tab has now.
     pub icon: Option<Icon>,
-    /// The bookmark that opened this tab, until the person types another address.
+    /// The bookmark that this tab belongs to, because it opened the tab or someone made it from
+    /// the page there. The tab leaves it when the person types another address.
     pub opened_by: Option<Url>,
     /// The addresses in this tab that couldn't be loaded the last time.
     failures: HashMap<Url, Failure>,
@@ -295,11 +296,6 @@ impl Tab {
     /// The icon, unless the browser shows a message in place of the page.
     pub fn icon(&self) -> Option<&Icon> {
         self.icon.as_ref().filter(|_| self.shows_page())
-    }
-
-    /// Whether this is the tab for a bookmark.
-    pub fn belongs_to(&self, bookmark: &Url) -> bool {
-        self.opened_by.as_ref() == Some(bookmark) || self.address().as_ref() == Some(bookmark)
     }
 
     /// Whether the tab is still waiting for its first page.
