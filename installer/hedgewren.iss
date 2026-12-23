@@ -2,8 +2,11 @@
 ;
 ;   ISCC /DVersion=0.1.0 /DProgram=C:\path\to\folder installer\hedgewren.iss
 ;
-; `Program` is the folder with hedgewren.exe and its two libraries. Hedgewren goes into the person's
-; own folder, so neither the setup nor an update needs administrator rights.
+; installer/build.ps1 fills the folder `Program` and calls this. Hedgewren goes into the person's own
+; folder, so neither the setup nor an update needs administrator rights.
+;
+; A person sees one page with one button, and then the browser. The license asks nothing of someone
+; who only uses the program, so there is no page to agree to.
 
 #define Name "Hedgewren"
 
@@ -22,28 +25,43 @@ ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0.17763
 DisableDirPage=yes
 DisableProgramGroupPage=yes
-LicenseFile=..\LICENSE
+DisableReadyPage=yes
+DisableFinishedPage=yes
 SetupIconFile=hedgewren.ico
 UninstallDisplayIcon={app}\hedgewren.exe
 WizardStyle=modern
+WizardSmallImageFile=hedgewren.bmp
 Compression=lzma2/max
 SolidCompression=yes
 ; Restarting programs by itself could close windows of Hedgewren that someone is using.
 CloseApplications=no
 OutputBaseFilename=hedgewren-setup
 
+[Messages]
+SetupWindowTitle=Install {#Name}
+WizardSelectTasks=Install {#Name}
+SelectTasksDesc=A private web browser
+SelectTasksLabel2={#Name} goes into your own folder and opens as soon as it is installed.
+
 [Files]
 ; The program comes first. If that is still running, nothing changes.
 Source: "{#Program}\hedgewren.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Program}\libEGL.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Program}\libGLESv2.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Program}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+
+[Tasks]
+Name: desktop; Description: "Put an icon on the desktop"
 
 [Icons]
 Name: "{userprograms}\{#Name}"; Filename: "{app}\hedgewren.exe"
+; An update doesn't bring back an icon that the person has thrown away.
+Name: "{userdesktop}\{#Name}"; Filename: "{app}\hedgewren.exe"; Tasks: desktop; Check: not WizardSilent
 
 [Run]
-Filename: "{app}\hedgewren.exe"; Description: "Open {#Name}"; Flags: nowait postinstall skipifsilent
+; Page processes run in a container that can't read this folder, but they need Microsoft's runtime
+; from it. The long number is every program in such a container.
+Filename: "{sys}\icacls.exe"; Parameters: """{app}\*140*.dll"" /grant *S-1-15-2-2:(RX)"; Flags: runhidden
+Filename: "{app}\hedgewren.exe"; Flags: nowait skipifsilent
 Filename: "{app}\hedgewren.exe"; Flags: nowait; Check: StartsAgain
 
 [UninstallDelete]
@@ -53,6 +71,12 @@ Type: filesandordirs; Name: "{localappdata}\{#Name}\update"
 const
   // How long an update waits for the browser to end, in steps of a fifth of a second.
   LongestWait = 150;
+
+procedure CurPageChanged(Page: Integer);
+begin
+  if Page = wpSelectTasks then
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
+end;
 
 function StartsAgain: Boolean;
 var
