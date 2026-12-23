@@ -1,6 +1,7 @@
 //! Starts page processes inside a container that Windows closes off.
 
 use std::ffi::{OsStr, c_void};
+use std::fs::File;
 use std::io::{self, Error};
 use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
@@ -19,6 +20,7 @@ use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile,
 };
 use windows_sys::Win32::Security::{FreeSid, PSID, SECURITY_CAPABILITIES};
+use windows_sys::Win32::System::Console::{STD_OUTPUT_HANDLE, SetStdHandle};
 use windows_sys::Win32::System::JobObjects::{
     CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_LIMIT_INFORMATION,
@@ -302,6 +304,18 @@ fn start(
 
 fn raw(handle: &OwnedHandle) -> HANDLE {
     handle.as_raw_handle()
+}
+
+/// Takes the output of this program away from everything else in it. What other code prints from now
+/// on goes to the errors, also in page processes that start later.
+///
+/// A page process gets the output of the browser, and Servo prints the text of every message box
+/// there. An agent that reads the output would take that for an answer of the browser.
+pub fn take_output() -> io::Result<File> {
+    let output = io::stdout().as_handle().try_clone_to_owned()?;
+    // SAFETY: Windows only notes the number. The errors stay open for as long as the program runs.
+    check(unsafe { SetStdHandle(STD_OUTPUT_HANDLE, io::stderr().as_raw_handle()) })?;
+    Ok(output.into())
 }
 
 /// A copy that a new process can get. There is none if the browser has no such handle.

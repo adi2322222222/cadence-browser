@@ -3,10 +3,12 @@
 //! `hedgewren [address]` opens a window, with the start page if there is no address.
 //! `hedgewren --check <address>...` opens each address without a window and reports whether it
 //! loaded, which is what the automatic tests use.
+//! `hedgewren --agent [--allow-local]` lets an AI agent use the browser. See `docs/AGENTS.md`.
 
 // Without this, Windows opens an empty console next to the browser.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod agent;
 mod check;
 mod chrome;
 mod controls;
@@ -51,6 +53,11 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
         Some((flag, addresses)) if flag == "--check" => {
             check::run(&parse(addresses)?, profile.folder())
         }
+        Some((flag, others)) if flag == "--agent" => match others {
+            [] => agent::run(false, profile.folder()),
+            [local] if local == "--allow-local" => agent::run(true, profile.folder()),
+            _ => Err("--agent takes only --allow-local".into()),
+        },
         address => {
             let memory = Memory::open();
             let search = memory.contents().search;

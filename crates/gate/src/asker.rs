@@ -5,7 +5,7 @@ use net_traits::request::{Destination, Origin, Request};
 use servo_url::ServoUrl;
 
 use crate::gate::is_led_from_outside;
-use crate::home::is_at_home;
+use crate::home::{is_at_home, is_closed};
 use crate::{site, tab};
 
 /// Only the browser's copy of a request has this. It never goes to a website.
@@ -23,7 +23,8 @@ pub enum Asker {
     /// A page from the person's own computer or home network that wants something there.
     Neighbor,
     /// A website that wants something from the person's own computer or home network. The programs
-    /// there often do whatever they are asked, because they don't expect anyone else.
+    /// there often do whatever they are asked, because they don't expect anyone else. If the browser
+    /// works for an agent, this also stands for the agent.
     Stranger,
 }
 
@@ -41,7 +42,7 @@ impl Asker {
         // The person or a page at home only asked for the first address, and its owner chose this one.
         let is_led = is_led_from_outside(request)
             || request.url_list.iter().any(|before| !leads_home(&before.url()));
-        if to_home && is_led {
+        if to_home && (is_led || is_closed()) {
             return Self::Stranger;
         }
 

@@ -9,9 +9,11 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use hedgewren_core::Url;
 use net_traits::request::Request;
 use servo_url::Host;
 
@@ -22,6 +24,9 @@ const FRESH: Duration = Duration::from_secs(60);
 /// How many names the browser remembers. After that, every new name counts as being on the internet,
 /// so that no page can fill the memory with names.
 const MOST_NAMES: usize = 50_000;
+
+/// Whether nothing at home opens at all, whoever asks.
+static IS_CLOSED: AtomicBool = AtomicBool::new(false);
 
 static NAMES: LazyLock<Mutex<Names>> = LazyLock::new(Mutex::default);
 
@@ -107,6 +112,22 @@ fn name(request: &Request) -> Option<String> {
         Host::Domain(name) if !is_nearby(&Host::Domain(name.clone())) => Some(name),
         _ => None,
     }
+}
+
+/// From now on, nothing at home opens, not even if the person seems to ask. An agent opens addresses
+/// that it found on websites, so what it asks for is no wish of the person.
+pub fn close_home() {
+    IS_CLOSED.store(true, Ordering::Relaxed);
+}
+
+pub(crate) fn is_closed() -> bool {
+    IS_CLOSED.load(Ordering::Relaxed)
+}
+
+/// Whether an address leads to the person's own computer or home network, as far as the browser
+/// knows.
+pub fn leads_home(address: &Url) -> bool {
+    address.host().is_some_and(|host| is_at_home(&host.to_owned()))
 }
 
 /// Whether this is something at home, as far as the browser knows.

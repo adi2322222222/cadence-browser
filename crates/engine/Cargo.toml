@@ -15,8 +15,10 @@ hedgewren-gate.workspace = true
 euclid.workspace = true
 glow.workspace = true
 http.workspace = true
+image.workspace = true
 log.workspace = true
 rustls.workspace = true
+serde_json.workspace = true
 servo.workspace = true
 tempfile.workspace = true
 winit.workspace = true
@@ -34,7 +36,6 @@ ipc-channel = "0.23.2"
 net_traits = { package = "servo-net-traits", version = "=0.9.0" }
 paint_api = { package = "servo-paint-api", version = "=0.9.0" }
 script_traits = { package = "servo-script-traits", version = "=0.9.0" }
-serde_json = "1"
 servo-base = "=0.9.0"
 servo-config = "=0.9.0"
 servo-constellation = "=0.9.0"

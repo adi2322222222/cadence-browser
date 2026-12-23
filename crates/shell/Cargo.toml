@@ -9,6 +9,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64.workspace = true
+hedgewren-agent.workspace = true
 hedgewren-blocker.workspace = true
 hedgewren-core.workspace = true
 hedgewren-engine.workspace = true
