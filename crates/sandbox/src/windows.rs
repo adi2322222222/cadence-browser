@@ -143,7 +143,7 @@ impl PageProcess {
 pub fn enter_page_process(work: impl FnOnce() + Send + 'static) -> ! {
     // SAFETY: this stands for the calling thread, which is alive.
     let first = unsafe { BorrowedHandle::borrow_raw(GetCurrentThread()) }.try_clone_to_owned();
-    thread::spawn(move || match first.and_then(|first| close_last_doors(&first)) {
+    thread::spawn(move || match first.map_err(|e| what("copy of the first thread", &e)).and_then(|first| close_last_doors(&first)) {
         Ok(()) => work_and_end(work),
         Err(error) => cannot_start(&error),
     });
@@ -158,9 +158,13 @@ fn close_last_doors(first: &OwnedHandle) -> io::Result<()> {
     cloakroom::use_desk(unsafe { OwnedHandle::from_raw_handle(desk as _) });
     // SAFETY: `first` is open.
     if unsafe { WaitForSingleObject(first.as_raw_handle(), INFINITE) } != WAIT_OBJECT_0 {
-        return Err(Error::last_os_error());
+        return Err(what("waiting for the first thread", &Error::last_os_error()));
     }
-    give_up_windows()
+    give_up_windows().map_err(|error| what("giving up win32k", &error))
+}
+
+fn what(step: &str, error: &Error) -> Error {
+    Error::other(format!("{step}: {error}"))
 }
 
 /// Closes off win32k, the part of the Windows kernel for windows and drawing. Attackers like it,

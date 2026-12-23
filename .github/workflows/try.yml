@@ -18,23 +18,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: hedgewren-setup-new-look
-          path: setup
-          run-id: 51345134199
-          github-token: ${{ github.token }}
-      - name: What this Windows allows
+      - name: Sandbox tests
         shell: pwsh
+        env:
+          AWS_LC_SYS_PREBUILT_NASM: "1"
         run: |
           cmd /c ver
-          rustc --edition 2024 -O -o w.exe try/w.rs
-          ./w.exe clean user32.dll gdi32.dll ole32.dll combase.dll shell32.dll winmm.dll dbghelp.dll oleaut32.dll crypt32.dll ws2_32.dll dwrite.dll propsys.dll bcryptprimitives.dll
-          "code $LASTEXITCODE"
-          foreach ($d in "user32.dll","gdi32.dll","ole32.dll","combase.dll","shell32.dll","winmm.dll","dbghelp.dll","oleaut32.dll","crypt32.dll","ws2_32.dll","dwrite.dll","propsys.dll","uxtheme.dll","dwmapi.dll","imm32.dll","comctl32.dll","advapi32.dll","shlwapi.dll","psapi.dll","userenv.dll","iphlpapi.dll","secur32.dll","opengl32.dll","d3d11.dll","dxgi.dll","setupapi.dll","winspool.drv","ncrypt.dll") { ./w.exe after $d }
-          ./w.exe exit user32.dll
-          Start-Process setup/hedgewren-setup.exe "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
-          $studio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          $dumpbin = (Get-Item "$studio\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe")[-1]
-          & $dumpbin /nologo /imports "$env:LOCALAPPDATA\Programs\Hedgewren\hedgewren.exe" | Select-String "\.dll|\.drv|^\s+[0-9A-F]+ \w+$|Ordinal" | ForEach-Object { $_.Line.Trim() }
-          exit 0
+          cargo test --locked -p hedgewren-sandbox --no-fail-fast -- --nocapture
