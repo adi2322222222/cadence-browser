@@ -577,15 +577,17 @@ pub async fn main_fetch(
     // also have looked it up since the question.
     if response.is_none() && !was_stranger {
         crate::connector::learn(cadence_gate::unknown_name(request)).await;
-        if cadence_gate::is_stranger(request) {
+        // This has to be the first of the two. Another request may find the name at any moment, and
+        // then the second one has the right answer.
+        if crate::connector::leads_nowhere(request) {
+            response = Some(Response::network_error(NetworkError::ConnectionFailure));
+        } else if cadence_gate::is_stranger(request) {
             context
                 .request_interceptor
                 .lock()
                 .await
                 .intercept_request(request, &mut response, &fetch_params.timing_info)
                 .await;
-        } else if crate::connector::leads_nowhere(request) {
-            response = Some(Response::network_error(NetworkError::ConnectionFailure));
         }
     }
 
