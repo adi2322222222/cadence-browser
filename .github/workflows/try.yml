@@ -28,7 +28,7 @@ jobs:
         shell: pwsh
         run: |
           cmd /c ver
-          rustc -O -o w.exe try/w.rs
+          rustc --edition 2024 -O -o w.exe try/w.rs
           ./w.exe clean user32.dll gdi32.dll ole32.dll combase.dll shell32.dll winmm.dll dbghelp.dll oleaut32.dll crypt32.dll ws2_32.dll dwrite.dll propsys.dll bcryptprimitives.dll
           "code $LASTEXITCODE"
           foreach ($d in "user32.dll","gdi32.dll","ole32.dll","combase.dll","shell32.dll","winmm.dll","dbghelp.dll","oleaut32.dll","crypt32.dll","ws2_32.dll","dwrite.dll","propsys.dll","uxtheme.dll","dwmapi.dll","imm32.dll","comctl32.dll","advapi32.dll","shlwapi.dll","psapi.dll","userenv.dll","iphlpapi.dll","secur32.dll","opengl32.dll","d3d11.dll","dxgi.dll","setupapi.dll","winspool.drv","ncrypt.dll") { ./w.exe after $d }
