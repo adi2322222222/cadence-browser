@@ -2717,10 +2717,12 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 name = "hedgewren"
 version = "0.0.1"
 dependencies = [
+ "base64 0.22.1",
  "dirs",
  "egui",
  "egui-winit",
  "egui_glow",
+ "hedgewren-agent",
  "hedgewren-blocker",
  "hedgewren-core",
  "hedgewren-engine",
@@ -2735,6 +2737,14 @@ dependencies = [
  "winit",
  "winresource",
  "zeroize",
+]
+
+[[package]]
+name = "hedgewren-agent"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2768,6 +2778,7 @@ dependencies = [
  "hedgewren-gate",
  "hedgewren-sandbox",
  "http",
+ "image",
  "ipc-channel",
  "log",
  "rustls",

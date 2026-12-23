@@ -1,4 +1,6 @@
-use std::io::Error;
+use std::fs::File;
+use std::io::{self, Error};
+use std::os::fd::{AsFd, AsRawFd};
 
 use crate::{cannot_start, work_and_end};
 
@@ -11,4 +13,18 @@ pub fn enter_page_process(work: impl FnOnce() + Send + 'static) -> ! {
         cannot_start(&Error::last_os_error());
     }
     work_and_end(work)
+}
+
+/// Takes the output of this program away from everything else in it. What other code prints from now
+/// on goes to the errors, also in page processes that start later.
+///
+/// A page process gets the output of the browser, and Servo prints the text of every message box
+/// there. An agent that reads the output would take that for an answer of the browser.
+pub fn take_output() -> io::Result<File> {
+    let output = io::stdout().as_fd().try_clone_to_owned()?;
+    // SAFETY: both numbers belong to files that stay open, and nobody owns the one that is replaced.
+    if unsafe { libc::dup2(io::stderr().as_raw_fd(), io::stdout().as_raw_fd()) } < 0 {
+        return Err(Error::last_os_error());
+    }
+    Ok(output.into())
 }

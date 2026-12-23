@@ -167,10 +167,10 @@ impl Watch {
 
 /// Lets Servo's threads wake the loop above.
 #[derive(Clone)]
-struct Waker(SyncSender<()>);
+pub struct Waker(SyncSender<()>);
 
 impl Waker {
-    fn new() -> (Self, Receiver<()>) {
+    pub fn new() -> (Self, Receiver<()>) {
         let (sender, receiver) = sync_channel(1);
         (Self(sender), receiver)
     }

@@ -40,7 +40,7 @@ impl PageClipboard {
 impl ClipboardDelegate for PageClipboard {
     fn clear(&self, _: WebView) {
         if self.may_write() {
-            let _ = with_clipboard(Clipboard::clear);
+            let _ = with_clipboard(Board::clear);
         }
     }
 
@@ -48,7 +48,7 @@ impl ClipboardDelegate for PageClipboard {
         if !self.may_read() {
             return request.failure("the person didn't paste".to_owned());
         }
-        match with_clipboard(Clipboard::get_text) {
+        match with_clipboard(Board::get_text) {
             Ok(text) => request.success(text),
             Err(error) => request.failure(error.to_string()),
         }
@@ -67,20 +67,78 @@ fn is_recent(time: &Cell<Option<Instant>>) -> bool {
     time.get().is_some_and(|time| time.elapsed() < TIME)
 }
 
+/// Where copied text goes.
+enum Board {
+    /// The clipboard of the computer, which every program shares.
+    Shared(Clipboard),
+    /// Only the pages of this browser share it.
+    Own(String),
+    Missing,
+}
+
+impl Board {
+    fn open() -> Self {
+        Clipboard::new().map_or(Self::Missing, Self::Shared)
+    }
+
+    fn clear(&mut self) -> Result<(), arboard::Error> {
+        match self {
+            Self::Shared(clipboard) => clipboard.clear(),
+            Self::Own(text) => {
+                text.clear();
+                Ok(())
+            }
+            Self::Missing => Err(arboard::Error::ClipboardNotSupported),
+        }
+    }
+
+    fn get_text(&mut self) -> Result<String, arboard::Error> {
+        match self {
+            Self::Shared(clipboard) => clipboard.get_text(),
+            Self::Own(text) => Ok(text.clone()),
+            Self::Missing => Err(arboard::Error::ClipboardNotSupported),
+        }
+    }
+
+    fn set_text(&mut self, new: String) -> Result<(), arboard::Error> {
+        match self {
+            Self::Shared(clipboard) => clipboard.set_text(new),
+            Self::Own(text) => {
+                *text = new;
+                Ok(())
+            }
+            Self::Missing => Err(arboard::Error::ClipboardNotSupported),
+        }
+    }
+}
+
+thread_local! {
+    /// On Linux, what was copied is gone once this is dropped.
+    static CLIPBOARD: RefCell<Option<Board>> = const { RefCell::new(None) };
+}
+
+/// From now on, pages never see the clipboard of the computer.
+pub(crate) fn use_own() {
+    CLIPBOARD.set(Some(Board::Own(String::new())));
+}
+
 fn with_clipboard<T>(
-    work: impl FnOnce(&mut Clipboard) -> Result<T, arboard::Error>,
+    work: impl FnOnce(&mut Board) -> Result<T, arboard::Error>,
 ) -> Result<T, arboard::Error> {
-    // On Linux, what was copied is gone once this is dropped.
-    thread_local!(static CLIPBOARD: RefCell<Option<Clipboard>> = RefCell::new(Clipboard::new().ok()));
-    CLIPBOARD.with_borrow_mut(|clipboard| match clipboard {
-        Some(clipboard) => work(clipboard),
-        None => Err(arboard::Error::ClipboardNotSupported),
-    })
+    CLIPBOARD.with_borrow_mut(|board| work(board.get_or_insert_with(Board::open)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_can_have_a_clipboard_of_their_own() {
+        use_own();
+        with_clipboard(|board| board.set_text("copied".to_owned())).unwrap();
+        assert_eq!(with_clipboard(Board::get_text).unwrap(), "copied");
+        assert!(CLIPBOARD.with_borrow(|board| matches!(board, Some(Board::Own(_)))));
+    }
 
     #[test]
     fn a_page_uses_the_clipboard_only_when_the_person_does() {

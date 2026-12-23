@@ -14,6 +14,8 @@ publish = false
 [workspace.dependencies]
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 adblock = "0.14"
+base64 = "0.22"
+hedgewren-agent = { path = "crates/agent" }
 hedgewren-blocker = { path = "crates/blocker" }
 hedgewren-core = { path = "crates/core" }
 hedgewren-engine = { path = "crates/engine" }
@@ -29,6 +31,7 @@ egui-winit = { version = "0.36.2", default-features = false, features = ["access
 euclid = "0.22"
 glow = "0.17"
 http = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
 open = { version = "5.4", features = ["shellexecute-on-windows"] }
 percent-encoding = "2.3"
