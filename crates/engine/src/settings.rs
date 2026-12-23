@@ -32,6 +32,12 @@ pub(crate) fn preferences() -> Preferences {
         network_http_disk_cache: String::new(),
         network_local_directory_listing_enabled: false,
 
+        // Every page that someone can go back to stays in memory, and each website needs a process
+        // of its own. Servo keeps 20 of them in every tab. Pages from longer ago load again.
+        session_history_max_length: 3,
+        // How many files the browser keeps in memory, however big they are. Servo keeps 5,000.
+        network_http_cache_size: 1000,
+
         // Pages can't ask about devices, places or the clipboard. Most of these are off in
         // Servo already. They are listed so that an upgrade can't switch one on unnoticed.
         devtools_server_enabled: false,

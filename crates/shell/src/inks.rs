@@ -205,29 +205,6 @@ mod tests {
     }
 
     #[test]
-    fn zz_dump() {
-        for inks in Inks::ALL {
-            for n in [false, true] {
-                let c = inks.colours(n);
-                let h = |c: Color32| format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b());
-                println!(
-                    "DUMP {} {} {} {} {} {} {} {} {} {}",
-                    inks.name(),
-                    n,
-                    h(c.ground),
-                    h(c.shade),
-                    h(c.paper),
-                    h(c.ink),
-                    h(c.faded),
-                    h(c.picked),
-                    h(c.accent),
-                    c.dots.map(h).join(",")
-                );
-            }
-        }
-    }
-
-    #[test]
     fn contrast_is_measured_like_in_wcag() {
         assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
         let gray = Color32::from_rgb(0x76, 0x76, 0x76);

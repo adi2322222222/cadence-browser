@@ -10,6 +10,8 @@ use servo::{
 use winit::dpi::PhysicalSize;
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
+use crate::pace::Pace;
+
 /// Something that went wrong while setting up a place to draw.
 pub type SurfaceError = Box<dyn std::error::Error>;
 
@@ -20,7 +22,7 @@ pub struct Surface(pub(crate) Rc<dyn RenderingContext>);
 impl Surface {
     /// Draws in memory, without a window or a graphics card.
     pub fn offscreen(size: PhysicalSize<u32>) -> Result<Self, SurfaceError> {
-        let context = SoftwareRenderingContext::new(size)
+        let context = SoftwareRenderingContext::new_with_refresh_driver(size, Pace::new())
             .map_err(|error| format!("can't draw in memory: {error:?}"))?;
         context.make_current().map_err(|error| format!("can't draw in memory: {error:?}"))?;
         Ok(Self(Rc::new(context)))
@@ -44,9 +46,13 @@ impl WindowSurface {
         window: &(impl HasWindowHandle + HasDisplayHandle),
         size: PhysicalSize<u32>,
     ) -> Result<Self, SurfaceError> {
-        let context =
-            WindowRenderingContext::new(window.display_handle()?, window.window_handle()?, size)
-                .map_err(|error| format!("can't draw on this window: {error:?}"))?;
+        let context = WindowRenderingContext::new_with_refresh_driver(
+            window.display_handle()?,
+            window.window_handle()?,
+            size,
+            Pace::new(),
+        )
+        .map_err(|error| format!("can't draw on this window: {error:?}"))?;
         let window = Rc::new(context);
         let pages = Rc::new(window.offscreen_context(size));
         let surface = Self { window, pages };

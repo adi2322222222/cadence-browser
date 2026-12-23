@@ -4,6 +4,21 @@ A private, lightweight web browser for Windows, written in Rust on the [Servo](h
 
 > **Status: early experiment.** You can build it and look around the web with it. Pages run in a sandbox, but nobody outside this project has checked it, so don't use it for banking or important accounts.
 
+## Install it
+
+You need a 64-bit PC with Windows 10 (version 1809 or newer) or Windows 11.
+
+1. [Download Hedgewren](https://github.com/adi2322222222/cadence-browser/releases/latest/download/hedgewren-setup.exe) and open the file.
+2. Press **Install**. The browser opens by itself.
+
+You don't need administrator rights or anything else. To remove it, open **Settings**, **Apps**, **Installed apps** in Windows.
+
+**Windows will probably warn you**, because Hedgewren has no paid certificate yet that says who made it:
+
+- If the browser you download with holds the file back, choose to keep it.
+- If Windows says "Windows protected your PC", choose **More info**, then **Run anyway**. Do this only if you got the file from the link above.
+- If Smart App Control blocks it, there is no such button. Please don't turn that protection off just to try Hedgewren.
+
 ## Goals
 
 - **Safe:** run every website in its own locked-down process, and ship security fixes quickly.
@@ -30,13 +45,14 @@ These are goals. The list below is what works today, and each line has a test.
 - Spaces, bookmarks and settings are kept in an encrypted file that only your Windows account can open. You can add a passphrase. If the file is damaged, Hedgewren says so and doesn't use it.
 - Cookies, history and everything else a website stores are thrown away when you close the browser. If the browser is killed, the next start cleans up.
 - The browser sends nothing by itself, with one exception: an installed copy asks GitHub for a newer version once a day. [The question](crates/updater/src/lib.rs) has no ID and no version in it, and you can turn it off. There are no statistics and no suggestions while you type.
+- It rests when there is nothing to do: a page in a minimized window or another tab stops drawing, and only the last three pages behind the Back button stay in memory. [A test](crates/shell/tests/light.rs) opens the window, measures the processor time and counts the processes on every change.
 - AI agents such as Claude can use the browser: [set it up in a minute](docs/AGENTS.md). They get a browser of their own, without your cookies, bookmarks and clipboard, and can't open anything on your computer or home network. [Tests](crates/shell/tests/agent.rs) play an agent, and a page that tries to fool it.
 - Updates install themselves when you close the window. [A test](tests/update.ps1) offers an installed copy an older version, a changed one and a genuine one, and it takes only the last. New lists of ads and trackers come with them.
 
 ## What is missing
 
 - An independent check. The sandbox and the rules around it have only our own tests.
-- A first release. The setup program and the updates are built and tested, but nobody has signed and published one.
+- Signed updates. They are built and tested, but the first test version comes without them. It says so on its start page.
 - Protection against websites that recognise your device by details such as fonts, screen scaling and time zone.
 - Video and sound, file uploads, and screen reader support for page content.
 

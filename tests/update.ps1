@@ -9,7 +9,6 @@ $offered = New-Item -ItemType Directory "$work/offered"
 $installed = "$env:LOCALAPPDATA\Programs\Hedgewren\hedgewren.exe"
 $state = "$env:LOCALAPPDATA\Hedgewren\update"
 $release = Resolve-Path target/release/examples/release.exe
-$compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 
 $env:HEDGEWREN_UPDATE_ADDRESS = "http://127.0.0.1:8123"
 $env:HEDGEWREN_UPDATE_KEY = & $release test-key $work
@@ -17,7 +16,7 @@ $env:HEDGEWREN_UPDATE_KEY = & $release test-key $work
 function New-Setup([string]$Version) {
     $env:HEDGEWREN_VERSION = $Version
     cargo build --release --locked --workspace
-    & $compiler /Q "/DVersion=$Version" "/DProgram=$(Resolve-Path target/release)" "/O$work\$Version" installer/hedgewren.iss
+    installer/build.ps1 -Version $Version -Out "$work/$Version"
     Copy-Item target/release/hedgewren.exe "$work/$Version/"
     "Setup for {0}: {1:N0} MB" -f $Version, ((Get-Item "$work/$Version/hedgewren-setup.exe").Length / 1MB) | Out-Host
 }
