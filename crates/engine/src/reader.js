@@ -4,6 +4,8 @@
 // that it doesn't know already, and the browser treats every answer like any other text of a website.
 (() => {
     const MOST_LETTERS = 600000, MOST_NAME = 300, MOST_VALUE = 500, MOST_OPTIONS = 30;
+    // Whatever is harder to see than this counts as invisible.
+    const FAINT = 0.05;
     const CONTROLS = 'a[href], button, input, select, textarea, summary, [onclick], '
         + '[contenteditable=""], [contenteditable=true], [role=button], [role=link], '
         + '[role=checkbox], [role=radio], [role=switch], [role=tab], [role=menuitem], '
@@ -22,19 +24,32 @@
         { value: { elements: new Map(), numbers: new WeakMap() } });
     const { elements, numbers } = window[KEY];
 
-    const plain = text => (text ?? '').replace(/\s+/g, ' ').trim();
+    const plain = text => (text ?? '').slice(0, 20 * MOST_VALUE).replace(/\s+/g, ' ').trim();
     const short = (text, most) => text.length > most ? `${text.slice(0, most)}...` : text;
     const styleOf = element => element.ownerDocument.defaultView.getComputedStyle(element);
     const isControl = element => element.matches(CONTROLS) && element.type !== 'hidden';
+    const isField = element => ['select', 'textarea'].includes(element.localName)
+        || element.localName === 'input' && !BUTTONS.includes(element.type);
     const isEditable = element => element.isContentEditable
         || ['', 'true'].includes(element.getAttribute('contenteditable'));
+
+    // How much of an element shines through everything around it.
+    const opacityOf = element => {
+        let opacity = 1;
+        for (let node = element; node;) {
+            opacity *= styleOf(node).opacity;
+            node = node.parentElement ?? node.getRootNode().host
+                ?? node.ownerDocument.defaultView.frameElement;
+        }
+        return opacity;
+    };
 
     // The text of an element in one line, without the parts that are not there for a person.
     const textIn = element => {
         let text = '';
         const look = node => {
             if (text.length > 4 * MOST_NAME) return;
-            if (node.nodeType === 3) text += node.data;
+            if (node.nodeType === 3) text += node.data.slice(0, 4 * MOST_NAME);
             if (node.nodeType !== 1 || ['script', 'style'].includes(node.localName)) return;
             const { display } = styleOf(node);
             if (display === 'none') return;
@@ -48,13 +63,11 @@
     };
 
     const nameOf = element => {
-        const { localName, type } = element;
-        const isField = ['select', 'textarea'].includes(localName)
-            || localName === 'input' && !BUTTONS.includes(type);
+        const { localName } = element;
         const names = [];
         // What a person sees comes first. A website could describe a button as something else.
-        if (!isField && localName !== 'input') names.push(textIn(element));
-        if (localName === 'input' && !isField) names.push(element.value);
+        if (!isField(element) && localName !== 'input') names.push(textIn(element));
+        if (localName === 'input' && !isField(element)) names.push(element.value);
         for (const label of element.labels ?? []) names.push(textIn(label));
         names.push(element.getAttribute('aria-label'));
         for (const id of (element.getAttribute('aria-labelledby') ?? '').split(/\s+/))
@@ -63,7 +76,7 @@
             element.getAttribute('alt'));
         for (const image of element.querySelectorAll('img[alt], svg title'))
             names.push(image.alt ?? image.textContent);
-        names.push(isField ? element.name : '');
+        names.push(isField(element) ? element.name : '');
         return short(names.map(plain).find(name => name) ?? '', MOST_NAME);
     };
 
@@ -119,7 +132,7 @@
     const read = (next, withAddresses) => {
         const lines = [], shown = new Map();
         let line = '', start = '', letters = 0, isPlain = false, isApart = false;
-        let isInCell = false;
+        let isInCell = false, isCut = false;
 
         const numberOf = element => {
             if (!numbers.has(element)) {
@@ -141,7 +154,14 @@
             }
             line = '';
         };
+        const isFull = () => isCut || letters + line.length > MOST_LETTERS;
         const say = text => {
+            // One piece of text alone could be endless.
+            const room = MOST_LETTERS - letters - line.length;
+            if (text.length > room) {
+                text = text.slice(0, Math.max(room, 0));
+                isCut = true;
+            }
             // Something in brackets came before.
             if (isApart && line && !/^[\s.,;:!?)]/.test(text)) line += ' ';
             isApart = false;
@@ -172,17 +192,18 @@
             return shown.get(element);
         };
 
-        const children = (node, cursor) => {
+        const children = (node, cursor, around) => {
             const inner = node.localName === 'slot' ? node.assignedNodes() : [];
             for (const child of inner.length ? inner : (node.shadowRoot ?? node).childNodes)
-                look(child, cursor);
+                look(child, cursor, around);
         };
 
-        const look = (node, cursor) => {
-            if (letters > MOST_LETTERS) return;
+        // `around` is the opacity of everything around the node.
+        const look = (node, cursor, around) => {
+            if (isFull()) return;
             if (node.nodeType === 3) {
                 const parent = node.parentElement ?? node.parentNode.host;
-                if (node.data.trim() ? isShown(parent) : line) say(node.data);
+                if (/\S/.test(node.data) ? isShown(parent) : line) say(node.data);
                 return;
             }
             if (node.nodeType !== 1) return;
@@ -209,27 +230,33 @@
             if (/^h[1-6]$/.test(localName)) start = `${'#'.repeat(localName[1])} `;
             else if (localName === 'li' && !start) start = '- ';
 
-            const isInvisible = style.opacity === '0' && !control && plain(textIn(node));
+            // Pages often draw a field themselves and put the real one above it, where nobody sees
+            // it. So these can be used, but the agent learns about it. Everything else that nobody
+            // sees is only text.
+            const isInput = control && isField(node);
+            const opacity = around * style.opacity, isFaint = opacity < FAINT;
+            const isInvisible = isFaint && around >= FAINT && !isInput && plain(textIn(node));
             // The cells of a table go into one line, unless the table is only there for the layout.
             const wasInCell = isInCell;
             isInCell ||= isCell && node.textContent.length < 500
                 && !node.querySelector('table, ul, ol, form, pre, h1, h2, h3, p + p');
-            const isField = control && ['input', 'select', 'textarea'].includes(localName)
-                && !BUTTONS.includes(node.type);
-            const isBox = isField && ['checkbox', 'radio'].includes(node.type);
+            const isBox = isInput && ['checkbox', 'radio'].includes(node.type);
             // A line for every field, so that a change in one shows only that one again.
             if (isBox) end();
             if (isInvisible) sayApart('[invisible:');
 
-            if ((control || points) && (control || isShown(node))) {
+            if ((control || points && isShown(node)) && (!isFaint || isInput)) {
                 const hasInner = [...node.querySelectorAll(CONTROLS)].some(isControl)
                     && !['select', 'button'].includes(localName);
                 const name = hasInner || control || nameOf(node);
-                const isSeen = style.visibility === 'visible' && (isShown(node)
-                    || [...node.labels ?? []].some(isShown));
-                if (name && isSeen)
-                    sayApart(describe(node, numberOf(node), withAddresses, hasInner));
-                if (hasInner || !isSeen) children(node, style.cursor);
+                const labels = [...node.labels ?? []].filter(isShown);
+                const isSeen = style.visibility === 'visible' && (isShown(node) || labels.length);
+                if (name && isSeen) {
+                    const text = describe(node, numberOf(node), withAddresses, hasInner);
+                    const isHidden = isFaint && !labels.some(label => opacityOf(label) >= FAINT);
+                    sayApart(isHidden ? `${text.slice(0, -1)}, invisible]` : text);
+                }
+                if (hasInner || !isSeen) children(node, style.cursor, opacity);
             } else if (localName === 'iframe' || localName === 'frame') {
                 const { width, height } = node.getBoundingClientRect();
                 if (width > 20 && height > 20 && isShown(node)) {
@@ -237,7 +264,7 @@
                     let page = null;
                     try { page = node.contentDocument; } catch { }
                     if (page?.body) {
-                        look(page.body, '');
+                        look(page.body, '', opacity);
                     } else {
                         lines.push('[frame of another website, only visible in a screenshot'
                             + `${node.title ? `: ${short(plain(node.title), 100)}` : ''}]`);
@@ -252,22 +279,23 @@
                 const before = isPlain;
                 isPlain = style.whiteSpace.startsWith('pre') && style.whiteSpace !== 'pre-line';
                 if (isPlain && !before && !isInline) end();
-                children(node, style.cursor);
+                children(node, style.cursor, opacity);
                 if (isPlain && !before && !isInline) end();
                 isPlain = before;
             }
 
             if (isInvisible) line += ']';
-            if (isField && !isBox) end();
+            if (isInput && !isBox) end();
             isInCell = wasInCell;
             if (isCell) say(' | ');
             else if (!isInline) end();
             if (!isInline && lines.length && !line) start = '';
         };
 
-        if (document.body) look(document.body, '');
+        if (document.body) look(document.body, '', 1);
+        const isAll = !isFull();
         end();
-        if (letters > MOST_LETTERS) lines.push('[The page goes on, but this is all Hedgewren reads.]');
+        if (!isAll) lines.push('[The page goes on, but this is all Hedgewren reads.]');
         return [next, lines.join('\n')];
     };
 
@@ -301,7 +329,7 @@
         if (element.disabled) return ['disabled'];
         const seen = [element, ...element.labels ?? []].find(other =>
             [...other.getClientRects()].some(({ width, height }) => width > 0 && height > 0));
-        if (!seen) return ['hidden'];
+        if (!seen || !isField(element) && opacityOf(element) < FAINT) return ['hidden'];
         if (scrolls) {
             for (let outer = seen; outer; outer = outer.ownerDocument.defaultView.frameElement)
                 outer.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
@@ -387,7 +415,7 @@
                 names[index].toLowerCase() === text || option.value.toLowerCase() === text);
             const similar = options.filter((_, index) => names[index].toLowerCase().includes(text));
             const found = exact[0] ?? (similar.length === 1 ? similar[0] : null);
-            if (!found) return ['no option', names.slice(0, 200).join(' / ')];
+            if (!found) return ['no option', names.slice(0, 200).map(name => short(name, 80)).join(' / ')];
             if (found.disabled) return ['disabled'];
             chosen.push(found);
         }

@@ -1,7 +1,7 @@
 //! The text of a page, in portions that an agent can afford.
 
-use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
+use std::collections::{HashMap, VecDeque};
 use std::hash::BuildHasher;
 
 /// How many letters of a page an agent gets at once. That is about 3000 tokens.
@@ -57,24 +57,38 @@ impl Outline {
         (text, note)
     }
 
-    /// The lines that are new compared to `before`, and a note if there are more.
+    /// The lines that are new compared to `before`, and a note if there are more. If lines changed
+    /// places, these are all the lines between the first and the last change.
     pub fn news(&self, before: &Self) -> (String, Option<String>) {
-        let mut known: HashMap<&str, usize> = HashMap::new();
-        for line in &before.0 {
-            *known.entry(line).or_default() += 1;
+        let start = same(self.0.iter().zip(&before.0));
+        let (now, old) = (&self.0[start..], &before.0[start..]);
+        let end = same(now.iter().rev().zip(old.iter().rev()));
+        let (now, old) = (&now[..now.len() - end], &old[..old.len() - end]);
+
+        // Where each line was before.
+        let mut known: HashMap<&str, VecDeque<usize>> = HashMap::new();
+        for (index, line) in old.iter().enumerate().filter(|(_, line)| !line.is_empty()) {
+            known.entry(line).or_default().push_back(index);
         }
-        let mut new = Vec::new();
-        for line in &self.0 {
-            match known.get_mut(line.as_str()) {
-                Some(count) if *count > 0 => *count -= 1,
-                _ if line.is_empty() => {}
-                _ => new.push(line.clone()),
+        let (mut new, mut places) = (Vec::new(), Vec::new());
+        for line in now.iter().filter(|line| !line.is_empty()) {
+            match known.get_mut(line.as_str()).and_then(VecDeque::pop_front) {
+                Some(place) => places.push(place),
+                None => new.push(line.clone()),
             }
         }
-        let gone = known.iter().filter(|(line, _)| !line.is_empty()).map(|(_, count)| count);
-        let gone: usize = gone.sum();
-        let (text, count) = join(&new, NEWS);
+        let gone: usize = known.values().map(VecDeque::len).sum();
         let mut notes = Vec::new();
+        if !places.is_sorted() {
+            let (text, count) = join(now, NEWS);
+            let (first, last) = (start + 1, start + count);
+            notes.push(format!("Lines changed places. This is all from line {first} to {last}."));
+            if count < now.len() {
+                notes.push(format!("Go on with read_page and from_line {}.", last + 1));
+            }
+            return (text, Some(notes.join(" ")));
+        }
+        let (text, count) = join(&new, NEWS);
         if count < new.len() {
             notes.push(format!("{} more new lines. Use read_page.", new.len() - count));
         }
@@ -84,38 +98,64 @@ impl Outline {
         (text, (!notes.is_empty()).then(|| notes.join(" ")))
     }
 
-    /// The lines with `wanted` and those around them, with their numbers. Returns how many lines
-    /// have it too.
-    pub fn find(&self, wanted: &str) -> (String, usize) {
-        let wanted = wanted.trim().to_lowercase();
-        let has_it = |line: &&String| line.to_lowercase().contains(&wanted);
-        let total = self.0.iter().filter(has_it).count();
-        let mut found = Vec::new();
-        let mut shown = 0;
-        let lines = self.0.iter().enumerate().filter(|(_, line)| has_it(line));
-        for (index, _) in lines.take(MOST_MATCHES) {
+    /// The lines with `wanted` and those around them, with their numbers, and a note about how many
+    /// there are. It starts at the line `from`, counted from 1.
+    pub fn find(&self, wanted: &str, from: usize) -> (String, String) {
+        let lines = self.lines_with(wanted).filter(|index| index + 1 >= from);
+        let lines: Vec<usize> = lines.collect();
+        let (mut found, mut letters, mut shown) = (String::new(), 0, 0);
+        let mut note = match lines.len() {
+            0 => "No line has this text.".to_owned(),
+            1 => "1 line has this text.".to_owned(),
+            total => format!("{total} lines have this text."),
+        };
+        if from > 1 {
+            note.push_str(&format!(" Lines before {from} don't count here."));
+        }
+        for (count, &index) in lines.iter().enumerate() {
             let first = index.saturating_sub(1).max(shown);
             let last = (index + 2).min(self.0.len());
+            let mut part = String::new();
             if first > shown && shown > 0 {
-                found.push("...".to_owned());
+                part.push_str("...\n");
             }
             for number in first..last {
                 if !self.0[number].is_empty() {
-                    found.push(format!("{}: {}", number + 1, self.0[number]));
+                    part.push_str(&format!("{}: {}\n", number + 1, self.0[number]));
                 }
             }
+            letters += part.chars().count();
+            if count == MOST_MATCHES || count > 0 && letters > PORTION {
+                note.push_str(&format!(
+                    " Only the first {count} are here. Go on with find_in_page and from_line {}.",
+                    index + 1
+                ));
+                break;
+            }
+            found.push_str(&part);
             shown = shown.max(last);
         }
-        (join(&found, PORTION).0, total)
+        (found.trim_end().to_owned(), note)
     }
 
     pub fn contains(&self, wanted: &str) -> bool {
-        self.find(wanted).1 > 0
+        self.lines_with(wanted).next().is_some()
+    }
+
+    fn lines_with(&self, wanted: &str) -> impl Iterator<Item = usize> {
+        let wanted = wanted.trim().to_lowercase();
+        let lines = self.0.iter().enumerate();
+        lines.filter(move |(_, line)| line.to_lowercase().contains(&wanted)).map(|(index, _)| index)
     }
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+}
+
+/// How many pairs at the start are the same.
+fn same<'a>(pairs: impl Iterator<Item = (&'a String, &'a String)>) -> usize {
+    pairs.take_while(|(one, other)| one == other).count()
 }
 
 /// Leaves out letters that a person doesn't see, because a website could hide words for the agent in
@@ -200,10 +240,47 @@ mod tests {
     #[test]
     fn finds_lines_and_what_is_around_them() {
         let page = Outline::new("a\nb\nNeedle one\nneedle two\nc\nd\ne\nneedle three");
-        let (text, total) = page.find(" needle ");
-        assert_eq!(total, 3);
+        let (text, note) = page.find(" needle ", 1);
+        assert_eq!(note, "3 lines have this text.");
         assert_eq!(text, "2: b\n3: Needle one\n4: needle two\n5: c\n...\n7: e\n8: needle three");
-        assert!(!page.contains("hay"));
+        assert_eq!(page.find("needle", 5).0, "7: e\n8: needle three");
+        assert_eq!(page.find("hay", 1), (String::new(), "No line has this text.".to_owned()));
+        assert!(page.contains("two") && !page.contains("hay"));
+    }
+
+    /// An agent that misses some of the matches has to know it.
+    #[test]
+    fn many_matches_come_in_portions_without_gaps() {
+        let long = format!("{}\n", "needle ".repeat(100));
+        for page in [numbers(0..70), Outline::new(&long.repeat(70))] {
+            let wanted = if page.contains("needle") { "needle" } else { "line" };
+            let (mut all, mut from) = (Vec::new(), 1);
+            loop {
+                let (text, note) = page.find(wanted, from);
+                all.extend(text.lines().map(|line| line.split(':').next().unwrap().to_owned()));
+                let Some((_, next)) = note.split_once("from_line ") else { break };
+                from = next.trim_end_matches('.').parse().unwrap();
+            }
+            all.dedup();
+            for number in 1..=70 {
+                assert!(all.contains(&number.to_string()), "line {number} is missing");
+            }
+        }
+    }
+
+    #[test]
+    fn lines_that_change_places_are_news() {
+        let before = Outline::new("Title\nZoe 1\nAda 2\nBob 3\nend");
+        let after = Outline::new("Title\nAda 2\nBob 3\nZoe 1\nend");
+        let (text, note) = after.news(&before);
+        assert_eq!(text, "Ada 2\nBob 3\nZoe 1");
+        assert!(note.unwrap().contains("from line 2 to 4"));
+        let backwards = Outline(numbers(0..5000).0.into_iter().rev().collect());
+        let (text, note) = backwards.news(&numbers(0..5000));
+        assert!(text.starts_with("line 4999\n") && note.unwrap().contains("Go on with read_page"));
+        // The same line twice doesn't look like a change of places.
+        let (text, _) = Outline::new("x\nA\nx\nB\nx").news(&Outline::new("A\nx\nB\nx"));
+        assert_eq!(text, "x");
     }
 
     #[test]

@@ -18,6 +18,8 @@ use crate::Page;
 const READER: &str = include_str!("reader.js");
 /// No page has more things to click on than this.
 const MOST_NUMBERS: u32 = 100_000;
+/// `reader.js` stops a bit earlier, but the page could answer in its place.
+const MOST_LETTERS: usize = 700_000;
 
 /// An answer that comes later.
 pub struct Later<T>(Rc<RefCell<Option<Result<T, NoAnswer>>>>);
@@ -62,7 +64,8 @@ impl Page {
             [JSValue::Number(last), JSValue::String(text)] => {
                 // The page could answer anything, so that no numbers are left for others.
                 let last = (*last as u32).clamp(next, next.saturating_add(MOST_NUMBERS));
-                Some(Reading { text: text.clone(), next: last })
+                let text = text.chars().take(MOST_LETTERS).collect();
+                Some(Reading { text, next: last })
             }
             _ => None,
         })

@@ -21,6 +21,8 @@ struct Agent {
     input: Option<ChildStdin>,
     lines: Receiver<String>,
     calls: u32,
+    /// The tab for every call that names none.
+    tab: Value,
     _folder: TempDir,
 }
 
@@ -33,6 +35,11 @@ struct Reply {
 }
 
 impl Reply {
+    fn tab(&self) -> Value {
+        let line = self.text.lines().next().unwrap();
+        json!(line.strip_prefix("Tab: ").unwrap_or_else(|| panic!("no tab in {}", self.text)))
+    }
+
     /// The reference of the first thing with this in its description.
     fn reference(&self, wanted: &str) -> String {
         let mut things =
@@ -63,15 +70,18 @@ impl Agent {
             }
         });
         let input = browser.stdin.take();
-        Self { browser, input, lines, calls: 0, _folder: folder }
+        Self { browser, input, lines, calls: 0, tab: Value::Null, _folder: folder }
     }
 
     fn say(&mut self, message: &Value) {
         writeln!(self.input.as_mut().unwrap(), "{message}").unwrap();
     }
 
-    fn begin(&mut self, tool: &str, arguments: Value) -> u32 {
+    fn begin(&mut self, tool: &str, mut arguments: Value) -> u32 {
         self.calls += 1;
+        if arguments.get("tab").is_none() {
+            arguments["tab"] = self.tab.clone();
+        }
         let parameters = json!({ "name": tool, "arguments": arguments });
         let method = "tools/call";
         self.say(
@@ -98,8 +108,18 @@ impl Agent {
         self.end(call)
     }
 
+    /// Opens a page, always in the same tab.
     fn open(&mut self, address: &str) -> Reply {
-        self.call("open_page", json!({ "address": address }))
+        let reply = self.call("open_page", json!({ "address": address }));
+        if self.tab.is_null() && !reply.failed {
+            self.tab = reply.tab();
+        }
+        reply
+    }
+
+    /// Opens a page in a new tab, and goes on in the old one.
+    fn open_apart(&mut self, address: &str) -> Reply {
+        self.call("open_page", json!({ "address": address, "tab": null }))
     }
 
     /// Closes the line and returns how long the browser took to end.
@@ -240,11 +260,89 @@ fn an_agent_can_use_tabs_messages_and_files() {
     assert!(file.text.contains("doesn't save files"), "{}", file.text);
 
     let opened = agent.call("click", json!({ "ref": start.reference("Open") }));
-    assert!(opened.text.contains("new page") && opened.text.contains("number 2"));
-    let tabs = agent.call("tabs", json!({ "action": "close", "tab": 2 }));
-    assert!(tabs.text.contains("1 (in front)") && !tabs.text.contains("Second"), "{}", tabs.text);
+    assert!(opened.text.contains("new page") && opened.text.contains("This is a new tab"));
+    let new = json!({ "tab": opened.tab() });
+    assert_ne!(opened.tab(), start.tab());
+    assert!(!agent.call("close_tab", new.clone()).failed);
+    assert!(agent.call("read_page", new).failed);
+    assert!(agent.call("read_page", json!({})).text.contains("Ada"));
     assert!(agent.open(&format!("{}away", site.address())).text.contains("/new\n"));
     assert!(agent.call("take_screenshot", json!({})).has_picture);
+}
+
+/// One program can use the same browser for several tasks at once.
+#[test]
+fn tasks_dont_get_into_each_others_way() {
+    let close = "<button onclick='window.close()'>Close</button>";
+    let site = Site::answering(move |request| match path(request) {
+        "/window" => page(close),
+        path => page(&format!(
+            "<p>This is {path}</p><button onclick=\"window.open('/window')\">Open</button>"
+        )),
+    });
+    let mut agent = Agent::start(&["--allow-local"]);
+    // Without a tab, the browser doesn't guess.
+    assert!(agent.call("read_page", json!({})).text.contains("tab is missing"));
+    let one = agent.open_apart(&format!("{}one", site.address()));
+    let two = agent.open_apart(&format!("{}two", site.address()));
+    let read = |tab: &Reply| json!({ "tab": tab.tab() });
+    let again = agent.call("read_page", read(&one));
+    assert!(again.text.contains("/one") && !again.text.contains("/two"), "{}", again.text);
+    let wrong = agent.call("click", json!({ "tab": two.tab(), "ref": one.reference("Open") }));
+    assert!(wrong.failed && wrong.text.contains("not in this page"), "{}", wrong.text);
+
+    // A window that closes itself leads back to the page that it came from, not to another task.
+    let click = json!({ "tab": one.tab(), "ref": one.reference("Open") });
+    let window = agent.call("click", click);
+    let click = json!({ "tab": window.tab(), "ref": window.reference("Close") });
+    let back = agent.call("click", click);
+    assert!(back.tab() == one.tab() && back.text.contains("closed itself"), "{}", back.text);
+
+    // Tabs that everybody forgot make place for new ones.
+    for number in 0..9 {
+        assert!(!agent.open_apart(&format!("{}{number}", site.address())).failed);
+        assert!(agent.call("read_page", read(&two)).text.contains("/two"));
+    }
+    assert!(agent.call("read_page", read(&one)).text.contains("is not open"));
+}
+
+#[test]
+fn an_agent_knows_what_nobody_sees() {
+    let site = Site::new(
+        "<style>.faint { opacity: 0 }</style>
+        <button onclick=\"late.className = 'faint'\">Real</button>
+        <button id=late>Late</button>
+        <button class=faint>Trap</button>
+        <div class=faint><button aria-label='Quiet trap'></button>
+            <a href=/x>Inner trap</a></div>
+        <label><input type=checkbox class=faint> Drawn</label>
+        <select class=faint title=Colour><option>red<option>blue</select>
+",
+    );
+    let mut agent = Agent::start(&["--allow-local"]);
+    let start = agent.open(&site.address());
+    let count = |text: &str| start.text.matches(text).count();
+    assert!(count("[invisible: Trap]") == 1 && count("Inner trap") == 1, "{}", start.text);
+    assert!(count("button: Trap") == 0 && count("Quiet") == 0 && count("link: Inner") == 0);
+    assert!(count("[e3 checkbox: Drawn]") == 1, "{}", start.text);
+    assert!(count("menu: Colour = \"red\"; options: red / blue, invisible]") == 1);
+    let choose = json!({ "ref": start.reference("Colour"), "options": ["blue"] });
+    assert!(agent.call("choose_option", choose).text.contains("= \"blue\""));
+
+    agent.call("click", json!({ "ref": start.reference("Real") }));
+    let late = agent.call("click", json!({ "ref": start.reference("Late") }));
+    assert!(late.failed && late.text.contains("hidden"), "{}", late.text);
+}
+
+/// Text that never ends would cost the browser a lot of memory.
+#[test]
+fn an_agent_doesnt_read_endless_text() {
+    let site = Site::new("<p id=out></p><script>out.textContent = 'word '.repeat(200000)</script>");
+    let mut agent = Agent::start(&["--allow-local"]);
+    let start = agent.open(&site.address());
+    assert!(start.text.contains(" of 601."), "{}", start.text);
+    let end = agent.call("read_page", json!({ "from_line": 601 }));
+    assert!(end.text.contains("this is all Hedgewren reads"), "{}", end.text);
 }
 
 /// There is no clipboard on the build server, so this only works with one of the browser's own.
@@ -280,8 +378,8 @@ fn a_page_that_hangs_or_lies_does_no_harm() {
     let hang = agent.open(&format!("{}hang", site.address()));
     let hung = agent.call("click", json!({ "ref": hang.reference("Hang") }));
     assert!(hung.failed && hung.text.contains("doesn't answer"), "{}", hung.text);
-    let other = json!({ "address": site.address(), "new_tab": true });
-    assert!(agent.call("open_page", other).text.contains("fine"));
+    agent.tab = Value::Null;
+    assert!(agent.open(&site.address()).text.contains("fine"));
     assert!(agent.open(&format!("{}lie", site.address())).failed);
     assert!(agent.open(&site.address()).text.contains("fine"));
 }

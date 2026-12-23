@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use crate::tools::{self, Tool};
+use crate::tools::{self, Order};
 
 const VERSION: &str = "2026-07-28";
 /// The versions that start with a greeting, the newest one first.
@@ -41,7 +41,7 @@ pub struct Call {
     /// The number that the agent gave it.
     pub id: Value,
     /// What to do, or what is wrong with the question.
-    pub tool: Result<Tool, String>,
+    pub order: Result<Order, String>,
     is_modern: bool,
 }
 
@@ -126,8 +126,8 @@ pub fn read(line: &str) -> Incoming {
         }
         "tools/call" => {
             let name = parameters["name"].as_str().unwrap_or_default();
-            match Tool::read(name, &parameters["arguments"]) {
-                Some(tool) => Incoming::Call(Call { id: id.clone(), tool, is_modern }),
+            match Order::read(name, &parameters["arguments"]) {
+                Some(order) => Incoming::Call(Call { id: id.clone(), order, is_modern }),
                 None => error(id, WRONG_PARAMETERS, &format!("Unknown tool: {name}"), None),
             }
         }
@@ -233,9 +233,9 @@ mod tests {
 
     #[test]
     fn a_call_keeps_its_number() {
-        let line = r#"{"id":"x","method":"tools/call","params":{"name":"read_page"}}"#;
+        let line = r#"{"id":"x","method":"tools/call","params":{"name":"read_page","arguments":{"tab":"t1"}}}"#;
         let Incoming::Call(call) = read(line) else { panic!() };
-        assert!(matches!(call.tool, Ok(Tool::ReadPage { .. })));
+        assert!(call.order.is_ok());
         let text = "one\ntwo".to_owned();
         let line = answer(&call, Answer { text, picture: Some("AA==".to_owned()), failed: false });
         assert!(!line.contains('\n'));

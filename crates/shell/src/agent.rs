@@ -5,7 +5,9 @@
 //! bookmarks, settings, cookies or clipboard of the person. Every protection for websites holds here
 //! too, because the pages go through the same engine and the same rules.
 
+use std::collections::hash_map::RandomState;
 use std::fs::File;
+use std::hash::BuildHasher;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -18,10 +20,10 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use hedgewren_agent::{
-    Action, Answer, Call, Direction, Incoming, Move, Outline, Reference, Scroll, TabAction, Tool,
-    page_block,
+    Action, Answer, Call, Direction, Incoming, Move, Order, Outline, Reference, Scroll, TabId,
+    Tool, page_block,
 };
-use hedgewren_core::{Position, Search, Tabs, Url, parse_address};
+use hedgewren_core::{Position, Search, Url, parse_address};
 use hedgewren_engine::{
     Control, ControlId, Engine, EventLoopWaker, Failure, Later, NoAnswer, Page, PageEvent,
     SimpleDialog, Surface, leads_home,
@@ -81,7 +83,9 @@ pub fn run(allow_local: bool, folder: &Path) -> Result<ExitCode, Box<dyn std::er
         engine.close_home();
     }
     let mut browser = Browser {
-        tabs: Tabs::new(Tab::default()),
+        tabs: Vec::new(),
+        front: None,
+        last_tab: 1000,
         engine,
         surface,
         wakeups,
@@ -153,7 +157,10 @@ impl Line {
 
 /// Fields are dropped in this order: pages have to go before the engine.
 struct Browser {
-    tabs: Tabs<Tab>,
+    tabs: Vec<Tab>,
+    /// The tab that a call uses. There is none while the browser has nothing to do.
+    front: Option<TabId>,
+    last_tab: u32,
     engine: Engine,
     surface: Surface,
     wakeups: Receiver<()>,
@@ -168,7 +175,12 @@ struct Browser {
 
 /// What the browser knows about a tab.
 struct Tab {
-    page: Option<Page>,
+    id: TabId,
+    page: Page,
+    /// The tab whose page opened this one.
+    opener: Option<TabId>,
+    /// When an agent last used it.
+    used: Instant,
     is_loading: bool,
     /// How often the tab began to load a page.
     visits: usize,
@@ -190,11 +202,14 @@ struct Tab {
     title: String,
 }
 
-impl Default for Tab {
-    fn default() -> Self {
+impl Tab {
+    fn new(id: TabId, page: Page, opener: Option<TabId>) -> Self {
         Self {
-            page: None,
-            is_loading: false,
+            id,
+            page,
+            opener,
+            used: Instant::now(),
+            is_loading: true,
             visits: 0,
             active: Instant::now(),
             failure: None,
@@ -206,12 +221,6 @@ impl Default for Tab {
             seen: None,
             title: String::new(),
         }
-    }
-}
-
-impl Tab {
-    fn address(&self) -> Option<Url> {
-        self.page.as_ref()?.address()
     }
 
     fn note(&mut self, note: &str) {
@@ -295,25 +304,20 @@ type Done<T = Answer> = Result<T, Stop>;
 impl Browser {
     fn work(&mut self, calls: &Receiver<Call>) {
         let mut last_call = Instant::now();
-        let mut is_hidden = false;
         while !self.line.ended.load(Ordering::Relaxed) {
             if let Ok(call) = calls.try_recv() {
-                if std::mem::take(&mut is_hidden) {
-                    self.with_page(Page::show);
-                }
                 self.serve(call);
                 last_call = Instant::now();
                 continue;
             }
             // Pages go on working, but nothing is drawn, so animations stand still.
             self.take_events();
-            if is_hidden {
+            if self.front.is_none() {
                 let _ = self.wakeups.recv();
             } else if let Some(left) = IDLE.checked_sub(last_call.elapsed()) {
                 let _ = self.wakeups.recv_timeout(left);
             } else {
-                self.with_page(Page::hide);
-                is_hidden = true;
+                self.bring_to_front(None);
             }
         }
     }
@@ -324,30 +328,35 @@ impl Browser {
             return;
         }
         self.call = Some(id.clone());
-        let failed = |text| Answer { text, picture: None, failed: true };
-        let answer = match call.tool.clone() {
-            Err(wrong) => failed(wrong),
-            Ok(tool) => match self.use_tool(tool) {
-                Ok(answer) => answer,
-                Err(Stop::Because(reason)) => failed(reason),
-                Err(Stop::Look) => self.describe(None),
-                Err(Stop::Unwanted) => return,
-            },
+        let result = match call.order.clone() {
+            Err(wrong) => Err(wrong.into()),
+            Ok(order) => self.obey(order),
+        };
+        self.call = None;
+        let answer = match result {
+            Ok(answer) => answer,
+            Err(Stop::Because(text)) => Answer { text, picture: None, failed: true },
+            Err(Stop::Look) => self.describe(None),
+            Err(Stop::Unwanted) => return,
         };
         if self.line.stop_waiting(&id) {
             self.line.send(&hedgewren_agent::answer(&call, answer));
         }
     }
 
-    fn use_tool(&mut self, tool: Tool) -> Done {
+    fn obey(&mut self, Order { tab, tool }: Order) -> Done {
+        if let Some(tab) = tab {
+            self.use_tab(tab)?;
+        }
+        if let Tool::OpenPage { address } = tool {
+            return self.open(&address, tab);
+        }
+        if let (Tool::CloseTab {}, Some(tab)) = (&tool, tab) {
+            self.close_tab(tab);
+            return Ok(Answer { text: format!("{tab} is closed."), ..Answer::default() });
+        }
         if let Tool::AnswerMessage { accept, text } = tool {
             return self.answer_message(accept, text);
-        }
-        if let Tool::Tabs { action, tab } = tool {
-            return self.use_tabs(action, tab);
-        }
-        if let Tool::OpenPage { address, new_tab } = tool {
-            return self.open(&address, new_tab);
         }
         if self.tab().message.is_some() {
             return Err(Stop::Look);
@@ -362,16 +371,12 @@ impl Browser {
                 self.tab().notes.extend(note);
                 Ok(self.describe(Some(&text)))
             }
-            Tool::FindInPage { text } => {
+            Tool::FindInPage { text, from_line } => {
                 if text.trim().is_empty() {
                     return Err("There is nothing to look for.".into());
                 }
-                let (found, total) = self.read(false)?.find(&text);
-                self.tab().notes.push(match total {
-                    0 => "No line has this text.".to_owned(),
-                    1 => "1 line has this text.".to_owned(),
-                    total => format!("{total} lines have this text."),
-                });
+                let (found, note) = self.read(false)?.find(&text, from_line.unwrap_or(1));
+                self.tab().notes.push(note);
                 Ok(self.describe(Some(&found)))
             }
             Tool::Click { reference, x, y, action } => {
@@ -399,7 +404,7 @@ impl Browser {
                 self.type_text(reference, &text, submit, append)
             }
             Tool::ChooseOption { reference: Reference(number), options } => {
-                let later = self.page()?.choose(number, &options);
+                let later = self.page().choose(number, &options);
                 let reply = self.wait_for(&later, ANSWERING)?;
                 if reply.what != "ok" {
                     return Err(refusal(number, &reply.what, &reply.text).into());
@@ -408,7 +413,7 @@ impl Browser {
                 self.changes()
             }
             Tool::PressKey { key } => {
-                if !self.page()?.press(&key) {
+                if !self.page().press(&key) {
                     return Err("There is no such key. Names look like Enter, ArrowDown, a or \
                                 Control+a."
                         .into());
@@ -421,54 +426,54 @@ impl Browser {
             Tool::WaitFor { text, seconds } => self.wait(text.as_deref(), seconds),
             Tool::TakeScreenshot {} => {
                 self.settle(Duration::ZERO)?;
-                let later = self.page()?.picture();
+                let later = self.page().picture();
                 let picture = self.wait_for(&later, PAINTING)?;
                 let mut answer = self.describe(None);
                 answer.picture = Some(BASE64_STANDARD.encode(picture));
                 Ok(answer)
             }
-            Tool::OpenPage { .. } | Tool::Tabs { .. } | Tool::AnswerMessage { .. } => {
+            Tool::OpenPage { .. } | Tool::CloseTab {} | Tool::AnswerMessage { .. } => {
                 unreachable!("these come first")
             }
         }
     }
 
-    fn open(&mut self, address: &str, new_tab: bool) -> Done {
+    /// Opens a page in this tab, or in a new one.
+    fn open(&mut self, address: &str, tab: Option<TabId>) -> Done {
         let url = parse_address(address, Search::default()).map_err(|error| error.to_string())?;
         if !self.allow_local && leads_home(&url) {
             return Err(AT_HOME.into());
         }
-        if new_tab && self.tab().page.is_some() {
-            if self.tabs.len() == MOST_TABS {
-                return Err(format!("{MOST_TABS} tabs are open. Close one first.").into());
-            }
-            self.with_page(Page::hide);
-            self.tabs.open_last(Tab::default());
-        }
-        let without_fragment = |url: &Url| url[..Position::AfterQuery].to_owned();
-        let tab = self.tabs.front_mut().expect("there is always a tab");
-        // A message box would keep the page from leaving.
-        tab.message = None;
-        let stays = url.fragment().is_some()
-            && tab.address().is_some_and(|now| without_fragment(&now) == without_fragment(&url));
-        if let Some(page) = &tab.page {
+        if tab.is_some() {
+            let without_fragment = |url: &Url| url[..Position::AfterQuery].to_owned();
+            let tab = self.tab();
+            // A message box would keep the page from leaving.
+            tab.message = None;
+            let now = tab.page.address();
+            let stays = url.fragment().is_some()
+                && now.is_some_and(|now| without_fragment(&now) == without_fragment(&url));
             // What happened before has nothing to do with the new page.
-            drop(page.take_events());
-            page.load(url);
+            drop(tab.page.take_events());
+            tab.page.load(url);
+            tab.is_loading = !stays;
+            tab.failure = None;
         } else {
+            // Programs forget to close their tabs.
+            if self.tabs.len() >= MOST_TABS
+                && let Some(oldest) = self.tabs.iter().min_by_key(|tab| tab.used)
+            {
+                self.close_tab(oldest.id);
+            }
             let page = self.engine.open(url, &self.surface, 1.0);
-            page.resize(SIZE);
-            page.show();
-            tab.page = Some(page);
+            let id = self.add_tab(page, None);
+            self.bring_to_front(Some(id));
         }
-        tab.is_loading = !stays;
-        tab.failure = None;
         self.settle(REACTING)?;
         self.whole_page()
     }
 
     fn go_to(&mut self, place: Move) -> Done {
-        let page = self.page()?;
+        let page = self.page();
         match place {
             Move::Back if !page.can_go_back() => return Err("This is the first page.".into()),
             Move::Forward if !page.can_go_forward() => return Err("This is the last page.".into()),
@@ -486,7 +491,7 @@ impl Browser {
     }
 
     fn scroll(&mut self, Scroll { direction, reference }: Scroll) -> Done {
-        let page = self.page()?;
+        let page = self.page();
         let later = match (reference, direction) {
             (Some(Reference(number)), _) => page.scroll_to(number),
             (None, Direction::Down) => page.scroll_by_page("down"),
@@ -531,7 +536,7 @@ impl Browser {
 
     fn type_text(&mut self, reference: Reference, text: &str, submit: bool, appends: bool) -> Done {
         let Reference(number) = reference;
-        let later = self.page()?.prepare_field(number, text, appends);
+        let later = self.page().prepare_field(number, text, appends);
         let reply = self.wait_for(&later, ANSWERING)?;
         match reply.what.as_str() {
             "ready" => {
@@ -542,7 +547,7 @@ impl Browser {
                             .into(),
                     );
                 }
-                let page = self.page()?;
+                let page = self.page();
                 if text.is_empty() && !appends {
                     page.press("Delete");
                 }
@@ -553,7 +558,7 @@ impl Browser {
             what => return Err(refusal(number, what, &reply.text).into()),
         }
         if submit {
-            self.page()?.press("Enter");
+            self.page().press("Enter");
         }
         self.settle(REACTING)?;
         self.changes()
@@ -563,7 +568,7 @@ impl Browser {
     fn check_field(&mut self, number: u32, text: &str) -> Done<()> {
         let mut before = None;
         loop {
-            let later = self.page()?.value(number);
+            let later = self.page().value(number);
             let value = self.wait_for(&later, ANSWERING)?;
             if value.what != "ok" {
                 self.tab().note("The field is gone now.");
@@ -605,48 +610,16 @@ impl Browser {
         self.changes()
     }
 
-    fn use_tabs(&mut self, action: TabAction, tab: Option<usize>) -> Done {
-        let index = match (action, tab) {
-            (TabAction::List, _) => None,
-            (_, Some(number)) if (1..=self.tabs.len()).contains(&number) => Some(number - 1),
-            _ => return Err(format!("Give a tab from 1 to {}.", self.tabs.len()).into()),
-        };
-        if let Some(index) = index {
-            self.with_page(Page::hide);
-            if action == TabAction::Switch {
-                self.tabs.select(index);
-            } else {
-                drop(self.tabs.close(index));
-                if self.tabs.is_empty() {
-                    self.tabs.open(Tab::default());
-                }
-            }
-            self.with_page(Page::show);
-        }
-        let list: Vec<_> = self
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(index, tab)| {
-                let front = if index == self.tabs.front_index() { " (in front)" } else { "" };
-                let title = tab.page.as_ref().and_then(Page::title).unwrap_or_default();
-                let address = tab.address().map(|url| shown(&url)).unwrap_or("empty".to_owned());
-                format!("{}{front}: {title} {address}", index + 1)
-            })
-            .collect();
-        Ok(Answer { text: page_block(&list.join("\n")), ..Answer::default() })
-    }
-
     /// Finds out where an element is, after scrolling there.
     fn locate(&mut self, Reference(number): Reference) -> Done<(f32, f32)> {
-        let later = self.page()?.locate(number, true);
+        let later = self.page().locate(number, true);
         let reply = self.wait_for(&later, ANSWERING)?;
         if reply.what != "ok" {
             return Err(refusal(number, &reply.what, &reply.text).into());
         }
         // The page may move while the new place is drawn.
         self.rest_until(Instant::now() + Duration::from_millis(100))?;
-        let later = self.page()?.locate(number, false);
+        let later = self.page().locate(number, false);
         let reply = self.wait_for(&later, ANSWERING)?;
         match (reply.what.as_str(), &reply.numbers[..]) {
             ("ok", [x, y]) => Ok((*x as f32, *y as f32)),
@@ -655,7 +628,7 @@ impl Browser {
     }
 
     fn click(&mut self, place: (f32, f32), action: Action) -> Done<()> {
-        self.page()?.pointer_moved(place);
+        self.page().pointer_moved(place);
         // Menus can open under the pointer.
         self.rest_until(Instant::now() + Duration::from_millis(50))?;
         let presses = match action {
@@ -663,7 +636,7 @@ impl Browser {
             Action::Click => 1,
             Action::DoubleClick => 2,
         };
-        let page = self.page()?;
+        let page = self.page();
         for _ in 0..presses {
             page.mouse_button(MouseButton::Left, ElementState::Pressed, place);
             page.mouse_button(MouseButton::Left, ElementState::Released, place);
@@ -671,62 +644,97 @@ impl Browser {
         Ok(())
     }
 
-    /// The tab in front.
+    /// The tab that the agent uses at the moment. `go_on` stops the call if there is none any more.
     fn tab(&mut self) -> &mut Tab {
-        self.tabs.front_mut().expect("there is always a tab")
+        let front = self.front;
+        self.tabs.iter_mut().find(|tab| Some(tab.id) == front).expect("a call has a tab")
     }
 
-    /// The page in front, if there is one that the agent can use.
-    fn page(&self) -> Done<&Page> {
-        let tab = self.tabs.front().expect("there is always a tab");
-        let Some(page) = &tab.page else {
-            return Err("No page is open. Use open_page first.".into());
-        };
-        Ok(page)
+    fn page(&self) -> &Page {
+        self.front_page().expect("a call has a tab")
     }
 
-    fn with_page(&self, act: impl FnOnce(&Page)) {
-        if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref()) {
-            act(page);
+    fn front_page(&self) -> Option<&Page> {
+        self.tabs.iter().find(|tab| Some(tab.id) == self.front).map(|tab| &tab.page)
+    }
+
+    /// Shows this tab in place of the one in front. Only a page in front is drawn.
+    fn bring_to_front(&mut self, tab: Option<TabId>) {
+        if self.front != tab {
+            self.front_page().inspect(|page| page.hide());
+            self.front = tab;
+            self.front_page().inspect(|page| page.show());
         }
+    }
+
+    /// Goes on with a tab that the agent named.
+    fn use_tab(&mut self, id: TabId) -> Done<()> {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
+            return Err(format!(
+                "{id} is not open. Only {MOST_TABS} tabs stay open, and the one that nobody used \
+                 for the longest time closes first. Use open_page."
+            )
+            .into());
+        };
+        tab.used = Instant::now();
+        self.bring_to_front(Some(id));
+        Ok(())
+    }
+
+    fn add_tab(&mut self, page: Page, opener: Option<TabId>) -> TabId {
+        page.resize(SIZE);
+        page.hide();
+        // No number comes twice, and an agent can't reach the tab of another task by guessing.
+        self.last_tab += 1 + RandomState::new().hash_one(self.last_tab) as u32 % 1000;
+        let id = TabId(self.last_tab);
+        self.tabs.push(Tab::new(id, page, opener));
+        id
+    }
+
+    fn close_tab(&mut self, id: TabId) {
+        if self.front == Some(id) {
+            self.front = None;
+        }
+        self.tabs.retain(|tab| tab.id != id);
     }
 
     /// Lets Servo work and takes in what happened. Returns whether there is something new to draw.
     fn take_events(&mut self) -> bool {
         self.engine.work();
-        let front = self.tabs.front_index();
+        let front = self.front;
         let (mut opened, mut closed, mut new_frame) = (Vec::new(), Vec::new(), false);
-        for (index, tab) in self.tabs.iter_mut().enumerate() {
-            let events = tab.page.as_ref().map(Page::take_events).unwrap_or_default();
-            for event in events {
+        for tab in &mut self.tabs {
+            for event in tab.page.take_events() {
                 match event {
-                    PageEvent::NewFrame => new_frame |= index == front,
-                    PageEvent::Opened(page) => opened.push(page),
-                    PageEvent::Closed => closed.push(index),
+                    PageEvent::NewFrame => new_frame |= Some(tab.id) == front,
+                    PageEvent::Opened(page) => opened.push((tab.id, page)),
+                    PageEvent::Closed => closed.push((tab.id, tab.opener)),
                     event => tab.take_in(event),
                 }
             }
         }
-        if !opened.is_empty() || !closed.is_empty() {
-            self.with_page(Page::hide);
-            for index in closed.into_iter().rev() {
-                drop(self.tabs.close(index));
-                if self.tabs.is_empty() {
-                    self.tabs.open(Tab::default());
+        for (opener, page) in opened {
+            let is_full = self.tabs.len() >= MOST_TABS;
+            let new = (!is_full).then(|| self.add_tab(page, Some(opener)));
+            let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == opener) else { continue };
+            match new {
+                None => tab.note("The page wanted to open one more tab. Close some first."),
+                // The agent only sees another tab if that comes from what it does right now.
+                Some(new) if self.call.is_some() && front == Some(opener) => {
+                    self.bring_to_front(Some(new));
+                    self.tab().notes.push(format!("This is a new tab. {opener} is still open."));
                 }
-                self.tab().note("The page closed its tab.");
+                Some(new) => tab.notes.push(format!("The page opened a new tab, {new}.")),
             }
-            for page in opened {
-                if self.tabs.len() == MOST_TABS {
-                    self.tab().note("The page wanted to open one more tab. Close some first.");
-                    continue;
-                }
-                page.resize(SIZE);
-                self.tabs.open(Tab { page: Some(page), is_loading: true, ..Tab::default() });
-                let number = self.tabs.front_index() + 1;
-                self.tab().notes.push(format!("This is a new tab, number {number}."));
+        }
+        for (id, opener) in closed {
+            let was_in_front = self.front == Some(id);
+            self.close_tab(id);
+            let opener = opener.filter(|opener| self.tabs.iter().any(|tab| tab.id == *opener));
+            if was_in_front && opener.is_some() {
+                self.bring_to_front(opener);
+                self.tab().notes.push(format!("{id} closed itself. It came from this tab."));
             }
-            self.with_page(Page::show);
         }
         new_frame
     }
@@ -734,7 +742,10 @@ impl Browser {
     /// Goes on for a moment.
     fn go_on(&mut self) -> Done<()> {
         if self.take_events() {
-            self.with_page(Page::paint);
+            self.front_page().inspect(|page| page.paint());
+        }
+        if self.front.is_none() {
+            return Err("The page closed its tab.".into());
         }
         if self.call.as_ref().is_some_and(|call| !self.line.is_wanted(call)) {
             return Err(Stop::Unwanted);
@@ -757,7 +768,7 @@ impl Browser {
         loop {
             self.go_on()?;
             let tab = self.tab();
-            if tab.message.is_some() || tab.page.is_none() || tab.has_crashed {
+            if tab.message.is_some() || tab.has_crashed {
                 return Ok(());
             }
             if tab.is_loading {
@@ -792,8 +803,8 @@ impl Browser {
             }
             self.go_on()?;
         }
-        Err("The page doesn't answer. It may be busy or stuck. Wait for it, or open another \
-             one."
+        Err("The page doesn't answer. It may be busy or stuck. Wait for it, or use open_page \
+             without a tab."
             .into())
     }
 
@@ -802,7 +813,7 @@ impl Browser {
         if self.tab().failure.is_some() {
             return Err(Stop::Look);
         }
-        let later = self.page()?.read(next, with_addresses);
+        let later = self.page().read(next, with_addresses);
         let reading = self.wait_for(&later, ANSWERING)?;
         self.next = reading.next;
         Ok(Outline::new(&reading.text))
@@ -865,23 +876,23 @@ impl Browser {
                 SimpleDialog::Prompt(_) => "question that takes a text",
             };
             notes.push(format!("The page shows a {kind} and waits. Use answer_message."));
-            inside.push(format!("[{kind}: {}]", Outline::new(message.message()).portion(1).0));
+            inside.push(format!("[{kind}: {}]", clean(message.message())));
         }
         let files = std::mem::take(&mut tab.files);
         if !files.is_empty() {
             notes.push("The website sent a file. Hedgewren doesn't save files for agents.".into());
-            inside.extend(files.iter().map(|name| format!("[file: {name}]")));
+            inside.extend(files.iter().map(|name| format!("[file: {}]", clean(name))));
         }
         inside.extend(text.filter(|text| !text.is_empty()).map(str::to_owned));
 
-        let mut parts = Vec::new();
+        let mut parts = vec![format!("Tab: {}", tab.id)];
         if tab.failure.is_none()
-            && let Some(address) = tab.address()
+            && let Some(address) = tab.page.address()
         {
             parts.push(format!("Address: {}", shown(&address)));
-            let title = tab.page.as_ref().and_then(Page::title).unwrap_or_default();
+            let title = tab.page.title().unwrap_or_default();
             if text.is_some() && tab.title != title {
-                inside.insert(0, format!("Title: {}", Outline::new(&title).portion(1).0));
+                inside.insert(0, format!("Title: {}", clean(&title)));
                 tab.title = title;
             }
         }
@@ -896,6 +907,11 @@ impl Browser {
 const AT_HOME: &str = "This address belongs to the person's own computer or network, which stays \
                        closed to agents. The person can change that by starting Hedgewren with \
                        --agent --allow-local.";
+
+/// A text of a website without hidden letters, and not endless.
+fn clean(text: &str) -> String {
+    Outline::new(text).portion(1).0
+}
 
 /// An address, but not a whole picture or page inside one.
 fn shown(address: &Url) -> String {
@@ -942,5 +958,5 @@ fn refusal(number: u32, what: &str, text: &str) -> String {
         "no option" => format!("e{number} has no such option, or several similar ones. It has:"),
         _ => format!("e{number} didn't work."),
     };
-    if text.is_empty() { explained } else { format!("{explained}\n{}", page_block(text)) }
+    if text.is_empty() { explained } else { format!("{explained}\n{}", page_block(&clean(text))) }
 }
