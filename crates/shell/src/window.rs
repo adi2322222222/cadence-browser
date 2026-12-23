@@ -20,12 +20,15 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
+#[cfg(windows)]
+use winit::window::Icon;
 use winit::window::{Window, WindowId};
 
-use crate::chrome::{Action, Chrome, wants_pointer};
+use crate::chrome::{Action, Chrome, Sources, wants_pointer};
 use crate::downloads::{Downloads, State};
 use crate::memory::Memory;
 use crate::tab::{RequestLog, Tab};
+use crate::updates::Updates;
 use crate::{controls, look, rules};
 
 /// How far one notch of a mouse wheel scrolls.
@@ -73,8 +76,11 @@ struct Browser {
     session: RequestLog,
     downloads: Downloads,
     memory: Memory,
+    updates: Updates,
     /// Whether the window closes as soon as possible.
     closes: bool,
+    /// Whether a new version opens again once it is installed.
+    starts_again: bool,
     pointer: PhysicalPosition<f64>,
     modifiers: ModifiersState,
     /// Whether typing goes to the page or to the browser's own parts.
@@ -101,6 +107,12 @@ impl Browser {
             .with_inner_size(LogicalSize::new(1200.0, 805.0))
             .with_min_inner_size(LogicalSize::new(420.0, 320.0))
             .with_visible(false);
+        #[cfg(windows)]
+        let attributes = {
+            use winit::platform::windows::IconExtWindows;
+            // `build.rs` puts the picture there.
+            attributes.with_window_icon(Icon::from_resource(1, None).ok())
+        };
         let window = event_loop.create_window(attributes)?;
         let surface = WindowSurface::new(&window, window.inner_size())?;
         let mut ui = EguiGlow::new(event_loop, surface.gl(), None, None, false);
@@ -121,7 +133,7 @@ impl Browser {
         let engine = Engine::start(Box::new(Waker(proxy.clone())), folder, rules::rules());
         window.set_visible(true);
         window.request_redraw();
-        let browser = Self {
+        let mut browser = Self {
             tabs: Tabs::new(Tab::default()),
             engine,
             ui,
@@ -131,7 +143,9 @@ impl Browser {
             session: RequestLog::default(),
             downloads: Downloads::new(Box::new(Waker(proxy.clone()))),
             memory,
+            updates: Updates::new(Box::new(Waker(proxy.clone()))),
             closes: false,
+            starts_again: false,
             pointer: PhysicalPosition::default(),
             modifiers: ModifiersState::empty(),
             page_has_keyboard: false,
@@ -260,7 +274,14 @@ impl Browser {
                 }
             }
             Action::CloseNow => self.closes = true,
-            Action::KeepOpen => self.chrome.wants_to_close = false,
+            Action::KeepOpen => {
+                self.chrome.wants_to_close = false;
+                self.starts_again = false;
+            }
+            Action::Update => {
+                self.starts_again = true;
+                self.may_close();
+            }
         }
         self.window.request_redraw();
     }
@@ -282,10 +303,12 @@ impl Browser {
         }
     }
 
-    /// Tells the engine what the person allows.
-    fn apply_settings(&self) {
-        let sites = self.memory.contents().fast_sites();
-        self.engine.allow_fast_scripts(sites.iter().map(String::as_str));
+    /// Does what the person allows.
+    fn apply_settings(&mut self) {
+        let contents = self.memory.contents();
+        self.engine.allow_fast_scripts(contents.fast_sites().iter().map(String::as_str));
+        // Until the file is open, nobody knows whether the person wants updates.
+        self.updates.allow(self.memory.is_open() && contents.updates);
     }
 
     /// Goes back, forward or reloads, whether the tab shows a page or a message about it.
@@ -330,7 +353,7 @@ impl Browser {
     /// Lets Servo work and takes in what changed.
     fn update(&mut self) {
         self.engine.work();
-        if self.downloads.work() {
+        if self.downloads.work() | self.updates.work() {
             self.window.request_redraw();
         }
         if self.chrome.wants_to_close && self.downloads.unfinished() == 0 {
@@ -433,15 +456,14 @@ impl Browser {
 
         self.surface.activate();
         let mut actions = Vec::new();
+        let sources = Sources {
+            session: &self.session,
+            downloads: &self.downloads,
+            updates: &self.updates,
+            surface: &self.surface,
+        };
         self.ui.run(&self.window, |root| {
-            actions = self.chrome.show(
-                root,
-                &mut self.tabs,
-                &self.session,
-                &self.downloads,
-                &mut self.memory,
-                &self.surface,
-            );
+            actions = self.chrome.show(root, &mut self.tabs, &mut self.memory, &sources);
         });
         self.surface.prepare();
         self.ui.paint(&self.window);
@@ -756,6 +778,7 @@ impl ApplicationHandler<Signal> for App {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         if let Some(browser) = &self.browser {
             browser.window.set_visible(false);
+            browser.updates.install(browser.starts_again);
         }
         end_soon(self.folder.clone());
         // Close every page before the program goes on to delete the temporary files.

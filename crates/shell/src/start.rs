@@ -10,10 +10,11 @@ use egui::{
 };
 use zeroize::Zeroizing;
 
-use crate::chrome::{Action, focus_ring, ticks};
+use crate::chrome::{Action, Sources, focus_ring, ticks};
 use crate::look::{self, CHALK, DEEP, INK, LIFTED, MIST};
 use crate::memory::{Bookmark, Memory, Preset};
 use crate::tab::RequestLog;
+use crate::updates::{Updates, VERSION};
 
 const WIDTH: f32 = 620.0;
 const ROW: f32 = 36.0;
@@ -47,17 +48,17 @@ impl StartPage {
     pub fn show(
         &mut self,
         root: &mut Ui,
-        session: &RequestLog,
         memory: &mut Memory,
+        sources: &Sources,
         actions: &mut Vec<Action>,
     ) {
         CentralPanel::default().frame(Frame::new().fill(DEEP)).show(root, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 if self.settings && memory.is_open() {
                     ui.add_space(48.0);
-                    column(ui, |ui| self.settings(ui, memory));
+                    column(ui, |ui| self.settings(ui, memory, sources.updates));
                 } else {
-                    self.start(ui, session, memory, actions);
+                    self.start(ui, sources.session, memory, actions);
                 }
                 ui.add_space(24.0);
             });
@@ -154,7 +155,7 @@ impl StartPage {
         }
     }
 
-    fn settings(&mut self, ui: &mut Ui, memory: &mut Memory) {
+    fn settings(&mut self, ui: &mut Ui, memory: &mut Memory, updates: &Updates) {
         ui.label(RichText::new("Settings").heading().color(CHALK));
         ui.add_space(18.0);
         ui.label(RichText::new("Search with").family(look::strong()).color(CHALK));
@@ -186,6 +187,10 @@ impl StartPage {
             memory.set_preset(preset);
         }
         self.fast_sites(ui, memory);
+
+        ui.add_space(18.0);
+        ui.label(RichText::new("Updates").family(look::strong()).color(CHALK));
+        show_updates(ui, memory, updates);
 
         ui.add_space(18.0);
         ui.label(RichText::new("Passphrase").family(look::strong()).color(CHALK));
@@ -279,6 +284,32 @@ impl StartPage {
         }
         *self = Self { settings: self.settings, ..Self::default() };
     }
+}
+
+fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) {
+    ui.label(format!("This is Cadence {VERSION}."));
+    if !updates.is_possible() {
+        ui.label("This copy can't update itself, because no setup program installed it.");
+        return;
+    }
+    let mut allowed = memory.contents().updates;
+    ui.checkbox(&mut allowed, "Look for a new version once a day");
+    if allowed != memory.contents().updates {
+        memory.set_updates(allowed);
+    }
+    ui.label(
+        "Cadence asks GitHub, where its versions are kept. GitHub sees your internet address, and \
+         the question says nothing else about you. Updates close security holes that others know \
+         about, so leave this on unless you update by hand.",
+    );
+    let news = if let Some(update) = updates.ready() {
+        format!("Cadence {} is ready. It is installed when you close the window.", update.version)
+    } else if let Some(problem) = updates.problem() {
+        format!("The last check didn't work. {problem}")
+    } else {
+        return;
+    };
+    ui.label(RichText::new(news).color(CHALK));
 }
 
 fn column(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
@@ -378,7 +409,7 @@ fn not_saved(problem: &Error) -> String {
 
 fn summary(session: &RequestLog) -> String {
     match (session.total, session.blocked) {
-        (0, _) => "Cadence has sent nothing yet.".to_owned(),
+        (0, _) => "No website has heard from you yet.".to_owned(),
         (_, 0) => "No ads or trackers so far.".to_owned(),
         (total, 1) => format!("1 of {total} requests was for an ad or a tracker. It was blocked."),
         (total, blocked) => {

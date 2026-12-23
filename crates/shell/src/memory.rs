@@ -11,7 +11,7 @@ const STEP: usize = 4096;
 /// A page chooses its own title, so it could be endless.
 const LONGEST_NAME: usize = 200;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Contents {
     pub bookmarks: Vec<Bookmark>,
@@ -19,6 +19,20 @@ pub struct Contents {
     pub preset: Preset,
     /// The sites whose scripts may use the JIT.
     fast_sites: Vec<String>,
+    /// Whether to look for new versions of Cadence.
+    pub updates: bool,
+}
+
+impl Default for Contents {
+    fn default() -> Self {
+        Self {
+            bookmarks: Vec::new(),
+            search: Search::default(),
+            preset: Preset::default(),
+            fast_sites: Vec::new(),
+            updates: true,
+        }
+    }
 }
 
 /// How much the browser gives up for safety. There are only two, because every other switch would
@@ -149,6 +163,10 @@ impl Memory {
 
     pub fn set_preset(&mut self, preset: Preset) {
         self.change(|contents| contents.preset = preset);
+    }
+
+    pub fn set_updates(&mut self, allowed: bool) {
+        self.change(|contents| contents.updates = allowed);
     }
 
     pub fn set_fast_scripts(&mut self, site: &str, allowed: bool) {
