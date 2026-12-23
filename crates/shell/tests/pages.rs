@@ -12,6 +12,7 @@ use std::thread;
 use std::time::Duration;
 use std::{env, fs};
 
+use hedgewren_core::NAME;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
@@ -492,10 +493,10 @@ fn files_with_marker(folder: &Path) -> Vec<String> {
 /// Everything in the browser's temporary folder, apart from an empty file that browsers take
 /// turns with.
 fn left_behind(temporary: &Path) -> Vec<String> {
-    let entries = [temporary.to_owned(), temporary.join("Hedgewren")];
+    let entries = [temporary.to_owned(), temporary.join(NAME)];
     let entries = entries.iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten();
     let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
-    names.filter(|name| name != "Hedgewren" && name != "turn").collect()
+    names.filter(|name| name != NAME && name != "turn").collect()
 }
 
 /// Servo keeps no note there of which website a file belongs to, so a widget could find its own
@@ -506,7 +507,7 @@ fn the_cache_is_never_on_the_disk() {
     let folder = temporary.path().to_owned();
     let (sender, names) = channel();
     let site = Site::answering(move |_| {
-        for folder in fs::read_dir(folder.join("Hedgewren")).unwrap() {
+        for folder in fs::read_dir(folder.join(NAME)).unwrap() {
             for entry in fs::read_dir(folder.unwrap().path()).into_iter().flatten() {
                 let _ = sender.send(entry.unwrap().file_name().into_string().unwrap());
             }

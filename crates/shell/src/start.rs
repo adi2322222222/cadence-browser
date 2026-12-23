@@ -184,7 +184,7 @@ impl StartPage {
             ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
                 let title = match memory.contents().look.title {
-                    Title::Name => Some("Hedgewren".to_owned()),
+                    Title::Name => Some(hedgewren_core::NAME.to_owned()),
                     Title::Time => Some(time(ui)),
                     Title::Nothing => None,
                 };

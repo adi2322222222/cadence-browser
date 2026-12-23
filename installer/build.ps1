@@ -1,6 +1,8 @@
 # Makes hedgewren-setup.exe from a finished build in target/release:
 #
 #   installer/build.ps1 -Version 0.1.0 -Out release
+#
+# With HEDGEWREN_DEV set, which the build needs too, it is the one of Hedgewren Dev.
 param([Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
@@ -23,5 +25,7 @@ do {
 Get-ChildItem $program | Out-Host
 
 $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-& $compiler /Q "/DVersion=$Version" "/DProgram=$program" "/O$(New-Item -ItemType Directory -Force $Out)" "$PSScriptRoot/hedgewren.iss"
+$options = @("/DVersion=$Version", "/DNumber=$($Version -replace '-.*')")
+if ($env:HEDGEWREN_DEV) { $options += "/DDev" }
+& $compiler /Q @options "/DProgram=$program" "/O$(New-Item -ItemType Directory -Force $Out)" "$PSScriptRoot/hedgewren.iss"
 Remove-Item -Recurse $program
