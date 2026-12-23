@@ -4,7 +4,7 @@ A browser that hides its weak spots gives you a false sense of safety. These are
 
 ## Nobody outside has checked it
 
-The sandbox and the code that decides what a page may do have tests, but no independent expert has reviewed them. Servo, the engine underneath, is young, and its makers don't promise that it is safe to browse with. There is no installer and there are no automatic updates yet, so security fixes don't reach you by themselves.
+The sandbox and the code that decides what a page may do have tests, but no independent expert has reviewed them. Servo, the engine underneath, is young, and its makers don't promise that it is safe to browse with. There is no release yet, so a copy that you built yourself gets no security fixes by itself.
 
 Don't use Cadence for banking or important accounts for now.
 
@@ -15,6 +15,7 @@ Don't use Cadence for banking or important accounts for now.
 - **Your device looks special:** a website can ask for the time zone, the language, the number of processor cores, the scaling of the screen, the installed fonts, the size of the page, and how a drawing comes out. Together they can point to you. Strict only rounds the size of the page. Cadence also tells websites that it runs on Servo, and few people use that.
 - **Shared connections:** two websites that load something from the same company can use one connection to it. The company could tell that both visits are yours. Cookies, stored data and cached files are separate for every website, so they don't give this away.
 - **Forms:** a new cookie without a `SameSite` rule goes along for two minutes when another website sends you to its owner with a form. The web standard allows that, and some sign-ins need it.
+- **Updates:** an installed copy asks GitHub for a newer version once a day, so GitHub sees your internet address and that you use Cadence. You can turn that off, but then security holes stay open until you update by hand.
 - **Trackers that no list knows:** Cadence blocks what is on EasyList and EasyPrivacy. A website can also pass on by itself what you do there.
 
 ## What a hacked page can still do
@@ -35,7 +36,7 @@ There is no sandbox on Linux. We only use Linux for testing.
 
 ## Your own computer
 
-A harmful program that you run can read your bookmarks and settings, because Windows opens the encrypted file for every program of yours. A passphrase helps only while Cadence is closed. Files that you download stay on the disk, and Cadence doesn't scan them for viruses.
+A harmful program that you run can read your bookmarks and settings, because Windows opens the encrypted file for every program of yours. A passphrase helps only while Cadence is closed. Such a program can also change Cadence itself, because it is installed in your own folder. Files that you download stay on the disk, and Cadence doesn't scan them for viruses.
 
 ## What doesn't work yet
 
@@ -50,4 +51,4 @@ If a page doesn't work, the button at the right end of the toolbar opens it in y
 
 ## Found another one?
 
-Until there is an address for reporting security problems, please don't write about an unknown security hole in a public issue. Anything else is welcome there.
+Please [report a security hole in private](../SECURITY.md). Anything else is welcome as an [issue](https://github.com/adi2322222222/cadence-browser/issues).

@@ -29,7 +29,7 @@ function Publish([string]$Version, [string]$Setup) {
     & $release test-sign $work $offered
 }
 
-function Get-Questions { @(Select-String "update.json.minisig" "$work/server.log").Count }
+function Get-Questions { @(Select-String "update.json.minisig2" "$work/server.log").Count }
 
 # Starts the installed browser, waits until it had time to ask, and closes it like a person does.
 function Use-Browser {

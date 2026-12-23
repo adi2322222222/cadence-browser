@@ -19,6 +19,8 @@ jobs:
           persist-credentials: false
       - run: cargo fmt --all --check
       - uses: EmbarkStudios/cargo-deny-action@bf6969bd3a28ab1842040f7b8c52369e73543eba # v2.1.5
+      # Says no to every new package version until someone wrote down why it is fine.
+      - run: cargo install --locked cargo-vet@0.10.5 && cargo vet --locked
 
   # Doesn't need Servo, so it finishes in minutes.
   sandbox:

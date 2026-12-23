@@ -19,7 +19,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             fs::write(folder.join(NOTE), serde_json::to_string_pretty(&note)?)?;
         }
         ["test-key", folder] => {
-            let keys = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519)?;
+            let keys = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::SlhDsa)?;
             fs::write(Path::new(folder).join("test.key"), keys.sk.to_box(None)?.into_string())?;
             println!("{}", keys.pk.to_base64());
         }

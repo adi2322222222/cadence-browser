@@ -1,7 +1,7 @@
 //! Finds new versions of Cadence and checks that they are genuine.
 //!
 //! Every release has three files at the same address: the setup program, a note about it
-//! (`update.json`) and the signature of the note (`update.json.minisig`). The key for the
+//! (`update.json`) and the signature of the note (`update.json.minisig2`). The key for the
 //! signature is kept away from the server that builds and offers the files. So someone who
 //! breaks into that server can keep a new version from people, but can't give them a false one.
 //!
@@ -21,7 +21,7 @@ use ureq::tls::{RootCerts, TlsConfig};
 use ureq::{Agent, Body};
 
 pub const NOTE: &str = "update.json";
-pub const SIGNATURE: &str = "update.json.minisig";
+pub const SIGNATURE: &str = "update.json.minisig2";
 pub const SETUP: &str = "cadence-setup.exe";
 
 /// How long to wait after a check that found nothing. Asking more often would tell the server more about when
