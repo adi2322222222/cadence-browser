@@ -6,6 +6,8 @@ use std::collections::hash_map::Entry;
 use hedgewren_core::{Position, Url, site};
 use hedgewren_engine::{Control, Download, Failure, Page};
 
+use crate::icon::Icon;
+
 /// How many of the latest requests the row of ticks can show.
 const REMEMBERED: usize = 2000;
 
@@ -157,6 +159,10 @@ pub struct Tab {
     pub page: Option<Page>,
     logs: PageLogs,
     pub crashed: bool,
+    /// The icon that the page in the tab has now.
+    pub icon: Option<Icon>,
+    /// The bookmark that opened this tab, until the person types another address.
+    pub opened_by: Option<Url>,
     /// The addresses in this tab that couldn't be loaded the last time.
     failures: HashMap<Url, Failure>,
     /// Files that websites sent and that the person hasn't decided about yet.
@@ -176,6 +182,7 @@ impl Tab {
     /// site answers.
     pub fn ask_for(&mut self, url: Url) {
         self.asked_for = Some((url, self.page_address()));
+        self.opened_by = None;
         self.crashed = false;
     }
 
@@ -231,6 +238,16 @@ impl Tab {
         self.page.is_some() && !self.crashed && self.failure().is_none()
     }
 
+    /// The icon, unless the browser shows a message in place of the page.
+    pub fn icon(&self) -> Option<&Icon> {
+        self.icon.as_ref().filter(|_| self.shows_page())
+    }
+
+    /// Whether this is the tab for a bookmark.
+    pub fn belongs_to(&self, bookmark: &Url) -> bool {
+        self.opened_by.as_ref() == Some(bookmark) || self.address().as_ref() == Some(bookmark)
+    }
+
     /// Whether the tab is still waiting for its first page.
     pub fn is_empty(&self) -> bool {
         self.page_address().is_none()
@@ -265,7 +282,7 @@ impl Tab {
 
     pub fn label(&self) -> String {
         if self.page.is_none() {
-            return "New tab".to_owned();
+            return "Start page".to_owned();
         }
         // Servo's own error page has a title too.
         if self.failure().is_none()

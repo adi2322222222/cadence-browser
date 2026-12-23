@@ -21,6 +21,7 @@ use winit::window::CursorIcon;
 use crate::Surface;
 use crate::clipboard::PageClipboard;
 use crate::find::{Finder, Found};
+use crate::icon::shrink;
 use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
 use crate::requests::{Outcome, Rules, answer, kind};
 
@@ -40,6 +41,12 @@ pub enum PageEvent {
     NewFrame,
     /// The title, address, history, cursor or loading state is different now.
     Changed,
+    /// The page has another icon, or none. See [`ICON_SIZE`](crate::ICON_SIZE).
+    Icon {
+        /// The page that it belongs to.
+        address: Option<Url>,
+        icon: Option<Vec<u8>>,
+    },
     Loaded,
     Crashed(String),
     /// The page starts to load another address.
@@ -433,6 +440,11 @@ impl WebViewDelegate for Listener {
 
     fn notify_page_title_changed(&self, _: WebView, _: Option<String>) {
         self.push(PageEvent::Changed);
+    }
+
+    fn notify_favicon_changed(&self, view: WebView) {
+        let address = self.shown.borrow().clone();
+        self.push(PageEvent::Icon { address, icon: view.favicon().and_then(|icon| shrink(&icon)) });
     }
 
     fn notify_url_changed(&self, _: WebView, url: Url) {

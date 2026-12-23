@@ -1,7 +1,7 @@
 //! Colours and lettering.
 //!
-//! The browser's own parts are deep green, a colour pages rarely use, so that nobody mistakes
-//! something a page draws for something the browser says. Gold means one thing only: blocked.
+//! The browser's own parts are pale green, a colour pages rarely use, so that nobody mistakes
+//! something a page draws for something the browser says. Dark gold means one thing only: blocked.
 
 use std::sync::Arc;
 
@@ -12,22 +12,18 @@ use egui::{
     Stroke, TextStyle, vec2,
 };
 
-/// Behind the tabs and the start page.
-pub const DEEP: Color32 = Color32::from_rgb(0x12, 0x33, 0x2D);
-/// The toolbar and the tab in front.
-pub const BAIZE: Color32 = Color32::from_rgb(0x1F, 0x4D, 0x45);
-/// Under the pointer.
-pub const LIFTED: Color32 = Color32::from_rgb(0x2E, 0x62, 0x58);
-/// Text on green, and the background of the address.
-pub const CHALK: Color32 = Color32::from_rgb(0xF1, 0xF6, 0xF2);
-/// Quiet text on green, and requests that went out.
-pub const MIST: Color32 = Color32::from_rgb(0xA9, 0xC8, 0xBE);
-/// Requests that were blocked.
-pub const BRASS: Color32 = Color32::from_rgb(0xF2, 0xB9, 0x50);
-/// Text on chalk.
+/// Behind everything that isn't a page.
+pub const MINT: Color32 = Color32::from_rgb(0xDF, 0xF1, 0xE3);
+/// Bookmarks, buttons, and what is under the pointer.
+pub const SHADE: Color32 = Color32::from_rgb(0xC9, 0xE2, 0xD1);
+/// Fields, menus and the tab in front.
+pub const PAPER: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+/// Text.
 pub const INK: Color32 = Color32::from_rgb(0x0F, 0x26, 0x21);
-/// Quiet text on chalk.
-pub const FADED: Color32 = Color32::from_rgb(0x55, 0x6E, 0x67);
+/// Quiet text, and requests that went out.
+pub const FADED: Color32 = Color32::from_rgb(0x4A, 0x63, 0x5B);
+/// Requests that were blocked.
+pub const BRASS: Color32 = Color32::from_rgb(0x7A, 0x52, 0x00);
 
 /// Atkinson Hyperlegible was made so that letters such as I, l and 1 can't be confused, which
 /// is what someone needs to notice a fake address.
@@ -65,7 +61,7 @@ pub fn apply(ctx: &Context) {
     ctx.set_fonts(fonts);
 
     ctx.options_mut(|options| options.zoom_with_keyboard = false);
-    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_theme(egui::Theme::Light);
     ctx.all_styles_mut(|style| {
         style.text_styles = [
             (TextStyle::Small, FontId::proportional(12.5)),
@@ -80,25 +76,25 @@ pub fn apply(ctx: &Context) {
         style.spacing.interact_size.y = 30.0;
 
         let visuals = &mut style.visuals;
-        visuals.panel_fill = DEEP;
-        visuals.window_fill = BAIZE;
-        visuals.window_stroke = Stroke::new(1.0, LIFTED);
+        visuals.panel_fill = MINT;
+        visuals.window_fill = PAPER;
+        visuals.window_stroke = Stroke::new(1.0, SHADE);
         visuals.window_corner_radius = CornerRadius::same(8);
         visuals.menu_corner_radius = CornerRadius::same(6);
-        visuals.extreme_bg_color = CHALK;
-        visuals.selection.bg_fill = MIST;
+        visuals.extreme_bg_color = PAPER;
+        visuals.selection.bg_fill = Color32::from_rgb(0x9F, 0xD3, 0xB4);
         visuals.selection.stroke = Stroke::new(1.0, INK);
-        visuals.hyperlink_color = MIST;
-        visuals.weak_text_color = Some(MIST);
+        visuals.hyperlink_color = FADED;
+        visuals.weak_text_color = Some(FADED);
         // A blinking cursor would redraw the window for as long as it is open.
         visuals.text_cursor.blink = false;
         visuals.text_cursor.stroke = Stroke::new(1.5, INK);
         let widgets = &mut visuals.widgets;
-        widget(&mut widgets.noninteractive, BAIZE, Stroke::new(1.0, LIFTED));
-        widget(&mut widgets.inactive, LIFTED, Stroke::NONE);
-        widget(&mut widgets.open, LIFTED, Stroke::NONE);
-        widget(&mut widgets.hovered, LIFTED, Stroke::new(1.0, MIST));
-        widget(&mut widgets.active, DEEP, Stroke::new(1.0, CHALK));
+        widget(&mut widgets.noninteractive, MINT, Stroke::new(1.0, SHADE));
+        widget(&mut widgets.inactive, SHADE, Stroke::NONE);
+        widget(&mut widgets.open, SHADE, Stroke::NONE);
+        widget(&mut widgets.hovered, SHADE, Stroke::new(1.0, FADED));
+        widget(&mut widgets.active, MINT, Stroke::new(1.0, INK));
     });
 }
 
@@ -106,7 +102,7 @@ fn widget(visuals: &mut WidgetVisuals, fill: Color32, border: Stroke) {
     visuals.bg_fill = fill;
     visuals.weak_bg_fill = fill;
     visuals.bg_stroke = border;
-    visuals.fg_stroke = Stroke::new(1.0, CHALK);
+    visuals.fg_stroke = Stroke::new(1.0, INK);
     visuals.corner_radius = CornerRadius::same(5);
     visuals.expansion = 0.0;
 }

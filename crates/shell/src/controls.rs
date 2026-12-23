@@ -11,7 +11,7 @@ use hedgewren_engine::{
     SelectElementOption, SelectElementOptionOrOptgroup, SimpleDialog,
 };
 
-use crate::look::{self, MIST};
+use crate::look::{self, FADED};
 
 /// Whether we can show this. The rest, such as choosing a file, is refused for now.
 pub fn is_supported(control: &Control) -> bool {
@@ -109,7 +109,7 @@ fn select(ctx: &Context, mut menu: SelectElement, origin: Pos2) -> Option<Select
             match item {
                 SelectElementOptionOrOptgroup::Option(item) => option(ui, item),
                 SelectElementOptionOrOptgroup::Optgroup { label, options } => {
-                    ui.label(RichText::new(label).small().color(MIST));
+                    ui.label(RichText::new(label).small().color(FADED));
                     options.iter().for_each(|item| option(ui, item));
                 }
             }

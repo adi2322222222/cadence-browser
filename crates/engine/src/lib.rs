@@ -5,6 +5,7 @@
 
 mod clipboard;
 mod find;
+mod icon;
 mod keys;
 mod page;
 mod page_process;
@@ -18,6 +19,7 @@ use std::rc::Rc;
 pub use find::Found;
 use hedgewren_core::Url;
 pub use hedgewren_gate::{Download, Failure, Progress};
+pub use icon::ICON_SIZE;
 pub use page::{Control, ControlId, Page, PageEvent};
 pub use page_process::{page_process_token, run_page_process};
 pub use requests::Rules;

@@ -1,4 +1,4 @@
-//! The browser's own parts of the window: tabs, buttons, the address, and the start page.
+//! The browser's own parts of the window: the sidebar, buttons, the address, and the start page.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -18,14 +18,13 @@ use winit::dpi::PhysicalSize;
 
 use crate::controls;
 use crate::downloads::{self, Downloads, State};
-use crate::look::{self, BAIZE, BRASS, CHALK, DEEP, FADED, INK, LIFTED, MIST};
+use crate::look::{self, BRASS, FADED, INK, MINT, PAPER, SHADE};
 use crate::memory::{Memory, Preset};
+use crate::sidebar::{Sidebar, sidebar_icon};
 use crate::start::StartPage;
 use crate::tab::{RequestLog, Tab};
 use crate::updates::Updates;
 
-const TAB_HEIGHT: f32 = 34.0;
-const TAB_WIDTH: std::ops::RangeInclusive<f32> = 84.0..=220.0;
 const BUTTON: f32 = 32.0;
 const FIELD_HEIGHT: f32 = 37.0;
 /// Room for about four files. The rest can be scrolled to.
@@ -38,9 +37,16 @@ const TIME_TO_READ: Duration = Duration::from_millis(700);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Open(Url),
+    /// Goes to the tab that this bookmark opened, or opens one.
+    OpenBookmark(Url),
+    OpenInNewTab(Url),
     NewTab,
     SelectTab(usize),
     CloseTab(usize),
+    GoToSpace(u32),
+    NewSpace,
+    ToggleSidebar,
+    Settings,
     Back,
     Forward,
     Reload,
@@ -83,16 +89,22 @@ pub struct Sources<'a> {
 pub struct Chrome {
     /// The person wants to close the window, but files are still arriving.
     pub wants_to_close: bool,
-    /// The text in the address field.
-    address: String,
-    error: Option<AddressError>,
-    wants_address: bool,
+    address: AddressField,
+    sidebar: Sidebar,
     letters: look::MoreLetters,
     start: StartPage,
     questions: Questions,
     /// Where the page goes, in egui's units.
     page_area: Rect,
     find: FindBar,
+}
+
+/// The field for an address or a search. There is only one, on the start page or above the page.
+#[derive(Default)]
+pub struct AddressField {
+    text: String,
+    error: Option<AddressError>,
+    wants_keyboard: bool,
 }
 
 /// The files that the tab in front offers, and since when.
@@ -124,9 +136,8 @@ impl Default for Chrome {
     fn default() -> Self {
         Self {
             wants_to_close: false,
-            address: String::new(),
-            error: None,
-            wants_address: false,
+            address: AddressField::default(),
+            sidebar: Sidebar::default(),
             letters: look::MoreLetters::default(),
             start: StartPage::default(),
             questions: Questions { files: Vec::new(), asked: Instant::now() },
@@ -160,7 +171,18 @@ impl Chrome {
 
     /// Puts the cursor in the address field the next time the window is drawn.
     pub fn go_to_address(&mut self) {
-        self.wants_address = true;
+        self.address.wants_keyboard = true;
+    }
+
+    pub fn toggle_sidebar(&mut self, window_width: f32) {
+        self.sidebar.toggle(window_width);
+    }
+
+    /// Asks for the name of the space the next time the window is drawn.
+    pub fn name_space(&mut self) {
+        // A new tab would send what the person types to the address.
+        self.address.wants_keyboard = false;
+        self.sidebar.ask_for_name();
     }
 
     /// Opens the field for finding text, with what was in it the last time. Returns that.
@@ -188,84 +210,29 @@ impl Chrome {
         sources: &Sources,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
-        self.tab_strip(root, tabs, sources.updates, &mut actions);
+        if self.sidebar.is_shown(root.ctx().content_rect().width()) {
+            let Self { sidebar, letters, .. } = self;
+            sidebar.show(root, tabs, memory, sources.updates, letters, &mut actions);
+        }
+        let space = tabs.space();
         if let Some(tab) = tabs.front_mut() {
-            self.toolbar(root, tab, memory, &mut actions);
+            self.toolbar(root, tab, space, memory, &mut actions);
             self.files(root, tab, sources.downloads, &mut actions);
             self.page(root, tab, memory, sources, &mut actions);
         }
         actions
     }
 
-    fn tab_strip(
+    fn toolbar(
         &mut self,
         root: &mut Ui,
-        tabs: &Tabs<Tab>,
-        updates: &Updates,
+        tab: &Tab,
+        space: u32,
+        memory: &Memory,
         actions: &mut Vec<Action>,
     ) {
         let frame =
-            Frame::new().fill(DEEP).inner_margin(Margin { left: 8, right: 8, top: 6, bottom: 0 });
-        Panel::top("tabs").frame(frame).show_separator_line(false).resizable(false).show(
-            root,
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                if let Some(update) = updates.ready() {
-                    let button = Panel::right("update").frame(Frame::NONE);
-                    button.show_separator_line(false).exact_size(72.0).show(ui, |ui| {
-                        ui.add_space(1.0);
-                        let help = format!(
-                            "Hedgewren {} is ready. It is installed when you close the window. This \
-                             button closes it now, with all tabs, and opens the new version.",
-                            update.version
-                        );
-                        if ui.button("Update").on_hover_text(help).clicked() {
-                            actions.push(Action::Update);
-                        }
-                    });
-                }
-                let space = (ui.available_width() - BUTTON) / tabs.len().max(1) as f32 - 2.0;
-                let width = space.clamp(*TAB_WIDTH.start(), *TAB_WIDTH.end());
-                ScrollArea::horizontal()
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            for (index, tab) in tabs.iter().enumerate() {
-                                let label = tab.label();
-                                self.letters.load_for(ui.ctx(), &label);
-                                let front = index == tabs.front_index();
-                                show_tab(ui, index, tab, &label, front, width, actions);
-                            }
-                            let new = icon_button(
-                                ui,
-                                "New tab (Ctrl+T)",
-                                true,
-                                |painter, center, color| {
-                                    let stroke = Stroke::new(1.6, color);
-                                    painter.hline(
-                                        center.x - 5.5..=center.x + 5.5,
-                                        center.y,
-                                        stroke,
-                                    );
-                                    painter.vline(
-                                        center.x,
-                                        center.y - 5.5..=center.y + 5.5,
-                                        stroke,
-                                    );
-                                },
-                            );
-                            if new.clicked() {
-                                actions.push(Action::NewTab);
-                            }
-                        });
-                    });
-            },
-        );
-    }
-
-    fn toolbar(&mut self, root: &mut Ui, tab: &Tab, memory: &Memory, actions: &mut Vec<Action>) {
-        let frame =
-            Frame::new().fill(BAIZE).inner_margin(Margin { left: 8, right: 8, top: 7, bottom: 0 });
+            Frame::new().fill(MINT).inner_margin(Margin { left: 8, right: 8, top: 7, bottom: 0 });
         Panel::top("toolbar").frame(frame).show_separator_line(false).resizable(false).show(
             root,
             |ui| {
@@ -273,7 +240,16 @@ impl Chrome {
                 ui.spacing_mut().interact_size.y = FIELD_HEIGHT;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
+                    if icon_button(ui, "Sidebar (F9)", true, sidebar_icon).clicked() {
+                        actions.push(Action::ToggleSidebar);
+                    }
                     let page = tab.page.as_ref();
+                    if page.is_none() {
+                        // The start page has the address, and there is nowhere to go back to. The
+                        // row stays, so that a page has its final size before it opens.
+                        ui.add_space(ui.available_width());
+                        return;
+                    }
                     let back = page.is_some_and(|page| page.can_go_back());
                     if icon_button(ui, "Back (Alt+Left)", back, |p, c, color| {
                         chevron(p, c, -1.0, color)
@@ -312,7 +288,7 @@ impl Chrome {
                         ui.add_space(8.0);
                         if let Some(address) = tab.address() {
                             let (name, icon): (_, fn(&Painter, Pos2, Color32)) =
-                                if memory.contents().has_bookmark(&address) {
+                                if memory.contents().has_bookmark(space, &address) {
                                     ("Remove from bookmarks (Ctrl+D)", full_ribbon)
                                 } else {
                                     ("Add to bookmarks (Ctrl+D)", empty_ribbon)
@@ -326,12 +302,14 @@ impl Chrome {
                             ui.add_space(2.0);
                         }
                         let search = memory.contents().search;
-                        self.address_field(ui, tab, search, actions);
+                        self.address.show(ui, Some(tab), search, actions);
                     });
                 });
                 let (row, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 15.0), Sense::hover());
-                ticks(ui.painter(), row, tab.requests().latest(), 4.0);
+                if tab.page.is_some() {
+                    ticks(ui.painter(), row, tab.requests().latest(), 4.0);
+                }
             },
         );
     }
@@ -352,7 +330,7 @@ impl Chrome {
         if !can_answer {
             root.ctx().request_repaint_after(wait);
         }
-        let frame = Frame::new().fill(DEEP).inner_margin(Margin::symmetric(16, 8));
+        let frame = Frame::new().fill(MINT).inner_margin(Margin::symmetric(16, 8));
         Panel::top("files").frame(frame).show_separator_line(true).resizable(false).show(
             root,
             |ui| {
@@ -363,7 +341,7 @@ impl Chrome {
                             format!("Hedgewren closes as soon as these {count} files are here.")
                         }
                     };
-                    file_row(ui, &[RichText::new(text).color(CHALK)], |ui| {
+                    file_row(ui, &[RichText::new(text).color(INK)], |ui| {
                         if ui.button("Close now").clicked() {
                             actions.push(Action::CloseNow);
                         }
@@ -387,67 +365,6 @@ impl Chrome {
         );
     }
 
-    fn address_field(&mut self, ui: &mut Ui, tab: &Tab, search: Search, actions: &mut Vec<Action>) {
-        let id = Id::new("address");
-        let editing = ui.memory(|memory| memory.has_focus(id));
-        let current = tab.address();
-        if !editing && self.error.is_none() {
-            self.address = current.as_ref().map_or_else(String::new, ToString::to_string);
-        }
-        let known_site = current.as_ref().and_then(site).map(str::to_owned);
-        let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
-            let job = address_text(text.as_str(), known_site.as_deref().filter(|_| !editing));
-            ui.fonts_mut(|fonts| fonts.layout_job(job))
-        };
-        let frame = Frame::new()
-            .fill(CHALK)
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(12, 7))
-            .stroke(Stroke::new(2.0, if editing { MIST } else { CHALK }));
-        ui.visuals_mut().weak_text_color = Some(FADED);
-        let field = TextEdit::singleline(&mut self.address)
-            .id(id)
-            .hint_text("Search or type an address")
-            .frame(frame)
-            .desired_width(f32::INFINITY)
-            .layouter(&mut layouter);
-        let output = field.show(ui);
-        let response = output.response.response;
-        response.widget_info(|| WidgetInfo::text_edit(true, "", &self.address, "Address"));
-
-        if std::mem::take(&mut self.wants_address) {
-            response.request_focus();
-        }
-        if response.gained_focus() {
-            select_everything(ui, id, &self.address);
-        }
-        if response.changed() {
-            self.error = None;
-        }
-        if response.lost_focus() {
-            self.error = None;
-            if ui.input(|input| input.key_pressed(Key::Enter)) {
-                match parse_address(&self.address, search) {
-                    Ok(url) => actions.push(Action::Open(url)),
-                    Err(AddressError::Empty) => {}
-                    Err(error) => {
-                        self.error = Some(error);
-                        self.wants_address = true;
-                    }
-                }
-            } else if ui.input(|input| input.key_pressed(Key::Escape)) {
-                actions.push(Action::LeaveAddress);
-            }
-        }
-        if let Some(error) = self.error {
-            egui::Popup::from_response(&response)
-                .id(id.with("error"))
-                .open(true)
-                .gap(6.0)
-                .show(|ui| ui.label(error.to_string()));
-        }
-    }
-
     fn page(
         &mut self,
         root: &mut Ui,
@@ -459,7 +376,7 @@ impl Chrome {
         let scale = root.ctx().pixels_per_point();
         self.page_area = root.available_rect_before_wrap();
         if memory.contents().preset == Preset::Strict {
-            root.painter().rect_filled(self.page_area, 0.0, DEEP);
+            root.painter().rect_filled(self.page_area, 0.0, MINT);
             self.page_area = rounded(self.page_area, scale);
         }
         if let Some(trouble) = Trouble::with(tab) {
@@ -467,7 +384,7 @@ impl Chrome {
             return;
         }
         let Some(page) = &tab.page else {
-            self.start.show(root, memory, sources, actions);
+            self.start.show(root, memory, sources, &mut self.address, actions);
             return;
         };
 
@@ -501,6 +418,78 @@ impl Chrome {
     }
 }
 
+impl AddressField {
+    /// Shows the field, large on the start page and small above a page.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        tab: Option<&Tab>,
+        search: Search,
+        actions: &mut Vec<Action>,
+    ) {
+        let id = Id::new("address");
+        let editing = ui.memory(|memory| memory.has_focus(id));
+        let current = tab.and_then(Tab::address);
+        let is_large = tab.is_none();
+        if !editing && self.error.is_none() {
+            self.text = current.as_ref().map_or_else(String::new, ToString::to_string);
+        }
+        let known_site = current.as_ref().and_then(site).map(str::to_owned);
+        let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
+            let job = address_text(text.as_str(), known_site.as_deref().filter(|_| !editing));
+            ui.fonts_mut(|fonts| fonts.layout_job(job))
+        };
+        let (corners, margin) = if is_large { (14, (18, 14)) } else { (8, (12, 7)) };
+        let frame = Frame::new()
+            .fill(PAPER)
+            .corner_radius(CornerRadius::same(corners))
+            .inner_margin(Margin::symmetric(margin.0, margin.1))
+            .stroke(Stroke::new(1.5, if editing { FADED } else { PAPER }));
+        ui.visuals_mut().weak_text_color = Some(FADED);
+        let field = TextEdit::singleline(&mut self.text)
+            .id(id)
+            .hint_text("Search or type an address")
+            .frame(frame)
+            .desired_width(f32::INFINITY)
+            .layouter(&mut layouter);
+        let output = field.show(ui);
+        let response = output.response.response;
+        response.widget_info(|| WidgetInfo::text_edit(true, "", &self.text, "Address"));
+
+        if std::mem::take(&mut self.wants_keyboard) {
+            response.request_focus();
+        }
+        if response.gained_focus() {
+            select_everything(ui, id, &self.text);
+        }
+        if response.changed() {
+            self.error = None;
+        }
+        if response.lost_focus() {
+            self.error = None;
+            if ui.input(|input| input.key_pressed(Key::Enter)) {
+                match parse_address(&self.text, search) {
+                    Ok(url) => actions.push(Action::Open(url)),
+                    Err(AddressError::Empty) => {}
+                    Err(error) => {
+                        self.error = Some(error);
+                        self.wants_keyboard = true;
+                    }
+                }
+            } else if ui.input(|input| input.key_pressed(Key::Escape)) {
+                actions.push(Action::LeaveAddress);
+            }
+        }
+        if let Some(error) = self.error {
+            egui::Popup::from_response(&response)
+                .id(id.with("error"))
+                .open(true)
+                .gap(6.0)
+                .show(|ui| ui.label(error.to_string()));
+        }
+    }
+}
+
 impl FindBar {
     fn show(&mut self, ctx: &Context, page: Rect, found: Option<Found>, actions: &mut Vec<Action>) {
         let area = egui::Area::new(Id::new("find"))
@@ -508,7 +497,7 @@ impl FindBar {
             .pivot(egui::Align2::RIGHT_TOP)
             .fixed_pos(page.right_top() + vec2(-16.0, 0.0));
         let corners = CornerRadius { nw: 0, ne: 0, sw: 7, se: 7 };
-        let frame = Frame::new().fill(BAIZE).corner_radius(corners).inner_margin(8);
+        let frame = Frame::new().fill(MINT).corner_radius(corners).inner_margin(8);
         let area = area.show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.spacing_mut().interact_size.y = BUTTON;
@@ -525,7 +514,7 @@ impl FindBar {
                     ui.allocate_ui_with_layout(
                         place,
                         egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-                        |ui| ui.label(RichText::new(count).color(CHALK)),
+                        |ui| ui.label(RichText::new(count).color(INK)),
                     );
                     let can_move = found.is_some_and(|found| found.total > 0);
                     let up = |p: &Painter, c, color| vertical_chevron(p, c, 1.0, color);
@@ -548,7 +537,7 @@ impl FindBar {
     fn field(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let id = Id::new("find text");
         let frame = Frame::new()
-            .fill(CHALK)
+            .fill(PAPER)
             .corner_radius(CornerRadius::same(5))
             .inner_margin(Margin::symmetric(9, 5));
         ui.visuals_mut().weak_text_color = Some(FADED);
@@ -580,66 +569,11 @@ impl FindBar {
 }
 
 /// Selects the text of a field, so that typing replaces it.
-fn select_everything(ui: &Ui, id: Id, text: &str) {
+pub fn select_everything(ui: &Ui, id: Id, text: &str) {
     let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
     let everything = CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()));
     state.cursor.set_char_range(Some(everything));
     state.store(ui.ctx(), id);
-}
-
-fn show_tab(
-    ui: &mut Ui,
-    index: usize,
-    tab: &Tab,
-    label: &str,
-    front: bool,
-    width: f32,
-    actions: &mut Vec<Action>,
-) {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, TAB_HEIGHT), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, front, label));
-    let close_center = pos2(rect.right() - 17.0, rect.center().y);
-    let close_rect = Rect::from_center_size(close_center, vec2(20.0, 20.0));
-    let close = ui.interact(close_rect, response.id.with("close"), Sense::click());
-    close.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("Close {label}")));
-    let under_pointer = response.hovered() || close.hovered();
-
-    let fill = match (front, under_pointer) {
-        (true, _) => BAIZE,
-        (false, true) => LIFTED,
-        (false, false) => Color32::TRANSPARENT,
-    };
-    let corners = CornerRadius { nw: 7, ne: 7, sw: 0, se: 0 };
-    let painter = ui.painter();
-    painter.rect_filled(rect, corners, fill);
-    focus_ring(ui, &response, rect);
-    focus_ring(ui, &close, close_rect);
-
-    let color = if front { CHALK } else { MIST };
-    let mut job = LayoutJob::simple_singleline(label.to_owned(), FontId::proportional(13.5), color);
-    let right = if front || under_pointer { close_rect.left() - 4.0 } else { rect.right() - 12.0 };
-    job.wrap.max_width = right - rect.left() - 12.0;
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let text = ui.fonts_mut(|fonts| fonts.layout_job(job));
-    let position = pos2(rect.left() + 12.0, rect.center().y - text.size().y / 2.0);
-    let shown = if tab.is_loading() && !front { color.gamma_multiply(0.6) } else { color };
-    painter.galley_with_override_text_color(position, text, shown);
-
-    if front || under_pointer {
-        if close.hovered() {
-            painter.rect_filled(close_rect, 4.0, if front { LIFTED } else { DEEP });
-        }
-        cross(painter, close_center, color);
-    }
-    if front {
-        response.scroll_to_me(None);
-    }
-    if close.clicked() || response.middle_clicked() {
-        actions.push(Action::CloseTab(index));
-    } else if response.on_hover_text(label).clicked() {
-        actions.push(Action::SelectTab(index));
-    }
 }
 
 /// The part of the window that a page gets with the strict preset. Many people have the same one,
@@ -673,7 +607,7 @@ fn fast_scripts(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut Vec<Acti
     popup.show(|ui| {
         let title = if is_on { "on" } else { "off" };
         let title = format!("Faster scripts are {title} for {site}");
-        ui.label(RichText::new(title).family(look::strong()).color(CHALK));
+        ui.label(RichText::new(title).family(look::strong()).color(INK));
         ui.label(
             "Games, editors and other heavy pages need them to run well, and some don't work \
              without them. They also give an attacker more to work with, so turn them on only for \
@@ -695,7 +629,7 @@ fn fast_scripts(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut Vec<Acti
 
 /// How many requests of this page were ads or trackers.
 fn blocked_count(ui: &mut Ui, requests: &RequestLog) {
-    let color = if requests.blocked > 0 { BRASS } else { MIST };
+    let color = if requests.blocked > 0 { BRASS } else { FADED };
     let text = RichText::new(format!("{} blocked", requests.blocked)).color(color);
     ui.label(text).on_hover_text(match requests.blocked {
         0 => format!(
@@ -711,9 +645,9 @@ fn blocked_count(ui: &mut Ui, requests: &RequestLog) {
 }
 
 /// One tick for every request, in order: up if it was sent, down and gold if it was blocked.
-pub fn ticks(painter: &Painter, row: Rect, requests: &[bool], spacing: f32) {
+fn ticks(painter: &Painter, row: Rect, requests: &[bool], spacing: f32) {
     let middle = row.center().y;
-    painter.hline(row.x_range(), middle, Stroke::new(1.0, LIFTED));
+    painter.hline(row.x_range(), middle, Stroke::new(1.0, SHADE));
     let spacing = spacing.min(row.width() / requests.len().max(1) as f32).max(1.0);
     let shown = (row.width() / spacing) as usize;
     let latest = &requests[requests.len().saturating_sub(shown)..];
@@ -723,7 +657,7 @@ pub fn ticks(painter: &Painter, row: Rect, requests: &[bool], spacing: f32) {
         if *blocked {
             painter.vline(x, middle..=row.bottom() - 1.0, Stroke::new(width, BRASS));
         } else {
-            painter.vline(x, row.top() + 2.0..=middle, Stroke::new(width, MIST));
+            painter.vline(x, row.top() + 2.0..=middle, Stroke::new(width, FADED));
         }
     }
 }
@@ -756,9 +690,9 @@ fn show_offer(
     let sender = downloads::short(&sender);
     let size = offer.size.map_or_else(String::new, |size| format!("({})", downloads::size(size)));
     let text = [
-        RichText::new(format!("{sender} wants to give you the file")).color(MIST),
-        RichText::new(downloads::short(&offer.name)).family(look::strong()).color(CHALK),
-        RichText::new(size).color(MIST),
+        RichText::new(format!("{sender} wants to give you the file")).color(FADED),
+        RichText::new(downloads::short(&offer.name)).family(look::strong()).color(INK),
+        RichText::new(size).color(FADED),
     ];
     let is_program = is_program(&offer.name);
     file_row(ui, &text, |ui| {
@@ -775,7 +709,7 @@ fn show_offer(
             "This is a program. Once you open it, it can do anything on this computer, so save it \
              only if you trust {sender}."
         );
-        ui.label(RichText::new(warning).color(CHALK));
+        ui.label(RichText::new(warning).color(INK));
         ui.add_space(4.0);
     }
 }
@@ -798,8 +732,8 @@ fn show_file(ui: &mut Ui, index: usize, item: &downloads::Item, actions: &mut Ve
         State::Failed(why) => format!("isn't saved. {why}"),
     };
     let text = [
-        RichText::new(downloads::short(&item.name)).family(look::strong()).color(CHALK),
-        RichText::new(state).color(MIST),
+        RichText::new(downloads::short(&item.name)).family(look::strong()).color(INK),
+        RichText::new(state).color(FADED),
     ];
     file_row(ui, &text, |ui| match &item.state {
         State::Arriving(_) => {
@@ -870,7 +804,7 @@ impl Trouble {
                 ),
             ),
         };
-        CentralPanel::default().frame(Frame::new().fill(DEEP).inner_margin(48)).show(root, |ui| {
+        CentralPanel::default().frame(Frame::new().fill(MINT).inner_margin(48)).show(root, |ui| {
             ui.vertical(|ui| {
                 ui.set_max_width(620.0);
                 ui.heading(title);
@@ -909,7 +843,7 @@ fn show_status(ui: &Ui, area: Rect, status: &str) {
     let rect = Rect::from_min_size(area.left_bottom() - vec2(0.0, size.y), size);
     let layer = egui::LayerId::new(egui::Order::Foreground, Id::new("status"));
     let painter = ui.ctx().layer_painter(layer);
-    painter.rect_filled(rect, CornerRadius { ne: 6, ..CornerRadius::ZERO }, CHALK);
+    painter.rect_filled(rect, CornerRadius { ne: 6, ..CornerRadius::ZERO }, PAPER);
     painter.galley(rect.min + vec2(10.0, 5.0), text, INK);
 }
 
@@ -937,7 +871,7 @@ fn address_text(text: &str, site: Option<&str>) -> LayoutJob {
     job
 }
 
-fn icon_button(
+pub fn icon_button(
     ui: &mut Ui,
     name: &str,
     enabled: bool,
@@ -947,17 +881,17 @@ fn icon_button(
     let (rect, response) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), sense);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
     if enabled && response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, LIFTED);
+        ui.painter().rect_filled(rect, 6.0, SHADE);
     }
     focus_ring(ui, &response, rect);
-    let color = if enabled { CHALK } else { MIST.gamma_multiply(0.45) };
+    let color = if enabled { INK } else { FADED.gamma_multiply(0.45) };
     draw(ui.painter(), rect.center(), color);
     response.on_hover_text(name)
 }
 
 pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
     if response.has_focus() {
-        let stroke = Stroke::new(2.0, CHALK);
+        let stroke = Stroke::new(2.0, INK);
         ui.painter().rect_stroke(rect, 6.0, stroke, egui::StrokeKind::Inside);
     }
 }
@@ -975,7 +909,7 @@ fn vertical_chevron(painter: &Painter, center: Pos2, direction: f32, color: Colo
     painter.add(Shape::line(points, Stroke::new(1.8, color)));
 }
 
-fn cross(painter: &Painter, center: Pos2, color: Color32) {
+pub fn cross(painter: &Painter, center: Pos2, color: Color32) {
     for side in [-1.0, 1.0] {
         let corner = vec2(3.6, 3.6 * side);
         painter.line_segment([center - corner, center + corner], Stroke::new(1.4, color));
@@ -1050,8 +984,11 @@ fn leave_icon(painter: &Painter, center: Pos2, color: Color32) {
 pub fn wants_pointer(ctx: &Context, chrome: &Chrome, tab: Option<&Tab>, position: Pos2) -> bool {
     let page_shown = tab.is_some_and(Tab::shows_page);
     let covered = tab.is_some_and(|tab| !tab.controls.is_empty()) || ctx.any_popup_open();
+    // Someone who makes the sidebar wider drags its edge across the page.
+    let dragging = ctx.dragged_id().is_some();
     !page_shown
         || covered
+        || dragging
         || !chrome.page_area.contains(position)
         || chrome.find.area.contains(position)
 }

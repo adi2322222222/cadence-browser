@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 adblock = "0.14"
+base64 = "0.22"
 hedgewren-blocker = { path = "crates/blocker" }
 hedgewren-core = { path = "crates/core" }
 hedgewren-engine = { path = "crates/engine" }
