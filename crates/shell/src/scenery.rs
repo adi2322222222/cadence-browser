@@ -322,10 +322,12 @@ mod tests {
         let mut scenery = Scenery::default();
         let ctx = Context::default();
         let mut show = |scene| {
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 400.0));
                 scenery.show(ui.painter(), area, scene, Inks::Moss.colours(false));
             });
+            // Nobody draws here, and egui wants to hear that this is on purpose.
+            output.textures_delta.clear();
             scenery.shown.as_ref().unwrap().change.is_some()
         };
         assert!(!show(0));
