@@ -18,27 +18,41 @@ const NEXT_PIECE: char = '\u{ffff}';
 /// Between two paragraphs or lines. No match crosses this.
 const NEXT_LINE: char = '\u{fffe}';
 
-/// Lists every piece of text that can be seen, with `null` between two paragraphs or lines.
+/// Lists every piece of text that can be seen, with `null` between two paragraphs or lines. Frames
+/// of the same website count as part of the page. The browser can't look into others from here.
 const LIST: &str = "
     const list = [], shown = new Map(), lines = new Map();
+    const styleOf = element => element.ownerDocument.defaultView.getComputedStyle(element);
+    const frameOf = element => element.ownerDocument.defaultView.frameElement;
     const isShown = element => {
         if (!shown.has(element)) shown.set(element, element.localName !== 'textarea'
             && element.getClientRects().length > 0
-            && getComputedStyle(element).visibility === 'visible');
+            && styleOf(element).visibility === 'visible');
         return shown.get(element);
     };
     const line = element => {
         if (!lines.has(element)) lines.set(element,
-            element.parentElement && getComputedStyle(element).display === 'inline'
+            element.parentElement && styleOf(element).display === 'inline'
                 ? line(element.parentElement) : element);
         return lines.get(element);
     };
-    if (document.body) {
-        const everything = document.createTreeWalker(document.body, 5);
+    // How far the frames around an element move it down in the window.
+    const offset = element => {
+        const frame = frameOf(element);
+        return frame ? frame.getBoundingClientRect().top + frame.clientTop + offset(frame) : 0;
+    };
+    const look = page => {
+        if (!page.body) return;
+        const everything = page.createTreeWalker(page.body, 5);
         let last;
         for (let node; node = everything.nextNode();) {
             if (node.nodeType !== 3) {
                 if (node.localName === 'br') list.push(null);
+                if (node.localName === 'iframe' && node.contentDocument && isShown(node)) {
+                    list.push(null);
+                    look(node.contentDocument);
+                    last = null;
+                }
                 continue;
             }
             const parent = node.parentElement;
@@ -47,7 +61,8 @@ const LIST: &str = "
             last = line(parent);
             list.push(node);
         }
-    }";
+    };
+    look(document);";
 
 /// Sends the text, and the number of the first piece that isn't scrolled out of sight.
 const SEND: &str = "
@@ -60,7 +75,7 @@ const SEND: &str = "
         text += node.data + '\\uffff';
         if (first === null && node.parentElement !== looked) {
             looked = node.parentElement;
-            if (looked.getBoundingClientRect().bottom > 0) first = count;
+            if (looked.getBoundingClientRect().bottom + offset(looked) > 0) first = count;
         }
         count++;
     }
@@ -73,7 +88,11 @@ const SELECT: &str = "
     if (nodes.length !== last + 1 - first
         || expected.some((code, index) => text.charCodeAt(start + index) !== code)) return false;
     const node = nodes[0];
-    getSelection().setBaseAndExtent(node, start, nodes[nodes.length - 1], end);
+    const page = node.ownerDocument;
+    // Another frame may still show the match before.
+    for (const other of new Set(list.map(node => node?.ownerDocument)))
+        if (other && other !== page) other.getSelection().removeAllRanges();
+    page.getSelection().setBaseAndExtent(node, start, nodes[nodes.length - 1], end);
     // Servo knows where elements are but not where text is. So this measures the text between the
     // blocks around it, and takes every letter to need the same space.
     const isBlock = other => other.nodeType === 1 && line(other) === other && isShown(other);
@@ -82,28 +101,35 @@ const SELECT: &str = "
     let before = start, after = node.length - start;
     for (; above && !isBlock(above); above = above.previousSibling) before += length(above);
     for (; below && !isBlock(below); below = below.nextSibling) after += length(below);
-    const isScroller = element => element !== document.body
+    const isScroller = element => element !== element.ownerDocument.body
         && element.scrollHeight > element.clientHeight
-        && ['auto', 'scroll'].includes(getComputedStyle(element).overflowY);
+        && ['auto', 'scroll'].includes(styleOf(element).overflowY);
     const middle = () => {
         const parent = node.parentElement, around = parent.getBoundingClientRect();
         const highest = isScroller(parent) ? around.top - parent.scrollTop : around.top;
         const lowest = isScroller(parent) ? highest + parent.scrollHeight : around.bottom;
         const top = above ? above.getBoundingClientRect().bottom : highest;
         const bottom = below ? below.getBoundingClientRect().top : lowest;
-        return top + (bottom - top) * (before + 0.5) / (before + after);
+        return offset(parent) + top + (bottom - top) * (before + 0.5) / (before + after);
     };
     const show = (scroller, top, bottom) => {
         const place = middle(), edge = Math.min(40, (bottom - top) / 4);
         if (place < top + edge || place > bottom - edge)
             scroller.scrollBy({ top: place - (top + bottom) / 2, behavior: 'instant' });
     };
-    for (let outer = node.parentElement; outer !== document.body; outer = outer.parentElement) {
-        if (!isScroller(outer)) continue;
-        const { top, bottom } = outer.getBoundingClientRect();
-        show(outer, top, bottom);
+    for (let outer = node.parentElement; outer;) {
+        if (isScroller(outer)) {
+            const { top, bottom } = outer.getBoundingClientRect(), down = offset(outer);
+            show(outer, top + down, bottom + down);
+        }
+        if (outer !== outer.ownerDocument.body) {
+            outer = outer.parentElement;
+            continue;
+        }
+        const view = outer.ownerDocument.defaultView, down = offset(outer);
+        show(view, down, down + view.innerHeight);
+        outer = view.frameElement;
     }
-    show(window, 0, innerHeight);
     return true;";
 
 /// How many matches there are and which one is selected, counted from 1. Zero means none.
@@ -122,6 +148,8 @@ pub(crate) struct Finder {
     current: Cell<usize>,
     /// When we asked the page for its text, until it answers.
     asked: Cell<Option<Instant>>,
+    /// How many matches to go on, or back, once the page has sent its text.
+    steps: Cell<isize>,
     /// Whether the text turned out to be old when we wanted to show a match in it.
     is_old: Cell<bool>,
     answers: Rc<RefCell<Vec<Answer>>>,
@@ -138,19 +166,24 @@ impl Finder {
     /// Looks for `text` from the current match on, or from the top of what the person sees.
     pub fn find(&self, view: &WebView, text: &str) {
         *self.wanted.borrow_mut() = text.to_owned();
-        let is_fresh = matches!(&*self.text.borrow(), Some((when, _)) if when.elapsed() < FRESH);
-        if is_fresh { self.search(view) } else { self.ask(view) }
+        self.steps.set(0);
+        self.search_fresh(view);
     }
 
     /// Goes to the next match, or to the one before.
     pub fn step(&self, view: &WebView, forward: bool) {
-        let total = self.matches.borrow().len();
-        if total == 0 {
-            return self.ask(view);
+        if self.matches.borrow().is_empty() {
+            // There may be one by now.
+            self.text.take();
         }
-        let step = if forward { 1 } else { total - 1 };
-        self.current.set((self.current.get() + step) % total);
-        self.select(view);
+        self.steps.set(self.steps.get() + if forward { 1 } else { -1 });
+        self.search_fresh(view);
+    }
+
+    /// Searches in the text that we have, or first asks for it again.
+    fn search_fresh(&self, view: &WebView) {
+        let is_fresh = matches!(&*self.text.borrow(), Some((when, _)) if when.elapsed() < FRESH);
+        if is_fresh { self.search(view) } else { self.ask(view) }
     }
 
     /// Forgets the page, because another one takes its place.
@@ -159,11 +192,12 @@ impl Finder {
         self.matches.take();
         self.asked.take();
         self.current.set(0);
+        self.steps.set(0);
     }
 
-    /// Nothing as long as the page hasn't answered.
+    /// Nothing as long as the page hasn't sent its text for the first time.
     pub fn found(&self) -> Option<Found> {
-        if self.asked.get().is_some() {
+        if self.asked.get().is_some() && self.text.borrow().is_none() {
             return None;
         }
         let total = self.matches.borrow().len();
@@ -223,10 +257,11 @@ impl Finder {
             .map_or((text.first_in_sight, 0), |current| current.start);
         *matches = text.find(&self.wanted.borrow());
         let current = matches.iter().position(|other| other.start >= from).unwrap_or(0);
-        self.current.set(current);
-        let is_empty = matches.is_empty();
+        let (steps, total) = (self.steps.take(), matches.len());
         drop(matches);
-        if !is_empty {
+        if total > 0 {
+            let current = (current as isize + steps).rem_euclid(total as isize);
+            self.current.set(current as usize);
             self.select(view);
         }
     }
