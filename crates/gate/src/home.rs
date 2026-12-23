@@ -39,8 +39,16 @@ impl Names {
         self.0.insert(key(name).to_owned(), name_now);
     }
 
-    fn fresh(&self, name: &str, now: Instant) -> Option<&Name> {
-        self.0.get(key(name)).filter(|name| now.duration_since(name.looked_up) < FRESH)
+    fn is_known(&self, name: &str) -> bool {
+        self.0.contains_key(key(name))
+    }
+
+    fn is_outdated(&self, name: &str, now: Instant) -> bool {
+        self.0.get(key(name)).is_some_and(|name| now.duration_since(name.looked_up) >= FRESH)
+    }
+
+    fn leads_home(&self, name: &str) -> bool {
+        self.0.get(key(name)).is_some_and(|name| name.leads_home)
     }
 
     fn is_from_home(&self, name: &str) -> bool {
@@ -53,27 +61,32 @@ pub fn learn(name: &str, addresses: &[IpAddr]) {
     names(|names| names.learn(name, addresses, Instant::now()));
 }
 
-/// The name to look up before anyone can say who may send `request`, or `None` if that is clear.
+/// The name in the address of `request`, if the browser never looked it up. Until it does, nobody
+/// can say whether the request leads home.
 pub fn unknown_name(request: &Request) -> Option<String> {
+    name(request).filter(|name| !names(|names| names.is_known(name)))
+}
+
+/// The name in the address of `request`, if the browser looked it up too long ago.
+pub fn outdated_name(request: &Request) -> Option<String> {
+    name(request).filter(|name| names(|names| names.is_outdated(name, Instant::now())))
+}
+
+/// The name in the address of `request`, if the address alone doesn't say where it leads.
+fn name(request: &Request) -> Option<String> {
     let url = request.current_url();
     if !matches!(url.scheme(), "http" | "https" | "ws" | "wss") {
         return None;
     }
-    let host = url.host()?.to_owned();
-    match &host {
-        Host::Domain(name) if !is_nearby(&host) => {
-            let is_known = names(|names| names.fresh(name, Instant::now()).is_some());
-            (!is_known).then(|| name.clone())
-        }
+    match url.host()?.to_owned() {
+        Host::Domain(name) if !is_nearby(&Host::Domain(name.clone())) => Some(name),
         _ => None,
     }
 }
 
 /// Whether a request for this host reaches something at home, as far as the browser knows.
 pub(crate) fn leads_home(host: &Host) -> bool {
-    is_nearby(host)
-        || matches!(host, Host::Domain(name)
-            if names(|names| names.fresh(name, Instant::now()).is_some_and(|name| name.leads_home)))
+    is_nearby(host) || matches!(host, Host::Domain(name) if names(|names| names.leads_home(name)))
 }
 
 /// Whether a page of this host came from home.
@@ -157,16 +170,12 @@ mod tests {
     fn a_name_is_at_home_only_if_all_of_its_addresses_are() {
         let mut names = Names::default();
         let now = Instant::now();
-        let leads_home =
-            |names: &Names| names.fresh("nas.example", now).map(|name| name.leads_home);
-        assert_eq!(leads_home(&names), None);
         names.learn("nas.example.", &[], now);
-        assert_eq!(leads_home(&names), None);
+        assert!(!names.is_known("nas.example"));
         names.learn("nas.example.", &[ROUTER, IpAddr::V6("fd00::1".parse().unwrap())], now);
-        assert_eq!(leads_home(&names), Some(true));
-        assert!(names.is_from_home("nas.example"));
+        assert!(names.leads_home("nas.example") && names.is_from_home("nas.example"));
         names.learn("nas.example", &[ROUTER, OUTSIDE], now);
-        assert_eq!(leads_home(&names), Some(false));
+        assert!(names.is_known("nas.example") && !names.leads_home("nas.example"));
     }
 
     #[test]
@@ -176,17 +185,17 @@ mod tests {
         names.learn("evil.example", &[ROUTER], now);
         names.learn("evil.example", &[OUTSIDE], now);
         names.learn("evil.example", &[ROUTER], now);
-        assert!(names.fresh("evil.example", now).unwrap().leads_home);
-        assert!(!names.is_from_home("evil.example"));
+        assert!(names.leads_home("evil.example") && !names.is_from_home("evil.example"));
     }
 
     #[test]
     fn the_browser_looks_again_after_a_while() {
         let mut names = Names::default();
         let now = Instant::now();
+        assert!(!names.is_outdated("nas.example", now));
         names.learn("nas.example", &[ROUTER], now);
-        assert!(names.fresh("nas.example", now + FRESH).is_none());
-        // Its page stays what it is, however long it is open.
-        assert!(names.is_from_home("nas.example"));
+        assert!(!names.is_outdated("nas.example", now));
+        // What it knows counts until the new answer is here, so there is no moment without a rule.
+        assert!(names.is_outdated("nas.example", now + FRESH) && names.leads_home("nas.example"));
     }
 }

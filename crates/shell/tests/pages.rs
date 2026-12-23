@@ -234,11 +234,13 @@ fn a_website_reaches_no_device_with_a_name_on_the_internet() {
         (stdout(&output), device.requests.try_iter().count())
     };
 
+    // Many at once, so that some are on their way while the browser looks up the name.
     let (_, connections) = from_outside(&format!(
         "<img src='https://{there}/image'><iframe src='https://{there}/frame'></iframe>
          <script>
              fetch('https://{there}/fetch', {{ method: 'POST', mode: 'no-cors', body: 'x' }});
              new WebSocket('wss://{there}/socket');
+             for (let i = 0; i < 50; i++) new Image().src = 'https://{there}/' + i;
          </script>"
     ));
     assert_eq!(connections, 0);

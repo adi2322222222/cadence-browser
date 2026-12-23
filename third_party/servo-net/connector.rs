@@ -78,14 +78,14 @@ async fn look_up(name: &str) -> io::Result<Vec<SocketAddr>> {
     Ok(addresses)
 }
 
-/// Cadence patch 4: whether a website wants something from the person's home, which only came out
-/// when we looked up the name. A name in the list of hosts for tests counts as the internet.
-pub(crate) async fn turned_out_to_lead_home(request: &Request) -> bool {
-    let Some(name) = cadence_gate::unknown_name(request) else {
-        return false;
-    };
-    // If nobody knows the name, the connection fails too.
-    replace_host(&name) == name && look_up(&name).await.is_ok() && cadence_gate::is_stranger(request)
+/// Cadence patch 4: finds out where a name leads. A name in the list of hosts for tests counts as
+/// the internet. If nobody knows the name, the connection fails too.
+pub(crate) async fn learn(name: Option<String>) {
+    if let Some(name) = name &&
+        replace_host(&name) == name
+    {
+        let _ = look_up(&name).await;
+    }
 }
 
 impl ServoHttpConnector {

@@ -562,22 +562,29 @@ pub async fn main_fetch(
     let current_url = request.current_url();
     let current_scheme = current_url.scheme();
 
+    // Cadence patch 4: a name can lead somewhere else after a while.
+    crate::connector::learn(cadence_gate::outdated_name(request)).await;
+
     // Intercept the request and maybe override the response.
-    context
+    let was_stranger = context
         .request_interceptor
         .lock()
         .await
         .intercept_request(request, &mut response, &fetch_params.timing_info)
         .await;
     // Cadence patch 4: where the name leads can change the answer. The first question comes before
-    // the lookup, because nobody should even look up the name of a tracker.
-    if response.is_none() && crate::connector::turned_out_to_lead_home(request).await {
-        context
-            .request_interceptor
-            .lock()
-            .await
-            .intercept_request(request, &mut response, &fetch_params.timing_info)
-            .await;
+    // the lookup, because nobody should even look up the name of a tracker. Another request may
+    // also have looked it up since the question.
+    if response.is_none() && !was_stranger {
+        crate::connector::learn(cadence_gate::unknown_name(request)).await;
+        if cadence_gate::is_stranger(request) {
+            context
+                .request_interceptor
+                .lock()
+                .await
+                .intercept_request(request, &mut response, &fetch_params.timing_info)
+                .await;
+        }
     }
 
     let mut response = match response {
