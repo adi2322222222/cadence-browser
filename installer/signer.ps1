@@ -61,22 +61,33 @@ function Read-Passphrase([switch]$New) {
     $show = Add-Row (New-Object Windows.Forms.CheckBox -Property @{ Text = "Show what I type"; AutoSize = $true })
     $done = Add-Row (New-Object Windows.Forms.Button -Property @{
         Text = $(if ($New) { "Make the key" } else { "Sign" }); Width = 160; Height = 38; FlatStyle = "Flat"
-        BackColor = [Drawing.ColorTranslator]::FromHtml("#C0DBB7"); DialogResult = "OK"; Enabled = $false
+        BackColor = [Drawing.ColorTranslator]::FromHtml("#C0DBB7")
     })
     $form.AcceptButton = $done
-    $check = {
+    # Says what is missing, or nothing if all is well.
+    $missing = {
+        $length = $first.Text.Length
         if (-not $New) {
-            $done.Enabled = $first.Text.Length -gt 0
-        } else {
-            $long = $first.Text.Length -ge 16
-            $done.Enabled = $long -and $first.Text -ceq $second.Text
-            $hint.Text = if (-not $long) {
-                "Use at least 16 characters, such as five random words. You have $($first.Text.Length)."
-            } elseif (-not $done.Enabled) { "Now type the same in the second box." } else { "Both are the same." }
-        }
+            if ($length -eq 0) { "Type your passphrase first." }
+        } elseif ($length -lt 16) {
+            "Use at least 16 characters, such as five random words. You have $length."
+        } elseif ($first.Text -cne $second.Text) { "The two boxes aren't the same yet." }
+    }.GetNewClosure()
+    $check = {
+        $why = & $missing
+        $hint.Text = if ($why) { $why } elseif ($New) { "Both are the same." } else { "" }
+        $hint.ForeColor = $ink
     }.GetNewClosure()
     $boxes = @($first, $second) | Where-Object { $_ }
     foreach ($box in $boxes) { $box.Add_TextChanged($check) }
+    $done.Add_Click({
+        $why = & $missing
+        if ($why) {
+            $hint.Visible = $true
+            $hint.Text = $why
+            $hint.ForeColor = [Drawing.Color]::Firebrick
+        } else { $form.DialogResult = "OK" }
+    }.GetNewClosure())
     $show.Add_CheckedChanged({ foreach ($box in $boxes) { $box.UseSystemPasswordChar = -not $show.Checked } }.GetNewClosure())
     $form.Add_Shown({ $form.Activate(); $first.Select() }.GetNewClosure())
     $answer = $form.ShowDialog()
