@@ -331,6 +331,14 @@ impl Page {
         }
     }
 
+    pub(crate) fn person_pasted(&self) {
+        self.listener.clipboard.person_pasted();
+    }
+
+    pub(crate) fn view(&self) -> &WebView {
+        &self.view
+    }
+
     /// Scrolls by a number of pixels, with the pointer at the given position.
     pub fn scroll(&self, delta: (f64, f64), (x, y): (f32, f32), modifiers: ModifiersState) {
         self.view.notify_input_event(InputEvent::Wheel(WheelEvent::new(
