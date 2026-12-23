@@ -1,14 +1,16 @@
 //! What the browser remembers after it closes: spaces, bookmarks and settings, in one encrypted
-//! file.
+//! file. The file also has the key for the history and for what websites stored.
 
+use std::io;
 use std::path::PathBuf;
 
 use hedgewren_core::{Search, Url};
-use hedgewren_vault::{Error, Vault, set_aside};
+use hedgewren_vault::{Error, FolderKey, Vault, delete, set_aside};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::icon::Icon;
 use crate::inks::Inks;
+use crate::mode::{self, Choice, HISTORY, Mode, SITES, VAULT};
 
 /// The size of the file tells how many bookmarks there are, so it only grows in steps. One step
 /// has room for about ten bookmarks with an icon.
@@ -32,6 +34,8 @@ pub struct Contents {
     pub look: Look,
     /// The version whose news the person saw last. Before the first time, it is empty.
     pub news: String,
+    /// Opens the files of [`Place`]. There is none before the first one.
+    key: Option<FolderKey>,
 }
 
 impl Default for Contents {
@@ -45,8 +49,17 @@ impl Default for Contents {
             updates: true,
             look: Look::default(),
             news: String::new(),
+            key: None,
         }
     }
+}
+
+/// Where the history goes, and what websites stored.
+#[derive(Clone, PartialEq)]
+pub struct Place {
+    pub sites: PathBuf,
+    pub history: PathBuf,
+    pub key: FolderKey,
 }
 
 /// How much the browser gives up for safety. There are only two, because every other switch would
@@ -194,30 +207,46 @@ impl Contents {
 }
 
 pub struct Memory {
-    path: PathBuf,
+    folder: PathBuf,
+    /// What the file next to the encrypted one says.
+    choice: Choice,
     /// Missing if the file can't be opened. `problem` says why.
     vault: Option<Vault>,
     contents: Contents,
     /// With an open file, this is why the last change isn't in it.
     problem: Option<Error>,
+    /// Why something that should be gone is still there.
+    leftover: Option<io::Error>,
 }
 
 impl Memory {
-    /// Opens the file of this person.
+    /// Opens the file of this person, or forgets it, whatever they chose.
     pub fn open() -> Self {
-        // On Windows, this folder stays on this computer. A key from Windows does too.
-        let folder = dirs::data_local_dir().unwrap_or_default();
-        Self::open_at(folder.join("Hedgewren").join("vault"))
+        Self::open_at(mode::folder())
     }
 
-    fn open_at(path: PathBuf) -> Self {
-        let mut memory = Self { path, vault: None, contents: Contents::default(), problem: None };
-        memory.load(None);
+    fn open_at(folder: PathBuf) -> Self {
+        let choice = Choice::read(&folder);
+        let mut memory = Self {
+            choice,
+            vault: None,
+            contents: Contents::default(),
+            problem: None,
+            leftover: mode::forget(&folder, choice.mode).err(),
+            folder,
+        };
+        if choice.mode == Mode::CleanSlate {
+            memory.vault = Some(Vault::new(&memory.folder.join(VAULT)));
+            memory.contents.preset = choice.preset;
+            memory.contents.updates = choice.updates;
+        } else {
+            memory.load(None);
+        }
         memory
     }
 
     fn load(&mut self, passphrase: Option<&str>) {
-        let result = Vault::open(&self.path, passphrase)
+        let result = Vault::open(&self.folder.join(VAULT), passphrase)
             .and_then(|(vault, bytes)| Ok((vault, Contents::read(&bytes).ok_or(Error::Damaged)?)));
         match result {
             Ok((vault, contents)) => {
@@ -246,7 +275,70 @@ impl Memory {
     /// Whether a change is still there the next time. Without Windows, only a passphrase can
     /// protect the file, so nothing is saved until there is one.
     pub fn lasts(&self) -> bool {
-        self.is_open() && (cfg!(windows) || self.has_passphrase())
+        let is_protected = cfg!(windows) || self.has_passphrase();
+        self.is_open() && self.mode() != Mode::CleanSlate && is_protected
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.choice.mode
+    }
+
+    /// Changes what stays the next time. Nothing is deleted before the browser closes, so the
+    /// person can still change their mind.
+    pub fn set_mode(&mut self, mode: Mode) {
+        if !self.is_open() || mode == self.mode() {
+            return;
+        }
+        let was = self.mode();
+        self.write_choice(mode);
+        if self.mode() != mode {
+            return;
+        }
+        if was == Mode::CleanSlate {
+            // Until now, nothing was saved.
+            self.save(false, |_| {});
+        } else if mode == Mode::CleanSlate {
+            // From now on, nothing has to be.
+            self.problem = None;
+        }
+    }
+
+    fn write_choice(&mut self, mode: Mode) {
+        let choice = Choice { mode, preset: self.contents.preset, updates: self.contents.updates };
+        match choice.write(&self.folder) {
+            Ok(()) => self.choice = choice,
+            Err(error) => self.problem = Some(error.into()),
+        }
+    }
+
+    /// Where the history goes, and what websites stored. Returns nothing if that can't last.
+    pub fn place(&mut self) -> Option<Place> {
+        if !self.lasts() {
+            return None;
+        }
+        if self.contents.key.is_none() {
+            self.change(|contents| {
+                // Another browser may have made one since we read the file.
+                contents.key.get_or_insert_with(FolderKey::random);
+            });
+        }
+        let key = self.contents.key.clone()?;
+        Some(Place { sites: self.folder.join(SITES), history: self.folder.join(HISTORY), key })
+    }
+
+    /// Why something that should be gone is still there.
+    pub fn leftover(&self) -> Option<&io::Error> {
+        self.leftover.as_ref()
+    }
+
+    /// Forgets what doesn't stay. After this, nothing may be saved any more.
+    pub fn end(&self) {
+        // Another window may have changed it.
+        let mode = Choice::read(&self.folder).mode;
+        if let Err(error) = mode::forget(&self.folder, mode) {
+            // The next start tries it again, and tells the person if it doesn't work then either.
+            eprintln!("hedgewren: can't delete everything: {error}");
+        }
     }
 
     pub fn problem(&self) -> Option<&Error> {
@@ -260,8 +352,16 @@ impl Memory {
 
     /// Begins with nothing. The file that couldn't be opened stays next to the new one.
     pub fn start_over(&mut self) {
-        match set_aside(&self.path) {
-            Ok(_) => self.load(None),
+        match set_aside(&self.folder.join(VAULT)) {
+            Ok(_) => {
+                // Without their key, nobody can open these.
+                for name in [SITES, HISTORY] {
+                    if let Err(error) = delete(&self.folder.join(name)) {
+                        eprintln!("hedgewren: can't delete the folder {name}: {error}");
+                    }
+                }
+                self.load(None);
+            }
             Err(error) => self.problem = Some(error.into()),
         }
     }
@@ -395,9 +495,25 @@ impl Memory {
     }
 
     fn change(&mut self, change: impl FnOnce(&mut Contents)) {
+        if !self.is_open() {
+            return;
+        }
+        // Another window may have chosen to forget everything, and may have done it already.
+        self.choice.mode = Choice::read(&self.folder).mode;
+        if self.mode() != Mode::CleanSlate {
+            return self.save(self.problem.is_none(), change);
+        }
+        change(&mut self.contents);
+        let Contents { preset, updates, .. } = self.contents;
+        if (preset, updates) != (self.choice.preset, self.choice.updates) {
+            self.write_choice(Mode::CleanSlate);
+        }
+    }
+
+    /// Changes the file. If it `is_saved`, the file has everything that we know, and maybe more.
+    fn save(&mut self, is_saved: bool, change: impl FnOnce(&mut Contents)) {
         let Some(vault) = &self.vault else { return };
         let mut new = self.contents.clone();
-        let is_saved = self.problem.is_none();
         let result = vault.change(|bytes| {
             if is_saved {
                 // Another browser may have added something since we read the file.
@@ -431,7 +547,10 @@ impl Memory {
     }
 
     pub fn set_passphrase(&mut self, passphrase: Option<&str>) -> Result<(), Error> {
-        let Some(vault) = &mut self.vault else { return Err(Error::Locked) };
+        let Some(vault) = self.vault.as_mut().filter(|_| self.choice.mode != Mode::CleanSlate)
+        else {
+            return Err(Error::Locked);
+        };
         vault.set_passphrase(passphrase)?;
         if self.problem.is_some() {
             // Now there may be a way to save what we have.
@@ -458,7 +577,7 @@ mod tests {
     #[test]
     fn bookmarks_and_settings_are_there_the_next_time() {
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("vault");
+        let path = folder.path().join("Hedgewren");
         let mut memory = Memory::open_at(path.clone());
         assert_eq!(memory.contents(), &Contents::default());
         // Without a passphrase, only Windows can protect the file.
@@ -486,12 +605,104 @@ mod tests {
         memory.unlock(PASSPHRASE);
         assert_eq!(memory.contents(), &expected);
 
-        std::fs::write(&path, "damaged").unwrap();
+        std::fs::write(path.join(VAULT), "damaged").unwrap();
         let mut memory = Memory::open_at(path);
         assert!(matches!(memory.problem(), Some(Error::Damaged)));
         memory.start_over();
         assert!(memory.is_open());
         assert_eq!(memory.contents(), &Contents::default());
+    }
+
+    /// What someone sees who starts the browser again.
+    fn again(memory: Memory) -> Memory {
+        memory.end();
+        let mut memory = Memory::open_at(memory.folder);
+        if !memory.is_open() {
+            memory.unlock(PASSPHRASE);
+        }
+        assert!(memory.is_open() && memory.leftover().is_none());
+        memory
+    }
+
+    /// Everything that is on the disk.
+    fn files(memory: &Memory) -> Vec<String> {
+        let files = std::fs::read_dir(&memory.folder).unwrap();
+        let mut files: Vec<_> =
+            files.map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+        files.sort_unstable();
+        files
+    }
+
+    #[test]
+    fn only_a_clean_slate_forgets_the_bookmarks() {
+        let (_folder, mut memory) = memory();
+        assert_eq!(memory.mode(), Mode::ShortMemory);
+        memory.set_passphrase(Some(PASSPHRASE)).unwrap();
+        for mode in [Mode::Everyday, Mode::ShortMemory] {
+            memory.set_mode(mode);
+            memory.toggle_bookmark(0, "Name", &address(memory.contents().bookmarks.len()), None);
+            let expected = memory.contents().clone();
+            memory = again(memory);
+            assert_eq!((memory.mode(), memory.contents()), (mode, &expected));
+        }
+
+        memory.set_mode(Mode::CleanSlate);
+        memory.toggle_bookmark(0, "Name", &address(2), None);
+        memory.set_preset(Preset::Strict);
+        memory.set_updates(false);
+        memory.set_search(Search::Mojeek);
+        assert!(!memory.lasts() && memory.place().is_none());
+        // Until the browser closes, everything is still there.
+        assert_eq!(memory.contents().bookmarks.len(), 3);
+        assert!(files(&memory).contains(&VAULT.to_owned()));
+        // Someone who chose this doesn't become less safe with every start.
+        let expected = Contents { preset: Preset::Strict, updates: false, ..Contents::default() };
+        for _ in 0..2 {
+            memory = again(memory);
+            assert_eq!((memory.mode(), memory.contents()), (Mode::CleanSlate, &expected));
+            assert!(!memory.has_passphrase());
+            assert_eq!(files(&memory), ["mode", "vault.lock"]);
+        }
+        // Nothing that someone does from now on gets to the disk.
+        memory.toggle_bookmark(0, "Name", &address(2), None);
+        memory.set_look(Look { light: Light::Night, ..Look::default() });
+        assert!(memory.set_passphrase(Some(PASSPHRASE)).is_err());
+        assert_eq!(files(&memory), ["mode", "vault.lock"]);
+        assert!(memory.problem().is_none());
+    }
+
+    #[test]
+    fn someone_can_change_their_mind() {
+        let (_folder, mut memory) = memory();
+        memory.set_passphrase(Some(PASSPHRASE)).unwrap();
+        memory.toggle_bookmark(0, "One", &address(1), None);
+        let place = memory.place();
+        assert!(place.is_some());
+        memory.set_mode(Mode::CleanSlate);
+        memory.toggle_bookmark(0, "Two", &address(2), None);
+        memory.set_mode(Mode::Everyday);
+        assert!(memory.problem().is_none());
+        let mut memory = again(memory);
+        assert_eq!(memory.contents().bookmarks.len(), 2);
+        assert!(memory.place() == place);
+    }
+
+    #[test]
+    fn a_locked_file_goes_too() {
+        let (_folder, mut memory) = memory();
+        memory.set_passphrase(Some(PASSPHRASE)).unwrap();
+        let mut locked = Memory::open_at(memory.folder.clone());
+        assert!(!locked.is_open());
+        // Whoever can't open the file can't have it deleted here either.
+        locked.set_mode(Mode::CleanSlate);
+        assert_eq!(locked.mode(), Mode::ShortMemory);
+        // Another window can, and this one follows.
+        memory.set_mode(Mode::CleanSlate);
+        locked.unlock(PASSPHRASE);
+        locked.toggle_bookmark(0, "One", &address(1), None);
+        assert_eq!(locked.mode(), Mode::CleanSlate);
+        locked.end();
+        assert_eq!(files(&memory), ["mode", "vault.lock"]);
     }
 
     #[test]
@@ -507,7 +718,7 @@ mod tests {
     #[test]
     fn two_browsers_share_the_file() {
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("vault");
+        let path = folder.path().join("Hedgewren");
         let mut first = Memory::open_at(path.clone());
         first.set_passphrase(Some(PASSPHRASE)).unwrap();
         let mut second = Memory::open_at(path);
@@ -539,7 +750,7 @@ mod tests {
     /// A memory that is open, whether or not it can save.
     fn memory() -> (tempfile::TempDir, Memory) {
         let folder = tempfile::tempdir().unwrap();
-        let memory = Memory::open_at(folder.path().join("vault"));
+        let memory = Memory::open_at(folder.path().join("Hedgewren"));
         assert!(memory.is_open());
         (folder, memory)
     }

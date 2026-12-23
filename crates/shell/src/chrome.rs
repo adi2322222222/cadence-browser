@@ -19,11 +19,12 @@ use winit::dpi::PhysicalSize;
 use crate::controls;
 use crate::dots;
 use crate::downloads::{self, Downloads, State};
+use crate::keeper::Keeper;
 use crate::look::{self, CARD, CONTROL, LARGE, LINE, accent, faded, ground, ink, paper, shade};
 use crate::memory::{Memory, Preset, Side};
 use crate::parts::{BUTTON, icon_button};
 use crate::sidebar::Sidebar;
-use crate::start::StartPage;
+use crate::start::{Front, StartPage};
 use crate::tab::{RequestLog, Tab};
 use crate::updates::Updates;
 
@@ -48,6 +49,9 @@ pub enum Action {
     NewSpace,
     ToggleSidebar,
     Settings,
+    History,
+    /// Deletes what websites stored.
+    ForgetSites,
     Back,
     Forward,
     Reload,
@@ -83,6 +87,7 @@ pub struct Sources<'a> {
     pub session: &'a RequestLog,
     pub downloads: &'a Downloads,
     pub updates: &'a Updates,
+    pub keeper: &'a Keeper,
     pub surface: &'a WindowSurface,
 }
 
@@ -165,9 +170,9 @@ impl Chrome {
         PhysicalSize::new(size.x.round() as u32, size.y.round() as u32)
     }
 
-    /// Whether tabs without a page show the settings or the start page.
-    pub fn show_settings(&mut self, settings: bool) {
-        self.start.show_settings(settings);
+    /// Sets what tabs without a page show.
+    pub fn bring_to_front(&mut self, front: Front) {
+        self.start.bring_to_front(front);
     }
 
     /// Puts the cursor in the address field the next time the window is drawn.
@@ -217,7 +222,7 @@ impl Chrome {
     ) -> Vec<Action> {
         let mut actions = Vec::new();
         if self.sidebar.is_shown(root.ctx().content_rect().width()) {
-            self.sidebar.in_settings = self.start.has_settings(memory);
+            self.sidebar.front = self.start.name(memory);
             let Self { sidebar, letters, .. } = self;
             sidebar.show(root, tabs, memory, sources.updates, letters, &mut actions);
         }
@@ -400,7 +405,8 @@ impl Chrome {
             return;
         }
         let Some(page) = &tab.page else {
-            self.start.show(root, memory, sources, &mut self.address, actions);
+            let Self { start, address, letters, .. } = self;
+            start.show(root, memory, sources, address, letters, actions);
             return;
         };
 

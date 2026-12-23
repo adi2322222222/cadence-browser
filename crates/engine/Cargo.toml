@@ -56,5 +56,9 @@ harness = false
 name = "find"
 harness = false
 
+[[test]]
+name = "remember"
+harness = false
+
 [lints]
 workspace = true

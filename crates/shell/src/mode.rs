@@ -1,0 +1,187 @@
+//! How much the browser remembers from one start to the next.
+//!
+//! The choice is in a file of its own that isn't encrypted. The browser has to know it before
+//! someone types a passphrase, and it has to survive when everything else is deleted.
+
+use std::path::{Path, PathBuf};
+use std::{env, fs, io};
+
+use hedgewren_vault::delete;
+use serde::{Deserialize, Serialize};
+
+use crate::memory::Preset;
+
+/// The file with the choice.
+const CHOICE: &str = "mode";
+/// The encrypted file with bookmarks and settings.
+pub const VAULT: &str = "vault";
+/// The folder with what websites stored.
+pub const SITES: &str = "sites";
+/// The folder with the pages that someone visited.
+pub const HISTORY: &str = "history";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+    /// Remembers what other browsers remember.
+    Everyday,
+    /// Forgets the history.
+    #[default]
+    ShortMemory,
+    /// Forgets everything.
+    CleanSlate,
+}
+
+impl Mode {
+    pub const ALL: [Self; 3] = [Self::Everyday, Self::ShortMemory, Self::CleanSlate];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Everyday => "Everyday",
+            Self::ShortMemory => "Short memory",
+            Self::CleanSlate => "Clean slate",
+        }
+    }
+
+    pub fn meaning(self) -> &'static str {
+        match self {
+            Self::Everyday => {
+                "Works like other browsers. Your history, sign-ins, bookmarks and settings are \
+                 there the next time."
+            }
+            Self::ShortMemory => {
+                "Deletes your history every time. You stay signed in to websites, and your \
+                 bookmarks and settings stay too."
+            }
+            Self::CleanSlate => {
+                "Deletes everything every time: your history, sign-ins, bookmarks, spaces and \
+                 settings. Only this choice, your protection level and whether to look for \
+                 updates stay."
+            }
+        }
+    }
+}
+
+/// What the file says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Choice {
+    pub mode: Mode,
+    /// These two are here only for [`Mode::CleanSlate`]. Without them, someone with strict
+    /// protection would lose it at every start, and the browser would ask for updates again after
+    /// someone said no.
+    pub preset: Preset,
+    pub updates: bool,
+}
+
+impl Default for Choice {
+    fn default() -> Self {
+        Self { mode: Mode::default(), preset: Preset::default(), updates: true }
+    }
+}
+
+impl Choice {
+    /// Reads the file. Without one that makes sense, nothing gets deleted that someone would miss.
+    pub fn read(folder: &Path) -> Self {
+        let file = fs::read(folder.join(CHOICE)).ok();
+        file.and_then(|file| serde_json::from_slice(&file).ok()).unwrap_or_default()
+    }
+
+    pub fn write(self, folder: &Path) -> io::Result<()> {
+        fs::create_dir_all(folder)?;
+        let text = serde_json::to_vec(&self).expect("these are only words");
+        hedgewren_vault::write(&folder.join(CHOICE), &text)
+    }
+}
+
+/// Names another folder for all of this. Tests set it, so that they can't delete what someone has.
+const FOLDER: &str = "HEDGEWREN_FOLDER";
+
+/// The folder with everything that the browser remembers.
+pub fn folder() -> PathBuf {
+    if let Some(folder) = env::var_os(FOLDER) {
+        return folder.into();
+    }
+    // On Windows, this folder stays on this computer. A key from Windows does too.
+    dirs::data_local_dir().unwrap_or_default().join("Hedgewren")
+}
+
+/// Deletes what the chosen mode doesn't keep. This runs when the browser starts and when it
+/// closes, so it also happens if the browser was killed.
+pub fn forget(folder: &Path, mode: Mode) -> io::Result<()> {
+    let mut result = Ok(());
+    let mut forget =
+        |path: PathBuf| result = std::mem::replace(&mut result, Ok(())).and(delete(&path));
+    match mode {
+        Mode::Everyday => {}
+        Mode::ShortMemory => forget(folder.join(HISTORY)),
+        Mode::CleanSlate => {
+            // The key for the other two is in this file, so it goes first.
+            forget(folder.join(VAULT));
+            forget(folder.join(HISTORY));
+            forget(folder.join(SITES));
+            // Files that couldn't be opened, or that weren't finished.
+            let files = fs::read_dir(folder).into_iter().flatten().flatten();
+            for name in files.map(|file| file.file_name()) {
+                let is_old = name.to_str().and_then(|name| name.strip_prefix(VAULT));
+                if is_old.is_some_and(|rest| rest.starts_with(".old") || rest == ".new") {
+                    forget(folder.join(name));
+                }
+            }
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Everything that can be in the folder.
+    const FILES: [&str; 9] = [
+        "history/a",
+        "mode",
+        "sites/a",
+        "sites/lock",
+        "update/last",
+        "vault",
+        "vault.lock",
+        "vault.new",
+        "vault.old1",
+    ];
+
+    /// What is left after the browser forgot what this mode doesn't keep.
+    fn left(mode: Mode) -> Vec<&'static str> {
+        let place = tempfile::tempdir().unwrap();
+        for file in FILES {
+            let path = place.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "something").unwrap();
+        }
+        forget(place.path(), mode).unwrap();
+        // It is fine if there is nothing to delete.
+        forget(place.path(), mode).unwrap();
+        FILES.into_iter().filter(|file| place.path().join(file).exists()).collect()
+    }
+
+    #[test]
+    fn each_mode_deletes_what_it_says() {
+        assert_eq!(left(Mode::Everyday), FILES);
+        assert_eq!(left(Mode::ShortMemory), FILES[1..]);
+        assert_eq!(left(Mode::CleanSlate), ["mode", "update/last", "vault.lock"]);
+    }
+
+    #[test]
+    fn the_choice_is_there_the_next_time() {
+        let place = tempfile::tempdir().unwrap();
+        let folder = place.path().join("Hedgewren");
+        assert_eq!(Choice::read(&folder), Choice::default());
+        let choice = Choice { mode: Mode::CleanSlate, preset: Preset::Strict, updates: false };
+        choice.write(&folder).unwrap();
+        assert_eq!(Choice::read(&folder), choice);
+        // Nobody should lose bookmarks because a file is damaged or from a newer version.
+        for text in ["", "{", r#"{"mode":"Dusk"}"#] {
+            fs::write(folder.join(CHOICE), text).unwrap();
+            assert_eq!(Choice::read(&folder).mode, Mode::ShortMemory);
+        }
+    }
+}

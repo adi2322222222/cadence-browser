@@ -28,7 +28,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Where:** `third_party/servo-net`, a copy of the published `servo-net` 0.9.0. The rules are in our own crate, `crates/gate`. Changed places are marked "Hedgewren patch 2".
 - **Why:** Servo sends every website its cookies wherever it is embedded, so an advertiser recognises you on every page it is part of. Servo also ignores `SameSite`, the rule that stops one website from acting as you on another.
 - **What changed:** a website inside another one neither gets nor sets cookies, and gets no saved sign-in. All other requests follow the [cookie standard](https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-20.html). WebSockets no longer add cookies on their own.
-- **Delete it when:** Servo has third-party cookie blocking and `SameSite`.
+- **Cookies that stay:** Servo would write them into a file that every program can read, so it gets no folder to write to. The network tells `crates/gate` when a cookie of a website changes, and can list them and put them back. The browser keeps them in its own encrypted files. This part is `lasting` and `put_back` in `cookie_storage.rs`, and `Jar` in `resource_thread.rs`. `localStorage` needs no change in Servo, because the gate asks the storage the same way as a page does.
+- **Tests:** `crates/engine/tests/remember.rs` starts the browser again and looks at what a website finds, also in its first request.
+- **Delete it when:** Servo has third-party cookie blocking and `SameSite`. The part about cookies that stay can go once Servo lets the browser decide where to write them.
 
 ## 3. Stored data stays with the website in the tab
 
