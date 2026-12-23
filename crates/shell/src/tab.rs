@@ -10,6 +10,11 @@ use crate::icon::Icon;
 
 /// How many of the latest requests the row of ticks can show.
 const REMEMBERED: usize = 2000;
+/// How many addresses of one page the browser remembers. Some pages ask for a new one every
+/// second for as long as they are open. After this many, a repeated request counts again.
+const MOST_ADDRESSES: usize = 5000;
+/// For how many pages in a tab that someone can go back to the browser remembers the requests.
+const MOST_EARLIER: usize = 20;
 
 /// Every address that was asked for, in order.
 #[derive(Default)]
@@ -80,7 +85,8 @@ struct PageLogs {
     address: Option<Url>,
     /// Whether the page is still on its way, so its address is not known yet.
     is_new: bool,
-    earlier: HashMap<Url, PageLog>,
+    /// The page that was left last comes last.
+    earlier: Vec<(Url, PageLog)>,
 }
 
 impl PageLogs {
@@ -91,10 +97,13 @@ impl PageLogs {
             self.current.pages.push(url.clone());
         }
         let PageLog { log, seen, .. } = &mut self.current;
+        let has_room = seen.len() < MOST_ADDRESSES;
         match seen.entry(url) {
             Entry::Vacant(entry) => {
                 log.add(blocked);
-                entry.insert((log.total, blocked));
+                if has_room {
+                    entry.insert((log.total, blocked));
+                }
                 Counted::New
             }
             Entry::Occupied(mut entry) => {
@@ -109,18 +118,32 @@ impl PageLogs {
         }
     }
 
+    fn keep(&mut self, address: Url, log: PageLog) {
+        self.take(&address);
+        if self.earlier.len() == MOST_EARLIER {
+            self.earlier.remove(0);
+        }
+        self.earlier.push((address, log));
+    }
+
+    /// The requests of an earlier page, which is not an earlier one any more.
+    fn take(&mut self, address: &Url) -> Option<PageLog> {
+        let index = self.earlier.iter().position(|(other, _)| other == address)?;
+        Some(self.earlier.remove(index).1)
+    }
+
     /// A new page is on its way.
     fn leave(&mut self) {
         let left = std::mem::take(&mut self.current);
         if let Some(address) = self.address.clone().filter(|_| !self.is_new) {
-            self.earlier.insert(address, left);
+            self.keep(address, left);
         }
         self.is_new = true;
     }
 
     /// The new page turned out to be a file, so the one before stays.
     fn stay(&mut self) {
-        let before = self.address.as_ref().and_then(|address| self.earlier.remove(address));
+        let before = self.address.clone().and_then(|address| self.take(&address));
         if self.is_new
             && let Some(before) = before
         {
@@ -137,7 +160,7 @@ impl PageLogs {
         }
         let before = std::mem::replace(&mut self.address, address);
         // An address without a log means that the same page only changed its own address.
-        let earlier = self.address.as_ref().and_then(|address| self.earlier.remove(address));
+        let earlier = self.address.clone().and_then(|address| self.take(&address));
         if std::mem::take(&mut self.is_new) {
             // Someone can also go back while another page is on its way. Then nobody asked for the
             // address that the tab shows now, and the other page never came.
@@ -148,7 +171,7 @@ impl PageLogs {
             }
         } else if let (Some(earlier), Some(before)) = (earlier, before) {
             let left = std::mem::replace(&mut self.current, earlier);
-            self.earlier.insert(before, left);
+            self.keep(before, left);
         }
     }
 }
@@ -393,6 +416,20 @@ mod tests {
         logs.stay();
         visit(&mut logs, "https://a.example/", 2);
         assert_eq!(logs.current.log.blocked, 2);
+    }
+
+    #[test]
+    fn a_tab_that_stays_open_for_days_does_not_fill_the_memory() {
+        let mut logs = PageLogs::default();
+        for page in 0..MOST_EARLIER + 5 {
+            visit(&mut logs, &format!("https://a.example/{page}"), 1);
+        }
+        assert_eq!(logs.earlier.len(), MOST_EARLIER);
+        visit(&mut logs, "https://chat.example/", MOST_ADDRESSES - 1);
+        let url = Url::parse("https://chat.example/one-more").unwrap();
+        assert_eq!(logs.add(url, true, false), Counted::New);
+        assert_eq!(logs.current.log.total, MOST_ADDRESSES + 1);
+        assert_eq!(logs.current.seen.len(), MOST_ADDRESSES);
     }
 
     #[test]
