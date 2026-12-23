@@ -1,0 +1,65 @@
+# Makes a setup program for trying out open pull requests together. Not meant for the main branch.
+name: Try it
+on:
+  push:
+    branches: [claude/try-new-look-2]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+        with:
+          save-if: false
+      - run: cargo build --release --locked --workspace
+      - run: |
+          installer/build.ps1 -Version 0.0.1 -Out setup
+          "SHA256 $((Get-FileHash setup/hedgewren-setup.exe).Hash.ToLower())"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: hedgewren-setup-new-look
+          path: setup/hedgewren-setup.exe
+          retention-days: 14
+  install:
+    needs: windows
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: hedgewren-setup-new-look
+          path: setup
+      - run: tests/install.ps1 -Setup setup/hedgewren-setup.exe
+      # And with the pages that a person opens first.
+      - run: |
+          Start-Process setup/hedgewren-setup.exe "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Hedgewren\hedgewren.exe"
+          $page = Start-Process $exe "--check","https://html.duckduckgo.com/html/?q=youtube","https://www.youtube.com/","https://www.wikipedia.org/","https://www.reddit.com/","https://github.com/" -PassThru -RedirectStandardOutput pages -RedirectStandardError errors
+          [void]$page.WaitForExit(200000); Get-Content pages, errors
+          Get-Process hedgewren -ErrorAction SilentlyContinue | Stop-Process -Force
+          $env:RUST_LOG = "error"
+          $window = Start-Process $exe "https://html.duckduckgo.com/html/?q=youtube" -PassThru -RedirectStandardError errors2
+          Start-Sleep 12
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = [Drawing.Bitmap]::new($screen.Width, $screen.Height)
+          [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+          $bytes = [IO.MemoryStream]::new()
+          $picture.Save($bytes, [Drawing.Imaging.ImageFormat]::Jpeg)
+          [Convert]::ToBase64String($bytes.ToArray()) -split "(.{4000})" -ne "" | ForEach-Object { "PICTURE page $_" }
+          Get-Content errors2; Stop-Process $window -Force; exit 0
