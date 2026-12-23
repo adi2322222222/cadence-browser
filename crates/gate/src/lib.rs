@@ -12,6 +12,7 @@ mod cookies;
 mod download;
 mod gate;
 mod home;
+mod kept;
 mod news;
 #[cfg(test)]
 mod test_requests;
@@ -25,6 +26,7 @@ pub use cookies::Cookies;
 pub use download::{Arriving, Download, Progress, show_text};
 pub use gate::{Gate, Load, Move, Next, Tab, Way, after, allow_fast_scripts};
 pub use home::{close_home, leads_home, learn, outdated_name, unknown_name};
+pub use kept::{CookieJar, SiteStore, cookies_changed, forget_sites, gather, keep_sites, use_jar};
 pub use news::{Failure, Mailbox, News, listen, report_failure};
 
 /// The part of an origin that belongs to one owner: `example.co.uk` for

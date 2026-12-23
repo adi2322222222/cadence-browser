@@ -229,6 +229,8 @@ impl CookieStorage {
             // This new cookie is not allowed to overwrite an existing one.
             return;
         };
+        // Hedgewren patch 2
+        hedgewren_gate::cookies_changed(&reg_host(cookie.cookie.domain().unwrap_or("")));
 
         // Step 11
         if let Some(old_cookie) = &old_cookie {
@@ -441,6 +443,35 @@ impl CookieStorage {
                 c.touch();
                 c.cookie.clone()
             })
+    }
+
+    /// Hedgewren patch 2: the cookies of a site that have a date on which they end, each as JSON.
+    pub(crate) fn lasting(&self, site: &str) -> Vec<String> {
+        let cookies = self.cookies_map.get(site).into_iter().flatten();
+        cookies
+            .filter(|cookie| cookie.persistent && !is_cookie_expired(cookie))
+            .filter_map(|cookie| serde_json::to_string(cookie).ok())
+            .collect()
+    }
+
+    /// Hedgewren patch 2: puts back what [`CookieStorage::lasting`] returned for this site.
+    pub(crate) fn put_back(&mut self, site: &str, cookies: Vec<String>) {
+        let there = self.cookies_map.entry(site.to_owned()).or_default();
+        let id = |cookie: &ServoCookie| {
+            let cookie = &cookie.cookie;
+            [cookie.domain(), cookie.path(), Some(cookie.name())].map(|part| part.map(str::to_owned))
+        };
+        for cookie in cookies {
+            let Ok(cookie) = serde_json::from_str::<ServoCookie>(&cookie) else {
+                continue;
+            };
+            let is_there = there.iter().any(|other| id(other) == id(&cookie));
+            let is_own = reg_host(cookie.cookie.domain().unwrap_or("")) == site;
+            if is_own && !is_there && !is_cookie_expired(&cookie) && there.len() < self.max_per_host
+            {
+                there.push(cookie);
+            }
+        }
     }
 
     pub fn cookie_site_descriptors(&self) -> Vec<SiteDescriptor> {

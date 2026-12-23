@@ -1,5 +1,5 @@
-//! What a tab without a page shows: the start page and the settings. The browser draws both
-//! itself, so they load nothing.
+//! What a tab without a page shows: the start page, the settings and the history. The browser draws
+//! them itself, so they load nothing.
 
 use std::time::Duration;
 
@@ -12,6 +12,8 @@ use zeroize::Zeroizing;
 use crate::chrome::{Action, AddressField, Sources};
 use crate::customise;
 use crate::dots;
+use crate::history_page::HistoryPage;
+use crate::keeper::Keeper;
 use crate::look::{self, LARGE, ground, ink};
 use crate::memory::{Light, Look, Memory, Title};
 use crate::news::{self, Version};
@@ -29,8 +31,7 @@ const PASSPHRASE: &str = "Passphrase";
 
 #[derive(Default)]
 pub struct StartPage {
-    /// Missing while the start page is shown.
-    settings: Option<Settings>,
+    front: Front,
     aside: Aside,
     /// Whether the lower edge has two rows, because the window is narrow.
     has_two_rows: bool,
@@ -39,6 +40,29 @@ pub struct StartPage {
     is_wrong: bool,
     /// Whether the passphrase had the keyboard already.
     has_asked: bool,
+}
+
+/// What is in a tab without a page.
+#[derive(Default)]
+pub enum Front {
+    #[default]
+    Start,
+    Settings(Settings),
+    History(HistoryPage),
+}
+
+impl Front {
+    pub fn settings() -> Self {
+        Self::Settings(Settings::default())
+    }
+
+    pub fn history(keeper: &Keeper) -> Self {
+        Self::History(HistoryPage::new(keeper))
+    }
+
+    fn is_start(&self) -> bool {
+        matches!(self, Self::Start)
+    }
 }
 
 /// What is next to the start page.
@@ -52,8 +76,8 @@ enum Aside {
 }
 
 impl StartPage {
-    pub fn show_settings(&mut self, settings: bool) {
-        self.settings = settings.then(Settings::default);
+    pub fn bring_to_front(&mut self, front: Front) {
+        self.front = front;
         self.aside = Aside::Nothing;
     }
 
@@ -79,7 +103,7 @@ impl StartPage {
     pub fn show_scene(&mut self, root: &Ui, memory: &Memory) {
         let area = root.available_rect_before_wrap();
         let look = &memory.contents().look;
-        match self.scenery.scene(look).filter(|_| !self.has_settings(memory)) {
+        match self.scenery.scene(look).filter(|_| self.is_start(memory)) {
             Some(scene) => {
                 self.scenery.show(root.painter(), area, scene, look::colours());
                 // The colour of what is next to the picture runs out into it.
@@ -101,7 +125,7 @@ impl StartPage {
     /// Shows what is next to the start page, which has to come before the picture.
     pub fn show_aside(&mut self, root: &mut Ui, memory: &mut Memory) {
         // While the file is locked, nothing can be kept.
-        if !memory.is_open() || self.settings.is_some() {
+        if !memory.is_open() || !self.front.is_start() {
             self.aside = Aside::Nothing;
         } else if memory.lasts() && memory.contents().news != news::latest() {
             // Once after every update, and not again if someone closes it without reading.
@@ -128,13 +152,23 @@ impl StartPage {
                 }
             }
         }
-        if !matches!(self.aside, Aside::Look) && self.settings.is_none() {
+        if !matches!(self.aside, Aside::Look) && !matches!(self.front, Front::Settings(_)) {
             self.scenery.put_small_away();
         }
     }
 
-    pub fn has_settings(&self, memory: &Memory) -> bool {
-        self.settings.is_some() && memory.is_open()
+    /// Until the file is open, the start page asks for the passphrase.
+    fn is_start(&self, memory: &Memory) -> bool {
+        self.front.is_start() || !memory.is_open()
+    }
+
+    /// The name of what is in front.
+    pub fn name(&self, memory: &Memory) -> &'static str {
+        match self.front {
+            Front::Settings(_) if memory.is_open() => "Settings",
+            Front::History(_) if memory.is_open() => "History",
+            _ => "Start page",
+        }
     }
 
     pub fn show(
@@ -143,19 +177,34 @@ impl StartPage {
         memory: &mut Memory,
         sources: &Sources,
         address: &mut AddressField,
+        letters: &mut look::MoreLetters,
         actions: &mut Vec<Action>,
     ) {
-        if let Some(settings) = self.settings.as_mut().filter(|_| memory.is_open()) {
-            match settings.show(root, memory, &mut self.scenery, sources.updates) {
-                Wish::Stay => {}
-                Wish::Leave => self.show_settings(false),
-                Wish::ReadNews => {
-                    self.show_settings(false);
-                    self.aside = Aside::News(news::VERSIONS);
+        if !self.is_start(memory) {
+            // The field isn't here, and the next page shouldn't lose the keyboard to it.
+            address.wants_keyboard = false;
+        }
+        match &mut self.front {
+            _ if !memory.is_open() => {}
+            Front::Start => {}
+            Front::Settings(settings) => {
+                match settings.show(root, memory, &mut self.scenery, sources) {
+                    Wish::Stay => {}
+                    Wish::Leave => self.bring_to_front(Front::Start),
+                    Wish::ReadNews => {
+                        self.bring_to_front(Front::Start);
+                        self.aside = Aside::News(news::VERSIONS);
+                    }
+                    Wish::Do(action) => actions.push(action),
                 }
-                Wish::Update => actions.push(Action::Update),
+                return;
             }
-            return;
+            Front::History(page) => {
+                if page.show(root, memory, sources.keeper, letters, actions) {
+                    self.bring_to_front(Front::Start);
+                }
+                return;
+            }
         }
         self.bottom(root, memory);
         CentralPanel::default().frame(Frame::new()).show(root, |ui| {
@@ -204,6 +253,13 @@ impl StartPage {
                 }
                 if let Some(problem) = memory.problem().filter(|_| memory.is_open()) {
                     note(ui, |ui| ui.label(RichText::new(not_saved(problem)).small().color(ink())));
+                }
+                if let Some(error) = memory.leftover() {
+                    let text = format!(
+                        "Hedgewren couldn't delete everything from the last time, and tries again \
+                         when you close it. {error}"
+                    );
+                    note(ui, |ui| ui.label(RichText::new(text).small().color(ink())));
                 }
                 if !memory.is_open() {
                     ui.add_space(6.0);
@@ -307,6 +363,7 @@ impl StartPage {
             }
         };
         ui.label(text);
+        ui.label("Your sign-ins and your history need the old file, so they are deleted then.");
         if ui.button("Begin with a new file").clicked() {
             memory.start_over();
         }

@@ -12,6 +12,7 @@ use crate::dots::{self, draw};
 use crate::icon::Icon;
 use crate::look::{self, CONTROL, LINE, faded, ground, ink, paper, shade};
 use crate::memory::{Bookmark, Memory, Side, Space};
+use crate::mode::Mode;
 use crate::parts::{ROW_HEIGHT, focus_ring, icon_button, row, row_background, text};
 use crate::tab::Tab;
 use crate::updates::Updates;
@@ -35,8 +36,8 @@ pub struct Sidebar {
     typing: Option<(Id, String)>,
     /// Whether to ask for the name of the space the next time the window is drawn.
     asks_for_name: bool,
-    /// Whether the settings are in front, in place of the start page.
-    pub in_settings: bool,
+    /// What is in front in place of a page.
+    pub front: &'static str,
     /// The tab in front and the number of tabs, when the list last scrolled there.
     scrolled_to: Option<(usize, usize)>,
 }
@@ -174,7 +175,10 @@ impl Sidebar {
             |bookmark: &Bookmark| tabs.front().is_some_and(|tab| tab.belongs_to(&bookmark.address));
 
         if bookmarks.is_empty() && memory.is_open() {
-            let hint = "Ctrl+D keeps a page here.";
+            let hint = match memory.mode() {
+                Mode::CleanSlate => "Ctrl+D keeps a page until you close.",
+                _ => "Ctrl+D keeps a page here.",
+            };
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
             text(ui, rect.shrink2(vec2(8.0, 0.0)), hint, look::small(), faded());
@@ -325,11 +329,12 @@ impl Sidebar {
         let scrolls = std::mem::replace(&mut self.scrolled_to, front) != front;
         for index in tabs.places() {
             let Some(tab) = tabs.get(index) else { continue };
-            let has_settings =
-                self.in_settings && index == tabs.front_index() && tab.page.is_none();
-            let label = if has_settings { "Settings".to_owned() } else { tab.label() };
-            letters.load_for(ui.ctx(), &label);
             let is_front = index == tabs.front_index();
+            let label = match &tab.page {
+                None if is_front => self.front.to_owned(),
+                _ => tab.label(),
+            };
+            letters.load_for(ui.ctx(), &label);
             let response = show_tab(ui, index, tab, &label, is_front, actions);
             if is_front && scrolls {
                 response.scroll_to_me(None);
@@ -377,12 +382,12 @@ impl Sidebar {
     }
 }
 
-/// Settings, one dot for every space, and the button for a new one.
+/// Settings, history, one dot for every space, and the button for a new one.
 fn bottom_row(
     ui: &mut Ui,
     spaces: &[Space],
     current: &Space,
-    can_add: bool,
+    is_open: bool,
     letters: &mut look::MoreLetters,
     actions: &mut Vec<Action>,
 ) {
@@ -392,8 +397,11 @@ fn bottom_row(
         if icon_button(ui, "Settings (Ctrl+,)", true, dots::SLIDERS).clicked() {
             actions.push(Action::Settings);
         }
+        if icon_button(ui, "History (Ctrl+H)", is_open, dots::CLOCK).clicked() {
+            actions.push(Action::History);
+        }
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            if icon_button(ui, "New space", can_add, dots::PLUS).clicked() {
+            if icon_button(ui, "New space", is_open, dots::PLUS).clicked() {
                 actions.push(Action::NewSpace);
             }
             let room = ui.available_width();
@@ -473,7 +481,7 @@ fn menu<'a>(popup: Popup<'a>, ui: &Ui) -> Popup<'a> {
 }
 
 /// Draws the icon of a website, or the first letter of its name if it has none.
-fn icon(ui: &Ui, center: Pos2, icon: Option<&Icon>, site: Option<&str>) {
+pub fn icon(ui: &Ui, center: Pos2, icon: Option<&Icon>, site: Option<&str>) {
     let rect = Rect::from_center_size(center, Vec2::splat(ICON));
     if !ui.is_rect_visible(rect) {
         return;

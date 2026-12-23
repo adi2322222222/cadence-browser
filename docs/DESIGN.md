@@ -78,6 +78,7 @@ Redaction is printed in dots. At its two sizes, one of its dots is exactly 1 or 
 | `row` | For a list of things to go to. The one in front is paper. |
 | `chip`, `note` | For a button or a text that lies on the picture. |
 | `secret` | For a passphrase. |
+| `deletes` | For a button that deletes something nobody can bring back. It asks first. |
 | `keys` | For a keyboard shortcut. |
 
 Everything that can be pressed gets a line in ink when it has the keyboard, and a name for screen readers. Every change shows at once, so there is no button to save settings.

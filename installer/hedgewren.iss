@@ -142,7 +142,7 @@ end;
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 begin
   if (Step = usPostUninstall) and
-    (SuppressibleMsgBox('Do you also want to delete your bookmarks and settings?',
+    (SuppressibleMsgBox('Do you also want to delete your bookmarks, history, sign-ins and settings?',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES) then
     DelTree(ExpandConstant('{localappdata}\{#Name}'), True, True, True);
 end;

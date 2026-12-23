@@ -16,7 +16,8 @@ http.workspace = true
 log.workspace = true
 mime = "0.3"
 net_traits = { package = "servo-net-traits", version = "=0.9.0" }
-serde = "1"
+serde.workspace = true
+serde_json.workspace = true
 servo-base = "=0.9.0"
 servo-url = "=0.9.0"
 storage_traits = { package = "servo-storage-traits", version = "=0.9.0" }

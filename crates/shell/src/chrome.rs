@@ -13,17 +13,18 @@ use egui::{
 };
 use egui_glow::CallbackFn;
 use hedgewren_core::{AddressError, Search, Tabs, Url, is_program, parse_address, site};
-use hedgewren_engine::{Download, Failure, Found, WindowSurface};
+use hedgewren_engine::{CopyPage, Download, Failure, Found};
 use winit::dpi::PhysicalSize;
 
 use crate::controls;
 use crate::dots;
 use crate::downloads::{self, Downloads, State};
+use crate::keeper::Keeper;
 use crate::look::{self, CARD, CONTROL, LARGE, LINE, accent, faded, ground, ink, paper, shade};
 use crate::memory::{Memory, Preset, Side};
 use crate::parts::{BUTTON, icon_button};
 use crate::sidebar::Sidebar;
-use crate::start::StartPage;
+use crate::start::{Front, StartPage};
 use crate::tab::{RequestLog, Tab};
 use crate::updates::Updates;
 
@@ -48,6 +49,9 @@ pub enum Action {
     NewSpace,
     ToggleSidebar,
     Settings,
+    History,
+    /// Deletes what websites stored.
+    ForgetSites,
     Back,
     Forward,
     Reload,
@@ -83,7 +87,9 @@ pub struct Sources<'a> {
     pub session: &'a RequestLog,
     pub downloads: &'a Downloads,
     pub updates: &'a Updates,
-    pub surface: &'a WindowSurface,
+    pub keeper: &'a Keeper,
+    /// Returns a function that copies the last picture of the page into the window.
+    pub copy_page: &'a dyn Fn() -> Option<CopyPage>,
 }
 
 /// What the browser's own parts need to remember between two pictures.
@@ -165,9 +171,9 @@ impl Chrome {
         PhysicalSize::new(size.x.round() as u32, size.y.round() as u32)
     }
 
-    /// Whether tabs without a page show the settings or the start page.
-    pub fn show_settings(&mut self, settings: bool) {
-        self.start.show_settings(settings);
+    /// Sets what tabs without a page show.
+    pub fn bring_to_front(&mut self, front: Front) {
+        self.start.bring_to_front(front);
     }
 
     /// Puts the cursor in the address field the next time the window is drawn.
@@ -217,7 +223,7 @@ impl Chrome {
     ) -> Vec<Action> {
         let mut actions = Vec::new();
         if self.sidebar.is_shown(root.ctx().content_rect().width()) {
-            self.sidebar.in_settings = self.start.has_settings(memory);
+            self.sidebar.front = self.start.name(memory);
             let Self { sidebar, letters, .. } = self;
             sidebar.show(root, tabs, memory, sources.updates, letters, &mut actions);
         }
@@ -390,23 +396,27 @@ impl Chrome {
         actions: &mut Vec<Action>,
     ) {
         let scale = root.ctx().pixels_per_point();
-        self.page_area = root.available_rect_before_wrap();
-        if memory.contents().preset == Preset::Strict {
-            root.painter().rect_filled(self.page_area, 0.0, ground());
-            self.page_area = rounded(self.page_area, scale);
-        }
+        let all = root.available_rect_before_wrap();
+        // Tabs without a page do this too, so that the next page has its size before it opens.
+        let is_strict = memory.contents().preset == Preset::Strict;
+        self.page_area = if is_strict { rounded(all, scale) } else { all };
         if let Some(trouble) = Trouble::with(tab) {
             trouble.show(root, tab, actions);
             return;
         }
         let Some(page) = &tab.page else {
-            self.start.show(root, memory, sources, &mut self.address, actions);
+            let Self { start, address, letters, .. } = self;
+            start.show(root, memory, sources, address, letters, actions);
             return;
         };
 
+        if is_strict {
+            // The margin of the page. It would cover the picture on the start page.
+            root.painter().rect_filled(all, 0.0, ground());
+        }
         page.resize(self.page_size(scale));
         page.paint();
-        if let Some(copy) = sources.surface.copy_page() {
+        if let Some(copy) = (sources.copy_page)() {
             root.painter().add(egui::PaintCallback {
                 rect: self.page_area,
                 callback: Arc::new(CallbackFn::new(move |info, painter| {
@@ -920,7 +930,56 @@ pub fn wants_pointer(ctx: &Context, chrome: &Chrome, tab: Option<&Tab>, position
 
 #[cfg(test)]
 mod tests {
+    use hedgewren_engine::EventLoopWaker;
+
     use super::*;
+
+    struct Waker;
+
+    impl EventLoopWaker for Waker {
+        fn clone_box(&self) -> Box<dyn EventLoopWaker> {
+            Box::new(Self)
+        }
+
+        fn wake(&self) {}
+    }
+
+    /// The start page has a picture whatever the settings are, and nothing may cover it. Only the
+    /// small parts of the page are on top.
+    #[test]
+    fn nothing_covers_the_picture_on_the_start_page() {
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(1240.0, 765.0));
+        for preset in [Preset::Standard, Preset::Strict] {
+            let folder = tempfile::tempdir().unwrap();
+            let mut memory = Memory::open_at(folder.path().to_owned());
+            memory.set_preset(preset);
+            let ctx = Context::default();
+            look::apply(&ctx);
+            let (mut chrome, mut tabs) = (Chrome::default(), Tabs::new(Tab::default()));
+            let sources = Sources {
+                session: &RequestLog::default(),
+                downloads: &Downloads::new(Box::new(Waker)),
+                updates: &Updates::new(Box::new(Waker)),
+                keeper: &Keeper::new(),
+                copy_page: &|| None,
+            };
+            let input = egui::RawInput { screen_rect: Some(window), ..Default::default() };
+            let output = ctx.run_ui(input, |root| {
+                chrome.show(root, &mut tabs, &mut memory, &sources);
+            });
+
+            let shapes: Vec<_> = output.shapes.into_iter().map(|shape| shape.shape).collect();
+            // Letters and icons are all in the default texture.
+            let picture = shapes.iter().position(|shape| shape.texture_id() != Default::default());
+            let picture = picture.expect("there is no picture");
+            assert!(shapes[picture].visual_bounding_rect().height() >= window.height());
+            for shape in &shapes[picture + 1..] {
+                let area = shape.visual_bounding_rect();
+                let is_small = !area.is_positive() || area.area() < 100_000.0;
+                assert!(is_small, "{preset:?}: something at {area:?} covers the picture");
+            }
+        }
+    }
 
     #[test]
     fn a_swapped_file_makes_the_person_wait_again() {
