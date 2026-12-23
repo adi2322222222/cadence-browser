@@ -181,7 +181,8 @@ impl StartPage {
         ui.radio_value(&mut preset, Preset::Strict, "Strict");
         ui.label(
             "Also keeps faster scripts off on every site, and rounds the size of the page, so \
-             that the size of your window says less about you. Pages get a margin.",
+             that the size of your window says less about you. Pages get a margin, and open ones \
+             that use faster scripts load again.",
         );
         if preset != memory.contents().preset {
             memory.set_preset(preset);
@@ -241,8 +242,8 @@ impl StartPage {
         for site in sites {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&site).color(CHALK));
-                let button = ui.button("Turn off");
-                let name = format!("Turn off faster scripts for {site}");
+                let button = ui.button("Turn off and reload");
+                let name = format!("Turn off and reload {site}");
                 button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
                 if button.clicked() {
                     memory.set_fast_scripts(&site, false);

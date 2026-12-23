@@ -124,6 +124,7 @@ use embedder_traits::{
 };
 use euclid::default::Size2D as UntypedSize2D;
 use fonts::SystemFontServiceProxy;
+use http::Method;
 use ipc_channel::router::ROUTER;
 use keyboard_types::{Key, KeyState, Modifiers, NamedKey};
 use layout_api::{LayoutFactory, ScriptThreadFactory};
@@ -2408,6 +2409,9 @@ where
                     while let Some(task) = transfer_info.port_message_queue.pop_back() {
                         current_buffer.push_front(task);
                     }
+                    // Cadence patch 8
+                    self.channel_owners
+                        .give_to_router(&current_buffer, &target_router_id);
                     // Forward the buffered message-queue to complete the current transfer.
                     if let Some(ipc_sender) = self.message_port_routers.get(&target_router_id) {
                         if ipc_sender
@@ -2500,6 +2504,9 @@ where
         }
 
         if !response.is_empty() {
+            // Cadence patch 8
+            let messages = response.values().flat_map(|port| &port.port_message_queue);
+            self.channel_owners.give_to_router(messages, &router_id);
             // Forward the buffered message-queue.
             if let Some(ipc_sender) = self.message_port_routers.get(&router_id) {
                 if ipc_sender
@@ -2527,6 +2534,8 @@ where
                 // In both the managed and completion of a transfer case, we forward the message.
                 // Note that in both cases, if the port is transferred before the message is handled,
                 // it will be sent back here and buffered while the transfer is ongoing.
+                // Cadence patch 8
+                self.channel_owners.give_to_router([&task], router_id);
                 if let Some(ipc_sender) = self.message_port_routers.get(router_id) {
                     let _ = ipc_sender.send(MessagePortMsg::NewTask(port_id, task));
                 } else {
@@ -4692,6 +4701,8 @@ where
         &mut self,
         traversal_request: SessionHistoryTraversalRequest,
     ) -> Option<SessionHistoryTraversalRequest> {
+        // Cadence patch 9
+        self.trim_history(traversal_request.webview_id);
         let mut browsing_context_changes = FxHashMap::<BrowsingContextId, NeedsToReload>::default();
         let mut pipeline_changes =
             FxHashMap::<PipelineId, (Option<HistoryStateId>, ServoUrl)>::default();
@@ -5269,6 +5280,15 @@ where
                 .parent_pipeline_id
                 .and_then(browsing_context_for_pipeline);
         }
+        // Cadence patch 8: the page compares the origin too, but by then its process has the message.
+        let Some(target) = self.pipelines.get(&pipeline_id) else {
+            return warn!("{pipeline_id}: PostMessage to closed pipeline");
+        };
+        if origin.as_ref().is_some_and(|origin| !target.event_loop.gate().owns(origin)) {
+            return warn!("{pipeline_id}: PostMessage to a page of another website");
+        }
+        self.channel_owners.give(&data, target.event_loop.id());
+
         let msg = ScriptThreadMessage::PostMessage {
             target: pipeline_id,
             source_webview,
@@ -5950,6 +5970,13 @@ where
                 return warn!("Not trimming history for non-existent WebView ({webview_id:}");
             };
             let history_length = pref!(session_history_max_length) as usize;
+            // Cadence patch 9: a page that has a JIT and may no longer have it doesn't come back.
+            // It loads again instead.
+            let pipelines = &self.pipelines;
+            let is_outdated = |id: &PipelineId| {
+                let pipeline = pipelines.get(id);
+                pipeline.is_some_and(|pipeline| pipeline.event_loop.gate().is_outdated())
+            };
 
             // The past is stored with older entries at the front.
             // We reverse the iter so that newer entries are at the front and then
@@ -5960,8 +5987,10 @@ where
                 .iter()
                 .rev()
                 .map(|diff| diff.alive_old_pipeline())
-                .skip(history_length)
-                .flatten();
+                .enumerate()
+                .filter_map(|(index, id)| Some((index, id?)))
+                .filter(|(index, id)| *index >= history_length || is_outdated(id))
+                .map(|(_, id)| id);
 
             // The future is stored with oldest entries front, so we must
             // reverse the iterator like we do for the `past`.
@@ -5971,17 +6000,22 @@ where
                 .iter()
                 .rev()
                 .map(|diff| diff.alive_new_pipeline())
-                .skip(history_length)
-                .flatten();
+                .enumerate()
+                .filter_map(|(index, id)| Some((index, id?)))
+                .filter(|(index, id)| *index >= history_length || is_outdated(id))
+                .map(|(_, id)| id);
 
             past_trim.chain(future_trim).collect::<Vec<_>>()
         };
 
         let mut dead_pipelines = vec![];
         for evicted_id in pipelines_to_evict {
-            let Some(load_data) = self.refresh_load_data(evicted_id) else {
+            let Some(mut load_data) = self.refresh_load_data(evicted_id) else {
                 continue;
             };
+            // Cadence patch 9: going back never sends a form for a second time.
+            load_data.method = Method::GET;
+            load_data.data = None;
 
             dead_pipelines.push((evicted_id, NeedsToReload::Yes(evicted_id, load_data)));
             self.close_pipeline(evicted_id, DiscardBrowsingContext::No);

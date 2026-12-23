@@ -100,12 +100,14 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - A process can draw only its own pages. All tabs share one painter, so a hacked page could draw a false page over your bank's.
   - The gate knows which websites a process belongs to: those whose pages the browser opened in it. It gives cookies, stored data and saved history entries only to them.
   - When the browser runs a script in a page, for example to find text, only that page can answer. A made-up answer ended the browser.
-  - A page can send messages to another page through a channel. Only the process that opened a channel can listen on it, and a channel can move only between tabs that opened each other. Servo numbers the channels one after the other, so a hacked page could guess the numbers and hear what your bank's pages tell each other.
+  - A page can send messages to another page through a channel. Only the process that opened a channel can use it, and those that got one end of it in a message. Servo numbers the channels one after the other, so a hacked page, or a part of the same page from another website, could guess the numbers and hear what your bank's pages tell each other. One rare case doesn't work any more: if a page sends a channel on while a message with another channel waits in it, that other channel is lost.
+  - A message that a page sends to one website doesn't reach the process of another one. In Servo, only the page that gets it finds out that it was meant for someone else.
   - A process can load a page only once and only if the browser has announced it, with exactly that address.
-  - If the answer to a request leads to another website, the page moves to a process of that website before it learns anything about the answer. Servo loaded it in the process where the visit began.
+  - If the answer to a request leads to another website, the page moves to a process of that website before it learns anything about the answer. Servo loaded it in the process where the visit began. The page process can't ask the network to follow by itself either.
+  - Service workers are off, so the browser refuses what a page says about them. Before, a hacked page could still start one.
   - A page can read the clipboard only in the five seconds after the person pastes, and change it only after a click or a key. Servo hands it over whenever a page process asks. This part is in `crates/engine/src/clipboard.rs` and changes nothing in Servo.
   - A request that one website sends to another one inside the same tab brings no cookies, whatever its `SameSite` rule says. The answer would arrive in the process that asked.
-- **A hacked page can still** crash the browser, send requests without cookies to any website, and read what its own website stored. It can also **swap a single picture or font in another tab**: all tabs share one store for them, and their numbers are easy to guess. An advertiser that has taken over its process can do the things above to the tab it is in, such as changing the title or reading what is pasted there.
+- **A hacked page can still** crash the browser, keep other pages from opening channels by taking their numbers first, send requests without cookies to any website, and read what its own website stored. It can also **swap a single picture or font in another tab**: all tabs share one store for them, and their numbers are easy to guess. An advertiser that has taken over its process can do the things above to the tab it is in, such as changing the title or reading what is pasted there.
 - **Tests:** `crates/engine/tests/hacked_page.rs` runs a false page process next to a tab with a bank. It fails if any of the guards is taken out: for messages about pages, for the network, for whose data it is, for which websites are open, for message channels, and for drawing. `crates/gate` has a test for each rule, and `crates/shell/tests/across_sites.rs` checks redirects.
 - **Delete it when:** Servo checks the same things.
 
@@ -116,7 +118,8 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **What changed:**
   - A page process gets the JIT and WebAssembly only if the person allowed them for its website, and only if that website is the one in the tab. Another website inside the page never gets them.
   - Only such a process may create machine code. For all others, Windows forbids it.
-  - Servo uses one process for all pages of a website that belong together. Now it starts a new one if the setting has changed since. Pages that are open, and those that someone goes back to, keep what they had until they load again.
+  - Servo uses one process for all pages of a website that belong together. Now it starts a new one if the setting has changed since. An open page keeps what it had until it loads again, so the browser loads the pages of a site again when the site loses the JIT.
+  - Going back to a page that has the JIT and may no longer have it loads the page again, without sending a form for a second time. Servo would show the old page with its old process.
 - **What it is worth:** on the Linux build computer, a page that only calculates went from 947 to 38 ms, one that makes many objects from 104 to 37 ms, and one that changes its own content from 9 to 6 ms. These are single runs of a small test and not a benchmark.
 - **Tests:** `crates/engine/tests/fast_scripts.rs`, and `crates/sandbox/tests/escape.rs`, which checks that a process with the JIT can still do nothing else.
 - **Delete it when:** Servo lets its host choose this for each website.

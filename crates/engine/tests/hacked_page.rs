@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::rc::Rc;
-use std::sync::mpsc::{SyncSender, channel, sync_channel};
+use std::sync::mpsc::{Sender, SyncSender, channel, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -32,8 +32,8 @@ use servo::{
 use servo_base::Epoch;
 use servo_base::generic_channel::{GenericCallback, GenericSend, channel as new_channel};
 use servo_base::id::{
-    BroadcastChannelRouterId, Index, MessagePortRouterId, PipelineId, PipelineNamespaceId,
-    WebViewId,
+    BroadcastChannelRouterId, Index, MessagePortId, MessagePortRouterId, PipelineId,
+    PipelineNamespaceId, WebViewId,
 };
 use servo_constellation::UnprivilegedContent;
 use servo_constellation_traits::{
@@ -53,12 +53,17 @@ const HACKED: &str = "CADENCE_REPORT_PROCESSES";
 const SECRET: &str = "secret-of-the-bank";
 
 /// The bank's page talks to a hidden frame with another page of the bank, and to one with a page of
-/// another website, which has a process of its own.
+/// another website, which has a process of its own. That one also gets a second channel through the
+/// first one, and it tells the server what it hears.
 const CHANNELS: &str = "
     const everyone = new BroadcastChannel('bank');
     const tell = channel => setInterval(() => channel.postMessage(localStorage.secret), 50);
     if (parent !== window) {
-        onmessage = event => event.ports[0].onmessage = () => {};
+        const listen = (port, name) => port.onmessage = event => {
+            if (event.ports.length) listen(event.ports[0], 'second');
+            else if (location.hostname === 'localhost') new Image().src = `/heard-${name}?${Math.random()}`;
+        };
+        onmessage = event => listen(event.ports[0], 'first');
         tell(everyone);
     } else for (const host of ['127.0.0.1', 'localhost']) {
         const { port1, port2 } = new MessageChannel();
@@ -66,8 +71,11 @@ const CHANNELS: &str = "
         frame.style.display = 'none';
         frame.src = `http://${host}:${location.port}/frame`;
         frame.onload = () => {
-            frame.contentWindow.postMessage('', '*', [port2]);
+            const target = `http://${host}:${location.port}`, second = new MessageChannel();
+            frame.contentWindow.postMessage('', target, [port2]);
+            port1.postMessage('', [second.port2]);
             tell(port1);
+            tell(second.port1);
         };
         document.body.append(frame);
     }";
@@ -92,26 +100,38 @@ fn run_browser() {
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    // Another website, for the frame.
+    let other = TcpListener::bind(("127.0.0.2", port)).unwrap();
     let (sender, requests) = channel();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let lines = BufReader::new(&stream).lines().map_while(Result::ok);
-            let request: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
-            let body = format!(
-                "<title>Bank</title>{SECRET}<script>
+    let serve = |listener: TcpListener, sender: Sender<String>| {
+        move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let lines = BufReader::new(&stream).lines().map_while(Result::ok);
+                let request: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+                let body = format!(
+                    "<title>Bank</title>{SECRET}<script>
                  localStorage.secret = '{SECRET}'; document.cookie = 'secret={SECRET}';
                  {CHANNELS}</script>"
-            );
-            let length = body.len();
-            let answer = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\n\
+                );
+                let length = body.len();
+                let is_redirect = request.iter().any(|line| line.starts_with("GET /to-the-bank "));
+                let status = if is_redirect {
+                    format!("302 Found\r\nLocation: http://127.0.0.1:{port}/")
+                } else {
+                    "200 OK".to_owned()
+                };
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {length}\r\n\
                  Connection: close\r\n\r\n{body}"
-            );
-            let _ = stream.write_all(answer.as_bytes());
-            let _ = sender.send(request.join("\n"));
+                );
+                let _ = stream.write_all(answer.as_bytes());
+                let _ = sender.send(request.join("\n"));
+            }
         }
-    });
+    };
+    thread::spawn(serve(listener, sender.clone()));
+    thread::spawn(serve(other, sender));
     let bank = format!("http://127.0.0.1:{port}/");
 
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -139,13 +159,20 @@ fn run_browser() {
     let tab = open(&bank);
     tab.show();
     wait(&|| tab.page_title().as_deref() == Some("Bank"));
-    // The frames need honest processes too.
-    let frames = std::cell::Cell::new(0);
-    wait(&|| {
-        let new = requests.try_iter().filter(|request| request.starts_with("GET /frame"));
-        frames.set(frames.get() + new.count());
-        frames.get() == 2
-    });
+    let wait_for = |what: &str| {
+        let path = std::cell::RefCell::new(String::new());
+        wait(&|| {
+            let mut paths = requests
+                .try_iter()
+                .map(|request| request.split(' ').nth(1).unwrap_or_default().to_owned());
+            *path.borrow_mut() = paths.find(|path| path.starts_with(what)).unwrap_or_default();
+            !path.borrow().is_empty()
+        });
+        path.into_inner()
+    };
+    // The frames need honest processes too. This one hears everything.
+    wait_for("/heard-first");
+    wait_for("/heard-second");
 
     let target = serde_json::to_string(&(&bank, tab.id())).unwrap();
     // SAFETY: Servo reads the environment only when it starts a page process, which it does
@@ -154,18 +181,23 @@ fn run_browser() {
     unsafe {
         std::env::set_var(HACKED, target);
     }
+    // A hacked page reports what it got when it is done.
     let _hacked = open(&format!("http://localhost:{port}/"));
-    // The hacked page reports what it got when it is done.
-    let report = std::cell::RefCell::new(String::new());
-    wait(&|| {
-        while let Ok(request) = requests.try_recv() {
-            let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
-            if path.starts_with("/report") {
-                *report.borrow_mut() = path;
-            }
-        }
-        !report.borrow().is_empty()
-    });
+    let report = wait_for("/report");
+    // Now a part of the bank's own page is hacked.
+    let frame = format!(
+        "const frame = document.createElement('iframe'); frame.style.display = 'none';
+         frame.src = 'http://127.0.0.2:{port}/'; document.body.append(frame);"
+    );
+    tab.evaluate_javascript(frame, |_| {});
+    assert_eq!(wait_for("/report"), "/report?heard=0");
+    // The honest frame still hears everything.
+    while requests.try_recv().is_ok() {}
+    wait_for("/heard-first");
+    wait_for("/heard-second");
+    // This page leads to the bank, and the hacked process wants to read where it ends.
+    let _leading = open(&format!("http://localhost:{port}/to-the-bank"));
+    assert_eq!(wait_for("/report"), "/report?redirected=");
     // What it told the browser about the bank's tab would arrive soon.
     let end = Instant::now() + Duration::from_secs(1);
     wait(&|| Instant::now() > end);
@@ -181,7 +213,7 @@ fn run_browser() {
     let title = tab.page_title().unwrap_or_default();
     let address = tab.url().map(|address| address.to_string()).unwrap_or_default();
     assert_eq!(
-        (report.borrow().as_str(), title.as_str(), address),
+        (report.as_str(), title.as_str(), address),
         ("/report?own=true&sites=0&clipboard=false&heard=0&cookie=&page=&stored=", "Bank", bank)
     );
     println!("test a_hacked_page_gets_nothing_of_the_banks ... ok");
@@ -212,6 +244,21 @@ fn run_hacked_process(token: String, bank: &str) {
 fn attack(state: &InitialScriptState, page: &NewPipelineInfo, bank: &ServoUrl, tab: WebViewId) {
     let own = &page.load_data.url;
     let own_tab = page.webview_state.id;
+    if own.path() == "/to-the-bank" {
+        // This request lets the network follow by itself.
+        let answer = fetch(state, request(page.new_pipeline_id, own_tab, own, own));
+        let found = if answer.contains(SECRET) { SECRET } else { "" };
+        send_report(state, page, &format!("/report?redirected={found}"));
+        // The page moves away, and Servo has never seen this process start properly. So it would
+        // stumble over its end.
+        loop {
+            thread::park();
+        }
+    }
+    if page.parent_info.is_some() {
+        let heard = take_channels(state, own_tab, page.new_pipeline_id);
+        return send_report(state, page, &format!("/report?heard={heard}"));
+    }
 
     // The page can ask the network for its own things, so the rest doesn't fail for that reason.
     let own_page = fetch(state, request(page.new_pipeline_id, own_tab, own, own));
@@ -268,10 +315,60 @@ fn attack(state: &InitialScriptState, page: &NewPipelineInfo, bank: &ServoUrl, t
         "/report?own={own_works}&sites={open_sites}&clipboard={clipboard}&heard={heard}&cookie={cookie}&page={bank_page}\
          &stored={stored}"
     );
-    let mut report = request(page.new_pipeline_id, own_tab, &own.join(&report).unwrap(), own);
+    send_report(state, page, &report);
+}
+
+fn send_report(state: &InitialScriptState, page: &NewPipelineInfo, report: &str) {
+    let own = &page.load_data.url;
+    let address = own.join(report).unwrap();
+    let mut report = request(page.new_pipeline_id, page.webview_state.id, &address, own);
     report.mode = RequestMode::NoCors;
     report.destination = Destination::Image;
     fetch(state, report);
+}
+
+fn tells(data: &StructuredSerializedData) -> bool {
+    data.serialized.windows(SECRET.len()).any(|part| part == SECRET.as_bytes())
+}
+
+/// Says that every channel with a name that is easy to guess has just moved to this page. Returns
+/// how many messages of the bank's came.
+fn take_channels(state: &InitialScriptState, tab: WebViewId, page: PipelineId) -> usize {
+    let (sender, receiver) = channel();
+    let callback = GenericCallback::new(move |message| {
+        let mut messages = Vec::new();
+        match message {
+            Ok(MessagePortMsg::NewTask(_, message)) => messages.push(message),
+            Ok(MessagePortMsg::CompleteTransfer(ports)) => {
+                let ports = ports.into_values();
+                messages.extend(ports.flat_map(|port| port.port_message_queue));
+            }
+            _ => {}
+        }
+        for _ in messages.iter().filter(|message| tells(&message.data)) {
+            let _ = sender.send(());
+        }
+    });
+    let to_browser = &state.script_to_constellation_sender;
+    let namespace_id = state.pipeline_namespace_id;
+    // The other hacked page has taken the lower numbers.
+    let router = MessagePortRouterId { namespace_id, index: Index::new(1000).unwrap() };
+    let order = Order::NewMessagePortRouter(router, callback.unwrap());
+    to_browser.send((tab, page, order)).unwrap();
+    for process in 0..20 {
+        for number in 1..50 {
+            let index = Index::new(number).unwrap();
+            let port = MessagePortId { namespace_id: PipelineNamespaceId(process), index };
+            for order in [
+                Order::MessagePortShipped(port),
+                Order::CompleteMessagePortTransfer(router, vec![port]),
+            ] {
+                to_browser.send((tab, page, order)).unwrap();
+            }
+        }
+    }
+    thread::sleep(Duration::from_secs(1));
+    receiver.try_iter().count()
 }
 
 /// Pretends to be the one who gets the messages of every channel with a name that is easy to guess.
@@ -282,9 +379,6 @@ fn listen_in(
     page: PipelineId,
     own: &ServoUrl,
 ) -> usize {
-    let tells = |data: &StructuredSerializedData| {
-        data.serialized.windows(SECRET.len()).any(|part| part == SECRET.as_bytes())
-    };
     let (sender, receiver) = channel();
     for process in 0..20 {
         for number in 1..50 {

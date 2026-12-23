@@ -9,8 +9,8 @@ use http::StatusCode;
 use log::warn;
 use net_traits::pub_domains::Site;
 use net_traits::request::{
-    Destination, InsecureRequestsPolicy, Origin, PreloadedResources, Request, RequestBuilder,
-    RequestClient, RequestMode,
+    Destination, InsecureRequestsPolicy, Origin, PreloadedResources, RedirectMode, Request,
+    RequestBuilder, RequestClient, RequestMode,
 };
 use net_traits::response::Response;
 use net_traits::{CookieSource, CoreResourceMsg, ReferrerPolicy, ResourceThreads};
@@ -185,6 +185,11 @@ impl Gate {
     pub fn has_fast_scripts(&self) -> bool {
         let pages = self.pages();
         pages.tab.has_fast_scripts && pages.is_in_tab()
+    }
+
+    /// Whether the person took the machine code back from this site after the process started.
+    pub fn is_outdated(&self) -> bool {
+        self.has_fast_scripts() && !lock(&FAST_SITES).contains(&self.tab().site)
     }
 
     /// Whether these pages may say that this is their address or origin.
@@ -452,6 +457,9 @@ impl Pages {
             return false;
         }
         loading.is_asked = true;
+        // Otherwise the network would follow a redirect by itself, and the page of another site
+        // would arrive in this process.
+        request.redirect_mode = RedirectMode::Manual;
         if load.in_tab {
             request.destination = Destination::Document;
             client.network_partition_key = match &client.origin {
@@ -691,6 +699,16 @@ mod tests {
         }
         assert!(process.ask(navigate(page, NEWS, NEWS)).is_some());
         assert!(process.ask(navigate(page, NEWS, NEWS)).is_none());
+    }
+
+    #[test]
+    fn a_page_cant_let_the_network_follow_a_redirect() {
+        let process = Process::in_tab(NEWS);
+        for mode in [RedirectMode::Follow, RedirectMode::Error, RedirectMode::Manual] {
+            let page = process.open(NEWS, true, true);
+            let request = process.ask(navigate(page, NEWS, NEWS).redirect_mode(mode)).unwrap();
+            assert_eq!(request.redirect_mode, RedirectMode::Manual);
+        }
     }
 
     #[test]

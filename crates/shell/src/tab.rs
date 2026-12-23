@@ -141,6 +141,28 @@ impl Tab {
         self.crashed = false;
     }
 
+    /// Whether the tab shows a page of one of these sites, or is on its way there. Pages without
+    /// a site, such as an empty one that a website opened, may belong to any of them.
+    pub fn may_be_of(&self, sites: &[String]) -> bool {
+        let is_of = |address: Option<Url>| {
+            let site = address.as_ref().and_then(site);
+            site.is_none_or(|site| sites.iter().any(|other| other == site))
+        };
+        self.page.is_some()
+            && !sites.is_empty()
+            && (is_of(self.address()) || is_of(self.page_address()))
+    }
+
+    /// Loads the page again, or starts again if it is still on its way.
+    pub fn load_again(&mut self) {
+        self.crashed = false;
+        let Some(page) = &self.page else { return };
+        match &self.asked_for {
+            Some((url, _)) => page.load(url.clone()),
+            None => page.reload(),
+        }
+    }
+
     pub fn arrived(&mut self) {
         self.asked_for = None;
         self.logs.is_new = false;

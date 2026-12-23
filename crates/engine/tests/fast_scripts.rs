@@ -93,8 +93,14 @@ fn main() {
     wait_for(&open(&format!("{fast}/127.0.0.1")), "fast around slow");
     wait_for(&open(&format!("{other}/localhost")), "slow around slow");
     // Loading a page again is enough to take it back.
+    let second = Url::parse(&format!("http://{fast}/127.0.0.1")).unwrap();
+    page.load(second);
+    wait_for(&page, "fast around slow");
     engine.allow_fast_scripts([]);
     page.reload();
+    wait_for(&page, "slow around slow");
+    // Going back must not bring back the process that had it.
+    page.go_back();
     wait_for(&page, "slow");
     println!("test only_the_allowed_site_gets_fast_scripts ... ok");
 }
