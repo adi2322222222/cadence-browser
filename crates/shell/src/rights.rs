@@ -5,11 +5,15 @@
 //! It looks into this one again and again, so a change counts at once.
 
 use std::path::Path;
-use std::{fs, io};
+use std::time::Duration;
+use std::{fs, io, thread};
 
 use serde::{Deserialize, Serialize};
 
 const RIGHTS: &str = "agent";
+/// How often to try to read the file, and how long to wait in between.
+const TRIES: u32 = 10;
+const PAUSE: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -35,11 +39,16 @@ impl Rights {
     /// Reads the file. If nobody can tell what the person chose, agents may do nothing.
     pub fn read(folder: &Path) -> Self {
         let nothing = Self { allowed: false, acts: false, watched: true, home: false };
-        match fs::read(folder.join(RIGHTS)) {
-            Ok(file) => serde_json::from_slice(&file).unwrap_or(nothing),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::default(),
-            Err(_) => nothing,
+        // On Windows, a file can be out of reach for a moment, for example while it is replaced. An
+        // agent at work shouldn't lose its tabs because of that.
+        for _ in 0..TRIES {
+            match fs::read(folder.join(RIGHTS)) {
+                Ok(file) => return serde_json::from_slice(&file).unwrap_or(nothing),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::default(),
+                Err(_) => thread::sleep(PAUSE),
+            }
         }
+        nothing
     }
 
     pub fn write(self, folder: &Path) -> io::Result<()> {
@@ -65,6 +74,11 @@ mod tests {
             fs::write(folder.join(RIGHTS), text).unwrap();
             assert!(!Rights::read(&folder).allowed, "{text}");
         }
+        // Nobody can read a folder as a file.
+        fs::remove_file(folder.join(RIGHTS)).unwrap();
+        fs::create_dir(folder.join(RIGHTS)).unwrap();
+        assert!(!Rights::read(&folder).allowed);
+        fs::remove_dir(folder.join(RIGHTS)).unwrap();
         // A newer version may know more.
         fs::write(folder.join(RIGHTS), r#"{"acts":false,"more":1}"#).unwrap();
         assert_eq!(Rights::read(&folder), Rights { acts: false, ..Rights::default() });
