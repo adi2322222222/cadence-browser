@@ -24,25 +24,17 @@ jobs:
           path: setup
           run-id: 51345134199
           github-token: ${{ github.token }}
-      - name: Check pages in the installed program
+      - name: What this Windows allows
         shell: pwsh
         run: |
           cmd /c ver
+          rustc -O -o w.exe try/w.rs
+          ./w.exe clean user32.dll gdi32.dll ole32.dll combase.dll shell32.dll winmm.dll dbghelp.dll oleaut32.dll crypt32.dll ws2_32.dll dwrite.dll propsys.dll bcryptprimitives.dll
+          "code $LASTEXITCODE"
+          foreach ($d in "user32.dll","gdi32.dll","ole32.dll","combase.dll","shell32.dll","winmm.dll","dbghelp.dll","oleaut32.dll","crypt32.dll","ws2_32.dll","dwrite.dll","propsys.dll","uxtheme.dll","dwmapi.dll","imm32.dll","comctl32.dll","advapi32.dll","shlwapi.dll","psapi.dll","userenv.dll","iphlpapi.dll","secur32.dll","opengl32.dll","d3d11.dll","dxgi.dll","setupapi.dll","winspool.drv","ncrypt.dll") { ./w.exe after $d }
+          ./w.exe exit user32.dll
           Start-Process setup/hedgewren-setup.exe "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
-          $exe = "$env:LOCALAPPDATA\Programs\Hedgewren\hedgewren.exe"
-          icacls (Split-Path $exe); icacls "$(Split-Path $exe)\*140*.dll"
-          $env:HEDGEWREN_REPORT_PROCESSES = "1"; $env:RUST_LOG = "warn"; $env:RUST_BACKTRACE = "1"
-          $p = Start-Process $exe "--check","https://www.rust-lang.org/","https://html.duckduckgo.com/html/?q=youtube" -PassThru -RedirectStandardOutput o -RedirectStandardError e
-          $null = $p.Handle; $seen = @{}
-          for ($i = 0; $i -lt 300 -and -not $p.HasExited; $i++) {
-            Get-Process hedgewren -ErrorAction SilentlyContinue | Where-Object { -not $seen[$_.Id] } | ForEach-Object { $null = $_.Handle; $seen[$_.Id] = $_ }
-            Start-Sleep -Milliseconds 200
-          }
-          "ended: $($p.HasExited) code: $($p.ExitCode)"
-          $seen.Values | ForEach-Object { "process {0}: ended {1} code {2:x}" -f $_.Id, $_.HasExited, $_.ExitCode }
-          Get-Process hedgewren -ErrorAction SilentlyContinue | Stop-Process -Force
-          "-- out"; Get-Content o; "-- err"; Get-Content e
-          Get-WinEvent -LogName "Microsoft-Windows-Security-Mitigations/KernelMode" -MaxEvents 10 -ErrorAction SilentlyContinue | Format-List Id, Message
-          Start-Process "$(Split-Path $exe)\unins000.exe" "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          $studio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = (Get-Item "$studio\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe")[-1]
+          & $dumpbin /nologo /imports "$env:LOCALAPPDATA\Programs\Hedgewren\hedgewren.exe" | Select-String "\.dll|\.drv|^\s+[0-9A-F]+ \w+$|Ordinal" | ForEach-Object { $_.Line.Trim() }
           exit 0
-      - run: tests/install.ps1 -Setup setup/hedgewren-setup.exe
