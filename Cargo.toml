@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["third_party"]
+exclude = ["third_party", "tools"]
 
 [workspace.package]
 version = "0.0.2"

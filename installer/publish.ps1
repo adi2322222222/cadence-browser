@@ -1,12 +1,9 @@
-# Checks the draft that GitHub built, signs it with your key, and gives it to everyone.
+# Checks the draft that GitHub built, signs it with your key, and gives it to everyone at once. Install
+# the setup program from the draft and try it before you run this.
 param([string]$Folder = "$HOME\Hedgewren key")
-$ErrorActionPreference = "Stop"
 $repository = "adi2322222222/cadence-browser"
 
-function Invoke-Tool([string]$Name) {
-    & $Name @args
-    if ($LASTEXITCODE -ne 0) { throw "$Name didn't work. Nothing is published." }
-}
+. "$PSScriptRoot/signer.ps1"
 
 $releases = Invoke-Tool gh api "repos/$repository/releases?per_page=100" | ConvertFrom-Json
 $drafts = @($releases | Where-Object { $_.draft })
@@ -26,14 +23,9 @@ try {
             --signer-workflow "$repository/.github/workflows/release.yml"
     }
 
-    "The setup of $tag opens now. Install it and use it for a while."
-    Start-Process ./hedgewren-setup.exe
-    if ((Read-Host "Does it work? Type yes to give it to everyone") -ne "yes") { throw "Nothing is published." }
-
-    # Without a comment of ours, the signature would say in which folder of your computer the file was.
-    Invoke-Tool rsign sign -s "$Folder/hedgewren.key" -x update.json.minisig2 -t "Hedgewren $tag" update.json
-    $key = (Get-Content -Raw "$PSScriptRoot/update-key.txt").Trim()
-    Invoke-Tool rsign verify -P $key -x update.json.minisig2 update.json
+    Invoke-Signer (Read-Passphrase $Folder) sign $Folder "$work/update.json" "Hedgewren $tag"
+    $made = Get-Content "$Folder/hedgewren.pub" | Select-Object -Last 1
+    if ($made -ne (Get-Content -Raw "$PSScriptRoot/update-key.txt").Trim()) { throw "This isn't the key that installed copies trust." }
     Invoke-Tool gh release upload $tag update.json.minisig2 --repo $repository
     Invoke-Tool gh release edit $tag --repo $repository --draft=false --latest
     "$tag is out. Installed copies find it within a day."
