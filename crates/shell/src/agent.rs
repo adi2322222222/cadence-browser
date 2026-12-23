@@ -198,6 +198,8 @@ struct Tab {
     seen: Option<(usize, Outline)>,
     /// The title that the agent saw last.
     title: String,
+    /// The address that the agent saw last.
+    place: String,
 }
 
 impl Tab {
@@ -218,6 +220,7 @@ impl Tab {
             notes: Vec::new(),
             seen: None,
             title: String::new(),
+            place: String::new(),
         }
     }
 
@@ -536,7 +539,7 @@ impl Browser {
         let Reference(number) = reference;
         let later = self.page().prepare_field(number, text, appends);
         let reply = self.wait_for(&later, ANSWERING)?;
-        match reply.what.as_str() {
+        let is_there = match reply.what.as_str() {
             "ready" => {
                 if reply.text == "input" && text.contains('\n') {
                     return Err(
@@ -550,40 +553,38 @@ impl Browser {
                     page.press("Delete");
                 }
                 page.write(text);
-                self.check_field(number, text)?;
+                self.check_field(number)?
             }
-            "done" => {}
+            "done" => true,
             what => return Err(refusal(number, what, &reply.text).into()),
-        }
-        if submit {
+        };
+        if submit && is_there {
             self.page().press("Enter");
+        } else if submit {
+            // It would send something that the agent didn't write.
+            self.tab().note("So Enter was not pressed.");
         }
         self.settle(REACTING)?;
         self.changes()
     }
 
-    /// Waits until a field has the text that was typed into it.
-    fn check_field(&mut self, number: u32, text: &str) -> Done<()> {
+    /// Waits until a field has the text that was typed into it. Returns whether it does in the end.
+    fn check_field(&mut self, number: u32) -> Done<bool> {
         let mut before = None;
         loop {
             let later = self.page().value(number);
             let value = self.wait_for(&later, ANSWERING)?;
-            if value.what != "ok" {
-                self.tab().note("The field is gone now.");
-                return Ok(());
+            if value.what == "ok" {
+                return Ok(true);
             }
-            let is_there = match value.numbers[..] {
-                // The page only says how long a password is.
-                [length] => length >= text.encode_utf16().count() as f64,
-                _ => value.text.contains(&text.replace('\r', "")),
-            };
-            if is_there {
-                return Ok(());
+            if value.what == "gone" {
+                self.tab().note("The field is gone now.");
+                return Ok(false);
             }
             // The page reads the keys one after the other. Once nothing changes, it is done.
             if before.replace(value.clone()) == Some(value) {
                 self.tab().note("The field took the text differently. Look at it again.");
-                return Ok(());
+                return Ok(false);
             }
             self.rest_until(Instant::now() + Duration::from_millis(200))?;
         }
@@ -830,6 +831,7 @@ impl Browser {
         let tab = self.tab();
         tab.notes.extend(note);
         tab.title.clear();
+        tab.place.clear();
         Ok(self.describe(Some(&text)))
     }
 
@@ -859,6 +861,20 @@ impl Browser {
         let mut notes = std::mem::take(&mut tab.notes);
         let mut inside = Vec::new();
         let mut failed = false;
+        // A website chooses its address too, so it could hide words for the agent in there.
+        let place = match &tab.failure {
+            Some((address, _)) => Some(shown(address)),
+            None => tab.page.address().map(|address| shown(&address)),
+        };
+        if let Some(place) = place.filter(|place| tab.failure.is_some() || *place != tab.place) {
+            inside.push(format!("Address: {place}"));
+            tab.place = place;
+        }
+        let title = tab.page.title().unwrap_or_default();
+        if tab.failure.is_none() && text.is_some() && tab.title != title {
+            inside.push(format!("Title: {}", clean(&title)));
+            tab.title = title;
+        }
         if let Some((address, why)) = &tab.failure {
             failed = true;
             notes.push(explain(address, *why));
@@ -883,16 +899,6 @@ impl Browser {
         inside.extend(text.filter(|text| !text.is_empty()).map(str::to_owned));
 
         let mut parts = vec![format!("Tab: {}", tab.id)];
-        if tab.failure.is_none()
-            && let Some(address) = tab.page.address()
-        {
-            parts.push(format!("Address: {}", shown(&address)));
-            let title = tab.page.title().unwrap_or_default();
-            if text.is_some() && tab.title != title {
-                inside.insert(0, format!("Title: {}", clean(&title)));
-                tab.title = title;
-            }
-        }
         if !inside.is_empty() {
             parts.push(page_block(&inside.join("\n")));
         }
@@ -932,7 +938,7 @@ fn explain(address: &Url, why: Failure) -> String {
         Failure::Blocked if leads_home(address) => AT_HOME,
         Failure::Blocked => "This page is on the lists of ads and trackers, so it stays closed.",
     };
-    format!("{} didn't open. {what}", shown(address))
+    format!("This address didn't open. {what}")
 }
 
 /// Why something with an element didn't work.

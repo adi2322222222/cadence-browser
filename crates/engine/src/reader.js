@@ -21,7 +21,7 @@
     // The numbers of the elements stay with the page for as long as it exists.
     const KEY = Symbol.for('hedgewren');
     if (!window[KEY]) Object.defineProperty(window, KEY,
-        { value: { elements: new Map(), numbers: new WeakMap() } });
+        { value: { elements: new Map(), numbers: new WeakMap(), wanted: '' } });
     const { elements, numbers } = window[KEY];
 
     const plain = text => (text ?? '').slice(0, 20 * MOST_VALUE).replace(/\s+/g, ' ').trim();
@@ -96,7 +96,18 @@
         return isEditable(element) ? 'text field' : 'clickable';
     };
 
-    const optionsOf = menu => [...menu.options].map(option => plain(option.label || option.text));
+    // Options that look the same also show their value, so that an agent can tell them apart.
+    const optionsOf = menu => {
+        const options = [...menu.options], values = new Map();
+        const labels = options.map(option => plain(option.label || option.text));
+        labels.forEach((label, index) =>
+            values.set(label, (values.get(label) ?? new Set()).add(options[index].value)));
+        return labels.map((label, index) => values.get(label).size > 1
+            ? `${label} (${short(plain(options[index].value), 40)})` : label);
+    };
+    // A group of fields or options can be disabled too.
+    const isDisabled = element => element.disabled || element.matches(':disabled')
+        || element.localName === 'option' && element.closest('optgroup')?.disabled;
 
     const describe = (element, number, withAddresses, hasInner) => {
         const kind = kindOf(element), { localName, type } = element;
@@ -104,8 +115,8 @@
         const name = hasInner ? '' : nameOf(element);
         if (name) text += `: ${name}`;
         if (localName === 'select') {
-            const chosen = [...element.selectedOptions].map(option => plain(option.label));
             const options = optionsOf(element);
+            const chosen = options.filter((_, index) => element.options[index].selected);
             text += ` = "${chosen.join('", "')}"; options: `
                 + options.slice(0, MOST_OPTIONS).map(option => short(option, 80)).join(' / ');
             if (options.length > MOST_OPTIONS)
@@ -124,7 +135,7 @@
         if (element.hasAttribute('aria-expanded')) text += is('expanded') ? ', open' : ', closed';
         if (localName === 'summary') text += element.parentElement?.open ? ', open' : ', closed';
         if (element.required) text += ', required';
-        if (element.disabled || is('disabled')) text += ', disabled';
+        if (isDisabled(element) || is('disabled')) text += ', disabled';
         if (withAddresses && localName === 'a') text += ` -> ${short(element.href, 500)}`;
         return `${text}]`;
     };
@@ -326,7 +337,7 @@
     const locate = (number, scrolls) => {
         const element = find(number);
         if (!element) return ['gone'];
-        if (element.disabled) return ['disabled'];
+        if (isDisabled(element)) return ['disabled'];
         const seen = [element, ...element.labels ?? []].find(other =>
             [...other.getClientRects()].some(({ width, height }) => width > 0 && height > 0));
         if (!seen || !isField(element) && opacityOf(element) < FAINT) return ['hidden'];
@@ -381,11 +392,12 @@
         const isInput = localName === 'input' && !BUTTONS.includes(type)
             && !['checkbox', 'radio', 'file'].includes(type);
         if (!isInput && localName !== 'textarea') return ['no field', kindOf(element)];
-        if (element.disabled || element.readOnly) return ['disabled'];
+        if (isDisabled(element) || element.readOnly) return ['disabled'];
         if (PICKERS.includes(type)) {
             change(element, 'value', text);
             return element.value ? ['done'] : ['refused'];
         }
+        window[KEY].wanted = (appends ? element.value : '') + text.replaceAll('\r', '');
         element.focus();
         if (appends) {
             const { length } = element.value;
@@ -396,27 +408,31 @@
         return ['ready', localName];
     };
 
+    // Says whether a field has what `prepare` got ready for, and what it has. The text of a password
+    // stays in the page.
     const valueOf = number => {
         const element = find(number);
         if (!element) return ['gone'];
-        return ['ok', element.type === 'password' ? element.value.length : element.value];
+        const { type, value } = element;
+        return [value === window[KEY].wanted ? 'ok' : 'different',
+            type === 'password' ? String(value.length) : value];
     };
 
     const choose = (number, wanted) => {
         const element = find(number);
         if (!element) return ['gone'];
         if (element.localName !== 'select') return ['no menu', kindOf(element)];
-        if (element.disabled) return ['disabled'];
+        if (isDisabled(element)) return ['disabled'];
         if (wanted.length !== 1 && !element.multiple) return ['one only'];
         const options = [...element.options], names = optionsOf(element);
         const chosen = [];
         for (const text of wanted.map(text => plain(text).toLowerCase())) {
-            const exact = options.filter((option, index) =>
-                names[index].toLowerCase() === text || option.value.toLowerCase() === text);
             const similar = options.filter((_, index) => names[index].toLowerCase().includes(text));
-            const found = exact[0] ?? (similar.length === 1 ? similar[0] : null);
+            const found = options.find((_, index) => names[index].toLowerCase() === text)
+                ?? options.find(({ value }) => value.toLowerCase() === text)
+                ?? (similar.length === 1 ? similar[0] : null);
             if (!found) return ['no option', names.slice(0, 200).map(name => short(name, 80)).join(' / ')];
-            if (found.disabled) return ['disabled'];
+            if (isDisabled(found)) return ['disabled'];
             chosen.push(found);
         }
         for (const option of options) option.selected = chosen.includes(option);

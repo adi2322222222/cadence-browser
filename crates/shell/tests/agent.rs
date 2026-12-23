@@ -266,7 +266,10 @@ fn an_agent_can_use_tabs_messages_and_files() {
     assert!(!agent.call("close_tab", new.clone()).failed);
     assert!(agent.call("read_page", new).failed);
     assert!(agent.call("read_page", json!({})).text.contains("Ada"));
-    assert!(agent.open(&format!("{}away", site.address())).text.contains("/new\n"));
+    // A website chooses where it leads, so the address belongs between the marks.
+    let away = agent.open(&format!("{}away", site.address()));
+    let outside = away.text.split("<page ").next().unwrap();
+    assert!(away.text.contains("/new\n") && !outside.contains("/new"), "{}", away.text);
     assert!(agent.call("take_screenshot", json!({})).has_picture);
 }
 
@@ -345,6 +348,42 @@ fn an_agent_doesnt_read_endless_text() {
     assert!(start.text.contains(" of 601."), "{}", start.text);
     let end = agent.call("read_page", json!({ "from_line": 601 }));
     assert!(end.text.contains("this is all Hedgewren reads"), "{}", end.text);
+}
+
+#[test]
+fn an_agent_doesnt_send_something_else() {
+    let site = Site::answering(|request| match path(request) {
+        "/" => page(
+            "<form action=/sent><input type=password title=Secret name=secret value=old-one>
+                <input title=Small name=small maxlength=3><button>Go</button></form>
+            <script>document.querySelector('input').onkeydown = event => event.preventDefault();
+            </script>
+            <select title=City><option value=fr>Paris<option value=us>Paris<option>Rome
+                <optgroup label=Closed disabled><option>Oslo</optgroup></select>
+            <fieldset disabled><button>Pay</button></fieldset>",
+        ),
+        path => page(&format!("You sent {path}")),
+    });
+    let mut agent = Agent::start(&["--allow-local"]);
+    let start = agent.open(&site.address());
+    for (title, text) in [("Secret", "new-one"), ("Secret", "new"), ("Small", "abcdef")] {
+        let typed = json!({ "ref": start.reference(title), "text": text, "submit": true });
+        let typed = agent.call("type_text", typed);
+        assert!(typed.text.contains("Enter was not pressed"), "{}", typed.text);
+        assert!(!typed.text.contains("You sent"), "{}", typed.text);
+    }
+
+    assert!(start.text.contains("Paris (fr) / Paris (us) / Rome / Oslo"), "{}", start.text);
+    let mut choose = |option: &str| {
+        let city = json!({ "ref": start.reference("City"), "options": [option] });
+        agent.call("choose_option", city)
+    };
+    assert!(choose("Paris").failed && choose("Oslo").failed);
+    assert!(choose("Paris (us)").text.contains("= \"Paris (us)\""));
+    assert!(start.text.contains("button: Pay, disabled"), "{}", start.text);
+    let small = json!({ "ref": start.reference("Small"), "text": "abc", "submit": true });
+    let sent = agent.call("type_text", small);
+    assert!(sent.text.contains("You sent /sent?secret=old-one&small=abc"), "{}", sent.text);
 }
 
 /// The Tab key would lead to the next field, and the rest of the text would end up there.
