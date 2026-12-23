@@ -21,6 +21,7 @@ These are goals. The list below is what works today, and each line has a test.
 - A website whose certificate is wrong doesn't open, and there is no way around it.
 - A file is saved only if you say so. Its name can't pretend to be a different kind of file, programs come with a warning, and Windows is told that the file is from the internet.
 - Every website runs in its own process, and a widget inside it in another one. On Windows, each process is in a sandbox: [a test that plays a hacked page](crates/sandbox/tests/escape.rs) can't read or write files, use the network, start a program, reach the browser process, use the clipboard or draw on the screen.
+- A page process gets only the cookies, stored data and pages of its own website. [A test with a hacked page next to a bank](crates/engine/tests/hacked_page.rs) checks that it can't read the bank's data, change the bank's title or address, draw over it, or read the clipboard.
 - Bookmarks and settings are kept in an encrypted file that only your Windows account can open. You can add a passphrase. If the file is damaged, Cadence says so and doesn't use it.
 - Cookies, history and everything else a website stores are thrown away when you close the browser. If the browser is killed, the next start cleans up.
 - The browser sends nothing by itself: no updates, no statistics, no suggestions while you type.
@@ -28,7 +29,7 @@ These are goals. The list below is what works today, and each line has a test.
 ## What is missing
 
 - Websites can still compare details such as your internet address, screen size and fonts to guess that you are the same person.
-- The sandbox has not been checked by outsiders. The browser process still draws pages and reads the fonts they bring along, so a mistake there could let a hacked page out.
+- The sandbox has not been checked by outsiders. The browser process still draws pages and reads the fonts they bring along, so a mistake there could let a hacked page out. A hacked page can also swap a single picture or font in another tab.
 - Choosing a file or a colour, sign-in pop-ups of websites, and screen reader support for page content.
 - If a page process is killed, its page freezes until you reload it.
 

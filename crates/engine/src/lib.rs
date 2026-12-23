@@ -3,6 +3,7 @@
 //! The rest of the browser uses [`Engine`] and [`Page`], so a breaking Servo release
 //! should only need changes here.
 
+mod clipboard;
 mod keys;
 mod page;
 mod page_process;

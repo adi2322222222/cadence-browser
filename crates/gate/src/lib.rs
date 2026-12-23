@@ -20,7 +20,7 @@ use servo_url::{Host, ImmutableOrigin};
 
 pub use cookies::Cookies;
 pub use download::{Arriving, Download, Progress, show_text};
-pub use gate::Gate;
+pub use gate::{Gate, Load, Move, Next, after};
 pub use news::{Failure, Mailbox, News, listen, report_failure};
 
 /// The part of an origin that belongs to one owner: `example.co.uk` for

@@ -9,7 +9,7 @@ use std::{io, mem, str};
 use base64::Engine as _;
 use base64::engine::general_purpose;
 use bytes::Bytes;
-use cadence_gate::Arriving;
+use cadence_gate::{Arriving, Next};
 use content_security_policy as csp;
 use embedder_traits::resources::{self, Resource};
 use headers::{AccessControlExposeHeaders, ContentType, HeaderMapExt};
@@ -879,6 +879,20 @@ pub async fn main_fetch(
         // upload progress, so I'm keeping it here for now and pretending
         // the body got sent in one chunk
         target.process_request_body(request);
+    }
+
+    // Cadence patch 8: a page process gets only answers from its own site.
+    match cadence_gate::after(request, &response) {
+        Next::Show => {},
+        Next::Move => {
+            context
+                .state
+                .http_cache
+                .update_awaiting_consumers(request, &response)
+                .await;
+            return response;
+        },
+        Next::GiveUp => response = Response::network_error(NetworkError::TooManyRedirects),
     }
 
     // Cadence patch 4: a file goes to the person and not to the page.

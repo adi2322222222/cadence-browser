@@ -3,6 +3,7 @@
 // Every test file includes this and uses only some of it.
 #![allow(dead_code)]
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -99,6 +100,13 @@ pub fn answer(headers: &[&str], body: &str) -> String {
     )
 }
 
+/// An answer that leads to another address.
+pub fn redirect(status: &str, address: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nLocation: {address}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    )
+}
+
 /// The browser program, set up to use `temporary` for its temporary files.
 pub fn cadence(addresses: &[&str], temporary: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_cadence"));
@@ -127,4 +135,12 @@ pub fn run(mut command: Command) -> Output {
 
 pub fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// The numbers of the page processes that the browser started.
+pub fn page_processes(output: &Output) -> HashSet<String> {
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .filter_map(|line| line.strip_prefix("page process ").map(str::to_owned))
+        .collect()
 }

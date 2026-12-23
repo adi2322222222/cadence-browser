@@ -29,6 +29,9 @@
 /websockets/cookies/cross-origin-cookie-set.html	FAIL	Cookie should be set
 /websockets/cookies/third-party-cookie-accepted.https.html	FAIL	Test that third-party cookies are accepted for WebSockets.
 
+# A frame in a sandbox could be anyone's, so the site in the tab sends it no cookies either.
+/cookies/samesite/sandbox-iframe-subresource.https.html	FAIL	SameSite cookies with intervening sandboxed iframe and subresources
+
 # A new cookie without a SameSite rule comes along with a form from another site for two minutes.
 # The standard allows this, and some sign-ins need it. These tests expect browsers not to do it.
 /cookies/samesite/form-post-blank-reload.https.html	FAIL	Reloaded cross-site top-level form POSTs are strictly same-site

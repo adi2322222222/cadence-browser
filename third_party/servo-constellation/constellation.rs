@@ -84,6 +84,9 @@
 //!
 //! See <https://github.com/servo/servo/issues/14704>
 
+#[path = "page_orders.rs"]
+pub(crate) mod page_orders;
+
 use std::borrow::ToOwned;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::hash_map::Entry;
@@ -183,6 +186,7 @@ use webgpu::canvas_context::WebGpuExternalImageMap;
 #[cfg(feature = "webgpu")]
 use webgpu_traits::{WebGPU, WebGPURequest};
 
+use self::page_orders::FromPages;
 use super::embedder::ConstellationToEmbedderMsg;
 use crate::broadcastchannel::BroadcastChannels;
 use crate::browsingcontext::{
@@ -324,14 +328,13 @@ pub struct Constellation<STF, SWF> {
     /// can be stopped when they are no longer used.
     event_loops: Vec<Weak<EventLoop>>,
 
-    /// An IPC channel for script threads to send messages to the constellation.
-    /// This is the script threads' view of `script_receiver`.
-    pub(crate) script_sender: GenericSender<(WebViewId, PipelineId, ScriptToConstellationMessage)>,
+    /// Cadence patch 8: every page process has a channel of its own, and its `Gate` notes on each
+    /// message which process it is from.
+    pub(crate) script_sender: Sender<FromPages>,
 
     /// A channel for the constellation to receive messages from script threads.
     /// This is the constellation's view of `script_sender`.
-    script_receiver:
-        Receiver<Result<(WebViewId, PipelineId, ScriptToConstellationMessage), SendError>>,
+    script_receiver: Receiver<FromPages>,
 
     /// A handle to register components for hang monitoring.
     /// None when in multiprocess mode.
@@ -645,9 +648,8 @@ where
             .name("Constellation".to_owned())
             .spawn(move || {
                 servo_base::threadboost::boost_thread(ThreadPriority::Elevated, BoostAffinity::Boost);
-                let (script_ipc_sender, script_ipc_receiver) =
-                    generic_channel::channel().expect("ipc channel failure");
-                let script_receiver = script_ipc_receiver.route_preserving_errors();
+                // Cadence patch 8
+                let (script_sender, script_receiver) = unbounded();
 
                 let (namespace_ipc_sender, namespace_ipc_receiver) =
                     generic_channel::channel().expect("ipc channel failure");
@@ -706,7 +708,7 @@ where
                     service_workers_pending_update: Default::default(),
                     namespace_receiver,
                     namespace_ipc_sender,
-                    script_sender: script_ipc_sender,
+                    script_sender,
                     background_hang_monitor_sender: background_hang_monitor_ipc_sender,
                     background_hang_monitor_receiver,
                     background_monitor_register,
@@ -980,7 +982,7 @@ where
         // Cadence patch 3: the site in the tab, if this page is part of another one.
         let tab = parent_pipeline_id
             .and_then(|pipeline_id| self.pipelines.get(&pipeline_id))
-            .map(|parent| parent.event_loop.gate().tab_around(&parent.url));
+            .map(|parent| parent.event_loop.gate().tab());
         let registered_domain_name = registered_domain_name.map(|host| {
             let other_tab = tab.clone().filter(|tab| *tab != host);
             (host, other_tab)
@@ -995,7 +997,12 @@ where
             return Ok(event_loop);
         }
 
-        let event_loop = EventLoop::spawn(self, is_private, Gate::new(tab))?;
+        // Cadence patch 8
+        let sender = self.script_sender.clone();
+        let gate = Gate::new(&load_data.url, tab, move |page| {
+            let _ = sender.send(FromPages::Move(page));
+        });
+        let event_loop = EventLoop::spawn(self, is_private, gate)?;
         if let Some(registered_domain_name) = registered_domain_name {
             self.set_event_loop(&event_loop, registered_domain_name, &webview_id);
         }
@@ -1021,23 +1028,49 @@ where
         target_snapshot_params: TargetSnapshotParams,
         name: Option<String>,
     ) {
+        debug!("Creating new pipeline ({new_pipeline_id:?}) in {browsing_context_id}");
+        let Some(webview) = self.webviews.get(&webview_id) else {
+            warn!("Tried to create Pipeline for unknown WebViewId: {webview_id:?}");
+            return;
+        };
+        let new_pipeline_info = NewPipelineInfo {
+            webview_state: webview.state(),
+            parent_info: parent_pipeline_id,
+            new_pipeline_id,
+            browsing_context_id,
+            opener,
+            load_data,
+            viewport_details: initial_viewport_details,
+            user_content_manager_id: webview.user_content_manager_id,
+            target_snapshot_params,
+            frame_name: name,
+        };
+        self.start_pipeline(new_pipeline_info, is_private, 0);
+    }
+
+    /// Cadence patch 8: the second half of `new_pipeline`. `redirects` tells how many addresses
+    /// led to this one.
+    fn start_pipeline(
+        &mut self,
+        new_pipeline_info: NewPipelineInfo,
+        is_private: bool,
+        redirects: u32,
+    ) {
         if self.shutting_down {
             return;
         }
 
-        debug!("Creating new pipeline ({new_pipeline_id:?}) in {browsing_context_id}");
-        let (webview_hidden, webview_state) = {
-            let Some(webview) = self.webviews.get(&webview_id) else {
-                warn!("Tried to create Pipeline for unknown WebViewId: {webview_id:?}");
-                return;
-            };
-            (webview.hidden(), webview.state())
-        };
+        let new_pipeline_id = new_pipeline_info.new_pipeline_id;
+        let webview_id = new_pipeline_info.webview_state.id;
+        let webview_hidden = self
+            .webviews
+            .get(&webview_id)
+            .is_none_or(|webview| webview.hidden());
 
         let event_loop = match self.get_or_create_event_loop_for_new_pipeline(
             webview_id,
-            parent_pipeline_id,
-            &load_data,
+            new_pipeline_info.parent_info,
+            &new_pipeline_info.load_data,
             is_private,
         ) {
             Ok(event_loop) => event_loop,
@@ -1045,35 +1078,16 @@ where
         };
         // Cadence patch 4
         event_loop.gate().add_tab(webview_id);
-        // Cadence patch 2
-        if parent_pipeline_id.is_none() {
-            let asked_by_person = !matches!(load_data.load_origin, LoadOrigin::Script(_));
-            event_loop
-                .gate()
-                .open_in_tab(new_pipeline_id, asked_by_person);
-        }
+        let load = self.load_of(&new_pipeline_info, redirects);
+        event_loop.gate().open(new_pipeline_id, load);
 
-        let user_content_manager_id = self
-            .webviews
-            .get(&webview_id)
-            .and_then(|webview| webview.user_content_manager_id);
-
-        let new_pipeline_info = NewPipelineInfo {
-            webview_state,
-            parent_info: parent_pipeline_id,
-            new_pipeline_id,
-            browsing_context_id,
-            opener,
-            load_data,
-            viewport_details: initial_viewport_details,
-            user_content_manager_id,
-            target_snapshot_params,
-            frame_name: name,
-        };
-        let pipeline = match Pipeline::spawn(new_pipeline_info, event_loop, self, webview_hidden) {
-            Ok(pipeline) => pipeline,
-            Err(error) => return self.handle_send_error(new_pipeline_id, error),
-        };
+        let start = (new_pipeline_info.clone(), is_private);
+        let mut pipeline =
+            match Pipeline::spawn(new_pipeline_info, event_loop, self, webview_hidden) {
+                Ok(pipeline) => pipeline,
+                Err(error) => return self.handle_send_error(new_pipeline_id, error),
+            };
+        pipeline.start = Some(start);
 
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
         self.pipelines.insert(new_pipeline_id, pipeline);
@@ -1197,11 +1211,10 @@ where
     #[servo_tracing::instrument(skip_all)]
     fn handle_request(&mut self) {
         #[expect(clippy::large_enum_variant)]
-        #[derive(Debug)]
         enum Request {
             ServiceWorkerManager(ServiceWorkerManagerMsg),
             PipelineNamespace(PipelineNamespaceRequest),
-            Script((WebViewId, PipelineId, ScriptToConstellationMessage)),
+            Script(FromPages),
             BackgroundHangMonitor(HangAlert),
             Embedder(EmbedderToConstellationMessage),
             #[cfg_attr(not(feature = "multiprocess"), expect(unused))]
@@ -1244,10 +1257,10 @@ where
                     .recv(&self.namespace_receiver)
                     .expect("Unexpected script channel panic in constellation")
                     .map(Request::PipelineNamespace),
-                2 => oper
-                    .recv(&self.script_receiver)
-                    .expect("Unexpected script channel panic in constellation")
-                    .map(Request::Script),
+                2 => Ok(Request::Script(
+                    oper.recv(&self.script_receiver)
+                        .expect("Unexpected script channel panic in constellation"),
+                )),
                 3 => oper
                     .recv(&self.background_hang_monitor_receiver)
                     .expect("Unexpected BHM channel panic in constellation")
@@ -1280,7 +1293,8 @@ where
             },
             Request::Embedder(message) => self.handle_request_from_embedder(message),
             Request::Script(message) => {
-                self.handle_request_from_script(message);
+                // Cadence patch 8
+                self.handle_from_pages(message);
             },
             Request::BackgroundHangMonitor(message) => {
                 self.handle_request_from_background_hang_monitor(message);

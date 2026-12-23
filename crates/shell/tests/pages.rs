@@ -2,7 +2,6 @@
 
 mod common;
 
-use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::net::TcpListener;
@@ -17,7 +16,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
-use common::{Site, answer, cadence, lead_here, page, path, run, stdout};
+use common::{Site, answer, cadence, lead_here, page, page_processes, path, run, stdout};
 
 fn check(address: &str) -> Output {
     let temporary = tempfile::tempdir().unwrap();
@@ -30,13 +29,6 @@ fn title_from(script: &str) -> String {
     let output = check(&site.address());
     assert!(output.status.success());
     stdout(&output).lines().next().unwrap().rsplit('\t').next().unwrap().to_owned()
-}
-
-fn page_processes(output: &Output) -> HashSet<String> {
-    String::from_utf8_lossy(&output.stderr)
-        .lines()
-        .filter_map(|line| line.strip_prefix("page process ").map(str::to_owned))
-        .collect()
 }
 
 #[test]

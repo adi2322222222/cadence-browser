@@ -8,7 +8,9 @@ mod common;
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use common::{Site, answer, cadence, header, lead_here, page, path, run};
+use common::{
+    Site, answer, cadence, header, lead_here, page, page_processes, path, redirect, run, stdout,
+};
 use tempfile::TempDir;
 
 /// Remembers a visitor in every way that works, after reporting what it already knew.
@@ -161,4 +163,76 @@ fn cookies_stay_home_when_another_site_sends_someone() {
     assert_eq!(cookies("by=code"), "lax=1; plain=1");
     // A cookie without a rule may come along for two minutes, which some sign-ins need.
     assert_eq!(cookies("by=form"), "plain=1");
+}
+
+#[test]
+fn a_page_moves_to_the_process_of_its_own_site() {
+    let new_site = || {
+        Site::answering(|request| {
+            let widget = header(request, "Host").replace("shop", "widget");
+            let shop = header(request, "Host").replace("news", "shop");
+            match path(request) {
+                "/start" => page("<img src='/wait'><script>location = '/leave'</script>"),
+                "/around" => page(&format!("<iframe src='http://{shop}/leave'></iframe>")),
+                "/leave" => redirect("302 Found", &format!("http://{widget}/arrive#part")),
+                "/arrive" => page("<script>new Image().src = '/ran?at=' + location</script>"),
+                _ => answer(&[], ""),
+            }
+        })
+    };
+    // The page that leaves is in one process and the one that arrives in another. If the first
+    // one could read the answer, a hacked page would see any website the way the person sees it.
+    for (visit_to, processes) in [("shop/start", 2), ("news/around", 3)] {
+        let site = new_site();
+        let output = run(visit(&site, &[visit_to]));
+        assert!(output.status.success());
+        assert_eq!(page_processes(&output).len(), processes);
+        let ran = format!("/ran?at=http://widget.localhost:{}/arrive#part", site.port);
+        let ran = ran.split('#').next().unwrap();
+        assert!(site.paths().iter().any(|path| path == ran), "the page didn't run");
+    }
+}
+
+#[test]
+fn a_form_arrives_at_another_site() {
+    let site = Site::answering(|request| {
+        let widget = header(request, "Host").replace("shop", "widget");
+        let [_, kind, ..] = path(request).split('/').collect::<Vec<_>>()[..] else { panic!() };
+        match kind {
+            "send" => page(&format!(
+                "<img src='/wait'><form method=post action='{}'><input name=a value=b></form>
+                 <script>document.forms[0].submit()</script>",
+                path(request).replace("send", "pass")
+            )),
+            "pass" => {
+                let status = path(request).rsplit('/').next().unwrap();
+                redirect(&format!("{status} Moved"), &format!("http://{widget}/arrive/{status}"))
+            }
+            _ => page("<p>here</p>"),
+        }
+    });
+    assert!(run(visit(&site, &["shop/send/302", "shop/send/307"])).status.success());
+    let requests: Vec<_> = site.requests.try_iter().collect();
+    let arrived = |status: &str| {
+        let line = format!("/arrive/{status}");
+        requests.iter().find(|request| path(request) == line).expect("nothing arrived")
+    };
+    assert!(arrived("302").starts_with("GET "));
+    assert_eq!(header(arrived("302"), "Content-Length"), "");
+    assert_eq!(header(arrived("302"), "Content-Type"), "");
+    assert!(arrived("307").starts_with("POST "));
+    assert_eq!(header(arrived("307"), "Content-Length"), "a=b".len().to_string());
+}
+
+#[test]
+fn two_sites_that_lead_to_each_other_are_a_failure() {
+    let site = Site::answering(|request| {
+        let host = header(request, "Host");
+        let (from, to) = if is_for(request, "news") { ("news", "shop") } else { ("shop", "news") };
+        redirect("302 Found", &format!("http://{}/", host.replace(from, to)))
+    });
+    let output = run(visit(&site, &["news/"]));
+    assert!(!output.status.success());
+    assert!(stdout(&output).contains("Circles"));
+    assert!(site.paths().len() <= 22);
 }
