@@ -185,6 +185,7 @@ impl Browser {
         self.pressed_on_page = None;
         self.pointer_on_page = false;
         self.stop_text_input();
+        self.stop_finding();
     }
 
     fn show_front_tab(&mut self) {
@@ -227,6 +228,9 @@ impl Browser {
                     self.memory.toggle_bookmark(&tab.label(), &address);
                 }
             }
+            Action::Find(text) => self.with_page(|page| page.find(&text)),
+            Action::FindNext(forward) => self.with_page(|page| page.find_next(forward)),
+            Action::StopFinding => self.stop_finding(),
             Action::FastScripts(allowed) => {
                 if !self.memory.is_open() {
                     // The start page asks for the passphrase.
@@ -259,6 +263,23 @@ impl Browser {
             Action::KeepOpen => self.chrome.wants_to_close = false,
         }
         self.window.request_redraw();
+    }
+
+    fn start_finding(&mut self) {
+        if self.page().is_none() {
+            return;
+        }
+        self.page_has_keyboard = false;
+        let text = self.chrome.start_finding().to_owned();
+        self.act(Action::Find(text));
+    }
+
+    fn stop_finding(&mut self) {
+        if self.chrome.is_finding() {
+            self.chrome.stop_finding();
+            self.ui.egui_ctx.memory_mut(|memory| memory.stop_text_input());
+            self.page_has_keyboard = self.page().is_some();
+        }
     }
 
     /// Tells the engine what the person allows.
@@ -320,6 +341,7 @@ impl Browser {
         let mut opened = Vec::new();
         let mut closed = Vec::new();
         let mut redraw = false;
+        let mut has_left = false;
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             let events = tab.page.as_ref().map(Page::take_events).unwrap_or_default();
             for event in events {
@@ -329,7 +351,10 @@ impl Browser {
                     PageEvent::NewFrame => {}
                     PageEvent::Changed => tab.page_changed(),
                     PageEvent::Loaded => tab.arrived(),
-                    PageEvent::Leaving(address) => tab.leave(&address),
+                    PageEvent::Leaving(address) => {
+                        tab.leave(&address);
+                        has_left |= index == front;
+                    }
                     PageEvent::Failed { address, why } => tab.failed(address, why),
                     PageEvent::File { download, in_tab } => {
                         if in_tab {
@@ -380,6 +405,9 @@ impl Browser {
                     }
                 }
             }
+        }
+        if has_left {
+            self.stop_finding();
         }
         for index in closed.into_iter().rev() {
             self.close_tab(index);
@@ -572,12 +600,20 @@ impl Browser {
             Key::Named(NamedKey::BrowserBack) => self.act(Action::Back),
             Key::Named(NamedKey::BrowserForward) => self.act(Action::Forward),
             Key::Named(NamedKey::F5) if plain => self.act(Action::Reload),
+            Key::Named(NamedKey::F3) if plain || self.modifiers == ModifiersState::SHIFT => {
+                if self.chrome.is_finding() {
+                    self.act(Action::FindNext(plain));
+                } else {
+                    self.start_finding();
+                }
+            }
             Key::Named(NamedKey::F6) if plain => self.edit_address(),
             Key::Character(text) if control || control_shift => {
                 match text.to_lowercase().as_str() {
                     "t" if control => self.act(Action::NewTab),
                     "w" if control => self.act(Action::CloseTab(front)),
                     "l" if control => self.edit_address(),
+                    "f" if control => self.start_finding(),
                     "d" if control => self.act(Action::Bookmark),
                     "," if control => {
                         if self.page().is_some() {

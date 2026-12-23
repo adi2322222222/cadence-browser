@@ -4,6 +4,7 @@
 //! should only need changes here.
 
 mod clipboard;
+mod find;
 mod keys;
 mod page;
 mod page_process;
@@ -16,6 +17,7 @@ use std::rc::Rc;
 
 use cadence_core::Url;
 pub use cadence_gate::{Download, Failure, Progress};
+pub use find::Found;
 pub use page::{Control, ControlId, Page, PageEvent};
 pub use page_process::{page_process_token, run_page_process};
 pub use requests::Rules;

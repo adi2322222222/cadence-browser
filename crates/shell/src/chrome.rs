@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cadence_core::{AddressError, Search, Tabs, Url, is_program, parse_address, site};
-use cadence_engine::{Download, Failure, WindowSurface};
+use cadence_engine::{Download, Failure, Found, WindowSurface};
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use egui::text_edit::TextEditState;
 use egui::{
@@ -46,6 +46,11 @@ pub enum Action {
     /// Adds the page to the bookmarks, or removes it.
     Bookmark,
     /// The person is done with the address, so typing goes to the page again.
+    /// Looks for this text in the page.
+    Find(String),
+    /// Goes to the next match, or to the one before.
+    FindNext(bool),
+    StopFinding,
     /// Turns faster scripts on or off for the site in the tab.
     FastScripts(bool),
     LeaveAddress,
@@ -75,6 +80,15 @@ pub struct Chrome {
     asked: Instant,
     /// Where the page goes, in egui's units.
     page_area: Rect,
+    find: FindBar,
+}
+
+/// The field over the page that looks for text in it.
+struct FindBar {
+    is_open: bool,
+    text: String,
+    wants_keyboard: bool,
+    area: Rect,
 }
 
 impl Default for Chrome {
@@ -90,6 +104,12 @@ impl Default for Chrome {
             asked: Instant::now(),
             // Until the window is drawn, nobody knows the real place.
             page_area: Rect::from_min_size(Pos2::ZERO, ROUND_SIZE * 5.0),
+            find: FindBar {
+                is_open: false,
+                text: String::new(),
+                wants_keyboard: false,
+                area: Rect::NOTHING,
+            },
         }
     }
 }
@@ -113,6 +133,22 @@ impl Chrome {
 
     pub fn go_to_address(&mut self) {
         self.wants_address = true;
+    }
+
+    /// Opens the field for finding text, with what was in it the last time. Returns that.
+    pub fn start_finding(&mut self) -> &str {
+        self.find.is_open = true;
+        self.find.wants_keyboard = true;
+        &self.find.text
+    }
+
+    pub fn is_finding(&self) -> bool {
+        self.find.is_open
+    }
+
+    pub fn stop_finding(&mut self) {
+        self.find.is_open = false;
+        self.find.area = Rect::NOTHING;
     }
 
     /// Draws everything and returns what the person asked for.
@@ -348,12 +384,7 @@ impl Chrome {
             response.request_focus();
         }
         if response.gained_focus() {
-            // Select everything, so that typing replaces it.
-            let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
-            let everything =
-                CCursorRange::two(CCursor::new(0), CCursor::new(self.address.chars().count()));
-            state.cursor.set_char_range(Some(everything));
-            state.store(ui.ctx(), id);
+            select_everything(ui, id, &self.address);
         }
         if response.changed() {
             self.error = None;
@@ -423,6 +454,9 @@ impl Chrome {
         if let Some(status) = page.status() {
             show_status(root, self.page_area, &status);
         }
+        if self.find.is_open {
+            self.find.show(root.ctx(), self.page_area, page.found(), actions);
+        }
         let from = tab.address().as_ref().and_then(site).unwrap_or("This page").to_owned();
         let controls = std::mem::take(&mut tab.controls).into_iter();
         tab.controls = controls
@@ -431,6 +465,92 @@ impl Chrome {
             })
             .collect();
     }
+}
+
+impl FindBar {
+    fn show(&mut self, ctx: &Context, page: Rect, found: Option<Found>, actions: &mut Vec<Action>) {
+        let area = egui::Area::new(Id::new("find"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::RIGHT_TOP)
+            .fixed_pos(page.right_top() + vec2(-16.0, 0.0));
+        let corners = CornerRadius { nw: 0, ne: 0, sw: 7, se: 7 };
+        let frame = Frame::new().fill(BAIZE).corner_radius(corners).inner_margin(8);
+        let area = area.show(ctx, |ui| {
+            frame.show(ui, |ui| {
+                ui.spacing_mut().interact_size.y = BUTTON;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    self.field(ui, actions);
+                    let count = match found {
+                        None => "",
+                        Some(_) if self.text.trim().is_empty() => "",
+                        Some(Found { total: 0, .. }) => "Not found",
+                        Some(Found { current, total }) => &format!("{current} of {total}"),
+                    };
+                    let place = vec2(92.0, BUTTON);
+                    ui.allocate_ui_with_layout(
+                        place,
+                        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                        |ui| ui.label(RichText::new(count).color(CHALK)),
+                    );
+                    let can_move = found.is_some_and(|found| found.total > 0);
+                    let up = |p: &Painter, c, color| vertical_chevron(p, c, 1.0, color);
+                    if icon_button(ui, "Previous (Shift+F3)", can_move, up).clicked() {
+                        actions.push(Action::FindNext(false));
+                    }
+                    let down = |p: &Painter, c, color| vertical_chevron(p, c, -1.0, color);
+                    if icon_button(ui, "Next (F3)", can_move, down).clicked() {
+                        actions.push(Action::FindNext(true));
+                    }
+                    if icon_button(ui, "Close (Esc)", true, cross).clicked() {
+                        actions.push(Action::StopFinding);
+                    }
+                });
+            });
+        });
+        self.area = area.response.rect;
+    }
+
+    fn field(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let id = Id::new("find text");
+        let frame = Frame::new()
+            .fill(CHALK)
+            .corner_radius(CornerRadius::same(5))
+            .inner_margin(Margin::symmetric(9, 5));
+        ui.visuals_mut().weak_text_color = Some(FADED);
+        let field = TextEdit::singleline(&mut self.text)
+            .id(id)
+            .hint_text("Find in page")
+            .text_color(INK)
+            .frame(frame)
+            .desired_width(200.0);
+        let response = ui.add(field);
+        response.widget_info(|| WidgetInfo::text_edit(true, "", &self.text, "Find in page"));
+        if std::mem::take(&mut self.wants_keyboard) {
+            response.request_focus();
+            select_everything(ui, id, &self.text);
+        }
+        if response.changed() {
+            actions.push(Action::Find(self.text.clone()));
+        }
+        if response.lost_focus() {
+            if ui.input(|input| input.key_pressed(Key::Enter)) {
+                let forward = !ui.input(|input| input.modifiers.shift);
+                actions.push(Action::FindNext(forward));
+                response.request_focus();
+            } else if ui.input(|input| input.key_pressed(Key::Escape)) {
+                actions.push(Action::StopFinding);
+            }
+        }
+    }
+}
+
+/// Selects the text of a field, so that typing replaces it.
+fn select_everything(ui: &Ui, id: Id, text: &str) {
+    let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+    let everything = CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()));
+    state.cursor.set_char_range(Some(everything));
+    state.store(ui.ctx(), id);
 }
 
 fn show_tab(
@@ -476,11 +596,7 @@ fn show_tab(
         if close.hovered() {
             painter.rect_filled(close_rect, 4.0, if front { LIFTED } else { DEEP });
         }
-        let stroke = Stroke::new(1.4, color);
-        for side in [-1.0, 1.0] {
-            let corner = vec2(3.6, 3.6 * side);
-            painter.line_segment([close_center - corner, close_center + corner], stroke);
-        }
+        cross(painter, close_center, color);
     }
     if front {
         response.scroll_to_me(None);
@@ -804,6 +920,20 @@ fn chevron(painter: &Painter, center: Pos2, direction: f32, color: Color32) {
     painter.add(Shape::line(points, Stroke::new(1.8, color)));
 }
 
+/// Points up, or down if `direction` is negative.
+fn vertical_chevron(painter: &Painter, center: Pos2, direction: f32, color: Color32) {
+    let points = [(-5.5, 2.5), (0.0, -3.0), (5.5, 2.5)];
+    let points = points.map(|(x, y)| center + vec2(x, y * direction)).to_vec();
+    painter.add(Shape::line(points, Stroke::new(1.8, color)));
+}
+
+fn cross(painter: &Painter, center: Pos2, color: Color32) {
+    for side in [-1.0, 1.0] {
+        let corner = vec2(3.6, 3.6 * side);
+        painter.line_segment([center - corner, center + corner], Stroke::new(1.4, color));
+    }
+}
+
 /// The ribbon that marks a page in a book.
 const RIBBON: [(f32, f32); 5] = [(-4.5, -6.5), (4.5, -6.5), (4.5, 6.5), (0.0, 2.5), (-4.5, 6.5)];
 
@@ -872,7 +1002,10 @@ fn leave_icon(painter: &Painter, center: Pos2, color: Color32) {
 pub fn wants_pointer(ctx: &Context, chrome: &Chrome, tab: Option<&Tab>, position: Pos2) -> bool {
     let page_shown = tab.is_some_and(Tab::shows_page);
     let covered = tab.is_some_and(|tab| !tab.controls.is_empty()) || ctx.any_popup_open();
-    !page_shown || covered || !chrome.page_area.contains(position)
+    !page_shown
+        || covered
+        || !chrome.page_area.contains(position)
+        || chrome.find.area.contains(position)
 }
 
 #[cfg(test)]

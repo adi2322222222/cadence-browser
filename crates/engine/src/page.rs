@@ -20,6 +20,7 @@ use winit::window::CursorIcon;
 
 use crate::Surface;
 use crate::clipboard::PageClipboard;
+use crate::find::{Finder, Found};
 use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
 use crate::requests::{Outcome, Rules, answer, kind};
 
@@ -72,6 +73,7 @@ pub struct Page {
     view: WebView,
     surface: Rc<dyn RenderingContext>,
     listener: Rc<Listener>,
+    finder: Finder,
 }
 
 impl Page {
@@ -104,7 +106,7 @@ impl Page {
             .clipboard_delegate(listener.clipboard.clone())
             .build();
         let _ = listener.news.set(Mailbox::new(view.id()));
-        Self { view, surface: surface.0.clone(), listener }
+        Self { view, surface: surface.0.clone(), listener, finder: Finder::default() }
     }
 
     /// Takes everything that happened since the last call.
@@ -116,7 +118,30 @@ impl Page {
             }
         }
         self.listener.read_news();
-        self.listener.events.take()
+        let mut events = self.listener.events.take();
+        if events.iter().any(|event| matches!(event, PageEvent::Leaving(_))) {
+            self.finder.forget();
+        }
+        if self.finder.work(&self.view) {
+            events.push(PageEvent::Changed);
+        }
+        events
+    }
+
+    /// Looks for text in the page and selects the first match. [`PageEvent::Changed`] comes
+    /// when there is a result.
+    pub fn find(&self, text: &str) {
+        self.finder.find(&self.view, text);
+    }
+
+    /// Selects the next match, or the one before.
+    pub fn find_next(&self, forward: bool) {
+        self.finder.step(&self.view, forward);
+    }
+
+    /// Which match is selected, or nothing as long as the page hasn't answered.
+    pub fn found(&self) -> Option<Found> {
+        self.finder.found()
     }
 
     fn primary_button(&self, action: MouseButtonAction, point: DevicePoint) {

@@ -97,12 +97,14 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - What a page tells the window, such as a title or a message box, can only be about its own tab.
   - A process can draw only its own pages. All tabs share one painter, so a hacked page could draw a false page over your bank's.
   - The gate knows which websites a process belongs to: those whose pages the browser opened in it. It gives cookies, stored data and saved history entries only to them.
+  - When the browser runs a script in a page, for example to find text, only that page can answer. A made-up answer ended the browser.
+  - A page can send messages to another page through a channel. Only the process that opened a channel can listen on it, and a channel can move only between tabs that opened each other. Servo numbers the channels one after the other, so a hacked page could guess the numbers and hear what your bank's pages tell each other.
   - A process can load a page only once and only if the browser has announced it, with exactly that address.
   - If the answer to a request leads to another website, the page moves to a process of that website before it learns anything about the answer. Servo loaded it in the process where the visit began.
   - A page can read the clipboard only in the five seconds after the person pastes, and change it only after a click or a key. Servo hands it over whenever a page process asks. This part is in `crates/engine/src/clipboard.rs` and changes nothing in Servo.
   - A request that one website sends to another one inside the same tab brings no cookies, whatever its `SameSite` rule says. The answer would arrive in the process that asked.
 - **A hacked page can still** crash the browser, send requests without cookies to any website, and read what its own website stored. It can also **swap a single picture or font in another tab**: all tabs share one store for them, and their numbers are easy to guess. An advertiser that has taken over its process can do the things above to the tab it is in, such as changing the title or reading what is pasted there.
-- **Tests:** `crates/engine/tests/hacked_page.rs` runs a false page process next to a tab with a bank. It fails if any of the guards is taken out: for messages about pages, for the network, for whose data it is, for which websites are open, and for drawing. `crates/gate` has a test for each rule, and `crates/shell/tests/across_sites.rs` checks redirects.
+- **Tests:** `crates/engine/tests/hacked_page.rs` runs a false page process next to a tab with a bank. It fails if any of the guards is taken out: for messages about pages, for the network, for whose data it is, for which websites are open, for message channels, and for drawing. `crates/gate` has a test for each rule, and `crates/shell/tests/across_sites.rs` checks redirects.
 - **Delete it when:** Servo checks the same things.
 
 ## 9. The JIT is a setting of each page process
