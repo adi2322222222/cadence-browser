@@ -5,7 +5,7 @@
 use std::env;
 use std::time::Instant;
 
-use cadence_sandbox::PageProcess;
+use cadence_sandbox::{MachineCode, PageProcess};
 use dwrote::{DWRITE_FONT_SIMULATIONS_NONE, FontCollection, FontFile};
 use ipc_channel::ipc::{IpcOneShotServer, IpcSender};
 
@@ -48,7 +48,12 @@ fn a_page_process_can_use_font_files() {
     }
     let (server, token) = IpcOneShotServer::<(u32, Vec<Option<String>>)>::new().unwrap();
     let test = "a_page_process_can_use_font_files";
-    let page = PageProcess::start(&["--exact", test, "--nocapture", &token], &token).unwrap();
+    let page = PageProcess::start(
+        &["--exact", test, "--nocapture", &token],
+        &token,
+        MachineCode::OnlyFromFiles,
+    )
+    .unwrap();
     let (_, (families, fonts)) = server.accept().unwrap();
     assert_eq!(page.wait().unwrap(), 0);
     // If this fails, Windows has changed and patch 7 may not be needed any more.

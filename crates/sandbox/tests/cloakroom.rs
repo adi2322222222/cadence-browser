@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::time::{Duration, Instant};
 
-use cadence_sandbox::{PageProcess, enter_page_process};
+use cadence_sandbox::{MachineCode, PageProcess, enter_page_process};
 use ipc_channel::ipc::{self, IpcOneShotServer, IpcReceiver, IpcSender, IpcSharedMemory};
 use serde::{Deserialize, Serialize};
 
@@ -33,7 +33,8 @@ enum Order {
 
 /// Starts this test program again to play the page process, with only the named test.
 fn start(test: &str, token: &str) -> PageProcess {
-    PageProcess::start(&["--exact", test, "--nocapture", token], token).unwrap()
+    PageProcess::start(&["--exact", test, "--nocapture", token], token, MachineCode::OnlyFromFiles)
+        .unwrap()
 }
 
 /// The token, if this is the page process. It is the last argument.

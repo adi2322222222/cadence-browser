@@ -47,5 +47,9 @@ webrender_api = "0.70"
 name = "hacked_page"
 harness = false
 
+[[test]]
+name = "fast_scripts"
+harness = false
+
 [lints]
 workspace = true

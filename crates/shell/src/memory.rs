@@ -16,6 +16,19 @@ const LONGEST_NAME: usize = 200;
 pub struct Contents {
     pub bookmarks: Vec<Bookmark>,
     pub search: Search,
+    pub preset: Preset,
+    /// The sites whose scripts may use the JIT.
+    fast_sites: Vec<String>,
+}
+
+/// How much the browser gives up for safety. There are only two, because every other switch would
+/// make people easier to tell apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Preset {
+    #[default]
+    Standard,
+    /// No site gets the JIT, and pages see only a rounded window size.
+    Strict,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,6 +50,18 @@ impl Contents {
 
     pub fn has_bookmark(&self, address: &Url) -> bool {
         self.bookmarks.iter().any(|bookmark| bookmark.address == *address)
+    }
+
+    /// The sites whose scripts may use the JIT now.
+    pub fn fast_sites(&self) -> &[String] {
+        match self.preset {
+            Preset::Standard => &self.fast_sites,
+            Preset::Strict => &[],
+        }
+    }
+
+    pub fn has_fast_scripts(&self, site: &str) -> bool {
+        self.fast_sites().iter().any(|other| other == site)
     }
 }
 
@@ -122,6 +147,20 @@ impl Memory {
         self.change(|contents| contents.search = search);
     }
 
+    pub fn set_preset(&mut self, preset: Preset) {
+        self.change(|contents| contents.preset = preset);
+    }
+
+    pub fn set_fast_scripts(&mut self, site: &str, allowed: bool) {
+        self.change(|contents| {
+            contents.fast_sites.retain(|other| other != site);
+            if allowed {
+                contents.fast_sites.push(site.to_owned());
+                contents.fast_sites.sort();
+            }
+        });
+    }
+
     fn change(&mut self, change: impl FnOnce(&mut Contents)) {
         let Some(vault) = &self.vault else { return };
         let mut new = self.contents.clone();
@@ -195,6 +234,9 @@ mod tests {
         memory.toggle_bookmark(&"One".repeat(1000), &address(1));
         memory.toggle_bookmark("Zero", &address(0));
         memory.set_search(Search::Mojeek);
+        memory.set_fast_scripts("example.org", true);
+        memory.set_fast_scripts("example.com", true);
+        memory.set_fast_scripts("example.org", false);
         let expected = memory.contents().clone();
         assert_eq!(expected.bookmarks.len(), 1);
         assert_eq!(expected.bookmarks[0].name.len(), LONGEST_NAME);
@@ -213,6 +255,16 @@ mod tests {
         memory.start_over();
         assert!(memory.is_open());
         assert_eq!(memory.contents(), &Contents::default());
+    }
+
+    #[test]
+    fn strict_lets_no_site_use_the_jit() {
+        let mut contents =
+            Contents { fast_sites: vec!["example.com".to_owned()], ..Contents::default() };
+        assert!(contents.has_fast_scripts("example.com"));
+        assert!(!contents.has_fast_scripts("example.org"));
+        contents.preset = Preset::Strict;
+        assert!(!contents.has_fast_scripts("example.com"));
     }
 
     #[test]

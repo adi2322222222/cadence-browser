@@ -10,7 +10,7 @@ use std::ptr::{null, null_mut};
 use std::time::Duration;
 use std::{env, fs};
 
-use cadence_sandbox::PageProcess;
+use cadence_sandbox::{MachineCode, PageProcess};
 use ipc_channel::ipc::{self, IpcOneShotServer, IpcSender};
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
@@ -23,7 +23,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 /// What the hostile process needs to know. It has no other way to find these things out.
-type Targets = (Target, IpcSender<String>);
+type Targets = (Target, IpcSender<(String, bool)>);
 type Target = (String, u16, u32);
 
 /// Everything the hostile process tries, and whether it worked.
@@ -90,7 +90,7 @@ fn play_hostile_page(token: String) {
     IpcSender::connect(token).unwrap().send(sender).unwrap();
     let (target, report) = receiver.recv().unwrap();
     for (name, worked) in attacks(&target) {
-        report.send(format!("{name}: {}", if worked { "WORKED" } else { "blocked" })).unwrap();
+        report.send((name.to_owned(), worked)).unwrap();
     }
 }
 
@@ -114,20 +114,28 @@ fn a_hostile_page_process_gets_nowhere() {
     fs::remove_file(own_folder.join("new.txt")).unwrap();
     fs::remove_file("C:\\Users\\Public\\new.txt").unwrap();
 
+    assert_eq!(what_works(&target, MachineCode::OnlyFromFiles), Vec::<String>::new());
+    // The JIT gets what it needs and nothing else.
+    let code = ["create new machine code", "change existing machine code"];
+    assert_eq!(what_works(&target, MachineCode::New), code);
+}
+
+/// The attacks that work from inside the container.
+fn what_works(target: &Target, code: MachineCode) -> Vec<String> {
     let (server, token) = IpcOneShotServer::<IpcSender<Targets>>::new().unwrap();
     let test = "a_hostile_page_process_gets_nowhere";
-    let page = PageProcess::start(&["--exact", test, "--nocapture", &token], &token).unwrap();
+    let page = PageProcess::start(&["--exact", test, "--nocapture", &token], &token, code).unwrap();
     let (_, to_page) = match server.accept() {
         Ok(accepted) => accepted,
         Err(error) => panic!("{error}, the page ended with {:#x}", page.wait().unwrap()),
     };
     let (report, results) = ipc::channel().unwrap();
-    to_page.send((target, report)).unwrap();
-    let results: Vec<String> = std::iter::from_fn(|| results.recv().ok()).collect();
-    for result in &results {
-        println!("in the container: {result}");
+    to_page.send((target.clone(), report)).unwrap();
+    let results: Vec<_> = std::iter::from_fn(|| results.recv().ok()).collect();
+    for (name, worked) in &results {
+        println!("in the container with {code:?}: {name}: {worked}");
     }
     assert_eq!(page.wait().unwrap(), 0);
     assert_eq!(results.len(), 15);
-    assert!(results.iter().all(|result| result.ends_with(": blocked")));
+    results.into_iter().filter(|(_, worked)| *worked).map(|(name, _)| name).collect()
 }

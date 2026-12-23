@@ -8,10 +8,10 @@ use cadence_core::{RequestKind, Url};
 use cadence_gate::{Download, Failure, Mailbox, News};
 use servo::{
     CompositionEvent, CompositionState, ContextMenuAction, CreateNewWebViewRequest, Cursor,
-    DevicePoint, EmbedderControl, EmbedderControlId, ImeEvent, InputEvent, LoadStatus,
-    MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest,
-    RenderingContext, WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate, WheelDelta,
-    WheelEvent, WheelMode,
+    DeviceIntPoint, DeviceIntRect, DevicePoint, EmbedderControl, EmbedderControlId, ImeEvent,
+    InputEvent, LoadStatus, MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent,
+    MouseMoveEvent, NavigationRequest, RenderingContext, ScreenGeometry, WebResourceLoad, WebView,
+    WebViewBuilder, WebViewDelegate, WheelDelta, WheelEvent, WheelMode,
 };
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton};
@@ -377,6 +377,17 @@ impl Listener {
 }
 
 impl WebViewDelegate for Listener {
+    /// Says that the page fills the whole screen. The real size of the screen and the place of the
+    /// window would help websites to recognise the person.
+    fn screen_geometry(&self, view: WebView) -> Option<ScreenGeometry> {
+        let size = view.size().to_i32();
+        Some(ScreenGeometry {
+            size,
+            available_size: size,
+            window_rect: DeviceIntRect::from_origin_and_size(DeviceIntPoint::zero(), size),
+        })
+    }
+
     fn notify_new_frame_ready(&self, _: WebView) {
         self.push(PageEvent::NewFrame);
     }

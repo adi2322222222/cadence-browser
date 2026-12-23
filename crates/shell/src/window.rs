@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{fs, process, thread};
 
-use cadence_core::{Tabs, Url};
+use cadence_core::{Tabs, Url, site};
 use cadence_engine::{
     Control, ControlId, Download, Engine, EventLoopWaker, Page, PageEvent, SurfaceError,
     WindowSurface,
@@ -97,7 +97,8 @@ impl Browser {
         // Screen readers have to be connected before the window appears.
         let attributes = Window::default_attributes()
             .with_title("Cadence")
-            .with_inner_size(LogicalSize::new(1200.0, 800.0))
+            // This leaves 1200 by 700 for the page, which the strict preset doesn't have to round.
+            .with_inner_size(LogicalSize::new(1200.0, 805.0))
             .with_min_inner_size(LogicalSize::new(420.0, 320.0))
             .with_visible(false);
         let window = event_loop.create_window(attributes)?;
@@ -120,7 +121,7 @@ impl Browser {
         let engine = Engine::start(Box::new(Waker(proxy.clone())), folder, rules::rules());
         window.set_visible(true);
         window.request_redraw();
-        Ok(Self {
+        let browser = Self {
             tabs: Tabs::new(Tab::default()),
             engine,
             ui,
@@ -138,7 +139,10 @@ impl Browser {
             pointer_on_page: false,
             text_field: None,
             next_drawing,
-        })
+        };
+        // The first page opens before the window is drawn.
+        browser.apply_settings();
+        Ok(browser)
     }
 
     /// The page that the person sees and uses, if there is one.
@@ -155,6 +159,8 @@ impl Browser {
             page.load(url);
         } else {
             let page = self.engine.open(url, &self.surface.pages(), scale);
+            // Otherwise the page would see the size of the whole window first.
+            page.resize(self.chrome.page_size(scale));
             page.show();
             tab.page = Some(page);
         }
@@ -221,6 +227,18 @@ impl Browser {
                     self.memory.toggle_bookmark(&tab.label(), &address);
                 }
             }
+            Action::FastScripts(allowed) => {
+                if !self.memory.is_open() {
+                    // The start page asks for the passphrase.
+                    self.act(Action::NewTab);
+                } else if let Some(address) = self.tabs.front().and_then(Tab::address)
+                    && let Some(site) = site(&address)
+                {
+                    self.memory.set_fast_scripts(site, allowed);
+                    self.apply_settings();
+                    self.move_in_tab(Page::reload);
+                }
+            }
             Action::LeaveAddress => self.page_has_keyboard = self.page().is_some(),
             Action::SaveFile(index) => {
                 if let Some(download) = self.answer_offer(index) {
@@ -241,6 +259,12 @@ impl Browser {
             Action::KeepOpen => self.chrome.wants_to_close = false,
         }
         self.window.request_redraw();
+    }
+
+    /// Tells the engine what the person allows.
+    fn apply_settings(&self) {
+        let sites = self.memory.contents().fast_sites();
+        self.engine.allow_fast_scripts(sites.iter().map(String::as_str));
     }
 
     /// Goes back, forward or reloads, whether the tab shows a page or a message about it.
@@ -394,6 +418,8 @@ impl Browser {
         self.surface.prepare();
         self.ui.paint(&self.window);
         self.surface.present();
+        // The person may have changed a setting or opened the file with them.
+        self.apply_settings();
         for action in actions {
             self.act(action);
         }

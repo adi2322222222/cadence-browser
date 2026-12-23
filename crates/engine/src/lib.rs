@@ -59,6 +59,12 @@ impl Engine {
         self.servo.spin_event_loop();
     }
 
+    /// Sets the sites whose scripts may use the JIT and WebAssembly. A page that is open keeps what
+    /// it has until it loads again. Another site inside such a page never gets this.
+    pub fn allow_fast_scripts<'a>(&self, sites: impl IntoIterator<Item = &'a str>) {
+        cadence_gate::allow_fast_scripts(sites);
+    }
+
     /// Opens `url` as a new page that draws on `surface`. It stays hidden until [`Page::show`].
     pub fn open(&self, url: Url, surface: &Surface, scale: f32) -> Page {
         let builder = WebViewBuilder::new(&self.servo, surface.0.clone()).url(url);

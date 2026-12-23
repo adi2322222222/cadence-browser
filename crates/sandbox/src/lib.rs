@@ -13,7 +13,7 @@ use std::process;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{PageProcess, enter_page_process};
+pub use windows::{MachineCode, PageProcess, enter_page_process};
 
 #[cfg(target_os = "linux")]
 mod linux;

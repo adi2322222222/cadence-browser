@@ -35,6 +35,30 @@ static PAGES: LazyLock<Mutex<HashMap<PipelineId, Gate>>> = LazyLock::new(Mutex::
 /// The site that every history entry belongs to, because Servo's names for them are easy to guess.
 static HISTORY: LazyLock<Mutex<HashMap<HistoryStateId, Host>>> = LazyLock::new(Mutex::default);
 
+/// The sites whose scripts the person allows to become machine code.
+static FAST_SITES: LazyLock<Mutex<HashSet<Host>>> = LazyLock::new(Mutex::default);
+
+/// Sets the sites whose scripts may become machine code while they run. The browser then starts a
+/// new process for the next page of a site that got or lost this.
+pub fn allow_fast_scripts<'a>(sites: impl IntoIterator<Item = &'a str>) {
+    *lock(&FAST_SITES) = sites.into_iter().filter_map(|site| Host::parse(site).ok()).collect();
+}
+
+/// What a tab shows.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Tab {
+    pub site: Host,
+    /// Whether scripts of this site may become machine code in this tab.
+    pub has_fast_scripts: bool,
+}
+
+impl Tab {
+    /// For a page of this site that opens in a tab.
+    pub fn new(site: Host) -> Self {
+        Self { has_fast_scripts: lock(&FAST_SITES).contains(&site), site }
+    }
+}
+
 /// Decides what one page process may ask the network and the storage for.
 ///
 /// All pages in a process belong to the same site. So whatever the process says about itself, it
@@ -48,7 +72,7 @@ struct Pages {
     /// have none.
     own: Option<Host>,
     /// The site in the tab.
-    tab: Host,
+    tab: Tab,
     /// Stands for a site that has no name. Every process has its own one.
     nameless: Host,
     /// Servo's names for the tabs that these pages are in.
@@ -102,17 +126,17 @@ pub enum Next {
 }
 
 impl Gate {
-    /// For a new process with pages of the site of `address`. `tab` is the site in the tab, or
-    /// `None` if this process will show the page in the tab itself.
+    /// For a new process with pages of the site of `address`. `tab` is what the tab shows, or
+    /// `None` if that is a page without an address in this process.
     pub fn new(
         address: &ServoUrl,
-        tab: Option<Host>,
+        tab: Option<Tab>,
         on_move: impl Fn(Move) + Send + Sync + 'static,
     ) -> Self {
         let own = site(&address.origin());
         let nameless = Host::Domain(Uuid::new_v4().simple().to_string());
         Self(Arc::new(Mutex::new(Pages {
-            tab: tab.or_else(|| own.clone()).unwrap_or_else(|| nameless.clone()),
+            tab: tab.unwrap_or_else(|| Tab::new(own.clone().unwrap_or_else(|| nameless.clone()))),
             own,
             nameless,
             tab_names: HashSet::new(),
@@ -151,9 +175,16 @@ impl Gate {
         lock(&LOADING).insert(page, self.clone());
     }
 
-    /// The site in the tab that these pages are in.
-    pub fn tab(&self) -> Host {
+    /// What the tab shows that these pages are in.
+    pub fn tab(&self) -> Tab {
         self.pages().tab.clone()
+    }
+
+    /// Whether scripts in this process may become machine code. Pages of another site inside the
+    /// tab never get this.
+    pub fn has_fast_scripts(&self) -> bool {
+        let pages = self.pages();
+        pages.tab.has_fast_scripts && pages.is_in_tab()
     }
 
     /// Whether these pages may say that this is their address or origin.
@@ -168,7 +199,7 @@ impl Gate {
     /// request fewer rights and not more.
     pub fn may_pass_on(&self, origin: &ImmutableOrigin) -> bool {
         let pages = self.pages();
-        pages.is_in_tab() || site(origin).as_ref() != Some(&pages.tab)
+        pages.is_in_tab() || site(origin).as_ref() != Some(&pages.tab.site)
     }
 
     /// The origin to use for what a page stores. Every tab site gets its own one for a website
@@ -370,7 +401,7 @@ impl Pages {
 
     /// Whether these pages belong to the site in the tab.
     fn is_in_tab(&self) -> bool {
-        self.own.as_ref() == Some(&self.tab)
+        self.own.as_ref() == Some(&self.tab.site)
     }
 
     fn may_use_cookies(&self, address: &ServoUrl) -> bool {
@@ -396,7 +427,7 @@ impl Pages {
             return false;
         }
         let client = request.client.get_or_insert_with(|| client(request.origin.clone()));
-        let inside = Site::Tuple { scheme: "https".to_owned(), host: self.tab.clone() };
+        let inside = Site::Tuple { scheme: "https".to_owned(), host: self.tab.site.clone() };
 
         if request.mode != RequestMode::Navigate {
             // A frame could move on with one of these, and it would look like a page.
@@ -445,7 +476,7 @@ impl Pages {
             ImmutableOrigin::Tuple(scheme, host, port) if !(is_own && self.is_in_tab()) => {
                 // Nobody can own a website with this scheme.
                 let kind = if is_own { "inside" } else { "claimed" };
-                let host = format!("{}._in_.{}", name(&host), name(&self.tab));
+                let host = format!("{}._in_.{}", name(&host), name(&self.tab.site));
                 ImmutableOrigin::Tuple(format!("{scheme}+{kind}"), Host::Domain(host), port)
             }
             origin => origin,
@@ -545,7 +576,7 @@ mod tests {
 
     impl Process {
         /// For pages of `own` inside a page of `tab`, or in the tab itself.
-        fn new(own: &str, tab: Option<Host>) -> Self {
+        fn new(own: &str, tab: Option<Tab>) -> Self {
             let (sender, moved) = moves();
             let on_move = move |page| sender.send(page).unwrap();
             let gate = Gate::new(&url(own), tab, on_move);

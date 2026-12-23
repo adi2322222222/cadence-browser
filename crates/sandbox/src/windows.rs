@@ -61,12 +61,14 @@ const MITIGATIONS: u64 = always_on(8) // FORCE_RELOCATE_IMAGES
     | always_on(20) // HIGH_ENTROPY_ASLR
     | always_on(24) // STRICT_HANDLE_CHECKS
     | always_on(32) // EXTENSION_POINT_DISABLE: no hooks from other programs
-    | always_on(36) // PROHIBIT_DYNAMIC_CODE: needs the JIT to be off
     | always_on(44) // BLOCK_NON_MICROSOFT_BINARIES
     | always_on(48) // FONT_DISABLE: no untrusted fonts in the Windows kernel
     | always_on(52) // IMAGE_LOAD_NO_REMOTE
     | always_on(56) // IMAGE_LOAD_NO_LOW_LABEL
     | always_on(60); // IMAGE_LOAD_PREFER_SYSTEM32
+
+/// PROHIBIT_DYNAMIC_CODE
+const NO_NEW_MACHINE_CODE: u64 = always_on(36);
 
 const fn always_on(position: u32) -> u64 {
     1 << position
@@ -74,6 +76,15 @@ const fn always_on(position: u32) -> u64 {
 
 /// How long a page process may take to end before we end it.
 const ENDING_TIME: Duration = Duration::from_secs(5);
+
+/// What a page process may run as a program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MachineCode {
+    /// Only what comes from Windows and from our own program files. The JIT has to be off.
+    OnlyFromFiles,
+    /// Also what it makes itself, which the JIT needs.
+    New,
+}
 
 /// A process that runs web pages. It ends when this is dropped or the browser ends.
 pub struct PageProcess {
@@ -86,10 +97,10 @@ impl PageProcess {
     /// Starts this program again with other arguments.
     ///
     /// `token` is the one for connecting to a one-shot server of `ipc-channel`.
-    pub fn start(arguments: &[&str], token: &str) -> io::Result<Self> {
+    pub fn start(arguments: &[&str], token: &str, code: MachineCode) -> io::Result<Self> {
         let (desk, counter) = cloakroom::open_desk()?;
         let job = make_job()?;
-        let (process, id) = start(arguments, &desk, &job, &Container::new()?)?;
+        let (process, id) = start(arguments, code, &desk, &job, &Container::new()?)?;
         counter.serve(process.try_clone()?, token)?;
         Ok(Self { process, id, job })
     }
@@ -208,6 +219,7 @@ fn set_limits<T>(job: &OwnedHandle, class: JOBOBJECTINFOCLASS, limits: &T) -> io
 
 fn start(
     arguments: &[&str],
+    code: MachineCode,
     desk: &OwnedHandle,
     job: &OwnedHandle,
     container: &Container,
@@ -231,11 +243,15 @@ fn start(
     let packages = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
     let children = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
     let job = raw(job);
+    let mitigations = match code {
+        MachineCode::OnlyFromFiles => MITIGATIONS | NO_NEW_MACHINE_CODE,
+        MachineCode::New => MITIGATIONS,
+    };
 
     let mut attributes = Attributes::new(6)?;
     attributes.add(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited.as_slice())?;
     attributes.add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job)?;
-    attributes.add(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &MITIGATIONS)?;
+    attributes.add(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &mitigations)?;
     attributes.add(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &children)?;
     attributes.add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities)?;
     attributes.add(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &packages)?;

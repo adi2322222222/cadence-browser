@@ -21,7 +21,8 @@ pub(crate) fn preferences() -> Preferences {
     Preferences {
         // About half of the serious bugs in Firefox's JavaScript engine in 2026 involved the
         // JIT or WebAssembly. This switches both off, and the page process then forbids new
-        // machine code altogether.
+        // machine code altogether. The person can allow both for a site, and its process then
+        // gets another value (`Engine::allow_fast_scripts`).
         js_disable_jit: true,
 
         // Every address opens over HTTPS, apart from programs on this computer.
