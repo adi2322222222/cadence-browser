@@ -156,7 +156,7 @@ fn message(ctx: &Context, mut dialog: SimpleDialog, site: &str) -> Option<Simple
     let frame = Frame::popup(&ctx.global_style()).inner_margin(20);
     let modal = Modal::new(Id::new("message")).frame(frame).show(ctx, |ui| {
         ui.set_width(380.0);
-        ui.label(RichText::new(format!("{site} says")).family(look::strong()));
+        ui.label(look::heading(format!("{site} says")));
         ui.add_space(4.0);
         let text = match &dialog {
             SimpleDialog::Alert(dialog) => dialog.message(),

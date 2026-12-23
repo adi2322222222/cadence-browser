@@ -76,6 +76,9 @@ struct Browser {
     window: Window,
     /// The title that the window has now. Changing it is work for the whole desktop.
     title: String,
+    /// The colours that the title bar has.
+    #[cfg(windows)]
+    title_bar: Option<crate::inks::Colours>,
     /// Whether someone can see the window. If not, the page rests.
     is_visible: bool,
     chrome: Chrome,
@@ -149,6 +152,8 @@ impl Browser {
             surface,
             window,
             title: String::new(),
+            #[cfg(windows)]
+            title_bar: None,
             is_visible: true,
             chrome: Chrome::default(),
             session: RequestLog::default(),
@@ -574,6 +579,10 @@ impl Browser {
             self.title = title;
         }
 
+        self.chrome.set_colours(&self.ui.egui_ctx, &self.memory, self.is_dark());
+        #[cfg(windows)]
+        self.colour_title_bar();
+
         self.surface.activate();
         let mut actions = Vec::new();
         let sources = Sources {
@@ -582,7 +591,6 @@ impl Browser {
             updates: &self.updates,
             surface: &self.surface,
         };
-        self.chrome.set_colours(&self.ui.egui_ctx, &self.memory, self.is_dark());
         self.ui.run(&self.window, |root| {
             actions = self.chrome.show(root, &mut self.tabs, &mut self.memory, &sources);
         });
@@ -595,6 +603,22 @@ impl Browser {
             self.act(action);
         }
         self.update_cursor();
+    }
+
+    /// Gives the title bar, which belongs to Windows, the colours of the window. Windows 10 can't
+    /// do that and leaves it as it is.
+    #[cfg(windows)]
+    fn colour_title_bar(&mut self) {
+        use winit::platform::windows::{Color, WindowExtWindows};
+        let colours = look::colours();
+        if self.title_bar == Some(colours) {
+            return;
+        }
+        let color = |color: egui::Color32| Color::from_rgb(color.r(), color.g(), color.b());
+        self.window.set_title_background_color(Some(color(colours.ground)));
+        self.window.set_title_text_color(color(colours.ink));
+        self.window.set_border_color(Some(color(colours.shade)));
+        self.title_bar = Some(colours);
     }
 
     /// Whether other programs on this computer are dark.

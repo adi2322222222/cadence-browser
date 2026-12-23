@@ -30,6 +30,8 @@ pub struct Contents {
     pub updates: bool,
     #[serde(deserialize_with = "known_look")]
     pub look: Look,
+    /// The version whose news the person saw last. Before the first time, it is empty.
+    pub news: String,
 }
 
 impl Default for Contents {
@@ -42,6 +44,7 @@ impl Default for Contents {
             fast_sites: Vec::new(),
             updates: true,
             look: Look::default(),
+            news: String::new(),
         }
     }
 }
@@ -240,6 +243,12 @@ impl Memory {
         self.vault.is_some()
     }
 
+    /// Whether a change is still there the next time. Without Windows, only a passphrase can
+    /// protect the file, so nothing is saved until there is one.
+    pub fn lasts(&self) -> bool {
+        self.is_open() && (cfg!(windows) || self.has_passphrase())
+    }
+
     pub fn problem(&self) -> Option<&Error> {
         self.problem.as_ref()
     }
@@ -368,6 +377,11 @@ impl Memory {
 
     pub fn set_look(&mut self, look: Look) {
         self.change(|contents| contents.look = look);
+    }
+
+    /// Remembers which news the person saw.
+    pub fn set_news(&mut self, version: &str) {
+        self.change(|contents| version.clone_into(&mut contents.news));
     }
 
     pub fn set_fast_scripts(&mut self, site: &str, allowed: bool) {

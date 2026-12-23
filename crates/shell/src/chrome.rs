@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use egui::text_edit::TextEditState;
 use egui::{
-    Align, Button, CentralPanel, Color32, Context, CornerRadius, FontId, Frame, Id, Key, Margin,
-    Painter, Panel, Pos2, Rect, Response, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui,
-    WidgetInfo, WidgetType, pos2, vec2,
+    Align, Button, CentralPanel, Color32, Context, CornerRadius, Frame, Id, Key, Margin, Painter,
+    Panel, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, WidgetInfo, pos2,
+    vec2,
 };
 use egui_glow::CallbackFn;
 use hedgewren_core::{AddressError, Search, Tabs, Url, is_program, parse_address, site};
@@ -17,16 +17,16 @@ use hedgewren_engine::{Download, Failure, Found, WindowSurface};
 use winit::dpi::PhysicalSize;
 
 use crate::controls;
-use crate::dots::{self, Icon};
+use crate::dots;
 use crate::downloads::{self, Downloads, State};
-use crate::look::{self, accent, faded, ground, ink, paper, shade};
+use crate::look::{self, CARD, CONTROL, LARGE, LINE, accent, faded, ground, ink, paper, shade};
 use crate::memory::{Memory, Preset, Side};
+use crate::parts::{BUTTON, icon_button};
 use crate::sidebar::Sidebar;
 use crate::start::StartPage;
 use crate::tab::{RequestLog, Tab};
 use crate::updates::Updates;
 
-const BUTTON: f32 = 32.0;
 const FIELD_HEIGHT: f32 = 37.0;
 /// Room for about four files. The rest can be scrolled to.
 const FILES_HEIGHT: f32 = 168.0;
@@ -105,7 +105,7 @@ pub struct Chrome {
 pub struct AddressField {
     text: String,
     error: Option<AddressError>,
-    wants_keyboard: bool,
+    pub wants_keyboard: bool,
 }
 
 /// The files that the tab in front offers, and since when.
@@ -217,6 +217,7 @@ impl Chrome {
     ) -> Vec<Action> {
         let mut actions = Vec::new();
         if self.sidebar.is_shown(root.ctx().content_rect().width()) {
+            self.sidebar.in_settings = self.start.has_settings(memory);
             let Self { sidebar, letters, .. } = self;
             sidebar.show(root, tabs, memory, sources.updates, letters, &mut actions);
         }
@@ -224,7 +225,7 @@ impl Chrome {
         if let Some(tab) = tabs.front_mut() {
             if tab.page.is_none() && Trouble::with(tab).is_none() {
                 // The scene also goes behind the toolbar, so it comes first.
-                self.start.customise(root, memory);
+                self.start.show_aside(root, memory);
                 self.start.show_scene(root, memory);
             } else {
                 self.start.put_away();
@@ -454,17 +455,20 @@ impl AddressField {
             let job = address_text(text.as_str(), known_site.as_deref().filter(|_| !editing));
             ui.fonts_mut(|fonts| fonts.layout_job(job))
         };
-        let (corners, mut margin) =
-            if is_large { (12, Margin::symmetric(18, 15)) } else { (8, Margin::symmetric(12, 7)) };
+        let (corners, mut margin) = if is_large {
+            (LARGE, Margin::symmetric(18, 15))
+        } else {
+            (CARD, Margin::symmetric(12, 7))
+        };
         if is_large {
             // Room for the magnifying glass.
             margin.left = 48;
         }
         let frame = Frame::new()
             .fill(paper())
-            .corner_radius(CornerRadius::same(corners))
+            .corner_radius(corners)
             .inner_margin(margin)
-            .stroke(Stroke::new(2.0, if editing { faded() } else { paper() }));
+            .stroke(Stroke::new(LINE, if editing { faded() } else { paper() }));
         ui.visuals_mut().weak_text_color = Some(faded());
         let field = TextEdit::singleline(&mut self.text)
             .id(id)
@@ -520,7 +524,7 @@ impl FindBar {
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::RIGHT_TOP)
             .fixed_pos(page.right_top() + vec2(-16.0, 0.0));
-        let corners = CornerRadius { nw: 0, ne: 0, sw: 7, se: 7 };
+        let corners = CornerRadius { sw: CARD, se: CARD, ..CornerRadius::ZERO };
         let frame = Frame::new().fill(ground()).corner_radius(corners).inner_margin(8);
         let area = area.show(ctx, |ui| {
             frame.show(ui, |ui| {
@@ -558,10 +562,8 @@ impl FindBar {
 
     fn field(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let id = Id::new("find text");
-        let frame = Frame::new()
-            .fill(paper())
-            .corner_radius(CornerRadius::same(5))
-            .inner_margin(Margin::symmetric(9, 5));
+        let frame =
+            Frame::new().fill(paper()).corner_radius(CONTROL).inner_margin(Margin::symmetric(9, 5));
         ui.visuals_mut().weak_text_color = Some(faded());
         let field = TextEdit::singleline(&mut self.text)
             .id(id)
@@ -629,7 +631,7 @@ fn fast_scripts(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut Vec<Acti
     popup.show(|ui| {
         let title = if is_on { "on" } else { "off" };
         let title = format!("Faster scripts are {title} for {site}");
-        ui.label(RichText::new(title).family(look::strong()).color(ink()));
+        ui.label(look::heading(title));
         ui.label(
             "Games, editors and other heavy pages need them to run well, and some don't work \
              without them. They also give an attacker more to work with, so turn them on only for \
@@ -713,7 +715,7 @@ fn show_offer(
     let size = offer.size.map_or_else(String::new, |size| format!("({})", downloads::size(size)));
     let text = [
         RichText::new(format!("{sender} wants to give you the file")).color(faded()),
-        RichText::new(downloads::short(&offer.name)).family(look::strong()).color(ink()),
+        look::heading(downloads::short(&offer.name)),
         RichText::new(size).color(faded()),
     ];
     let is_program = is_program(&offer.name);
@@ -753,10 +755,7 @@ fn show_file(ui: &mut Ui, index: usize, item: &downloads::Item, actions: &mut Ve
         State::Saved(_) => "is in your Downloads folder.".to_owned(),
         State::Failed(why) => format!("isn't saved. {why}"),
     };
-    let text = [
-        RichText::new(downloads::short(&item.name)).family(look::strong()).color(ink()),
-        RichText::new(state).color(faded()),
-    ];
+    let text = [look::heading(downloads::short(&item.name)), RichText::new(state).color(faded())];
     file_row(ui, &text, |ui| match &item.state {
         State::Arriving(_) => {
             if ui.button("Stop").clicked() {
@@ -870,18 +869,14 @@ fn show_status(ui: &Ui, area: Rect, status: &str) {
     let rect = Rect::from_min_size(area.left_bottom() - vec2(0.0, size.y), size);
     let layer = egui::LayerId::new(egui::Order::Foreground, Id::new("status"));
     let painter = ui.ctx().layer_painter(layer);
-    painter.rect_filled(rect, CornerRadius { ne: 8, ..CornerRadius::ZERO }, paper());
+    painter.rect_filled(rect, CornerRadius { ne: CARD, ..CornerRadius::ZERO }, paper());
     painter.galley(rect.min + vec2(10.0, 5.0), text, ink());
 }
 
 /// Lays out an address so that the part that says whose site it is stands out.
 fn address_text(text: &str, site: Option<&str>) -> LayoutJob {
-    let part = |color, family| TextFormat {
-        color,
-        font_id: FontId::new(14.5, family),
-        ..TextFormat::default()
-    };
-    let quiet = part(faded(), egui::FontFamily::Proportional);
+    let part = |color, font_id| TextFormat { color, font_id, ..TextFormat::default() };
+    let quiet = part(faded(), look::body());
     let mut job = LayoutJob::default();
     // The site is the last thing before the port or path, so look for it from the end of the host.
     let host_start = text.find("://").map_or(0, |index| index + 3);
@@ -889,10 +884,10 @@ fn address_text(text: &str, site: Option<&str>) -> LayoutJob {
     match site.and_then(|site| Some((text[..host_end].rfind(site)?, site.len()))) {
         Some((start, length)) => {
             job.append(&text[..start], 0.0, quiet.clone());
-            job.append(&text[start..start + length], 0.0, part(ink(), look::strong()));
+            job.append(&text[start..start + length], 0.0, part(ink(), look::bold(look::body())));
             job.append(&text[start + length..], 0.0, quiet);
         }
-        None => job.append(text, 0.0, part(ink(), egui::FontFamily::Proportional)),
+        None => job.append(text, 0.0, part(ink(), look::body())),
     }
     job.wrap.max_rows = 1;
     job
@@ -903,30 +898,10 @@ fn sidebar_button(ui: &mut Ui, has_scene: bool, actions: &mut Vec<Action>) {
     let back = ui.painter().add(Shape::Noop);
     let button = icon_button(ui, "Sidebar (F9)", true, dots::SIDEBAR);
     if has_scene && !button.hovered() {
-        ui.painter().set(back, Shape::rect_filled(button.rect, 6.0, ground()));
+        ui.painter().set(back, Shape::rect_filled(button.rect, CONTROL, ground()));
     }
     if button.clicked() {
         actions.push(Action::ToggleSidebar);
-    }
-}
-
-pub fn icon_button(ui: &mut Ui, name: &str, enabled: bool, icon: Icon) -> Response {
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), sense);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
-    if enabled && response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, shade());
-    }
-    focus_ring(ui, &response, rect);
-    let color = if enabled { ink() } else { faded().gamma_multiply(0.45) };
-    dots::draw(ui.painter(), rect.center(), color, icon);
-    response.on_hover_text(name)
-}
-
-pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
-    if response.has_focus() {
-        let stroke = Stroke::new(2.0, ink());
-        ui.painter().rect_stroke(rect, 6.0, stroke, egui::StrokeKind::Inside);
     }
 }
 

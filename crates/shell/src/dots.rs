@@ -46,6 +46,20 @@ pub const BRUSH: Icon = &[
     "......##", ".....###", "....###.", "...###..", ".##.#...", "####....", "####....", "###.....",
 ];
 
+pub const SHIELD: Icon =
+    &["#######", "#.....#", "#.....#", "#.....#", "#.....#", ".#...#.", "..#.#..", "...#..."];
+pub const KEY: Icon = &[".##.....", "#..#....", "#..#####", "#..#.#.#", ".##....."];
+pub const KEYBOARD: Icon =
+    &["#########", "#.......#", "#.#.#.#.#", "#.......#", "#..###..#", "#########"];
+pub const ARRIVE: Icon =
+    &["...##...", "...##...", ".#.##.#.", "..####..", "#..##..#", "#......#", "########"];
+pub const ROBOT: Icon =
+    &["...##...", ".######.", "########", "#..##..#", "########", ".##..##.", ".######."];
+/// A wren, with its tail up.
+pub const WREN: Icon = &[
+    ".......#", "..##..##", ".#.#..##", "####.###", ".#######", ".######.", "..####..", "..#..#..",
+];
+
 /// The size of a dot in pixels. All dots have the same size on every screen.
 fn dot(scale: f32) -> f32 {
     (DOT * scale).round().max(1.0)
@@ -256,6 +270,12 @@ mod tests {
             SLIDERS,
             SEARCH,
             BRUSH,
+            SHIELD,
+            KEY,
+            KEYBOARD,
+            ARRIVE,
+            ROBOT,
+            WREN,
         ] {
             assert!(icon.iter().all(|row| row.len() == icon[0].len()), "{icon:?}");
         }
