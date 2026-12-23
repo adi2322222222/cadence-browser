@@ -1,9 +1,10 @@
 //! Looks for a new version in the background, and installs it when the window closes.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use hedgewren_engine::EventLoopWaker;
 use hedgewren_updater::{Error, Update};
@@ -28,6 +29,7 @@ pub struct Updates {
     waker: Box<dyn EventLoopWaker>,
     /// Missing while the person doesn't allow it.
     worker: Option<Worker>,
+    last_check: Option<SystemTime>,
     ready: Option<Update>,
     problem: Option<Error>,
 }
@@ -39,8 +41,10 @@ struct Source {
 }
 
 struct Worker {
-    /// The worker stops when this is gone.
-    _stop: Sender<()>,
+    /// Asks for a check right away. The worker stops when this is gone.
+    ask: Sender<()>,
+    /// Someone asked, and there is no answer yet.
+    is_checking: Cell<bool>,
     news: Receiver<Result<Option<Update>, Error>>,
 }
 
@@ -48,7 +52,8 @@ impl Updates {
     pub fn new(waker: Box<dyn EventLoopWaker>) -> Self {
         let source = ADDRESS.zip(KEY).filter(|_| is_installed());
         let source = source.map(|(address, key)| Source { address, key });
-        Self { source, waker, worker: None, ready: None, problem: None }
+        let last_check = source.and_then(|_| hedgewren_updater::last_check(&folder()));
+        Self { source, waker, worker: None, last_check, ready: None, problem: None }
     }
 
     /// Whether this copy can update itself.
@@ -65,17 +70,34 @@ impl Updates {
         } else if let Some(source) = self.source
             && self.worker.is_none()
         {
-            let (stop, stopped) = channel();
+            let (ask, asked) = channel();
             let (sender, news) = channel();
             let waker = self.waker.clone_box();
             thread::spawn(move || {
-                look(source, &stopped, |answer| {
+                look(source, &asked, |answer| {
                     let _ = sender.send(answer);
                     waker.wake();
                 });
             });
-            self.worker = Some(Worker { _stop: stop, news });
+            self.worker = Some(Worker { ask, is_checking: Cell::new(false), news });
         }
+    }
+
+    /// Looks for a new version right away.
+    pub fn check_now(&self) {
+        if let Some(worker) = &self.worker {
+            worker.is_checking.set(worker.ask.send(()).is_ok());
+        }
+    }
+
+    /// Whether the answer to `check_now` is still to come.
+    pub fn is_checking(&self) -> bool {
+        self.worker.as_ref().is_some_and(|worker| worker.is_checking.get())
+    }
+
+    /// When the server last answered that there is nothing new.
+    pub fn last_check(&self) -> Option<SystemTime> {
+        self.last_check
     }
 
     /// Takes in what the worker found. Returns whether something changed.
@@ -84,8 +106,10 @@ impl Updates {
         let mut changed = false;
         while let Ok(answer) = worker.news.try_recv() {
             changed = true;
+            worker.is_checking.set(false);
             match answer {
                 Ok(update) => {
+                    self.last_check = hedgewren_updater::last_check(&folder());
                     self.ready = update;
                     self.problem = None;
                 }
@@ -127,10 +151,10 @@ fn folder() -> PathBuf {
     dirs::data_local_dir().unwrap_or_default().join("Hedgewren").join("update")
 }
 
-/// Checks whenever it is time, until there is a new version or someone stops it.
+/// Checks whenever it is time or someone asks, until there is a new version or someone stops it.
 fn look(
     Source { address, key }: Source,
-    stopped: &Receiver<()>,
+    asked: &Receiver<()>,
     tell: impl Fn(Result<Option<Update>, Error>),
 ) {
     let updates = match hedgewren_updater::Updates::new(address, key, VERSION, folder()) {
@@ -138,11 +162,17 @@ fn look(
         Err(error) => return tell(Err(error)),
     };
     let mut wait = FIRST_WAIT;
-    while stopped.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
-        wait = WAIT;
-        if !updates.wait().is_zero() {
-            continue;
+    loop {
+        match asked.recv_timeout(wait) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) if updates.wait().is_zero() => {}
+            Err(RecvTimeoutError::Timeout) => {
+                wait = WAIT;
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
         }
+        wait = WAIT;
         let answer = updates.check();
         let found = matches!(answer, Ok(Some(_)));
         tell(answer);
@@ -160,8 +190,22 @@ mod tests {
     fn turning_updates_off_stops_the_worker() {
         let key = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
         let source = Source { address: "http://127.0.0.1:9", key };
-        let (stop, stopped) = channel();
-        drop(stop);
-        look(source, &stopped, |_| panic!("it still asked"));
+        let (ask, asked) = channel();
+        drop(ask);
+        look(source, &asked, |_| panic!("it still asked"));
+    }
+
+    #[test]
+    fn asking_checks_at_once() {
+        let key = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+        let source = Source { address: "http://127.0.0.1:9", key };
+        let (ask, asked) = channel();
+        let (sender, answers) = channel();
+        ask.send(()).unwrap();
+        drop(ask);
+        look(source, &asked, |answer| sender.send(answer).unwrap());
+        // Nobody listens at that address.
+        assert!(matches!(answers.try_recv(), Ok(Err(Error::Network(_)))));
+        assert!(answers.try_recv().is_err(), "it asked twice");
     }
 }

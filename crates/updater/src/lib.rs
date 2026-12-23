@@ -23,6 +23,8 @@ use ureq::{Agent, Body};
 pub const NOTE: &str = "update.json";
 pub const SIGNATURE: &str = "update.json.minisig2";
 pub const SETUP: &str = "hedgewren-setup.exe";
+/// An empty file from the last check that found nothing.
+const CHECKED: &str = "checked";
 
 /// How long to wait after a check that found nothing. Asking more often would tell the server more about when
 /// Hedgewren is in use.
@@ -74,8 +76,7 @@ impl Updates {
 
     /// How long to wait before the next check, because the last one isn't long ago.
     pub fn wait(&self) -> Duration {
-        let last = fs::metadata(self.last_check()).and_then(|file| file.modified());
-        let Ok(last) = last else { return Duration::ZERO };
+        let Some(last) = last_check(&self.folder) else { return Duration::ZERO };
         // A time in the future comes from a wrong clock. Then it is safer to check.
         let since = SystemTime::now().duration_since(last).unwrap_or(BETWEEN_CHECKS);
         BETWEEN_CHECKS.saturating_sub(since)
@@ -103,7 +104,7 @@ impl Updates {
         let note = self.understand(&note, &signature)?;
         if note.version <= self.version {
             // After finding a new one, the next check comes at once if this one isn't installed.
-            File::create(self.last_check())?;
+            File::create(self.folder.join(CHECKED))?;
             return Ok(None);
         }
 
@@ -152,10 +153,11 @@ impl Updates {
         let mut body = self.ask(agent, file)?;
         Ok(body.with_config().limit(LONGEST_TEXT).read_to_vec().map_err(Box::new)?)
     }
+}
 
-    fn last_check(&self) -> PathBuf {
-        self.folder.join("checked")
-    }
+/// When a check last found nothing new. `folder` is the one that `Updates` got.
+pub fn last_check(folder: &Path) -> Option<SystemTime> {
+    fs::metadata(folder.join(CHECKED)).and_then(|file| file.modified()).ok()
 }
 
 /// A newer version that is on this computer and genuine.
@@ -415,7 +417,12 @@ mod tests {
         release.check().0.unwrap();
         assert!(updates.wait() > BETWEEN_CHECKS - Duration::from_secs(60));
         let past = SystemTime::now() - BETWEEN_CHECKS;
-        File::options().write(true).open(updates.last_check()).unwrap().set_modified(past).unwrap();
+        File::options()
+            .write(true)
+            .open(updates.folder.join(CHECKED))
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
         assert_eq!(updates.wait(), Duration::ZERO);
     }
 }
