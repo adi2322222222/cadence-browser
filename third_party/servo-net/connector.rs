@@ -77,13 +77,26 @@ pub(crate) async fn look_up(name: &str) -> io::Result<Vec<SocketAddr>> {
 }
 
 /// Cadence patch 4: finds out where a name leads. A name in the list of hosts for tests counts as
-/// the internet. If nobody knows the name, the connection fails too.
+/// the internet.
 pub(crate) async fn learn(name: Option<String>) {
     if let Some(name) = name &&
         replace_host(&name) == name
     {
         let _ = look_up(&name).await;
     }
+}
+
+/// Cadence patch 4: whether nobody found out where the name in the address of `request` leads. The
+/// next lookup could lead it home, and by then nobody asks any more. A proxy looks up names itself,
+/// but not for WebSockets.
+pub(crate) fn leads_nowhere(request: &Request) -> bool {
+    let url = request.current_url();
+    let has_proxy = || {
+        let address = url.as_str().parse::<Destination>();
+        address.is_ok_and(|address| proxy_matcher().intercept(&address).is_some())
+    };
+    cadence_gate::unknown_name(request).is_some_and(|name| replace_host(&name) == name) &&
+        (matches!(url.scheme(), "ws" | "wss") || !has_proxy())
 }
 
 impl ServoHttpConnector {
@@ -654,15 +667,19 @@ pub struct ProxyConnector {
     matcher: std::sync::Arc<hyper_util::client::proxy::matcher::Matcher>,
 }
 
+fn proxy_matcher() -> hyper_util::client::proxy::matcher::Matcher {
+    hyper_util::client::proxy::matcher::Matcher::builder()
+        .http(servo_config::pref!(network_http_proxy_uri))
+        .https(servo_config::pref!(network_https_proxy_uri))
+        .no(servo_config::pref!(network_http_no_proxy))
+        .build()
+}
+
 impl ProxyConnector {
     fn new() -> Self {
-        let matcher_builder = hyper_util::client::proxy::matcher::Matcher::builder()
-            .http(servo_config::pref!(network_http_proxy_uri))
-            .https(servo_config::pref!(network_https_proxy_uri))
-            .no(servo_config::pref!(network_http_no_proxy));
         ProxyConnector {
             client: ServoHttpConnector::new(),
-            matcher: std::sync::Arc::new(matcher_builder.build()),
+            matcher: std::sync::Arc::new(proxy_matcher()),
         }
     }
 }

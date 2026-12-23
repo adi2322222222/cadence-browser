@@ -584,6 +584,8 @@ pub async fn main_fetch(
                 .await
                 .intercept_request(request, &mut response, &fetch_params.timing_info)
                 .await;
+        } else if crate::connector::leads_nowhere(request) {
+            response = Some(Response::network_error(NetworkError::ConnectionFailure));
         }
     }
 

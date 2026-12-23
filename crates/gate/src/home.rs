@@ -12,7 +12,6 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use net_traits::pub_domains::reg_suffix;
 use net_traits::request::Request;
 use servo_url::Host;
 
@@ -20,17 +19,16 @@ use servo_url::Host;
 /// to another network, and a hotel may lead every name to its own sign-in page at first.
 const FRESH: Duration = Duration::from_secs(60);
 
-/// How many names of one owner the browser remembers. After that, every new name of this owner
-/// counts as being on the internet, so that no page can fill the memory with names.
-const MOST_NAMES: usize = 1000;
+/// How many names the browser remembers. After that, every new name counts as being on the internet,
+/// so that no page can fill the memory with names.
+const MOST_NAMES: usize = 50_000;
 
 static NAMES: LazyLock<Mutex<Names>> = LazyLock::new(Mutex::default);
 
 #[derive(Default)]
 struct Names {
     names: HashMap<String, Name>,
-    /// How many names of each owner there were.
-    counts: HashMap<String, usize>,
+    is_full: bool,
 }
 
 enum Name {
@@ -49,8 +47,11 @@ impl Names {
         let is_home = !was_outside && found.iter().all(is_at_home);
         if !was_outside {
             let what = if is_home { Name::AtHome { since: now } } else { Name::Outside };
-            if self.names.insert(key(name).to_owned(), what).is_none() {
-                self.count(reg_suffix(key(name)));
+            self.names.insert(key(name).to_owned(), what);
+            if self.names.len() == MOST_NAMES {
+                // From now on, only names at home need a note.
+                self.is_full = true;
+                self.names.retain(|_, known| matches!(known, Name::AtHome { .. }));
             }
         }
         if is_home {
@@ -60,20 +61,8 @@ impl Names {
         }
     }
 
-    /// Counts a new name. From a certain number on, only names at home need a note of their own.
-    fn count(&mut self, owner: &str) {
-        let count = self.counts.entry(owner.to_owned()).or_default();
-        *count += 1;
-        if *count == MOST_NAMES {
-            self.names.retain(|name, known| {
-                matches!(known, Name::AtHome { .. }) || reg_suffix(name) != owner
-            });
-        }
-    }
-
     fn get(&self, name: &str) -> Option<&Name> {
-        let is_full = || self.counts.get(reg_suffix(key(name))) >= Some(&MOST_NAMES);
-        self.names.get(key(name)).or_else(|| is_full().then_some(&Name::Outside))
+        self.names.get(key(name)).or(self.is_full.then_some(&Name::Outside))
     }
 
     fn is_known(&self, name: &str) -> bool {
@@ -224,24 +213,25 @@ mod tests {
     fn a_page_cant_fill_the_memory_with_names() {
         let mut names = Names::default();
         let now = Instant::now();
-        names.learn("nas.many.example", vec![ROUTER], now);
-        names.learn("other.example", vec![OUTSIDE], now);
-        for number in 0..2 * MOST_NAMES {
-            names.learn(&format!("{number}.many.example"), vec![OUTSIDE], now);
+        names.learn("nas.example", vec![ROUTER], now);
+        for number in 0..MOST_NAMES + 10 {
+            names.learn(&format!("{number}.example"), vec![OUTSIDE], now);
         }
-        assert_eq!(names.names.len(), 2);
+        assert_eq!(names.names.len(), 1);
         // None of them leads home later, nor does a new one. What the browser knew stays.
-        for name in ["7.many.example", "new.many.example", "other.example"] {
+        for name in ["7.example", "new.example"] {
             assert!(names.is_known(name));
-            assert_eq!(names.learn(name, vec![ROUTER], now), [], "{name}");
+            assert_eq!(names.learn(name, vec![ROUTER, OUTSIDE], now), [OUTSIDE], "{name}");
         }
-        assert!(names.is_at_home("nas.many.example"));
-        for number in 0..2 * MOST_NAMES {
-            names.learn(&format!("{number}.home.example"), vec![ROUTER], now);
+        assert!(names.is_at_home("nas.example"));
+        names.learn("nas.example", vec![OUTSIDE], now);
+        assert_eq!(names.learn("nas.example", vec![ROUTER], now), []);
+
+        let mut names = Names::default();
+        for number in 0..MOST_NAMES + 10 {
+            names.learn(&format!("{number}.example"), vec![ROUTER], now);
         }
-        assert!(names.names.len() <= 2 + MOST_NAMES);
-        names.learn("nas.many.example", vec![OUTSIDE], now);
-        assert_eq!(names.learn("nas.many.example", vec![ROUTER], now), []);
+        assert_eq!(names.names.len(), MOST_NAMES);
     }
 
     #[test]
