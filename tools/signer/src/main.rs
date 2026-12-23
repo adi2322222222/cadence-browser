@@ -1,8 +1,7 @@
 //! Makes the key that signs new versions, and signs with it.
 //!
-//! `installer/make-key.ps1` and `installer/publish.ps1` show a window for the passphrase and send it
-//! to the standard input, as numbers like `70-61-73-73`. It is never an argument, because other
-//! programs can read those.
+//! The scripts in `installer` send the passphrase to the standard input. It is never an argument,
+//! because other programs can read those.
 
 use std::error::Error;
 use std::fs::{self, File};
@@ -27,9 +26,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn passphrase() -> Result<String, Box<dyn Error>> {
     let mut text = String::new();
     io::stdin().read_to_string(&mut text)?;
-    let numbers = text.trim_matches(|sign: char| !sign.is_ascii_hexdigit()).split('-');
-    let bytes: Result<_, _> = numbers.map(|number| u8::from_str_radix(number, 16)).collect();
-    Ok(String::from_utf8(bytes?)?)
+    let text = text.trim();
+    if text.is_empty() { Err("There is no passphrase.".into()) } else { Ok(text.to_owned()) }
 }
 
 /// Returns the public half. It is safe from quantum computers, as far as anyone knows.
