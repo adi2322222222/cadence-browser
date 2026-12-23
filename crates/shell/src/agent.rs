@@ -36,6 +36,9 @@ use crate::{rules, window};
 
 const SIZE: PhysicalSize<u32> = PhysicalSize::new(1280, 800);
 const MOST_TABS: usize = 10;
+const MOST_NOTES: usize = 40;
+const MOST_FILES: usize = 10;
+const MOST_TITLE: usize = 300;
 
 /// How long a page may take to load. After that, the agent gets what is there.
 const LOADING: Duration = Duration::from_secs(30);
@@ -224,8 +227,12 @@ impl Tab {
         }
     }
 
-    fn note(&mut self, note: &str) {
-        self.notes.push(note.to_owned());
+    fn note(&mut self, note: impl Into<String>) {
+        let note = note.into();
+        // A page could do the same thing again and again while nobody looks.
+        if self.notes.len() < MOST_NOTES && !self.notes.contains(&note) {
+            self.notes.push(note);
+        }
     }
 
     fn take_in(&mut self, event: PageEvent) {
@@ -250,7 +257,9 @@ impl Tab {
             PageEvent::File { download, in_tab } => {
                 self.is_loading &= !in_tab;
                 // Dropping it stops and deletes it.
-                self.files.push(download.name.clone());
+                if self.files.len() < MOST_FILES {
+                    self.files.push(download.name.clone());
+                }
             }
             PageEvent::Control(control @ Control::SimpleDialog(_)) => {
                 self.message_id = Some(control.id());
@@ -377,7 +386,7 @@ impl Browser {
                     return Err("There is nothing to look for.".into());
                 }
                 let (found, note) = self.read(false)?.find(&text, from_line.unwrap_or(1));
-                self.tab().notes.push(note);
+                self.tab().note(note);
                 Ok(self.describe(Some(&found)))
             }
             Tool::Click { reference, x, y, action } => {
@@ -507,7 +516,7 @@ impl Browser {
         }
         if let [now, most] = reply.numbers[..] {
             let place = if most < 1.0 { 100.0 } else { (now / most * 100.0).clamp(0.0, 100.0) };
-            self.tab().notes.push(format!("Scrolled to {place:.0}% of the page."));
+            self.tab().note(format!("Scrolled to {place:.0}% of the page."));
         }
         self.settle(REACTING)?;
         self.changes()
@@ -553,7 +562,7 @@ impl Browser {
                     page.press("Delete");
                 }
                 page.write(text);
-                self.check_field(number)?
+                self.check_field(number, text)?
             }
             "done" => true,
             what => return Err(refusal(number, what, &reply.text).into()),
@@ -569,22 +578,23 @@ impl Browser {
     }
 
     /// Waits until a field has the text that was typed into it. Returns whether it does in the end.
-    fn check_field(&mut self, number: u32) -> Done<bool> {
-        let mut before = None;
+    fn check_field(&mut self, number: u32, text: &str) -> Done<bool> {
+        // The page reads the keys one after the other. But it could also change the field for ever.
+        let end = Instant::now() + ANSWERING + Duration::from_millis(5) * text.len() as u32;
         loop {
             let later = self.page().value(number);
-            let value = self.wait_for(&later, ANSWERING)?;
-            if value.what == "ok" {
-                return Ok(true);
-            }
-            if value.what == "gone" {
-                self.tab().note("The field is gone now.");
-                return Ok(false);
-            }
-            // The page reads the keys one after the other. Once nothing changes, it is done.
-            if before.replace(value.clone()) == Some(value) {
-                self.tab().note("The field took the text differently. Look at it again.");
-                return Ok(false);
+            let state = self.wait_for(&later, ANSWERING)?.what;
+            match state.as_str() {
+                "ok" => return Ok(true),
+                "changing" if Instant::now() < end => {}
+                "gone" => {
+                    self.tab().note("The field is gone now.");
+                    return Ok(false);
+                }
+                _ => {
+                    self.tab().note("The field took the text differently. Look at it again.");
+                    return Ok(false);
+                }
             }
             self.rest_until(Instant::now() + Duration::from_millis(200))?;
         }
@@ -720,9 +730,9 @@ impl Browser {
                 // The agent only sees another tab if that comes from what it does right now.
                 Some(new) if self.call.is_some() && front == Some(opener) => {
                     self.bring_to_front(Some(new));
-                    self.tab().notes.push(format!("This is a new tab. {opener} is still open."));
+                    self.tab().note(format!("This is a new tab. {opener} is still open."));
                 }
-                Some(new) => tab.notes.push(format!("The page opened a new tab, {new}.")),
+                Some(new) => tab.note(format!("The page opened a new tab, {new}.")),
             }
         }
         for (id, opener) in closed {
@@ -731,7 +741,7 @@ impl Browser {
             let opener = opener.filter(|opener| self.tabs.iter().any(|tab| tab.id == *opener));
             if was_in_front && opener.is_some() {
                 self.bring_to_front(opener);
-                self.tab().notes.push(format!("{id} closed itself. It came from this tab."));
+                self.tab().note(format!("{id} closed itself. It came from this tab."));
             }
         }
         new_frame
@@ -846,7 +856,7 @@ impl Browser {
         };
         let (text, note) = self.read(false)?.news(&before);
         let tab = self.tab();
-        tab.notes.push(if text.is_empty() && note.is_none() {
+        tab.note(if text.is_empty() && note.is_none() {
             "The text of the page is the same as before.".to_owned()
         } else {
             "Only the new lines are shown.".to_owned()
@@ -871,6 +881,7 @@ impl Browser {
             tab.place = place;
         }
         let title = tab.page.title().unwrap_or_default();
+        let title: String = title.chars().take(MOST_TITLE).collect();
         if tab.failure.is_none() && text.is_some() && tab.title != title {
             inside.push(format!("Title: {}", clean(&title)));
             tab.title = title;

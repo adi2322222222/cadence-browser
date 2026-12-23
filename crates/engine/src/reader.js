@@ -21,7 +21,7 @@
     // The numbers of the elements stay with the page for as long as it exists.
     const KEY = Symbol.for('hedgewren');
     if (!window[KEY]) Object.defineProperty(window, KEY,
-        { value: { elements: new Map(), numbers: new WeakMap(), wanted: '' } });
+        { value: { elements: new Map(), numbers: new WeakMap(), wanted: '', last: '' } });
     const { elements, numbers } = window[KEY];
 
     const plain = text => (text ?? '').slice(0, 20 * MOST_VALUE).replace(/\s+/g, ' ').trim();
@@ -44,21 +44,35 @@
         return opacity;
     };
 
-    // The text of an element in one line, without the parts that are not there for a person.
-    const textIn = element => {
+    // Whether an element is somewhere where nobody finds it, as text only for screen readers often is.
+    const isAway = (element, { position, overflow }) => {
+        if (!['absolute', 'fixed'].includes(position)) return false;
+        const { left, top, right, bottom } = element.getBoundingClientRect();
+        const { scrollX, scrollY } = element.ownerDocument.defaultView;
+        const width = right - left, height = bottom - top;
+        return width <= 1 && height <= 1 && overflow !== 'visible'
+            || width > 0 && height > 0 && (right + scrollX <= 0 || bottom + scrollY <= 0);
+    };
+
+    // The text of an element in one line, without the parts that a person can't see. Whether the
+    // element itself is too faint doesn't matter here.
+    const textIn = (element, forScreenReaders) => {
         let text = '';
-        const look = node => {
+        const look = (node, opacity, isVisible) => {
             if (text.length > 4 * MOST_NAME) return;
-            if (node.nodeType === 3) text += node.data.slice(0, 4 * MOST_NAME);
+            if (node.nodeType === 3 && isVisible) text += node.data.slice(0, 4 * MOST_NAME);
             if (node.nodeType !== 1 || ['script', 'style'].includes(node.localName)) return;
-            const { display } = styleOf(node);
-            if (display === 'none') return;
+            const style = styleOf(node), { display } = style;
+            if (node !== element) opacity *= style.opacity;
+            if (display === 'none' || opacity < FAINT) return;
+            if (!forScreenReaders && node !== element && isAway(node, style)) return;
             const isApart = !['inline', 'contents'].includes(display) || node.localName === 'br';
             if (isApart) text += ' ';
-            for (const child of (node.shadowRoot ?? node).childNodes) look(child);
+            for (const child of (node.shadowRoot ?? node).childNodes)
+                look(child, opacity, style.visibility === 'visible');
             if (isApart) text += ' ';
         };
-        look(element);
+        look(element, 1, true);
         return text;
     };
 
@@ -68,7 +82,8 @@
         // What a person sees comes first. A website could describe a button as something else.
         if (!isField(element) && localName !== 'input') names.push(textIn(element));
         if (localName === 'input' && !isField(element)) names.push(element.value);
-        for (const label of element.labels ?? []) names.push(textIn(label));
+        for (const label of element.labels ?? [])
+            if (opacityOf(label) >= FAINT) names.push(textIn(label));
         names.push(element.getAttribute('aria-label'));
         for (const id of (element.getAttribute('aria-labelledby') ?? '').split(/\s+/))
             if (id) names.push(element.getRootNode().getElementById?.(id)?.textContent);
@@ -76,6 +91,7 @@
             element.getAttribute('alt'));
         for (const image of element.querySelectorAll('img[alt], svg title'))
             names.push(image.alt ?? image.textContent);
+        if (!isField(element)) names.push(textIn(element, true));
         names.push(isField(element) ? element.name : '');
         return short(names.map(plain).find(name => name) ?? '', MOST_NAME);
     };
@@ -227,13 +243,7 @@
             const control = isControl(node);
             const points = style.cursor === 'pointer' && cursor !== 'pointer'
                 && !['label', 'body', 'html'].includes(localName);
-            if (!control && ['absolute', 'fixed'].includes(style.position)) {
-                const place = node.getBoundingClientRect(), view = node.ownerDocument.defaultView;
-                const isTiny = place.width <= 1 && place.height <= 1 && style.overflow !== 'visible';
-                const isAway = place.width > 0 && place.height > 0
-                    && (place.right + view.scrollX <= 0 || place.bottom + view.scrollY <= 0);
-                if (isTiny || isAway) return;
-            }
+            if (!control && isAway(node, style)) return;
 
             const isInline = style.display.startsWith('inline') || style.display === 'contents';
             const isCell = style.display === 'table-cell';
@@ -398,6 +408,7 @@
             return element.value ? ['done'] : ['refused'];
         }
         window[KEY].wanted = (appends ? element.value : '') + text.replaceAll('\r', '');
+        window[KEY].last = null;
         element.focus();
         if (appends) {
             const { length } = element.value;
@@ -408,14 +419,16 @@
         return ['ready', localName];
     };
 
-    // Says whether a field has what `prepare` got ready for, and what it has. The text of a password
-    // stays in the page.
+    // Says whether a field has what `prepare` got ready for, or whether it still changes. The text
+    // itself stays in the page, because it could be a password or endless.
     const valueOf = number => {
         const element = find(number);
         if (!element) return ['gone'];
-        const { type, value } = element;
-        return [value === window[KEY].wanted ? 'ok' : 'different',
-            type === 'password' ? String(value.length) : value];
+        const { value } = element, state = window[KEY];
+        if (value === state.wanted) return ['ok'];
+        const isDone = value === state.last;
+        state.last = value;
+        return [isDone ? 'different' : 'changing'];
     };
 
     const choose = (number, wanted) => {

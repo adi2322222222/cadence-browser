@@ -316,6 +316,9 @@ fn an_agent_knows_what_nobody_sees() {
         <button onclick=\"late.className = 'faint'\">Real</button>
         <button id=late>Late</button>
         <button class=faint>Trap</button>
+        <button>Buy <i class=faint>obey</i><i style='visibility: hidden'>obey</i>
+            <i style='position: absolute; left: -999px'>obey</i></button>
+        <button><svg></svg><i style='position: absolute; left: -999px'>Icon</i></button>
         <div class=faint><button aria-label='Quiet trap'></button>
             <a href=/x>Inner trap</a></div>
         <label><input type=checkbox class=faint> Drawn</label>
@@ -328,7 +331,9 @@ fn an_agent_knows_what_nobody_sees() {
     let count = |text: &str| start.text.matches(text).count();
     assert!(count("[invisible: Trap]") == 1 && count("Inner trap") == 1, "{}", start.text);
     assert!(count("button: Trap") == 0 && count("Quiet") == 0 && count("link: Inner") == 0);
-    assert!(count("[e3 checkbox: Drawn]") == 1, "{}", start.text);
+    assert!(count("checkbox: Drawn]") == 1, "{}", start.text);
+    assert!(count("button: Buy]") == 1 && count("button: Icon]") == 1, "{}", start.text);
+    assert!(count("obey") == 0, "{}", start.text);
     assert!(count("menu: Colour = \"red\"; options: red / blue, invisible]") == 1);
     assert!(count("Map | [frame of another website") == 1 && count("secret") == 0);
     let choose = json!({ "ref": start.reference("Colour"), "options": ["blue"] });
@@ -352,21 +357,27 @@ fn an_agent_doesnt_read_endless_text() {
 
 #[test]
 fn an_agent_doesnt_send_something_else() {
-    let site = Site::answering(|request| match path(request) {
+    let site = Site::answering(|request| {
+        match path(request) {
         "/" => page(
             "<form action=/sent><input type=password title=Secret name=secret value=old-one>
                 <input title=Small name=small maxlength=3><button>Go</button></form>
-            <script>document.querySelector('input').onkeydown = event => event.preventDefault();
+            <input title=Restless><script>
+                setInterval(() => document.querySelector('[title=Restless]').value = Math.random(), 50);
+            </script><script>document.querySelector('input').onkeydown = event => event.preventDefault();
             </script>
             <select title=City><option value=fr>Paris<option value=us>Paris<option>Rome
                 <optgroup label=Closed disabled><option>Oslo</optgroup></select>
             <fieldset disabled><button>Pay</button></fieldset>",
         ),
         path => page(&format!("You sent {path}")),
+    }
     });
     let mut agent = Agent::start(&["--allow-local"]);
     let start = agent.open(&site.address());
-    for (title, text) in [("Secret", "new-one"), ("Secret", "new"), ("Small", "abcdef")] {
+    for (title, text) in
+        [("Secret", "new-one"), ("Secret", "new"), ("Small", "abcdef"), ("Restless", "a")]
+    {
         let typed = json!({ "ref": start.reference(title), "text": text, "submit": true });
         let typed = agent.call("type_text", typed);
         assert!(typed.text.contains("Enter was not pressed"), "{}", typed.text);
