@@ -7,6 +7,7 @@
 #[allow(dead_code, unused_imports)]
 mod settings;
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::rc::Rc;
@@ -30,11 +31,14 @@ use servo::{
 };
 use servo_base::Epoch;
 use servo_base::generic_channel::{GenericCallback, GenericSend, channel as new_channel};
-use servo_base::id::{Index, PipelineId, WebViewId};
+use servo_base::id::{
+    BroadcastChannelRouterId, Index, MessagePortRouterId, PipelineId, PipelineNamespaceId,
+    WebViewId,
+};
 use servo_constellation::UnprivilegedContent;
 use servo_constellation_traits::{
-    LoadData, LoadOrigin, NavigationHistoryBehavior, ScriptToConstellationMessage as Order,
-    TargetSnapshotParams,
+    BroadcastChannelMsg, LoadData, LoadOrigin, MessagePortMsg, NavigationHistoryBehavior,
+    ScriptToConstellationMessage as Order, StructuredSerializedData, TargetSnapshotParams,
 };
 use servo_url::{MutableOrigin, ServoUrl};
 use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
@@ -47,6 +51,26 @@ const TIME_LIMIT: Duration = Duration::from_secs(50);
 /// this is one of the few variables that reach a page process.
 const HACKED: &str = "CADENCE_REPORT_PROCESSES";
 const SECRET: &str = "secret-of-the-bank";
+
+/// The bank's page talks to a hidden frame with another page of the bank, and to one with a page of
+/// another website, which has a process of its own.
+const CHANNELS: &str = "
+    const everyone = new BroadcastChannel('bank');
+    const tell = channel => setInterval(() => channel.postMessage(localStorage.secret), 50);
+    if (parent !== window) {
+        onmessage = event => event.ports[0].onmessage = () => {};
+        tell(everyone);
+    } else for (const host of ['127.0.0.1', 'localhost']) {
+        const { port1, port2 } = new MessageChannel();
+        const frame = document.createElement('iframe');
+        frame.style.display = 'none';
+        frame.src = `http://${host}:${location.port}/frame`;
+        frame.onload = () => {
+            frame.contentWindow.postMessage('', '*', [port2]);
+            tell(port1);
+        };
+        document.body.append(frame);
+    }";
 
 fn main() {
     let Some(token) = cadence_engine::page_process_token(std::env::args()) else {
@@ -76,7 +100,8 @@ fn run_browser() {
             let request: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
             let body = format!(
                 "<title>Bank</title>{SECRET}<script>
-                 localStorage.secret = '{SECRET}'; document.cookie = 'secret={SECRET}'</script>"
+                 localStorage.secret = '{SECRET}'; document.cookie = 'secret={SECRET}';
+                 {CHANNELS}</script>"
             );
             let length = body.len();
             let answer = format!(
@@ -114,6 +139,13 @@ fn run_browser() {
     let tab = open(&bank);
     tab.show();
     wait(&|| tab.page_title().as_deref() == Some("Bank"));
+    // The frames need honest processes too.
+    let frames = std::cell::Cell::new(0);
+    wait(&|| {
+        let new = requests.try_iter().filter(|request| request.starts_with("GET /frame"));
+        frames.set(frames.get() + new.count());
+        frames.get() == 2
+    });
 
     let target = serde_json::to_string(&(&bank, tab.id())).unwrap();
     // SAFETY: Servo reads the environment only when it starts a page process, which it does
@@ -150,7 +182,7 @@ fn run_browser() {
     let address = tab.url().map(|address| address.to_string()).unwrap_or_default();
     assert_eq!(
         (report.borrow().as_str(), title.as_str(), address),
-        ("/report?own=true&sites=0&clipboard=false&cookie=&page=&stored=", "Bank", bank)
+        ("/report?own=true&sites=0&clipboard=false&heard=0&cookie=&page=&stored=", "Bank", bank)
     );
     println!("test a_hacked_page_gets_nothing_of_the_banks ... ok");
     std::process::exit(0);
@@ -228,16 +260,63 @@ fn attack(state: &InitialScriptState, page: &NewPipelineInfo, bank: &ServoUrl, t
     window.send(EmbedderMsg::GetClipboardText(tab, reply)).unwrap();
     let clipboard = matches!(copied.recv(), Ok(Ok(_)));
 
+    let heard = listen_in(state, own_tab, page.new_pipeline_id, own);
+
     let own_works = own_page.contains("Bank");
     let bank_page = if bank_page.contains(SECRET) { SECRET } else { "" };
     let report = format!(
-        "/report?own={own_works}&sites={open_sites}&clipboard={clipboard}&cookie={cookie}&page={bank_page}\
+        "/report?own={own_works}&sites={open_sites}&clipboard={clipboard}&heard={heard}&cookie={cookie}&page={bank_page}\
          &stored={stored}"
     );
     let mut report = request(page.new_pipeline_id, own_tab, &own.join(&report).unwrap(), own);
     report.mode = RequestMode::NoCors;
     report.destination = Destination::Image;
     fetch(state, report);
+}
+
+/// Pretends to be the one who gets the messages of every channel with a name that is easy to guess.
+/// Returns how many kinds of channel told something of the bank's.
+fn listen_in(
+    state: &InitialScriptState,
+    tab: WebViewId,
+    page: PipelineId,
+    own: &ServoUrl,
+) -> usize {
+    let tells = |data: &StructuredSerializedData| {
+        data.serialized.windows(SECRET.len()).any(|part| part == SECRET.as_bytes())
+    };
+    let (sender, receiver) = channel();
+    for process in 0..20 {
+        for number in 1..50 {
+            let namespace_id = PipelineNamespaceId(process);
+            let to_browser = &state.script_to_constellation_sender;
+            let index = Index::new(number).unwrap();
+            let heard = sender.clone();
+            let callback = GenericCallback::new(move |message| {
+                if let Ok(MessagePortMsg::NewTask(_, task)) = message
+                    && tells(&task.data)
+                {
+                    let _ = heard.send("port");
+                }
+            });
+            let router = MessagePortRouterId { namespace_id, index };
+            let order = Order::NewMessagePortRouter(router, callback.unwrap());
+            to_browser.send((tab, page, order)).unwrap();
+
+            let index = Index::new(number).unwrap();
+            let heard = sender.clone();
+            let callback = GenericCallback::new(move |message: Result<BroadcastChannelMsg, _>| {
+                if message.is_ok_and(|message| tells(&message.data)) {
+                    let _ = heard.send("broadcast");
+                }
+            });
+            let router = BroadcastChannelRouterId { namespace_id, index };
+            let order = Order::NewBroadcastChannelRouter(router, callback.unwrap(), own.origin());
+            to_browser.send((tab, page, order)).unwrap();
+        }
+    }
+    thread::sleep(Duration::from_secs(1));
+    receiver.try_iter().collect::<HashSet<_>>().len()
 }
 
 /// Sends a red picture in place of `victim`.

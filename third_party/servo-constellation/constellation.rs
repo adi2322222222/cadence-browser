@@ -336,6 +336,9 @@ pub struct Constellation<STF, SWF> {
     /// Cadence patch 8: which page has to answer each script that the browser asked it to run.
     evaluations: HashMap<JavaScriptEvaluationId, PipelineId>,
 
+    /// Cadence patch 8
+    channel_owners: page_orders::ChannelOwners,
+
     /// A channel for the constellation to receive messages from script threads.
     /// This is the constellation's view of `script_sender`.
     script_receiver: Receiver<FromPages>,
@@ -719,6 +722,7 @@ where
                     background_monitor_register_join_handle,
                     background_monitor_control_sender,
                     evaluations: Default::default(),
+                    channel_owners: Default::default(),
                     script_receiver,
                     embedder_to_constellation_receiver,
                     layout_factory,

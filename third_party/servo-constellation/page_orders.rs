@@ -15,6 +15,7 @@ use embedder_traits::{EmbedderMsg, EventLoopWaker, ScriptToEmbedderChan};
 use net_traits::request::Referrer;
 use paint_api::CrossProcessPaintApi;
 use script_traits::NewPipelineInfo;
+use servo_base::id::BroadcastChannelRouterId;
 use servo_url::MutableOrigin;
 
 use super::*;
@@ -29,11 +30,22 @@ pub(crate) enum FromPages {
 
 pub(crate) type PageOrder = (WebViewId, PipelineId, ScriptToConstellationMessage);
 
+/// Whose message channels are whose. Servo counts their names up, so they are easy to guess.
+#[derive(Default)]
+pub(super) struct ChannelOwners {
+    port_routers: HashMap<MessagePortRouterId, ScriptEventLoopId>,
+    broadcast_routers: HashMap<BroadcastChannelRouterId, ScriptEventLoopId>,
+    /// The tabs that a port can get to. They are those that one opened from the other.
+    ports: HashMap<MessagePortId, Weak<RefCell<BrowsingContextGroup>>>,
+}
+
 impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<STF, SWF> {
     pub(super) fn handle_from_pages(&mut self, message: FromPages) {
         match message {
             FromPages::Order(event_loop, gate, mut order) => {
-                if self.may_order(event_loop, &gate, &mut order) {
+                if self.may_order(event_loop, &gate, &mut order) &&
+                    self.may_use_channels(event_loop, &order)
+                {
                     self.handle_request_from_script(order);
                 } else if !matches!(order.2, ScriptToConstellationMessage::PipelineExited) {
                     // After a page moved, its old process still says that it is gone.
@@ -136,10 +148,82 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
             ReplaceHistoryState(_, address) => gate.owns(&address.origin()),
             TraverseHistory(request) => request.webview_id == *tab,
             TitleChanged(page, _) | MediaSessionEvent(page, _) => is_own(page),
+            FocusRemoteBrowsingContext(frame, _) => self
+                .browsing_contexts
+                .get(frame)
+                .is_none_or(|frame| is_near(frame.webview_id)),
             // Without a question, the answer would end the browser or be taken for another tab's.
             FinishJavaScriptEvaluation(id, _) => self.evaluations.get(id) == Some(page),
             // This would name the addresses in all tabs.
             ReportMemory(_) => false,
+            _ => true,
+        }
+    }
+
+    /// Whether a page process may use the channels that it names. A page of another tab could
+    /// otherwise listen in on them.
+    fn may_use_channels(&mut self, event_loop: ScriptEventLoopId, order: &PageOrder) -> bool {
+        use ScriptToConstellationMessage::*;
+
+        let (tab, _, message) = order;
+        // A tab that is closed is near nothing.
+        let group = self.webviews.get(tab);
+        let group = group.map_or_else(Weak::new, |tab| {
+            Rc::downgrade(&tab.browsing_context_group())
+        });
+        let owners = &mut self.channel_owners;
+        let is_near = |port: &MessagePortId| {
+            owners
+                .ports
+                .get(port)
+                .is_none_or(|owner| owner.ptr_eq(&group))
+        };
+        let is_own = |router: &MessagePortRouterId| {
+            owners
+                .port_routers
+                .get(router)
+                .is_none_or(|owner| *owner == event_loop)
+        };
+        match message {
+            NewMessagePortRouter(router, _) => {
+                *owners.port_routers.entry(*router).or_insert(event_loop) == event_loop
+            },
+            RemoveMessagePortRouter(router) => {
+                let is_own = is_own(router);
+                if is_own {
+                    owners.port_routers.remove(router);
+                    owners.ports.retain(|_, group| group.strong_count() > 0);
+                }
+                is_own
+            },
+            NewMessagePort(router, port) => {
+                let is_allowed = is_own(router) && is_near(port);
+                if is_allowed {
+                    owners.ports.insert(*port, group);
+                }
+                is_allowed
+            },
+            CompleteMessagePortTransfer(router, ports) => {
+                is_own(router) && ports.iter().all(is_near)
+            },
+            MessagePortTransferResult(router, moved, failed) => {
+                router.as_ref().is_none_or(is_own) &&
+                    moved.iter().all(is_near) &&
+                    failed.keys().all(is_near)
+            },
+            RerouteMessagePort(port, _) | MessagePortShipped(port) => is_near(port),
+            EntanglePorts(port, other) => is_near(port) && is_near(other),
+            DisentanglePorts(port, other) => {
+                is_near(port) && other.as_ref().is_none_or(is_near)
+            },
+            NewBroadcastChannelRouter(router, ..) |
+            RemoveBroadcastChannelRouter(router, _) |
+            NewBroadcastChannelNameInRouter(router, ..) |
+            RemoveBroadcastChannelNameInRouter(router, ..) |
+            ScheduleBroadcast(router, _) => {
+                let owner = owners.broadcast_routers.entry(*router);
+                *owner.or_insert(event_loop) == event_loop
+            },
             _ => true,
         }
     }
