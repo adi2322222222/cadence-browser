@@ -1,4 +1,4 @@
-# Makes a setup program with the new look for trying it out. Not meant for the main branch.
+# Runs the setup program that was made for trying the new look on a newer Windows.
 name: Try the new look
 on:
   push:
@@ -8,27 +8,41 @@ permissions:
   actions: read
 jobs:
   try:
-    runs-on: windows-2022
-    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      # The program from pull request 13, commit 76b3793, whose Windows tests passed.
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: hedgewren-windows
-          path: target/release
-          run-id: 51339428015
-          github-token: ${{ github.token }}
-      - run: |
-          New-Item -ItemType Directory target/release/build/mozangle-x/out
-          Move-Item target/release/*.dll target/release/build/mozangle-x/out
-          installer/build.ps1 -Version 0.0.1 -Out setup
-          "SHA256 $((Get-FileHash setup/hedgewren-setup.exe).Hash.ToLower())"
-      - run: tests/install.ps1 -Setup setup/hedgewren-setup.exe
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
           name: hedgewren-setup-new-look
-          path: setup/hedgewren-setup.exe
-          retention-days: 14
+          path: setup
+          run-id: 51345134199
+          github-token: ${{ github.token }}
+      - name: Check pages in the installed program
+        shell: pwsh
+        run: |
+          cmd /c ver
+          Start-Process setup/hedgewren-setup.exe "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Hedgewren\hedgewren.exe"
+          icacls (Split-Path $exe); icacls "$(Split-Path $exe)\*140*.dll"
+          $env:HEDGEWREN_REPORT_PROCESSES = "1"; $env:RUST_LOG = "warn"; $env:RUST_BACKTRACE = "1"
+          $p = Start-Process $exe "--check","https://www.rust-lang.org/","https://html.duckduckgo.com/html/?q=youtube" -PassThru -RedirectStandardOutput o -RedirectStandardError e
+          $null = $p.Handle; $seen = @{}
+          for ($i = 0; $i -lt 300 -and -not $p.HasExited; $i++) {
+            Get-Process hedgewren -ErrorAction SilentlyContinue | Where-Object { -not $seen[$_.Id] } | ForEach-Object { $null = $_.Handle; $seen[$_.Id] = $_ }
+            Start-Sleep -Milliseconds 200
+          }
+          "ended: $($p.HasExited) code: $($p.ExitCode)"
+          $seen.Values | ForEach-Object { "process {0}: ended {1} code {2:x}" -f $_.Id, $_.HasExited, $_.ExitCode }
+          Get-Process hedgewren -ErrorAction SilentlyContinue | Stop-Process -Force
+          "-- out"; Get-Content o; "-- err"; Get-Content e
+          Get-WinEvent -LogName "Microsoft-Windows-Security-Mitigations/KernelMode" -MaxEvents 10 -ErrorAction SilentlyContinue | Format-List Id, Message
+          Start-Process "$(Split-Path $exe)\unins000.exe" "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          exit 0
+      - run: tests/install.ps1 -Setup setup/hedgewren-setup.exe
