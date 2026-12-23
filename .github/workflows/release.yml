@@ -53,6 +53,8 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
       # No cache here: a pull request could have put something into it.
       - run: cargo build --release --locked --workspace
+      # For the test about devices at home that have a name on the internet.
+      - run: Add-Content C:\Windows\System32\drivers\etc\hosts "`n127.0.0.1 nas.hedgewren.example"
       - run: cargo test --release --locked --workspace
       # The tests build the program with other features, so this makes sure that it is the right one.
       - run: cargo build --release --locked --workspace

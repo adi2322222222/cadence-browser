@@ -589,7 +589,7 @@ impl Browser {
             session: &self.session,
             downloads: &self.downloads,
             updates: &self.updates,
-            surface: &self.surface,
+            copy_page: &|| self.surface.copy_page(),
         };
         self.ui.run(&self.window, |root| {
             actions = self.chrome.show(root, &mut self.tabs, &mut self.memory, &sources);
