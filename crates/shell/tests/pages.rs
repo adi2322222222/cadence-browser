@@ -51,6 +51,20 @@ fn an_unreachable_page_counts_as_a_failure() {
 }
 
 #[test]
+fn a_page_that_breaks_off_before_it_starts_is_a_failure() {
+    for (start, arrives) in [("", false), ("<title>a start</title>", true)] {
+        let site = Site::answering(move |_| {
+            // The site promises more than it sends.
+            answer(&["Content-Type: text/html"], start)
+                .replace(&format!("Content-Length: {}", start.len()), "Content-Length: 999")
+        });
+        let output = check(&site.address());
+        assert_eq!(output.status.success(), arrives);
+        assert_eq!(stdout(&output).contains("NoAnswer"), !arrives);
+    }
+}
+
+#[test]
 fn nothing_is_sent_without_encryption() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -444,6 +458,26 @@ fn left_behind(temporary: &Path) -> Vec<String> {
     let entries = entries.iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten();
     let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
     names.filter(|name| name != "Cadence" && name != "turn").collect()
+}
+
+/// Servo keeps no note there of which website a file belongs to, so a widget could find its own
+/// marked file again on every website.
+#[test]
+fn the_cache_is_never_on_the_disk() {
+    let temporary = tempfile::tempdir().unwrap();
+    let folder = temporary.path().to_owned();
+    let (sender, names) = channel();
+    let site = Site::answering(move |_| {
+        for folder in fs::read_dir(folder.join("Cadence")).unwrap() {
+            for entry in fs::read_dir(folder.unwrap().path()).into_iter().flatten() {
+                let _ = sender.send(entry.unwrap().file_name().into_string().unwrap());
+            }
+        }
+        page("")
+    });
+    assert!(run(cadence(&[&site.address()], temporary.path())).status.success());
+    let names: Vec<_> = names.try_iter().collect();
+    assert!(!names.iter().any(|name| name.contains("cache")), "{names:?}");
 }
 
 #[test]

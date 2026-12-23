@@ -109,7 +109,7 @@ impl std::ops::Div<u64> for ApproxDuration {
 pub struct CacheKey {
     url: ServoUrl,
     /// Cadence patch 10: the site in the tab. A site that is inside several others would
-    /// otherwise find its own marked files again. The disk cache ignores this, so keep it off.
+    /// otherwise find its own marked files again. The disk cache ignores this, so it is off.
     tab: Option<Host>,
 }
 

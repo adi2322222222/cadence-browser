@@ -41,6 +41,11 @@ pub struct Download {
 }
 
 impl Download {
+    /// Tells this file apart from every other one, even from the same address.
+    pub fn id(&self) -> &Arc<Path> {
+        &self.file.path
+    }
+
     /// How far it is and how many bytes of it are here.
     pub fn progress(&self) -> (Progress, u64) {
         let part = self.file.part();

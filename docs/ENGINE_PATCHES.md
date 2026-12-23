@@ -46,7 +46,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - An answer that is a file goes to a temporary folder instead of the page. The page can't read it, stop it or learn what happens to it. It is deleted unless the person saves it.
   - The browser hears why a page in a tab didn't load: a wrong certificate, a site that leads in circles, or no answer.
   - Text that Servo can't show, such as `text/markdown`, is passed on as plain text.
-  - A broken connection now counts as an error. Servo took the part that had arrived for the whole file.
+  - A broken connection now counts as an error. Servo took the part that had arrived for the whole file. The part of a page that is here stays in the tab, as in other browsers, and if there is none, a message says that the site didn't answer.
   - If Servo refuses to follow a redirect, for example the 21st in a row, the page hears about it. It waited forever.
   - The browser hears the address that a redirect leads to, and who asked: the person, a page, or a website that wants something from the person's own computer or network. It blocks the last kind, and it lets only the person open the page of a tracker.
   - A device at home can have a name on the internet, as many storage boxes do. If the rules allow a request to a name that the browser hasn't looked up in the last minute, it looks it up and asks again if the name leads home. A name that ever led to the internet never gets the rights of a page from home until the browser restarts, because its owner could lead it to a device later.
@@ -127,9 +127,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 10. The cache is separate for every website
 
-- **Where:** `third_party/servo-net/http_cache.rs`, marked "Cadence patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
+- **Where:** `http_cache.rs` and `disk_cache.rs` in `third_party/servo-net`, marked "Cadence patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
 - **Why:** a widget could give every visitor a slightly different file, and recognise them by the copy in the cache.
-- **What changed:** the website in the tab is part of the key. The list of permitted cross-site requests has a place for the same note, so it is separate too. Servo's cache on disk ignores the note, so it stays off.
+- **What changed:** the website in the tab is part of the key. The list of permitted cross-site requests has a place for the same note, so it is separate too. Servo's cache on disk ignores the note, so it is off. Servo switched it on by itself for browsers that keep nothing.
 - **Delete it when:** Servo does the same.
 
 ### How patches 2, 3 and 10 were tested

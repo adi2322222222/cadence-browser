@@ -993,12 +993,14 @@ async fn wait_for_response(
             .devtools_chan
             .as_ref()
             .map(|_| DevtoolsBodyBuffer::default());
+        let mut is_empty = true;
         loop {
             match ch.1.recv().await {
                 Some(Data::ContentLength(length)) => {
                     target.process_response_length_hint(request, length);
                 },
                 Some(Data::Payload(bytes)) => {
+                    is_empty &= bytes.is_empty();
                     #[cfg(feature = "devtools")]
                     if let Some(body) = devtools_body.as_mut() {
                         body.append_chunk(&bytes);
@@ -1022,6 +1024,12 @@ async fn wait_for_response(
                     break;
                 },
                 Some(Data::Cancelled) => {
+                    // Cadence patch 4: the connection broke before anything of the page was here.
+                    // If a part is here, it stays, as in other browsers.
+                    if is_empty && !context.cancellation_listener.cancelled() {
+                        let error = Response::network_error(NetworkError::ConnectionFailure);
+                        cadence_gate::report_failure(request, &error);
+                    }
                     response.aborted.store(true, Ordering::Release);
                     break;
                 },
