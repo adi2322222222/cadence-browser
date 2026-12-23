@@ -40,9 +40,10 @@ fn keep_time(waiting: &Receiver<Start>) {
         thread::sleep(due.saturating_duration_since(now));
         // A picture that took too long doesn't make the next ones hurry.
         due = due.max(now) + PICTURE_TIME;
-        for start in std::iter::once(first).chain(waiting.try_iter()) {
-            start();
-        }
+        // Whoever asks again while these start has to wait for the next picture.
+        let others: Vec<_> = waiting.try_iter().collect();
+        first();
+        others.iter().for_each(|start| start());
     }
 }
 
