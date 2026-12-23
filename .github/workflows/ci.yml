@@ -122,6 +122,20 @@ jobs:
             target/release/*.dll
           retention-days: 14
 
+      - name: Make the setup program
+        if: ${{ !cancelled() }}
+        run: installer/build.ps1 -Version 0.0.1 -Out target/setup
+      - name: Keep the setup program for trying it out
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: hedgewren-setup
+          path: target/setup/hedgewren-setup.exe
+          retention-days: 14
+      - name: Install it like a person does, on a PC that has nothing but Windows
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: tests/install.ps1 -Setup target/setup/hedgewren-setup.exe
       # Last, because it builds the program again with other settings.
       - name: Install it and let it update itself
         if: ${{ !cancelled() }}

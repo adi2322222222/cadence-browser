@@ -290,7 +290,10 @@ impl StartPage {
 fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) {
     ui.label(format!("This is Hedgewren {VERSION}."));
     if !updates.is_possible() {
-        ui.label("This copy can't update itself, because no setup program installed it.");
+        ui.label(
+            "This copy doesn't update itself. Look for a new version now and then, because updates \
+             close security holes: github.com/adi2322222222/cadence-browser/releases",
+        );
         return;
     }
     let mut allowed = memory.contents().updates;
