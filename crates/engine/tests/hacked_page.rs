@@ -232,7 +232,10 @@ fn run_hacked_process(token: String, bank: &str) {
     let bank = ServoUrl::parse(&bank).unwrap();
     loop {
         match state.constellation_to_script_receiver.recv() {
-            Ok(ScriptThreadMessage::SpawnPipeline(page)) => {
+            // After the redirect, the bank gets such a process too. It would only find its own things.
+            Ok(ScriptThreadMessage::SpawnPipeline(page))
+                if page.load_data.url.origin() != bank.origin() =>
+            {
                 attack(state, &page, &bank, tab);
             }
             Ok(ScriptThreadMessage::ExitScriptThread) | Err(_) => return,
