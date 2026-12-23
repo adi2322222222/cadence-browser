@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::mpsc::{Receiver, channel};
@@ -15,6 +15,7 @@ use std::time::Duration;
 
 /// A website on this computer.
 pub struct Site {
+    host: Ipv4Addr,
     pub port: u16,
     /// The first line and the headers of every request it got.
     pub requests: Receiver<String>,
@@ -30,7 +31,14 @@ impl Site {
     /// Answers every request with what `answer` returns for it. Only `/wait` never gets an
     /// answer, and `/until-done` gets one once someone asks for `/done`.
     pub fn answering(answer: impl Fn(&str) -> String + Send + 'static) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Self::at([127, 0, 0, 1], answer)
+    }
+
+    /// Like [`Site::answering`], but at another of the many addresses that lead to this computer.
+    /// Each of them is a website of its own.
+    pub fn at(host: [u8; 4], answer: impl Fn(&str) -> String + Send + 'static) -> Self {
+        let host = Ipv4Addr::from(host);
+        let listener = TcpListener::bind((host, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let (sender, requests) = channel();
         thread::spawn(move || {
@@ -58,11 +66,11 @@ impl Site {
                 }
             }
         });
-        Self { port, requests }
+        Self { host, port, requests }
     }
 
     pub fn address(&self) -> String {
-        format!("http://127.0.0.1:{}/", self.port)
+        format!("http://{}:{}/", self.host, self.port)
     }
 
     /// Returns once a page asked for `wanted`.

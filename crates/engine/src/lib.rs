@@ -6,6 +6,7 @@
 mod clipboard;
 mod find;
 mod keys;
+mod pace;
 mod page;
 mod page_process;
 mod reader;

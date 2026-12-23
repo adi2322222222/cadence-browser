@@ -73,6 +73,10 @@ struct Browser {
     ui: EguiGlow,
     surface: WindowSurface,
     window: Window,
+    /// The title that the window has now. Changing it is work for the whole desktop.
+    title: String,
+    /// Whether someone can see the window. If not, the page rests.
+    is_visible: bool,
     chrome: Chrome,
     /// All requests since the browser opened.
     session: RequestLog,
@@ -142,6 +146,8 @@ impl Browser {
             ui,
             surface,
             window,
+            title: String::new(),
+            is_visible: true,
             chrome: Chrome::default(),
             session: RequestLog::default(),
             downloads: Downloads::new(Box::new(Waker(proxy.clone()))),
@@ -178,11 +184,13 @@ impl Browser {
             let page = self.engine.open(url, &self.surface.pages(), scale);
             // Otherwise the page would see the size of the whole window first.
             page.resize(self.chrome.page_size(scale));
-            page.show();
+            if self.is_visible {
+                page.show();
+            }
             tab.page = Some(page);
         }
         self.page_has_keyboard = true;
-        self.window.request_redraw();
+        self.request_redraw();
     }
 
     fn select_tab(&mut self, choose: impl FnOnce(&mut Tabs<Tab>)) {
@@ -209,13 +217,33 @@ impl Browser {
         // Give up what was typed in the address field, since it belongs to the other tab.
         self.ui.egui_ctx.memory_mut(|memory| memory.stop_text_input());
         if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref()) {
-            page.show();
+            if self.is_visible {
+                page.show();
+            }
             self.page_has_keyboard = true;
         } else {
             self.page_has_keyboard = false;
             self.chrome.go_to_address();
         }
-        self.window.request_redraw();
+        self.request_redraw();
+    }
+
+    /// Nobody can see a minimized window, so its page rests like one in another tab.
+    fn set_visible(&mut self, visible: bool) {
+        if std::mem::replace(&mut self.is_visible, visible) == visible {
+            return;
+        }
+        if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref()) {
+            if visible { page.show() } else { page.hide() }
+        }
+        self.request_redraw();
+    }
+
+    /// Draws the window soon, if someone can see it.
+    fn request_redraw(&self) {
+        if self.is_visible {
+            self.window.request_redraw();
+        }
     }
 
     fn act(&mut self, action: Action) {
@@ -289,7 +317,7 @@ impl Browser {
                 self.may_close();
             }
         }
-        self.window.request_redraw();
+        self.request_redraw();
     }
 
     fn start_finding(&mut self) {
@@ -355,7 +383,7 @@ impl Browser {
     fn may_close(&mut self) -> bool {
         self.closes |= self.downloads.unfinished() == 0;
         self.chrome.wants_to_close = !self.closes;
-        self.window.request_redraw();
+        self.request_redraw();
         self.closes
     }
 
@@ -369,7 +397,7 @@ impl Browser {
     fn update(&mut self) {
         self.engine.work();
         if self.downloads.work() | self.updates.work() {
-            self.window.request_redraw();
+            self.request_redraw();
         }
         if self.chrome.wants_to_close && self.downloads.unfinished() == 0 {
             self.chrome.wants_to_close = false;
@@ -380,13 +408,14 @@ impl Browser {
         let mut closed = Vec::new();
         let mut redraw = false;
         let mut has_left = false;
+        let front_has_page = self.page().is_some();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             let events = tab.page.as_ref().map(Page::take_events).unwrap_or_default();
             for event in events {
-                // A new picture matters only if someone can see it.
-                redraw |= index == front || !matches!(event, PageEvent::NewFrame);
+                // These two come all the time and matter only if someone can see them.
+                redraw |= !matches!(event, PageEvent::NewFrame | PageEvent::Requested { .. });
                 match event {
-                    PageEvent::NewFrame => {}
+                    PageEvent::NewFrame => redraw |= index == front,
                     PageEvent::Changed => tab.page_changed(),
                     PageEvent::Loaded => tab.arrived(),
                     PageEvent::Leaving(address) => {
@@ -405,7 +434,10 @@ impl Browser {
                         }
                     }
                     PageEvent::Requested { url, blocked, is_page } => {
-                        match tab.add_request(url, blocked, is_page) {
+                        let counted = tab.add_request(url, blocked, is_page);
+                        // The start page shows the requests of all tabs.
+                        redraw |= counted != Counted::Again && (index == front || !front_has_page);
+                        match counted {
                             Counted::New => self.session.add(blocked),
                             Counted::BlockedLater => self.session.blocked += 1,
                             Counted::Again => {}
@@ -456,7 +488,7 @@ impl Browser {
             self.select_tab(|tabs| tabs.open(Tab::with_page(page)));
         }
         if redraw {
-            self.window.request_redraw();
+            self.request_redraw();
         }
     }
 
@@ -469,7 +501,11 @@ impl Browser {
     fn draw(&mut self) {
         *self.next_drawing.lock().unwrap_or_else(|error| error.into_inner()) = None;
         let title = self.tabs.front().map(Tab::label).filter(|label| label != "New tab");
-        self.window.set_title(title.as_deref().unwrap_or("Hedgewren"));
+        let title = title.unwrap_or_else(|| "Hedgewren".to_owned());
+        if self.title != title {
+            self.window.set_title(&title);
+            self.title = title;
+        }
 
         self.surface.activate();
         let mut actions = Vec::new();
@@ -523,10 +559,16 @@ impl Browser {
     fn window_event(&mut self, event: &WindowEvent) {
         match event {
             WindowEvent::RedrawRequested => return self.draw(),
-            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
-                self.surface.resize(*size);
-                self.window.request_redraw();
+            // Windows gives a minimized window no size. Other systems say that it is covered.
+            WindowEvent::Resized(size) if size.width == 0 || size.height == 0 => {
+                self.set_visible(false);
             }
+            WindowEvent::Resized(size) => {
+                self.surface.resize(*size);
+                self.set_visible(true);
+                self.request_redraw();
+            }
+            WindowEvent::Occluded(covered) => self.set_visible(!covered),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let pages = self.tabs.iter().filter_map(|tab| tab.page.as_ref());
                 pages.for_each(|page| page.set_scale(*scale_factor as f32));
@@ -534,7 +576,14 @@ impl Browser {
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = *position;
+                let was_on_page = self.pointer_on_page;
                 self.move_pointer();
+                let is_dragging = self.ui.egui_ctx.egui_is_using_pointer();
+                if was_on_page && self.pointer_on_page && !is_dragging {
+                    // None of the browser's own parts is under the pointer, and egui draws them
+                    // again for every movement it hears of. If the page changes, it says so.
+                    return;
+                }
             }
             WindowEvent::CursorLeft { .. } if self.pointer_on_page => {
                 self.pointer_on_page = false;
@@ -570,7 +619,7 @@ impl Browser {
             _ => {}
         }
         if self.ui.on_window_event(&self.window, event).repaint {
-            self.window.request_redraw();
+            self.request_redraw();
         }
     }
 
@@ -605,7 +654,7 @@ impl Browser {
                 self.ui.egui_ctx.memory_mut(|memory| memory.stop_text_input());
                 let place = self.place_in_page();
                 self.with_page(|page| page.mouse_button(button, state, place));
-                self.window.request_redraw();
+                self.request_redraw();
             }
             (_, ElementState::Released) if self.pressed_on_page == Some(button) => {
                 self.pressed_on_page = None;
@@ -659,7 +708,7 @@ impl Browser {
                             self.act(Action::NewTab);
                         }
                         self.chrome.show_settings(true);
-                        self.window.request_redraw();
+                        self.request_redraw();
                     }
                     "r" => self.act(Action::Reload),
                     "+" | "=" => self.zoom(|zoom| zoom * ZOOM_STEP),
@@ -684,7 +733,7 @@ impl Browser {
     fn edit_address(&mut self) {
         self.page_has_keyboard = false;
         self.chrome.go_to_address();
-        self.window.request_redraw();
+        self.request_redraw();
     }
 }
 
@@ -743,7 +792,7 @@ impl ApplicationHandler<Signal> for App {
 
     fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
         if let (StartCause::ResumeTimeReached { .. }, Some(browser)) = (cause, &self.browser) {
-            browser.window.request_redraw();
+            browser.request_redraw();
         }
     }
 
@@ -758,7 +807,7 @@ impl ApplicationHandler<Signal> for App {
                     browser.ui.egui_winit.on_accesskit_action_request(request);
                 }
             }
-            browser.window.request_redraw();
+            browser.request_redraw();
         }
     }
 
@@ -785,11 +834,16 @@ impl ApplicationHandler<Signal> for App {
             return;
         }
         let next = *browser.next_drawing.lock().unwrap_or_else(|error| error.into_inner());
-        match next {
-            Some(time) if time <= Instant::now() => browser.window.request_redraw(),
-            Some(time) => event_loop.set_control_flow(ControlFlow::WaitUntil(time)),
-            None => event_loop.set_control_flow(ControlFlow::Wait),
-        }
+        event_loop.set_control_flow(match next {
+            Some(time) if browser.is_visible && time > Instant::now() => {
+                ControlFlow::WaitUntil(time)
+            }
+            Some(_) => {
+                browser.request_redraw();
+                ControlFlow::Wait
+            }
+            None => ControlFlow::Wait,
+        });
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {

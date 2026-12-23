@@ -52,6 +52,7 @@ A harmful program that you run can read your bookmarks and settings, because Win
 - **Video and sound**, 3D graphics (WebGL), video calls, and web apps that work offline.
 - **Encryption by websites themselves** (`crypto.subtle`). Some sign-ins, password managers and messengers need it.
 - **Choosing a file or a colour**, printing, showing PDF files, and the sign-in window that some company websites and routers use.
+- **Going back** more than three pages loads the page again, so text that you typed there is gone. Keeping more pages would need a process for each website.
 - **Find in page** doesn't search frames of other websites. A page can notice which match is selected, so it can guess what you look for.
 - **A page process that is killed** leaves its page frozen until you reload it.
 
