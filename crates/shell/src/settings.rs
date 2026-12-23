@@ -10,6 +10,7 @@ use hedgewren_core::{NAME, Search};
 use hedgewren_vault::Error;
 use zeroize::Zeroizing;
 
+use crate::agent_page::AgentPage;
 use crate::chrome::{Action, Sources};
 use crate::customise;
 use crate::dots::{self, Icon, draw};
@@ -70,18 +71,20 @@ enum Subject {
     Privacy,
     Protection,
     Passphrase,
+    Agent,
     Updates,
     Shortcuts,
     About,
 }
 
 impl Subject {
-    const ALL: [(Self, &str, Icon); 8] = [
+    const ALL: [(Self, &str, Icon); 9] = [
         (Self::Look, "Look", dots::BRUSH),
         (Self::Search, "Search", dots::SEARCH),
         (Self::Privacy, "Privacy", dots::HOURGLASS),
         (Self::Protection, "Protection", dots::SHIELD),
         (Self::Passphrase, "Passphrase", dots::KEY),
+        (Self::Agent, "Agent", dots::ROBOT),
         (Self::Updates, "Updates", dots::ARRIVE),
         (Self::Shortcuts, "Shortcuts", dots::KEYBOARD),
         (Self::About, "About", dots::WREN),
@@ -106,6 +109,8 @@ pub struct Settings {
     answer: &'static str,
     /// Which of the two buttons that delete something ask whether the person is sure.
     asks: [bool; 2],
+    /// This is here only while someone looks at that page.
+    agent: Option<AgentPage>,
 }
 
 impl Settings {
@@ -240,6 +245,7 @@ impl Settings {
             Subject::Privacy => wish = self.privacy(ui, memory, sources.keeper),
             Subject::Protection => protection(ui, memory),
             Subject::Passphrase => self.passphrase(ui, memory),
+            Subject::Agent => self.agent.get_or_insert_default().show(ui),
             Subject::Updates => wish = show_updates(ui, memory, sources.updates),
             Subject::Shortcuts => shortcuts(ui),
             Subject::About => about(ui),

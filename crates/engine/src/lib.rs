@@ -32,7 +32,7 @@ pub use servo::{
     SelectElementOption, SelectElementOptionOrOptgroup, SimpleDialog,
 };
 use servo::{Servo, ServoBuilder, WebViewBuilder};
-pub use surface::{CopyPage, Surface, SurfaceError, WindowSurface};
+pub use surface::{CopyPage, Picture, Surface, SurfaceError, WindowSurface};
 
 /// The running web engine. There is one per browser.
 pub struct Engine {
@@ -86,10 +86,10 @@ impl Engine {
         self.servo.network_manager().clear_cache();
     }
 
-    /// Closes the person's own computer and home network to everyone, also to whoever uses the browser.
-    /// Meant for agents, because they open addresses that they found on websites.
-    pub fn close_home(&self) {
-        hedgewren_gate::close_home();
+    /// Closes the person's own computer and home network to everyone, also to whoever uses the browser,
+    /// or opens them again. Meant for agents, because they open addresses that they found on websites.
+    pub fn close_home(&self, closes: bool) {
+        hedgewren_gate::close_home(closes);
     }
 
     /// Gives the pages a clipboard of their own instead of the person's. An agent that uses the
