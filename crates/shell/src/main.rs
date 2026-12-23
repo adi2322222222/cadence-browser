@@ -3,12 +3,13 @@
 //! `hedgewren [address]` opens a window, with the start page if there is no address.
 //! `hedgewren --check <address>...` opens each address without a window and reports whether it
 //! loaded, which is what the automatic tests use.
-//! `hedgewren --agent [--allow-local]` lets an AI agent use the browser. See `docs/AGENTS.md`.
+//! `hedgewren --agent` lets an AI agent use the browser. See `docs/AGENTS.md`.
 
 // Without this, Windows opens an empty console next to the browser.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod agent;
+mod agent_page;
 mod check;
 mod chrome;
 mod controls;
@@ -25,6 +26,8 @@ mod memory;
 mod mode;
 mod news;
 mod parts;
+mod programs;
+mod rights;
 mod rules;
 mod scenery;
 mod settings;
@@ -32,6 +35,7 @@ mod sidebar;
 mod start;
 mod tab;
 mod updates;
+mod watcher;
 mod window;
 
 use std::process::ExitCode;

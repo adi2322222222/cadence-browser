@@ -1003,7 +1003,7 @@ pub fn end_soon(temporary_folder: PathBuf) {
 
 /// Wakes the event loop.
 #[derive(Debug)]
-enum Signal {
+pub enum Signal {
     /// Servo has work to do.
     Work,
     ScreenReader(accesskit_winit::Event),

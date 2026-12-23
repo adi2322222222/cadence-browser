@@ -49,6 +49,13 @@ pub const VERSIONS: &[Version] = &[
                       whole list.",
                 offers_look: false,
             },
+            Change {
+                icon: dots::ROBOT,
+                what: "Settings for AI agents",
+                how: "Connect a program such as Claude with one click, choose what its agents may \
+                      do, and watch them in a window. It is all under Agent in Settings.",
+                offers_look: false,
+            },
         ],
     },
     Version {

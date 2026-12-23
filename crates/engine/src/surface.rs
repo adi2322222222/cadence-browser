@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use euclid::{Point2D, Rect, Size2D};
+use euclid::{Box2D, Point2D, Rect, Size2D};
 use servo::{
     OffscreenRenderingContext, RenderingContext, SoftwareRenderingContext, WindowRenderingContext,
 };
@@ -26,6 +26,23 @@ impl Surface {
             .map_err(|error| format!("can't draw in memory: {error:?}"))?;
         context.make_current().map_err(|error| format!("can't draw in memory: {error:?}"))?;
         Ok(Self(Rc::new(context)))
+    }
+}
+
+/// What a page looks like at the moment.
+pub struct Picture {
+    pub size: [usize; 2],
+    /// Red, green, blue and opacity of each pixel, from the top left corner.
+    pub pixels: Vec<u8>,
+}
+
+impl Picture {
+    pub(crate) fn read(surface: &dyn RenderingContext) -> Option<Self> {
+        let PhysicalSize { width, height } = surface.size();
+        let area = Box2D::from_size(Size2D::new(width as i32, height as i32));
+        let picture = surface.read_to_image(area)?;
+        let size = [picture.width() as usize, picture.height() as usize];
+        Some(Self { size, pixels: picture.into_raw() })
     }
 }
 

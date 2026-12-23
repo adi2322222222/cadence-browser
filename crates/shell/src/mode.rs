@@ -54,8 +54,8 @@ impl Mode {
             }
             Self::CleanSlate => {
                 "Deletes everything every time: your history, sign-ins, bookmarks, spaces and \
-                 settings. Only this choice, your protection level and whether to look for \
-                 updates stay."
+                 settings. Only this choice, your protection level, what AI agents may do and \
+                 whether to look for updates stay."
             }
         }
     }
