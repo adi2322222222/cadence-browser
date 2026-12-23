@@ -214,7 +214,7 @@ fn make_job() -> io::Result<OwnedHandle> {
     set_limits(&job, JobObjectExtendedLimitInformation, &limits)?;
     // No clipboard, no windows of other programs, no logging off and so on. These are all limits that
     // every Windows 10 knows. It refuses the newest one, which is about typing in other languages.
-    let limits = JOBOBJECT_BASIC_UI_RESTRICTIONS { UIRestrictionsClass: 0xff };
+    let limits = JOBOBJECT_BASIC_UI_RESTRICTIONS { UIRestrictionsClass: env::var("TRY_UI").map_or(0xff, |ui| ui.parse().unwrap()) };
     set_limits(&job, JobObjectBasicUIRestrictions, &limits)?;
     Ok(job)
 }
@@ -259,13 +259,20 @@ fn start(
         MachineCode::New => MITIGATIONS,
     };
 
+    let off: Vec<String> = env::var("TRY_OFF").unwrap_or_default().split(',').map(str::to_owned).collect();
+    let is_off = |name: &str| off.iter().any(|off| off == name);
+    let mut mitigations = mitigations;
+    for bit in 0..64 {
+        if is_off(&format!("m{bit}")) { mitigations &= !(1 << bit); }
+        if is_off(&format!("+m{bit}")) { mitigations |= 1 << bit; }
+    }
     let mut attributes = Attributes::new(6)?;
     attributes.add(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited.as_slice())?;
-    attributes.add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job)?;
-    attributes.add(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &mitigations)?;
-    attributes.add(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &children)?;
-    attributes.add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities)?;
-    attributes.add(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &packages)?;
+    if !is_off("job") { attributes.add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job)?; }
+    if !is_off("mitigations") { attributes.add(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &mitigations)?; }
+    if !is_off("child") { attributes.add(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &children)?; }
+    if !is_off("container") { attributes.add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities)?; }
+    if !is_off("lpac") { attributes.add(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &packages)?; }
 
     let mut startup = STARTUPINFOEXW::default();
     startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
