@@ -79,11 +79,16 @@ Filename: "{app}\hedgewren.exe"; Flags: nowait; Check: StartsAgain
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\{#Name}\update"
+Type: files; Name: "{localappdata}\{#Name}\window"
 
 [Code]
 const
   // How long an update waits for the browser to end, in steps of a fifth of a second.
   LongestWait = 150;
+
+var
+  // Where the version went that an agent still uses.
+  Earlier: String;
 
 procedure CurPageChanged(Page: Integer);
 begin
@@ -101,15 +106,17 @@ begin
       Result := True;
 end;
 
-function CanOpen(Share: Word): Boolean;
-var
-  Browser: String;
+function Browser: String;
 begin
-  Browser := ExpandConstant('{app}\hedgewren.exe');
+  Result := ExpandConstant('{app}\hedgewren.exe');
+end;
+
+function CanOpen(Name: String; Share: Word): Boolean;
+begin
   Result := True;
-  if FileExists(Browser) then
+  if FileExists(Name) then
     try
-      TFileStream.Create(Browser, fmOpenReadWrite or Share).Free;
+      TFileStream.Create(Name, fmOpenReadWrite or Share).Free;
     except
       Result := False;
     end;
@@ -118,7 +125,66 @@ end;
 // Windows doesn't let anyone write to a program that is running.
 function IsRunning: Boolean;
 begin
-  Result := not CanOpen(fmShareDenyNone);
+  Result := not CanOpen(Browser, fmShareDenyNone);
+end;
+
+// A window keeps this file open. Without it, the version is older than this rule.
+function IsWindowOpen: Boolean;
+var
+  Mark: String;
+begin
+  Mark := ExpandConstant('{localappdata}\{#Name}\window');
+  Result := IsRunning and not (FileExists(Mark) and CanOpen(Mark, fmShareExclusive));
+end;
+
+procedure MoveProgram(From, Target: String);
+var
+  Found: TFindRec;
+begin
+  RenameFile(From + '\hedgewren.exe', Target + '\hedgewren.exe');
+  if FindFirst(From + '\*.dll', Found) then
+    try
+      repeat
+        RenameFile(From + '\' + Found.Name, Target + '\' + Found.Name);
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+end;
+
+// AI programs keep Hedgewren running for as long as they are open themselves, which can be weeks.
+// Windows lets us move a program that is running, so the agent goes on with its own version.
+procedure MoveAside;
+var
+  Number: Integer;
+begin
+  Number := 1;
+  while DirExists(ExpandConstant('{app}\earlier-') + IntToStr(Number)) do
+    Number := Number + 1;
+  Earlier := ExpandConstant('{app}\earlier-') + IntToStr(Number);
+  CreateDir(Earlier);
+  MoveProgram(ExpandConstant('{app}'), Earlier);
+end;
+
+// Deletes the versions that were moved aside, and says whether an agent still uses one.
+function IsEarlierRunning: Boolean;
+var
+  Found: TFindRec;
+  Folder: String;
+begin
+  Result := False;
+  if FindFirst(ExpandConstant('{app}\earlier-*'), Found) then
+    try
+      repeat
+        Folder := ExpandConstant('{app}\') + Found.Name;
+        if CanOpen(Folder + '\hedgewren.exe', fmShareDenyNone) then
+          DelTree(Folder, True, True, True)
+        else
+          Result := True;
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
 end;
 
 // Windows itself, such as its virus scanner, often reads a program for some seconds after it ended.
@@ -127,7 +193,7 @@ var
   Waited: Integer;
 begin
   Waited := 0;
-  while not IsRunning and not CanOpen(fmShareExclusive) and (Waited < LongestWait) do
+  while not IsRunning and not CanOpen(Browser, fmShareExclusive) and (Waited < LongestWait) do
   begin
     Sleep(200);
     Waited := Waited + 1;
@@ -141,21 +207,32 @@ begin
   Result := '';
   Waited := 0;
   if WizardSilent then
-    while IsRunning and (Waited < LongestWait) do
+    while IsWindowOpen and (Waited < LongestWait) do
     begin
       Sleep(200);
       Waited := Waited + 1;
     end;
-  if IsRunning then
-    Result := '{#Name} is open. Close all its windows, then go back one step and try again.';
+  IsEarlierRunning;
+  if IsWindowOpen then
+    Result := '{#Name} is open. Close all its windows, then go back one step and try again.'
+  else if IsRunning then
+    MoveAside;
+end;
+
+// If something went wrong, the version from before comes back.
+procedure DeinitializeSetup;
+begin
+  if (Earlier <> '') and not FileExists(Browser) then
+    MoveProgram(Earlier, ExtractFileDir(Earlier));
 end;
 
 function InitializeUninstall: Boolean;
 begin
   WaitForReaders;
-  Result := not IsRunning;
+  Result := not IsRunning and not IsEarlierRunning;
   if not Result then
-    SuppressibleMsgBox('{#Name} is open. Close all its windows first.', mbError, MB_OK, IDOK);
+    SuppressibleMsgBox('{#Name} is open. Close all its windows first, and quit AI programs that use it.',
+      mbError, MB_OK, IDOK);
 end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);

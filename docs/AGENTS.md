@@ -84,7 +84,7 @@ After a click, the agent gets only the lines that changed. Long pages come in pa
 - Everything on [the list for the whole browser](LIMITS.md#what-doesnt-work-yet), such as video. Some websites also turn away browsers that a program controls, or show a riddle first.
 - Watching the agent at work in a window.
 
-While an agent uses Hedgewren, an update can't be installed. Close the AI program first.
+An update of Hedgewren goes in while an agent uses it, as soon as no window is open. The agent keeps the version that it has until you quit the AI program and open it again.
 
 ## How it works
 
