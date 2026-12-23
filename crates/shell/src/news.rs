@@ -24,39 +24,67 @@ struct Change {
 
 /// The newest version comes first. A test fails if the version in `Cargo.toml` isn't here, so
 /// nobody can forget to say what is new.
-const VERSIONS: &[Version] = &[Version {
-    number: "0.0.2",
-    changes: &[
-        Change {
-            icon: dots::BRUSH,
-            what: "Make it yours",
-            how: "Choose a picture, the colours, day or night, and a clock. The whole window \
-                  follows the picture.",
-            offers_look: true,
-        },
-        Change {
-            icon: dots::SIDEBAR,
-            what: "Tabs and bookmarks on the side",
-            how: "Bookmarks are tiles at the top, and tabs are below them. The dots at the bottom \
-                  are spaces, for example one for work. F9 hides it all.",
-            offers_look: false,
-        },
-        Change {
-            icon: dots::SLIDERS,
-            what: "Settings with a place for everything",
-            how: "Each subject has its own page now, and one of them lists all keyboard shortcuts. \
-                  Open them with Ctrl+comma.",
-            offers_look: false,
-        },
-        Change {
-            icon: dots::ROBOT,
-            what: "AI agents can browse",
-            how: "Programs such as Claude can open and read pages for you. They get a browser of \
-                  their own and never see your cookies or bookmarks.",
-            offers_look: false,
-        },
-    ],
-}];
+pub const VERSIONS: &[Version] = &[
+    Version {
+        number: "0.0.2",
+        changes: &[
+            Change {
+                icon: dots::SLIDERS,
+                what: "Settings with a page for everything",
+                how: "Look, search, protection, passphrase, updates, and a list of all keyboard \
+                      shortcuts. Open them with Ctrl+comma.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::ARRIVE,
+                what: "Updates you can follow",
+                how: "The settings say when Hedgewren last looked for a new version. You can look \
+                      right away, or update without waiting until you close the window.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::BRUSH,
+                what: "One look, up to the edge",
+                how: "On Windows 11, the title bar now takes the colours of your window. Hedgewren \
+                      also has a new icon.",
+                offers_look: true,
+            },
+            Change {
+                icon: dots::WREN,
+                what: "This note",
+                how: "It opens once after an update. To read it again, go to Updates in the \
+                      settings.",
+                offers_look: false,
+            },
+        ],
+    },
+    Version {
+        number: "0.0.1",
+        changes: &[
+            Change {
+                icon: dots::BRUSH,
+                what: "Make it yours",
+                how: "Choose a picture, the colours, day or night, and a clock. The whole window \
+                      follows the picture.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::SIDEBAR,
+                what: "Tabs and bookmarks on the side",
+                how: "Bookmarks are tiles at the top, and tabs are below them. The dots at the \
+                      bottom are spaces, for example one for work. F9 hides it all.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::ROBOT,
+                what: "AI agents can browse",
+                how: "Programs such as Claude can open and read pages for you. They get a browser \
+                      of their own and never see your cookies or bookmarks.",
+                offers_look: false,
+            },
+        ],
+    },
+];
 
 /// The number of the newest version that has something to say.
 pub fn latest() -> &'static str {
@@ -73,19 +101,24 @@ pub fn since(seen: &str) -> &'static [Version] {
 /// Returns whether someone wants to choose the look of the window.
 pub fn show(ui: &mut Ui, versions: &[Version]) -> bool {
     let mut wants_look = false;
+    // What belongs together is closer together.
+    ui.spacing_mut().item_spacing.y = 4.0;
     for version in versions {
-        ui.colored_label(faded(), format!("Hedgewren {}", version.number));
+        ui.colored_label(faded(), format!("Version {}", version.number));
         for change in version.changes {
-            ui.add_space(4.0);
+            ui.add_space(10.0);
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                 dots::draw(ui.painter(), rect.center(), ink(), change.icon);
                 ui.label(look::heading(change.what));
             });
             ui.label(change.how);
-            wants_look |= change.offers_look && ui.button("Customise").clicked();
+            if change.offers_look {
+                ui.add_space(4.0);
+                wants_look |= ui.button("Customise").clicked();
+            }
         }
-        ui.add_space(8.0);
+        ui.add_space(24.0);
     }
     wants_look
 }

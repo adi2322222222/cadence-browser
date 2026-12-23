@@ -196,6 +196,25 @@ mod tests {
         }
     }
 
+    /// The setup program and the icon take their colours from there.
+    #[test]
+    fn the_design_page_has_the_same_colours() {
+        let page = include_str!("../../../docs/DESIGN.md");
+        for inks in Inks::ALL {
+            for is_night in [false, true] {
+                let colours = inks.colours(is_night);
+                let Colours { ground, shade, paper, ink, faded, picked, accent, .. } = colours;
+                let time = if is_night { "night" } else { "day" };
+                let mut row = format!("| {}, {time} |", inks.name());
+                for color in [ground, shade, paper, ink, faded, picked, accent] {
+                    let [red, green, blue, _] = color.to_array();
+                    row += &format!(" `#{red:02X}{green:02X}{blue:02X}` |");
+                }
+                assert!(page.contains(&row), "docs/DESIGN.md should have this row:\n{row}");
+            }
+        }
+    }
+
     #[test]
     fn a_row_begins_and_ends_with_its_stops() {
         let dots = Inks::Moss.colours(false).dots;

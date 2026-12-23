@@ -105,7 +105,7 @@ pub struct Chrome {
 pub struct AddressField {
     text: String,
     error: Option<AddressError>,
-    wants_keyboard: bool,
+    pub wants_keyboard: bool,
 }
 
 /// The files that the tab in front offers, and since when.

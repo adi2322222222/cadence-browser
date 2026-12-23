@@ -16,7 +16,7 @@ Do this on your own computer, not on GitHub and not in a cloud session.
 
 ## Every time
 
-1. Raise `version` in `Cargo.toml` and merge that. The updater never installs a version that isn't newer.
+1. Raise `version` in `Cargo.toml`, write what is new into [`news.rs`](../crates/shell/src/news.rs), and merge that. The updater never installs a version that isn't newer, and a test fails if the version has no news. [DESIGN.md](DESIGN.md) says how to write them.
 2. On GitHub, open **Actions**, **Release**, **Run workflow**. It takes about half an hour, runs from clean files without a cache, and makes a draft with the setup program, a list of all parts (`hedgewren-parts.cdx.json`) and `update.json`.
 3. Run `installer/publish.ps1`. It checks that the files belong together and that the release workflow of this repository made them. Then it opens the setup program, so that you can try it. If you say that it works, it asks for your passphrase, signs the note, and publishes the draft. Installed copies find it within a day.
 

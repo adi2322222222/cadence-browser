@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use egui::{
-    Align, CentralPanel, Context, Frame, Layout, Margin, Panel, RichText, ScrollArea, Ui, vec2,
+    Align, CentralPanel, Context, Frame, Id, Layout, Margin, Panel, RichText, ScrollArea, Ui, vec2,
 };
 use hedgewren_vault::Error;
 use zeroize::Zeroizing;
@@ -24,6 +24,8 @@ use crate::tab::RequestLog;
 const WIDTH: f32 = 760.0;
 /// How wide the address is.
 const FIELD_WIDTH: f32 = 560.0;
+/// The name of the field that opens the file.
+const PASSPHRASE: &str = "Passphrase";
 
 #[derive(Default)]
 pub struct StartPage {
@@ -35,6 +37,8 @@ pub struct StartPage {
     scenery: Scenery,
     passphrase: Zeroizing<String>,
     is_wrong: bool,
+    /// Whether the passphrase had the keyboard already.
+    has_asked: bool,
 }
 
 /// What is next to the start page.
@@ -147,8 +151,9 @@ impl StartPage {
                 Wish::Leave => self.show_settings(false),
                 Wish::ReadNews => {
                     self.show_settings(false);
-                    self.aside = Aside::News(news::since(""));
+                    self.aside = Aside::News(news::VERSIONS);
                 }
+                Wish::Update => actions.push(Action::Update),
             }
             return;
         }
@@ -188,6 +193,11 @@ impl StartPage {
                     ui.label(look::title(title, 2.0).color(color));
                     ui.add_space(4.0);
                 }
+                if !memory.is_open() && !std::mem::replace(&mut self.has_asked, true) {
+                    // Whoever types the passphrase right away must not send it to a search engine.
+                    address.wants_keyboard = false;
+                    ui.memory_mut(|memory| memory.request_focus(Id::new(PASSPHRASE)));
+                }
                 address.show(ui, None, memory.contents().search, actions);
                 if let Some(blocked) = blocked(session) {
                     note(ui, |ui| ui.label(RichText::new(blocked).small().color(ink())));
@@ -201,7 +211,7 @@ impl StartPage {
                     frame.show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         let layout = Layout::top_down(Align::Min);
-                        ui.with_layout(layout, |ui| self.closed(ui, memory));
+                        ui.with_layout(layout, |ui| self.closed(ui, memory, address));
                     });
                 }
             });
@@ -258,16 +268,21 @@ impl StartPage {
     }
 
     /// Shown in place of the bookmarks when their file can't be opened.
-    fn closed(&mut self, ui: &mut Ui, memory: &mut Memory) {
+    fn closed(&mut self, ui: &mut Ui, memory: &mut Memory, address: &mut AddressField) {
         let text = match memory.problem() {
             None | Some(Error::Locked | Error::Unprotected) => {
                 ui.label("Your bookmarks and settings are locked. What is the passphrase?");
-                let enter = secret(ui, "Passphrase", &mut self.passphrase);
+                let enter = secret(ui, PASSPHRASE, &mut self.passphrase);
                 if ui.button("Unlock").clicked() || enter {
                     memory.unlock(&self.passphrase);
                     self.passphrase = Zeroizing::default();
-                    forget_typing(ui, "Passphrase");
+                    forget_typing(ui, PASSPHRASE);
                     self.is_wrong = !memory.is_open();
+                    if self.is_wrong {
+                        ui.memory_mut(|memory| memory.request_focus(Id::new(PASSPHRASE)));
+                    } else {
+                        address.wants_keyboard = true;
+                    }
                 }
                 if !self.is_wrong {
                     return;

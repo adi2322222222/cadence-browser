@@ -1,5 +1,7 @@
 //! The settings, with a page for each subject.
 
+use std::time::SystemTime;
+
 use egui::{
     Align, CentralPanel, Frame, Key, Layout, Margin, Panel, ScrollArea, Ui, WidgetInfo, WidgetType,
     pos2, vec2,
@@ -85,6 +87,8 @@ pub enum Wish {
     Stay,
     Leave,
     ReadNews,
+    /// Close the window and open the new version.
+    Update,
 }
 
 #[derive(Default)]
@@ -142,11 +146,15 @@ impl Settings {
         if is_wide {
             let list = Panel::left("subjects").frame(Frame::NONE).show_separator_line(false);
             list.resizable(false).exact_size(side + LIST + GAP).show(root, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add_space(side);
-                    ui.vertical(|ui| {
-                        ui.set_max_width(LIST);
-                        self.subjects(ui, true);
+                // A low window has no room for all of them.
+                let area = ScrollArea::vertical().id_salt("subjects").auto_shrink(false);
+                area.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(side);
+                        ui.vertical(|ui| {
+                            ui.set_max_width(LIST);
+                            self.subjects(ui, true);
+                        });
                     });
                 });
             });
@@ -162,8 +170,9 @@ impl Settings {
                         ui.set_max_width(if is_wide { width - LIST - GAP } else { width });
                         ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
                         ui.add_space(6.0);
-                        if self.page(ui, memory, scenery, updates) {
-                            wish = Wish::ReadNews;
+                        match self.page(ui, memory, scenery, updates) {
+                            Wish::Stay => {}
+                            other => wish = other,
                         }
                         ui.add_space(EDGE);
                     });
@@ -199,14 +208,13 @@ impl Settings {
         }
     }
 
-    /// Returns whether the person wants to read what is new.
     fn page(
         &mut self,
         ui: &mut Ui,
         memory: &mut Memory,
         scenery: &mut Scenery,
         updates: &Updates,
-    ) -> bool {
+    ) -> Wish {
         if self.subject != Subject::Look {
             scenery.put_small_away();
         }
@@ -234,7 +242,7 @@ impl Settings {
                 ui.label(not_saved(problem));
             }
         }
-        false
+        Wish::Stay
     }
 
     fn passphrase(&mut self, ui: &mut Ui, memory: &mut Memory) {
@@ -366,33 +374,77 @@ fn protection(ui: &mut Ui, memory: &mut Memory) {
     }
 }
 
-/// Returns whether the person wants to read what is new.
-fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) -> bool {
-    ui.label(format!("This is Hedgewren {VERSION}."));
-    let wants_news = ui.button("Read what's new").clicked();
-    ui.add_space(4.0);
-    if !updates.is_possible() {
-        ui.label("This copy can't update itself, because no setup program installed it.");
-        return wants_news;
+fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) -> Wish {
+    let mut wish = Wish::Stay;
+    let allowed = memory.contents().updates;
+    ui.label(look::heading(format!("This is Hedgewren {VERSION}")));
+    ui.label(state(updates, allowed));
+    ui.horizontal_wrapped(|ui| {
+        if updates.ready().is_some() {
+            if ui.button("Update now").clicked() {
+                wish = Wish::Update;
+            }
+        } else if updates.is_possible() && allowed {
+            ui.add_enabled_ui(!updates.is_checking(), |ui| {
+                if ui.button("Look now").clicked() {
+                    updates.check_now();
+                }
+            });
+        }
+        if ui.button("Read what's new").clicked() {
+            wish = Wish::ReadNews;
+        }
+    });
+    if updates.is_possible() {
+        ui.add_space(8.0);
+        let mut allows = allowed;
+        if check(ui, &mut allows, "Look for a new version once a day") {
+            memory.set_updates(allows);
+        }
+        ui.label(
+            "Hedgewren asks GitHub, where its versions are kept. GitHub sees your internet \
+             address, and the question says nothing else about you. Updates close security holes \
+             that others know about, so leave this on unless you update by hand.",
+        );
     }
-    let mut allowed = memory.contents().updates;
-    if check(ui, &mut allowed, "Look for a new version once a day") {
-        memory.set_updates(allowed);
-    }
-    ui.label(
-        "Hedgewren asks GitHub, where its versions are kept. GitHub sees your internet address, and \
-         the question says nothing else about you. Updates close security holes that others know \
-         about, so leave this on unless you update by hand.",
-    );
+    wish
+}
+
+/// How it stands with the next version.
+fn state(updates: &Updates, allowed: bool) -> String {
     if let Some(update) = updates.ready() {
-        let version = &update.version;
-        ui.label(format!(
-            "Hedgewren {version} is ready. It is installed when you close the window."
-        ));
+        format!(
+            "Hedgewren {} is ready. It is installed when you close the window. If you update now, \
+             the window closes with all tabs, and the new version opens.",
+            update.version
+        )
+    } else if !updates.is_possible() {
+        "This copy doesn't update itself. Look for a new version now and then, because updates \
+         close security holes: github.com/adi2322222222/cadence-browser/releases"
+            .to_owned()
+    } else if !allowed {
+        "Hedgewren doesn't look for new versions, because you turned that off.".to_owned()
+    } else if updates.is_checking() {
+        "Looking for a new version.".to_owned()
     } else if let Some(problem) = updates.problem() {
-        ui.label(format!("The last check didn't work. {problem}"));
+        format!("The last check didn't work. {problem}")
+    } else if let Some(last) = updates.last_check() {
+        format!("You have the newest version. Hedgewren looked {}.", ago(last))
+    } else {
+        "Hedgewren hasn't looked for a new version yet.".to_owned()
     }
-    wants_news
+}
+
+/// How long ago something was, in words.
+fn ago(time: SystemTime) -> String {
+    let minutes = time.elapsed().unwrap_or_default().as_secs() / 60;
+    let (count, unit) = match minutes {
+        0 => return "just now".to_owned(),
+        1..60 => (minutes, "minute"),
+        60..1440 => (minutes / 60, "hour"),
+        _ => (minutes / 1440, "day"),
+    };
+    format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" })
 }
 
 fn shortcuts(ui: &mut Ui) {
