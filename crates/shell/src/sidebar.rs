@@ -1,18 +1,18 @@
 //! The left side of the window: the space, its bookmarks and folders, and its open tabs.
 
-use egui::text::LayoutJob;
 use egui::{
-    Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Key, Margin, Panel, Popup,
-    PopupCloseBehavior, Pos2, Rect, Response, RichText, ScrollArea, Sense, SetOpenCommand, Stroke,
-    TextEdit, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    Align, Align2, Color32, Frame, Id, Key, Margin, Panel, Popup, PopupCloseBehavior, Pos2, Rect,
+    Response, ScrollArea, Sense, SetOpenCommand, Stroke, TextEdit, Ui, Vec2, WidgetInfo,
+    WidgetType, pos2, vec2,
 };
 use hedgewren_core::{Tabs, site};
 
-use crate::chrome::{Action, focus_ring, icon_button, select_everything};
+use crate::chrome::{Action, select_everything};
 use crate::dots::{self, draw};
 use crate::icon::Icon;
-use crate::look::{self, faded, ground, ink, paper, shade};
+use crate::look::{self, CONTROL, LINE, faded, ground, ink, paper, shade};
 use crate::memory::{Bookmark, Memory, Side, Space};
+use crate::parts::{ROW_HEIGHT, focus_ring, icon_button, row, row_background, text};
 use crate::tab::Tab;
 use crate::updates::Updates;
 
@@ -22,10 +22,8 @@ const WIDTHS: std::ops::RangeInclusive<f32> = 180.0..=360.0;
 const ROOM_FOR_PAGE: f32 = 460.0;
 const TILES_PER_ROW: usize = 3;
 const TILE_HEIGHT: f32 = 40.0;
-const ROW_HEIGHT: f32 = 32.0;
 const GAP: f32 = 6.0;
 const ICON: f32 = 18.0;
-const CORNERS: u8 = 8;
 
 #[derive(Default)]
 pub struct Sidebar {
@@ -37,6 +35,8 @@ pub struct Sidebar {
     typing: Option<(Id, String)>,
     /// Whether to ask for the name of the space the next time the window is drawn.
     asks_for_name: bool,
+    /// Whether the settings are in front, in place of the start page.
+    pub in_settings: bool,
     /// The tab in front and the number of tabs, when the list last scrolled there.
     scrolled_to: Option<(usize, usize)>,
 }
@@ -119,7 +119,7 @@ impl Sidebar {
             row_background(ui, &title, rect, title.hovered().then_some(shade()));
             letters.load_for(ui.ctx(), &space.name);
             let place = rect.shrink2(vec2(8.0, 0.0));
-            text(ui, place, &space.name, FontId::new(15.0, look::strong()), ink());
+            text(ui, place, &space.name, look::bold(look::body()), ink());
 
             if let Some(update) = update {
                 let help = format!(
@@ -177,7 +177,7 @@ impl Sidebar {
             let hint = "Ctrl+D keeps a page here.";
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
-            text(ui, rect.shrink2(vec2(8.0, 0.0)), hint, FontId::proportional(12.5), faded());
+            text(ui, rect.shrink2(vec2(8.0, 0.0)), hint, look::small(), faded());
         }
         let tiles: Vec<_> = bookmarks.iter().filter(|other| other.folder.is_empty()).collect();
         let width =
@@ -216,7 +216,7 @@ impl Sidebar {
                 let center = pos2(rect.left() + 18.0, rect.center().y);
                 icon(ui, center, bookmark.icon.as_ref(), site(&bookmark.address));
                 let place = rect.with_min_x(rect.left() + 34.0).with_max_x(rect.right() - 8.0);
-                text(ui, place, name, FontId::proportional(13.5), ink());
+                text(ui, place, name, look::row(), ink());
                 self.bookmark(ui, &link, bookmark, &folders, memory, letters, actions);
             }
         }
@@ -239,7 +239,7 @@ impl Sidebar {
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, name));
         menu(Popup::context_menu(response), ui).show(|ui| {
             letters.load_for(ui.ctx(), name);
-            ui.label(RichText::new(name).family(look::strong()).color(ink()));
+            ui.label(look::heading(name));
             let mut folder = None;
             if !bookmark.folder.is_empty() && ui.button("Move to the top").clicked() {
                 folder = Some(String::new());
@@ -289,7 +289,7 @@ impl Sidebar {
         });
         draw(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), faded(), dots::FOLDER);
         let place = rect.with_min_x(rect.left() + 34.0).with_max_x(rect.right() - 24.0);
-        let end = text(ui, place, folder, FontId::new(13.5, look::strong()), ink());
+        let end = text(ui, place, folder, look::bold(look::row()), ink());
         let chevron = if is_open { dots::SMALL_DOWN } else { dots::SMALL_RIGHT };
         draw(ui.painter(), pos2(end + 11.0, rect.center().y), faded(), chevron);
 
@@ -325,7 +325,9 @@ impl Sidebar {
         let scrolls = std::mem::replace(&mut self.scrolled_to, front) != front;
         for index in tabs.places() {
             let Some(tab) = tabs.get(index) else { continue };
-            let label = tab.label();
+            let has_settings =
+                self.in_settings && index == tabs.front_index() && tab.page.is_none();
+            let label = if has_settings { "Settings".to_owned() } else { tab.label() };
             letters.load_for(ui.ctx(), &label);
             let is_front = index == tabs.front_index();
             let response = show_tab(ui, index, tab, &label, is_front, actions);
@@ -337,7 +339,7 @@ impl Sidebar {
         new.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "New tab"));
         draw(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), faded(), dots::PLUS);
         let place = rect.with_min_x(rect.left() + 34.0);
-        text(ui, place, "New Tab", FontId::proportional(13.5), faded());
+        text(ui, place, "New Tab", look::row(), faded());
         if new.on_hover_text("New tab (Ctrl+T)").clicked() {
             actions.push(Action::NewTab);
         }
@@ -352,8 +354,8 @@ impl Sidebar {
         }
         let (_, name) = self.typing.as_mut()?;
         let done = ui.horizontal(|ui| {
-            let border = Stroke::new(1.0, faded());
-            let frame = Frame::new().fill(paper()).stroke(border).corner_radius(5);
+            let border = Stroke::new(LINE, faded());
+            let frame = Frame::new().fill(paper()).stroke(border).corner_radius(CONTROL);
             let field = TextEdit::singleline(name)
                 .id(id)
                 .frame(frame.inner_margin(Margin::symmetric(8, 5)))
@@ -440,15 +442,15 @@ fn show_tab(
     if tab.page.is_some() {
         icon(ui, center, tab.icon(), address.as_ref().and_then(site));
     } else {
-        ui.painter().circle_stroke(center, 5.0, Stroke::new(2.0, faded()));
+        ui.painter().circle_stroke(center, 5.0, Stroke::new(LINE, faded()));
     }
     let right = if has_close { close_rect.left() - 4.0 } else { rect.right() - 8.0 };
     let place = rect.with_min_x(rect.left() + 34.0).with_max_x(right);
     let color = if tab.is_loading() { faded() } else { ink() };
-    text(ui, place, label, FontId::proportional(13.5), color);
+    text(ui, place, label, look::row(), color);
     if has_close {
         if close.hovered() {
-            ui.painter().rect_filled(close_rect, 4.0, if front { shade() } else { ground() });
+            ui.painter().rect_filled(close_rect, CONTROL, if front { shade() } else { ground() });
         }
         focus_ring(ui, &close, close_rect);
         draw(ui.painter(), close_center, ink(), dots::CROSS);
@@ -461,23 +463,6 @@ fn show_tab(
     response.on_hover_text(label)
 }
 
-/// A row that can be clicked. The one that stands for what the person sees is white.
-fn row(ui: &mut Ui, is_front: bool, indent: f32) -> (Rect, Response) {
-    let size = vec2(ui.available_width(), ROW_HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let rect = rect.with_min_x(rect.left() + indent);
-    let fill = if is_front { Some(paper()) } else { response.hovered().then_some(shade()) };
-    row_background(ui, &response, rect, fill);
-    (rect, response)
-}
-
-fn row_background(ui: &Ui, response: &Response, rect: Rect, fill: Option<Color32>) {
-    if let Some(fill) = fill {
-        ui.painter().rect_filled(rect, CornerRadius::same(CORNERS), fill);
-    }
-    focus_ring(ui, response, rect);
-}
-
 fn menu<'a>(popup: Popup<'a>, ui: &Ui) -> Popup<'a> {
     popup
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
@@ -485,18 +470,6 @@ fn menu<'a>(popup: Popup<'a>, ui: &Ui) -> Popup<'a> {
         .style(egui::style::StyleModifier::default())
         .frame(Frame::popup(ui.style()).inner_margin(12))
         .width(250.0)
-}
-
-/// Writes one line in the middle of the height of `place`, and returns where it ends.
-fn text(ui: &Ui, place: Rect, text: &str, font: FontId, color: Color32) -> f32 {
-    let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
-    job.wrap.max_width = place.width().max(0.0);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let text = ui.fonts_mut(|fonts| fonts.layout_job(job));
-    let size = text.size();
-    ui.painter().galley(pos2(place.left(), place.center().y - size.y / 2.0), text, color);
-    place.left() + size.x
 }
 
 /// Draws the icon of a website, or the first letter of its name if it has none.
@@ -510,8 +483,8 @@ fn icon(ui: &Ui, center: Pos2, icon: Option<&Icon>, site: Option<&str>) {
         ui.painter().image(icon.texture(ui.ctx()), rect, everything, Color32::WHITE);
         return;
     }
-    ui.painter().rect_filled(rect, 5.0, faded());
-    let font = FontId::new(12.0, look::strong());
+    ui.painter().rect_filled(rect, CONTROL, faded());
+    let font = look::bold(look::small());
     ui.painter().text(center, Align2::CENTER_CENTER, letter(site), font, paper());
 }
 

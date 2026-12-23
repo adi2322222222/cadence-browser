@@ -10,8 +10,8 @@ use std::sync::{Arc, LazyLock};
 use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily, VariationCoords};
 use egui::style::WidgetVisuals;
 use egui::{
-    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak,
-    RichText, Shadow, Stroke, TextStyle, Theme, Visuals, vec2,
+    Color32, Context, FontData, FontDefinitions, FontFamily, FontId, FontTweak, RichText, Shadow,
+    Stroke, TextStyle, Theme, Visuals, vec2,
 };
 
 use crate::dots::Steps;
@@ -79,7 +79,36 @@ const SYSTEM_FONTS: [&str; 6] = [
     r"C:\Windows\Fonts\seguisym.ttf",
 ];
 
-pub fn strong() -> FontFamily {
+/// How round corners are. All of them are whole dots: 2, 4 and 6.
+pub const CONTROL: u8 = 4;
+/// For what holds something else: tabs, menus and the address.
+pub const CARD: u8 = 8;
+/// For what lies on a picture.
+pub const LARGE: u8 = 12;
+/// How wide the lines around things are, which is one dot.
+pub const LINE: f32 = 2.0;
+
+/// Letters for short texts next to something else.
+pub fn small() -> FontId {
+    FontId::proportional(12.5)
+}
+
+/// Letters for what stands in a row with others, such as tabs.
+pub fn row() -> FontId {
+    FontId::proportional(13.5)
+}
+
+/// Letters for everything that someone reads.
+pub fn body() -> FontId {
+    FontId::proportional(14.5)
+}
+
+/// The same letters, but bold.
+pub fn bold(font: FontId) -> FontId {
+    FontId { family: strong(), ..font }
+}
+
+fn strong() -> FontFamily {
     FontFamily::Name("strong".into())
 }
 
@@ -92,9 +121,9 @@ pub fn title(text: impl Into<String>, dot: f32) -> RichText {
     RichText::new(text).font(FontId::new(PRINTED_DOT * dot, printed()))
 }
 
-/// The name of a group of settings.
-pub fn heading(text: &str) -> RichText {
-    RichText::new(text).family(strong()).color(ink())
+/// The name of what is below it.
+pub fn heading(text: impl Into<String>) -> RichText {
+    RichText::new(text).font(bold(body())).color(ink())
 }
 
 /// Loads the letters, once for every window.
@@ -121,11 +150,11 @@ pub fn apply(ctx: &Context) {
     ctx.options_mut(|options| options.zoom_with_keyboard = false);
     ctx.all_styles_mut(|style| {
         style.text_styles = [
-            (TextStyle::Small, FontId::proportional(12.5)),
-            (TextStyle::Body, FontId::proportional(14.5)),
-            (TextStyle::Button, FontId::proportional(14.5)),
-            (TextStyle::Monospace, FontId::monospace(13.0)),
-            (TextStyle::Heading, FontId::new(22.0, strong())),
+            (TextStyle::Small, small()),
+            (TextStyle::Body, body()),
+            (TextStyle::Button, body()),
+            (TextStyle::Monospace, body()),
+            (TextStyle::Heading, bold(body())),
         ]
         .into();
         style.spacing.button_padding = vec2(12.0, 6.0);
@@ -153,11 +182,11 @@ fn paint(ctx: &Context, colours: Colours) {
         visuals.panel_fill = ground;
         visuals.window_fill = paper;
         // Nothing in the pictures has a blurred shadow, so menus get a line.
-        visuals.window_stroke = Stroke::new(2.0, faded);
+        visuals.window_stroke = Stroke::new(LINE, faded);
         visuals.window_shadow = Shadow::NONE;
         visuals.popup_shadow = Shadow::NONE;
-        visuals.window_corner_radius = CornerRadius::same(8);
-        visuals.menu_corner_radius = CornerRadius::same(6);
+        visuals.window_corner_radius = CARD.into();
+        visuals.menu_corner_radius = CARD.into();
         visuals.extreme_bg_color = paper;
         visuals.selection.bg_fill = picked;
         visuals.selection.stroke = Stroke::new(1.0, ink);
@@ -180,7 +209,7 @@ fn widget(visuals: &mut WidgetVisuals, ink: Color32, fill: Color32, border: Stro
     visuals.weak_bg_fill = fill;
     visuals.bg_stroke = border;
     visuals.fg_stroke = Stroke::new(1.0, ink);
-    visuals.corner_radius = CornerRadius::same(4);
+    visuals.corner_radius = CONTROL.into();
     visuals.expansion = 0.0;
 }
 

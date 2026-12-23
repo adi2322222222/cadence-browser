@@ -1,0 +1,117 @@
+//! What is new in each version, in words for the people who use it.
+//!
+//! The start page shows it once after an update, and the settings show it again. Nothing is loaded
+//! for it, because every version carries its own.
+
+use egui::{Sense, Ui, vec2};
+
+use crate::dots::{self, Icon};
+use crate::look::{self, faded, ink};
+
+pub struct Version {
+    number: &'static str,
+    changes: &'static [Change],
+}
+
+struct Change {
+    icon: Icon,
+    what: &'static str,
+    /// What someone can do with it, in one to three short sentences.
+    how: &'static str,
+    /// Whether to offer the choices for the look of the window.
+    offers_look: bool,
+}
+
+/// The newest version comes first. A test fails if the version in `Cargo.toml` isn't here, so
+/// nobody can forget to say what is new.
+const VERSIONS: &[Version] = &[Version {
+    number: "0.0.2",
+    changes: &[
+        Change {
+            icon: dots::BRUSH,
+            what: "Make it yours",
+            how: "Choose a picture, the colours, day or night, and a clock. The whole window \
+                  follows the picture.",
+            offers_look: true,
+        },
+        Change {
+            icon: dots::SIDEBAR,
+            what: "Tabs and bookmarks on the side",
+            how: "Bookmarks are tiles at the top, and tabs are below them. The dots at the bottom \
+                  are spaces, for example one for work. F9 hides it all.",
+            offers_look: false,
+        },
+        Change {
+            icon: dots::SLIDERS,
+            what: "Settings with a place for everything",
+            how: "Each subject has its own page now, and one of them lists all keyboard shortcuts. \
+                  Open them with Ctrl+comma.",
+            offers_look: false,
+        },
+        Change {
+            icon: dots::ROBOT,
+            what: "AI agents can browse",
+            how: "Programs such as Claude can open and read pages for you. They get a browser of \
+                  their own and never see your cookies or bookmarks.",
+            offers_look: false,
+        },
+    ],
+}];
+
+/// The number of the newest version that has something to say.
+pub fn latest() -> &'static str {
+    VERSIONS[0].number
+}
+
+/// The versions after the one whose news someone saw last. That is only the newest one if they
+/// never saw any.
+pub fn since(seen: &str) -> &'static [Version] {
+    let place = VERSIONS.iter().position(|version| version.number == seen);
+    &VERSIONS[..place.unwrap_or(1).max(1)]
+}
+
+/// Returns whether someone wants to choose the look of the window.
+pub fn show(ui: &mut Ui, versions: &[Version]) -> bool {
+    let mut wants_look = false;
+    for version in versions {
+        ui.colored_label(faded(), format!("Hedgewren {}", version.number));
+        for change in version.changes {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                dots::draw(ui.painter(), rect.center(), ink(), change.icon);
+                ui.label(look::heading(change.what));
+            });
+            ui.label(change.how);
+            wants_look |= change.offers_look && ui.button("Customise").clicked();
+        }
+        ui.add_space(8.0);
+    }
+    wants_look
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn this_version_says_what_is_new() {
+        assert_eq!(latest(), env!("CARGO_PKG_VERSION"), "Add the version to `VERSIONS`.");
+        for version in VERSIONS {
+            assert!(!version.changes.is_empty());
+            for Change { what, how, .. } in version.changes {
+                assert!(what.len() <= 40 && how.len() <= 180, "This is too long to read: {what}");
+            }
+        }
+    }
+
+    #[test]
+    fn people_see_what_they_missed() {
+        assert_eq!(since(latest()).len(), 1);
+        assert_eq!(since("").len(), 1);
+        assert_eq!(since("a version that nobody knows").len(), 1);
+        for (place, version) in VERSIONS.iter().enumerate().skip(1) {
+            assert_eq!(since(version.number).len(), place);
+        }
+    }
+}
