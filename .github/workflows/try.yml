@@ -1,0 +1,96 @@
+# Makes version 0.0.2 for trying it out before it is public. Not meant for the main branch.
+name: Try it
+on:
+  push:
+    branches: [claude/try-settings]
+permissions:
+  contents: read
+env:
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+jobs:
+  setup:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      HEDGEWREN_VERSION: 0.0.2-preview.1
+      HEDGEWREN_UPDATE_ADDRESS: https://github.com/${{ github.repository }}/releases/latest/download
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+        with:
+          shared-key: windows
+          save-if: false
+      - run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:HEDGEWREN_UPDATE_KEY = (Get-Content -Raw installer/update-key.txt).Trim()
+          cargo build --release --locked --workspace
+          installer/build.ps1 -Version 0.0.2 -Out setup
+          "SHA256 $((Get-FileHash setup/hedgewren-setup.exe).Hash.ToLower())"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: hedgewren-setup-preview
+          path: setup/hedgewren-setup.exe
+          retention-days: 14
+  install:
+    needs: setup
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: hedgewren-setup-preview
+          path: setup
+      - run: tests/install.ps1 -Setup setup/hedgewren-setup.exe
+      # And with the pages that a person opens first.
+      - run: |
+          Start-Process setup/hedgewren-setup.exe "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Hedgewren\hedgewren.exe"
+          $page = Start-Process $exe "--check","https://html.duckduckgo.com/html/?q=youtube","https://www.youtube.com/","https://www.wikipedia.org/","https://www.reddit.com/","https://github.com/" -PassThru -RedirectStandardOutput pages -RedirectStandardError errors
+          [void]$page.WaitForExit(200000); Get-Content pages, errors; exit 0
+  # The same tests as in ci.yml.
+  tests:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+        with:
+          shared-key: windows
+          save-if: false
+      - run: cargo build --release --locked --workspace --all-targets
+      - run: Add-Content C:\Windows\System32\drivers\etc\hosts "`n127.0.0.1 nas.hedgewren.example"
+      - run: cargo test --release --locked --workspace --no-fail-fast -- --nocapture
+  # From the preview to the public version, with a key for tests.
+  update:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+        with:
+          shared-key: windows
+          save-if: false
+      - run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo build --release --locked --workspace --examples
+          $test = (Get-Content -Raw tests/update.ps1) -replace "0\.0\.9", "0.0.1" -replace "0\\\.0\\\.9", "0\.0\.1" -replace "0\.1\.0", "0.0.2-preview.1" -replace "0\.2\.0", "0.0.2"
+          $test = $test.Replace("build.ps1 -Version `$Version", "build.ps1 -Version (`$Version -replace '-.*')")
+          Set-Content tests/try-update.ps1 $test
+          Select-String "0\.0\.|build.ps1" tests/try-update.ps1
+          tests/try-update.ps1
