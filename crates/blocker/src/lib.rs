@@ -21,8 +21,10 @@ impl Blocker {
     /// Whether the lists say that `request` is an ad or a tracker.
     pub fn blocks(&self, request: &Request) -> bool {
         let kind = match request.kind {
-            // The person asked for this page, so it always opens.
-            RequestKind::Page => return false,
+            // What the person asked for always opens.
+            RequestKind::Page if request.asked_by_person => return false,
+            // Here only rules count that name a whole website or say that they are about pages.
+            RequestKind::Page => "document",
             RequestKind::Frame => "subdocument",
             RequestKind::Script => "script",
             RequestKind::Style => "stylesheet",
@@ -51,6 +53,7 @@ mod tests {
             page: Url::parse(page).ok(),
             kind,
             method: "GET".to_owned(),
+            asked_by_person: false,
         })
     }
 
@@ -88,10 +91,24 @@ mod tests {
     }
 
     #[test]
-    fn a_page_someone_asked_for_always_opens() {
-        let ad = "https://googleads.g.doubleclick.net/pagead/ads?client=ca-pub-1234";
-        assert!(blocks(RequestKind::Frame, ad, "https://news.example/"));
-        assert!(!blocks(RequestKind::Page, ad, "https://news.example/"));
+    fn only_the_person_can_open_the_page_of_a_tracker() {
+        // The first one is on the list for everything, and the second one only inside others.
+        let tracker = "https://0i0i0i0.com/";
+        let company = "https://www.hotjar.com/";
+        let visit = |url: &str, asked_by_person| {
+            let url = Url::parse(url).unwrap();
+            Blocker::default().blocks(&Request {
+                page: Some(url.clone()),
+                url,
+                kind: RequestKind::Page,
+                method: "GET".to_owned(),
+                asked_by_person,
+            })
+        };
+        assert!(visit(tracker, false));
+        assert!(!visit(tracker, true));
+        assert!(!visit(company, false));
+        assert!(blocks(RequestKind::Frame, company, "https://news.example/"));
     }
 
     #[test]

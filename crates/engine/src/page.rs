@@ -88,6 +88,7 @@ impl Page {
             news: OnceCell::new(),
             shown: RefCell::default(),
             address: RefCell::default(),
+            allowed: RefCell::default(),
             moving_on: Cell::default(),
             stayed: Cell::default(),
             last_input: Cell::default(),
@@ -186,6 +187,12 @@ impl Page {
         if self.can_go_forward() {
             self.view.go_forward(1);
         }
+    }
+
+    /// Loads the page that [`Failure::Blocked`] is about after all, just this once.
+    pub fn open_anyway(&self) {
+        self.listener.allowed.replace(self.address());
+        self.view.reload();
     }
 
     pub fn reload(&self) {
@@ -356,6 +363,8 @@ struct Listener {
     shown: RefCell<Option<Url>>,
     /// The address the tab is at or on its way to.
     address: RefCell<Option<Url>>,
+    /// The page that opens next even if the rules are against it.
+    allowed: RefCell<Option<Url>>,
     /// Whether the tab holds only the tiny page that leads to an address without tracking codes.
     moving_on: Cell<bool>,
     /// Whether a file came in place of the page that the tab was on its way to.
@@ -482,14 +491,26 @@ impl WebViewDelegate for Listener {
         }
         let page = self.address.borrow().clone();
         let url = load.request().url.clone().into_url();
-        let outcome = answer(&self.rules, load, page);
+        let is_allowed = is_page && self.allowed.take().is_some_and(|allowed| allowed == url);
+        let outcome = answer(&self.rules, load, page, is_allowed);
         if is_page {
-            self.moving_on.set(outcome == Outcome::Replaced);
+            self.moving_on.set(matches!(outcome, Outcome::Replaced { .. }));
         }
         match outcome {
             Outcome::Sent => self.push(PageEvent::Requested { url, blocked: false }),
-            Outcome::Blocked => self.push(PageEvent::Requested { url, blocked: true }),
-            Outcome::Internal | Outcome::Replaced => {}
+            Outcome::Blocked => {
+                if is_page {
+                    let why = Failure::Blocked;
+                    self.push(PageEvent::Failed { address: url.clone(), why });
+                }
+                self.push(PageEvent::Requested { url, blocked: true });
+            }
+            Outcome::Replaced { by, asked_by_person } => {
+                if asked_by_person {
+                    self.allowed.replace(Some(by));
+                }
+            }
+            Outcome::Internal => {}
         }
     }
 

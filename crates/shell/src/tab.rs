@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadence_core::{Url, site};
+use cadence_core::{Position, Url, site};
 use cadence_engine::{Control, Download, Failure, Page};
 
 /// How many of the latest requests the row of ticks can show.
@@ -37,6 +37,14 @@ impl RequestLog {
 struct PageLog {
     log: RequestLog,
     seen: HashSet<Url>,
+}
+
+impl PageLog {
+    fn has_asked_for(&self, address: Option<&Url>) -> bool {
+        // The part behind the `#` never goes to a site.
+        let sent = |url: &Url| url[..Position::AfterQuery].to_owned();
+        address.map(sent).is_some_and(|address| self.seen.iter().any(|url| sent(url) == address))
+    }
 }
 
 /// The requests of the page in a tab, and of the pages someone can go back to.
@@ -88,12 +96,17 @@ impl PageLogs {
             return;
         }
         let before = std::mem::replace(&mut self.address, address);
+        // An address without a log means that the same page only changed its own address.
         let earlier = self.address.as_ref().and_then(|address| self.earlier.remove(address));
         if std::mem::take(&mut self.is_new) {
-            return;
-        }
-        // An address without a log means that the same page only changed its own address.
-        if let (Some(earlier), Some(before)) = (earlier, before) {
+            // Someone can also go back while another page is on its way. Then nobody asked for the
+            // address that the tab shows now, and the other page never came.
+            if let Some(earlier) = earlier
+                && !self.current.has_asked_for(self.address.as_ref())
+            {
+                self.current = earlier;
+            }
+        } else if let (Some(earlier), Some(before)) = (earlier, before) {
             let left = std::mem::replace(&mut self.current, earlier);
             self.earlier.insert(before, left);
         }
@@ -216,6 +229,7 @@ mod tests {
 
     fn visit(logs: &mut PageLogs, address: &str, requests: usize) {
         logs.leave();
+        logs.add(Url::parse(address).unwrap(), false);
         for number in 0..requests {
             let url = Url::parse(&format!("https://ads.example/{number}")).unwrap();
             assert!(logs.add(url.clone(), true));
@@ -234,6 +248,19 @@ mod tests {
         visit(&mut logs, "https://a.example/", 3);
         visit(&mut logs, "https://b.example/", 1);
         assert_eq!(logs.current.log.blocked, 1);
+        move_to(&mut logs, "https://a.example/");
+        assert_eq!(logs.current.log.blocked, 3);
+        move_to(&mut logs, "https://b.example/");
+        assert_eq!(logs.current.log.blocked, 1);
+    }
+
+    #[test]
+    fn going_back_from_a_page_that_never_came_brings_back_the_requests() {
+        let mut logs = PageLogs::default();
+        visit(&mut logs, "https://a.example/", 3);
+        visit(&mut logs, "https://b.example/", 1);
+        logs.leave();
+        logs.add(Url::parse("https://slow.example/").unwrap(), true);
         move_to(&mut logs, "https://a.example/");
         assert_eq!(logs.current.log.blocked, 3);
         move_to(&mut logs, "https://b.example/");

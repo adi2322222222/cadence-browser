@@ -16,7 +16,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
-use common::{Site, answer, cadence, lead_here, page, page_processes, path, run, stdout};
+use common::{Site, answer, cadence, lead_here, page, page_processes, path, redirect, run, stdout};
 
 fn check(address: &str) -> Output {
     let temporary = tempfile::tempdir().unwrap();
@@ -127,6 +127,79 @@ fn trackers_are_never_contacted() {
     assert!(paths.contains(&"/story.js".to_owned()), "{paths:?}");
     assert!(!paths.contains(&"/bottomads.js".to_owned()), "{paths:?}");
     assert!(!paths.contains(&"/topad.html".to_owned()), "{paths:?}");
+}
+
+#[test]
+fn a_tracker_behind_a_redirect_is_never_contacted() {
+    let site = Site::answering(|request| match path(request) {
+        "/" => page("<script src='/to-ads'></script><script src='/to-story'></script>"),
+        "/to-ads" => redirect("302 Found", "/bottomads.js"),
+        "/to-story" => redirect("302 Found", "/story.js"),
+        _ => page(""),
+    });
+    assert!(check(&site.address()).status.success());
+    let paths = site.paths();
+    assert!(paths.contains(&"/to-ads".to_owned()), "{paths:?}");
+    assert!(paths.contains(&"/story.js".to_owned()), "{paths:?}");
+    assert!(!paths.contains(&"/bottomads.js".to_owned()), "{paths:?}");
+}
+
+#[test]
+fn only_the_person_can_open_the_page_of_a_tracker() {
+    // The block lists have this address, but only for whole pages.
+    let tracker = "zclkredirect?to=shop";
+    let site = Site::answering(move |request| {
+        page(match path(request) {
+            "/" => "<img src='/wait'><script>location = '/zclkredirect?to=shop'</script>",
+            "/redirect" => "<img src='/wait'><script>location = '/to-tracker'</script>",
+            "/to-tracker" => return redirect("302 Found", "/zclkredirect?to=shop"),
+            _ => "<title>a tracker</title>",
+        })
+    });
+    let address = site.address();
+    for start in ["", "redirect"] {
+        let output = check(&format!("{address}{start}"));
+        assert!(!output.status.success());
+        assert!(stdout(&output).contains("Blocked"));
+        let paths = site.paths();
+        assert!(!paths.iter().any(|path| path.contains(tracker)), "{paths:?}");
+    }
+
+    let output = check(&format!("{address}{tracker}"));
+    assert!(output.status.success());
+    assert!(stdout(&output).contains("a tracker"));
+}
+
+#[test]
+fn a_website_reaches_no_program_on_this_computer() {
+    let program = Site::new("<title>a program</title>");
+    let there = format!("127.0.0.1:{}", program.port);
+    // This page belongs to no site, so it isn't from this computer either.
+    let from_outside = |html: &str| {
+        let output = check(&format!("data:text/html,{html}"));
+        (stdout(&output), program.paths())
+    };
+
+    let (_, paths) = from_outside(&format!(
+        "<img src='http://{there}/image'><iframe src='http://{there}/frame'></iframe>
+         <script>
+             fetch('http://{there}/fetch', {{ method: 'POST', mode: 'no-cors', body: 'x' }});
+             new WebSocket('ws://{there}/socket');
+         </script>"
+    ));
+    assert!(paths.is_empty(), "{paths:?}");
+
+    // It can lead there, as some sign-ins do, but it can't send anything along.
+    let (said, _) = from_outside(&format!(
+        "<img src='http://{there}/image'><form method='post' action='http://{there}/form'></form>
+         <script>document.forms[0].submit()</script>"
+    ));
+    let (_, paths) = from_outside(&format!("<script>location = 'http://{there}/visit'</script>"));
+    assert!(said.contains("Blocked"), "{said}");
+    assert!(
+        paths.contains(&"/visit".to_owned()) && !paths.contains(&"/form".to_owned()),
+        "{paths:?}"
+    );
 }
 
 #[test]

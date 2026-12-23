@@ -1,4 +1,4 @@
-use url::Url;
+use url::{Url, form_urlencoded};
 
 /// Parts of an address that only tell a site which ad, email or post someone clicked, or who
 /// they are. Sites work without them.
@@ -65,7 +65,9 @@ pub fn without_tracking_codes(url: &Url) -> Option<Url> {
 }
 
 fn is_tracking_code(part: &str) -> bool {
-    let name = part.split('=').next().unwrap_or(part).to_ascii_lowercase();
+    // A website can also write `utm%5Fsource`, which means the same.
+    let Some((name, _)) = form_urlencoded::parse(part.as_bytes()).next() else { return false };
+    let name = name.to_ascii_lowercase();
     name.starts_with("utm_") || CODES.contains(&name.as_str())
 }
 
@@ -84,6 +86,10 @@ mod tests {
             Some("https://example.com/a?id=7&b=%20+c#top")
         );
         assert_eq!(clean("https://example.com/?gclid=1").as_deref(), Some("https://example.com/"));
+        assert_eq!(
+            clean("https://example.com/?a%5Fb=%5F&utm%5fsource=x&%67clid").as_deref(),
+            Some("https://example.com/?a%5Fb=%5F")
+        );
     }
 
     #[test]

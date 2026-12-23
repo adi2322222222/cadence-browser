@@ -10,6 +10,8 @@ pub struct Request {
     pub kind: RequestKind,
     /// An HTTP method such as `GET`.
     pub method: String,
+    /// Whether the person asked for this page, and not another page.
+    pub asked_by_person: bool,
 }
 
 /// What a request is for.

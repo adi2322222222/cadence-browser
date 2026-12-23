@@ -227,6 +227,7 @@ impl Browser {
             Action::Back => self.move_in_tab(Page::go_back),
             Action::Forward => self.move_in_tab(Page::go_forward),
             Action::Reload => self.move_in_tab(Page::reload),
+            Action::OpenAnyway => self.move_in_tab(Page::open_anyway),
             Action::OpenInSystemBrowser => {
                 if let Some(url) = self.tabs.front().and_then(Tab::address) {
                     open_in_system_browser(&url);

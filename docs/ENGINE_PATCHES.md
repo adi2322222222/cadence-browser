@@ -38,20 +38,21 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Off for now:** IndexedDB, the cache for service workers and `cookieStore`. Servo switches them off itself, and the gate leads them nowhere.
 - **Delete it when:** Servo separates storage by the website in the tab. The gate has to stay for patch 8.
 
-## 4. Files go to the person, and errors get their own page
+## 4. Files go to the person, and the browser hears what happens
 
-- **Where:** `third_party/servo-net`, one call in `third_party/servo-constellation`, and `download.rs` and `news.rs` in `crates/gate`. Changed places are marked "Cadence patch 4".
-- **Why:** Servo has no downloads. It showed a file as text or as a broken page. It also gave us no way to know that a page failed to load, except by the title of its own error page, and that page has a button to go on in spite of a wrong certificate.
+- **Where:** `third_party/servo-net`, one call in `third_party/servo-constellation`, and `download.rs`, `news.rs` and `asker.rs` in `crates/gate`. Changed places are marked "Cadence patch 4".
+- **Why:** Servo has no downloads. It showed a file as text or as a broken page. It also gave us no way to know that a page failed to load, except by the title of its own error page, and that page has a button to go on in spite of a wrong certificate. When one address led to another, Servo asked the browser about the first one again, so a tracker behind a redirect wasn't blocked. It also doesn't say whether the person or a page wants to open something.
 - **What changed:**
   - An answer that is a file goes to a temporary folder instead of the page. The page can't read it, stop it or learn what happens to it. It is deleted unless the person saves it.
   - The browser hears why a page in a tab didn't load: a wrong certificate, a site that leads in circles, or no answer.
   - Text that Servo can't show, such as `text/markdown`, is passed on as plain text.
   - A broken connection now counts as an error. Servo took the part that had arrived for the whole file.
   - If Servo refuses to follow a redirect, for example the 21st in a row, the page hears about it. It waited forever.
+  - The browser hears the address that a redirect leads to, and who asked: the person, a page, or a website that wants something from the person's own computer or network. It blocks the last kind, and it lets only the person open the page of a tracker.
   - The gate refuses a request in the name of a tab that the page process has no part in. Otherwise a hacked page could show a file or an error in another tab.
 - **Not there yet:** the `download` attribute of links (its name is ignored, and a file that a tab can show opens in the tab), "Save link as", and going on after a broken connection.
-- **Tests:** `crates/gate`, `crates/core/src/files.rs`, and the tests about files and failures in `crates/shell/tests/pages.rs`.
-- **Delete it when:** Servo tells its host about downloads and failed pages.
+- **Tests:** `crates/gate`, `crates/core/src/files.rs`, and the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`.
+- **Delete it when:** Servo tells its host about downloads, failed pages, redirects and who asked.
 
 ## 5. Page processes start in a container
 
@@ -70,7 +71,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - On Windows it ends the whole program with an error if it closes while a message has arrived that nobody has read yet. Servo's own tests [run into this too](https://github.com/servo/servo/issues/37187).
   - A process that sends a big message, such as a drawn page, waits forever if the other side closes without reading it. The browser then waits forever for that process.
 - **What changed:**
-  - Only the browser copies handles now. `cloakroom.rs` explains how. It also closes handles in messages that nobody can read any more.
+  - Only the browser copies handles now. `cloakroom.rs` explains how. It also closes handles in messages that nobody can read any more, and one page process can't leave more than 16,384 at a time.
   - `from_handle` asks Windows for the real size of shared memory, and `fetch_iocp_result` accepts only reports about its own reads.
   - An `if` in `issue_async_cancel` ends the crash.
   - `write_all` on Windows checks ten times a second whether the other side still listens. On Linux, `send` closes its own copy of the receiving end.
@@ -84,6 +85,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **What changed:**
   - The browser looks up the file of each font, and the page process opens that file itself. It can only read the shared fonts folder. Fonts that a person installed only for themselves are left out: the container can't read them, and websites could recognise the person by them.
   - Page processes measure fonts with `skrifa`, a library written in Rust that Servo already uses. `crates/typeface` follows the rules of Windows, so pages look the same.
+  - The answer with a new font waits until the painter has it. Otherwise a picture of the page could overtake the font, and that ended the whole browser. It happened in about one of a hundred short sessions on a busy computer.
 - **A hacked page** can put another file name in its answer. The browser then opens a different font from the shared folder and nothing else.
 - **Tests:** `crates/sandbox/tests/fonts.rs`, and `crates/typeface/tests/like_windows.rs`, which compares every font that comes with Windows.
 - **Delete it when:** Servo looks up fonts in the browser process on Windows.

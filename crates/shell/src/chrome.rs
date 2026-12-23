@@ -43,6 +43,8 @@ pub enum Action {
     Back,
     Forward,
     Reload,
+    /// Opens the page that Cadence stopped.
+    OpenAnyway,
     OpenInSystemBrowser,
     /// Adds the page to the bookmarks, or removes it.
     Bookmark,
@@ -854,6 +856,14 @@ impl Trouble {
                  not encrypt its connections, which Cadence insists on."
                     .to_owned(),
             ),
+            Self::Failed(Failure::Blocked) => (
+                "Cadence stopped this page".to_owned(),
+                format!(
+                    "Another page wanted to take you to {site}. It is on the lists of ads and \
+                     trackers, or it is a device in your own network that websites should leave \
+                     alone. Nothing was sent there."
+                ),
+            ),
         };
         CentralPanel::default().frame(Frame::new().fill(DEEP).inner_margin(48)).show(root, |ui| {
             ui.vertical(|ui| {
@@ -863,7 +873,12 @@ impl Trouble {
             });
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button("Reload").clicked() {
+                let is_blocked = matches!(self, Self::Failed(Failure::Blocked));
+                if is_blocked {
+                    if ui.button("Open anyway").clicked() {
+                        actions.push(Action::OpenAnyway);
+                    }
+                } else if ui.button("Reload").clicked() {
                     actions.push(Action::Reload);
                 }
                 let can_go_back = tab.page.as_ref().is_some_and(|page| page.can_go_back());

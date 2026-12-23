@@ -13,4 +13,4 @@ pub use profile::TemporaryProfile;
 pub use request::{Request, RequestKind, Verdict};
 pub use tabs::Tabs;
 pub use tracking::without_tracking_codes;
-pub use url::Url;
+pub use url::{Position, Url};

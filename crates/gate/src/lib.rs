@@ -7,6 +7,7 @@
 //! all the rules are here. Each page process reaches the network and the storage only through a
 //! [`Gate`] in the browser process, so a page process that was taken over can't skip them.
 
+mod asker;
 mod cookies;
 mod download;
 mod gate;
@@ -18,6 +19,7 @@ use net_traits::pub_domains::{Site, reg_suffix};
 use net_traits::request::{Destination, Request};
 use servo_url::{Host, ImmutableOrigin};
 
+pub use asker::{Asker, headers_with_asker};
 pub use cookies::Cookies;
 pub use download::{Arriving, Download, Progress, show_text};
 pub use gate::{Gate, Load, Move, Next, Tab, after, allow_fast_scripts};
