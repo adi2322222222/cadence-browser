@@ -266,8 +266,8 @@
                     if (page?.body) {
                         look(page.body, '', opacity);
                     } else {
-                        lines.push('[frame of another website, only visible in a screenshot'
-                            + `${node.title ? `: ${short(plain(node.title), 100)}` : ''}]`);
+                        line += '[frame of another website, only visible in a screenshot'
+                            + `${node.title ? `: ${short(plain(node.title), 100)}` : ''}]`;
                     }
                     end();
                 }

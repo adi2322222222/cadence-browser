@@ -85,7 +85,6 @@ pub fn run(allow_local: bool, folder: &Path) -> Result<ExitCode, Box<dyn std::er
     let mut browser = Browser {
         tabs: Vec::new(),
         front: None,
-        last_tab: 1000,
         engine,
         surface,
         wakeups,
@@ -160,7 +159,6 @@ struct Browser {
     tabs: Vec<Tab>,
     /// The tab that a call uses. There is none while the browser has nothing to do.
     front: Option<TabId>,
-    last_tab: u32,
     engine: Engine,
     surface: Surface,
     wakeups: Receiver<()>,
@@ -684,9 +682,8 @@ impl Browser {
     fn add_tab(&mut self, page: Page, opener: Option<TabId>) -> TabId {
         page.resize(SIZE);
         page.hide();
-        // No number comes twice, and an agent can't reach the tab of another task by guessing.
-        self.last_tab += 1 + RandomState::new().hash_one(self.last_tab) as u32 % 1000;
-        let id = TabId(self.last_tab);
+        // 40 bits are too many to guess, and still short enough for an agent.
+        let id = TabId(RandomState::new().hash_one(self.tabs.len()) >> 24);
         self.tabs.push(Tab::new(id, page, opener));
         id
     }

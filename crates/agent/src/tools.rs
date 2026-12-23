@@ -10,7 +10,7 @@ pub const INSTRUCTIONS: &str = "\
 Hedgewren is a private web browser. It starts empty for every session: no sign-ins, bookmarks or \
 history of the person, and everything is thrown away at the end.
 
-How to use it: open_page opens a new tab and returns its name, such as t4821, and the page as text. \
+How to use it: open_page opens a new tab and returns its name, such as t3fa91c07be, and the page as text. \
 Pass this name as tab to every other tool. Tabs share their sign-ins. Close a tab with close_tab when \
 you don't need it any more.
 
@@ -28,20 +28,22 @@ Not possible: pages on the person's own computer or network (unless the person s
 with --allow-local), saving or uploading files, video and sound.";
 
 /// The number of a tab. An agent has to give it every time, because one program can use the same
-/// browser for several tasks at once.
+/// browser for several tasks at once. It is random, so that no task can try its way into the tab of
+/// another one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TabId(pub u32);
+pub struct TabId(pub u64);
 
 impl fmt::Display for TabId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "t{}", self.0)
+        write!(f, "t{:010x}", self.0)
     }
 }
 
 impl TabId {
     fn read(value: &Value) -> Result<Self, String> {
-        let number = value.as_str().and_then(|text| text.trim().strip_prefix('t')?.parse().ok());
-        number.map(Self).ok_or_else(|| format!("{value} is not a tab such as \"t4821\""))
+        let number = value.as_str().and_then(|text| text.trim().strip_prefix('t'));
+        let number = number.and_then(|number| u64::from_str_radix(number, 16).ok());
+        number.map(Self).ok_or_else(|| format!("{value} is not a tab such as \"t3fa91c07be\""))
     }
 }
 
@@ -188,7 +190,7 @@ impl Order {
         let order = tab.and_then(|tab| {
             let tool = serde_json::from_value(call).map_err(|error| error.to_string())?;
             if tab.is_none() && !matches!(tool, Tool::OpenPage { .. }) {
-                return Err("tab is missing. open_page returns it, such as t4821".to_owned());
+                return Err("tab is missing. open_page returns it, such as t3fa91c07be".to_owned());
             }
             Ok(Self { tab, tool })
         });
@@ -350,8 +352,7 @@ pub fn list() -> Vec<Value> {
 fn tool(name: &str, effect: Effect, about: &str, properties: Value, required: &[&str]) -> Value {
     let (mut properties, mut required) = (properties, required.to_vec());
     if properties.get("tab").is_none() {
-        properties["tab"] =
-            json!({ "type": "string", "description": "The tab from open_page, such as t4821" });
+        properties["tab"] = json!({ "type": "string", "description": "The tab from open_page, such as t3fa91c07be" });
         required.push("tab");
     }
     json!({
@@ -425,7 +426,7 @@ mod tests {
         assert_eq!(Order::read("rm", &Value::Null), None);
         for wrong in [json!({}), json!({ "tab": 1 }), json!({ "tab": "1" }), json!(["t1"])] {
             let error = read("read_page", wrong).unwrap_err();
-            assert!(error.contains("t4821") || error.contains("invalid type"), "{error}");
+            assert!(error.contains("t3fa91c07be") || error.contains("invalid type"), "{error}");
         }
     }
 
@@ -448,6 +449,8 @@ mod tests {
         for reference in [json!("e12"), json!("12"), json!(12), json!(" e12")] {
             let click = read("click", json!({ "tab": "t7", "ref": reference })).unwrap();
             assert_eq!(click.tab, Some(TabId(7)));
+            let tab = TabId(0xc07be);
+            assert_eq!(TabId::read(&json!(tab.to_string())), Ok(tab));
             assert!(matches!(click.tool, Tool::Click { reference: Some(Reference(12)), .. }));
         }
     }

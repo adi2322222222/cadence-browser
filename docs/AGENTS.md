@@ -43,7 +43,7 @@ Drink [e2 menu: Drink = "Tea"; options: Tea / Coffee]
 [e4 button: Send it]
 ```
 
-Every page is in a tab with a name such as `t4821`. The agent gets it from `open_page` and has to give it with everything else that it does, because an AI program can use one Hedgewren for several tasks at the same time. So they don't get into each other's way. At most 10 tabs stay open. After that, a new one takes the place of the one that nobody used for the longest time.
+Every page is in a tab with a name such as `t3fa91c07be`. The agent gets it from `open_page` and has to give it with everything else that it does, because an AI program can use one Hedgewren for several tasks at the same time. So they don't get into each other's way. At most 10 tabs stay open. After that, a new one takes the place of the one that nobody used for the longest time.
 
 After a click, the agent gets only the lines that changed. Long pages come in parts, and the agent can search in them. This keeps the number of tokens small.
 

@@ -148,8 +148,8 @@ impl Page {
             match letter {
                 '\r' => {}
                 '\n' => drop(self.press("Enter")),
-                '\t' => drop(self.press("Tab")),
-                // A plus sign or a space would mean something else in the name of a key.
+                // A plus sign or a space would mean something else in the name of a key, and the
+                // Tab key would go to the next field.
                 _ => self.write_letter(letter),
             }
         }

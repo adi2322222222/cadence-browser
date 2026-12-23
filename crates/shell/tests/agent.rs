@@ -317,6 +317,7 @@ fn an_agent_knows_what_nobody_sees() {
             <a href=/x>Inner trap</a></div>
         <label><input type=checkbox class=faint> Drawn</label>
         <select class=faint title=Colour><option>red<option>blue</select>
+        <table><tr><td>Map<td><iframe src='data:text/html,secret'></iframe></table>
 ",
     );
     let mut agent = Agent::start(&["--allow-local"]);
@@ -326,6 +327,7 @@ fn an_agent_knows_what_nobody_sees() {
     assert!(count("button: Trap") == 0 && count("Quiet") == 0 && count("link: Inner") == 0);
     assert!(count("[e3 checkbox: Drawn]") == 1, "{}", start.text);
     assert!(count("menu: Colour = \"red\"; options: red / blue, invisible]") == 1);
+    assert!(count("Map | [frame of another website") == 1 && count("secret") == 0);
     let choose = json!({ "ref": start.reference("Colour"), "options": ["blue"] });
     assert!(agent.call("choose_option", choose).text.contains("= \"blue\""));
 
@@ -343,6 +345,27 @@ fn an_agent_doesnt_read_endless_text() {
     assert!(start.text.contains(" of 601."), "{}", start.text);
     let end = agent.call("read_page", json!({ "from_line": 601 }));
     assert!(end.text.contains("this is all Hedgewren reads"), "{}", end.text);
+}
+
+/// The Tab key would lead to the next field, and the rest of the text would end up there.
+#[test]
+fn a_tab_in_a_text_stays_in_its_field() {
+    let site = Site::new("<textarea title=one></textarea><input title=two>");
+    let mut agent = Agent::start(&["--allow-local"]);
+    let start = agent.open(&site.address());
+    for (title, text) in [("one", "a\tb\nc"), ("two", "d\te")] {
+        let typed = json!({ "ref": start.reference(title), "text": text });
+        let typed = agent.call("type_text", typed);
+        assert!(!typed.text.contains("differently"), "{}", typed.text);
+        let shown = format!("{title} = \"{}\"", text.replace(['\t', '\n'], " "));
+        assert!(typed.text.contains(&shown), "{}", typed.text);
+    }
+    let all = agent.call("read_page", json!({}));
+    assert!(
+        all.text.contains("one = \"a b c\"") && all.text.contains("two = \"d e\""),
+        "{}",
+        all.text
+    );
 }
 
 /// There is no clipboard on the build server, so this only works with one of the browser's own.
