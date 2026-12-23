@@ -9,6 +9,7 @@
 
 use skrifa::GlyphId;
 use skrifa::font::Font;
+use skrifa::raw::model::glyph::GlyphSourceOrder;
 
 /// The numbers that are the same for the whole font.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -100,7 +101,10 @@ fn bold_extra(font: &Font) -> f32 {
 }
 
 fn ink(font: &Font, glyph: u32) -> Option<[f32; 4]> {
-    let ink = font.glyph_metrics().extents(GlyphId::new(glyph))?;
+    // Windows measures the outline, also for a glyph in color. The newer emoji font gives all its
+    // color glyphs the same box, which says nothing about one of them.
+    let metrics = font.glyph_metrics().with_extents_source_order(GlyphSourceOrder::OUTLINES);
+    let ink = metrics.extents(GlyphId::new(glyph))?;
     let is_visible = ink.width != 0. || ink.height != 0.;
     is_visible.then_some([ink.x_bearing, ink.y_bearing - ink.height, ink.width, ink.height])
 }
