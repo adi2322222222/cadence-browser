@@ -84,14 +84,10 @@ After a click, the agent gets only the lines that changed. Long pages come in pa
 - Everything on [the list for the whole browser](LIMITS.md#what-doesnt-work-yet), such as video. Some websites also turn away browsers that a program controls, or show a riddle first.
 - Watching the agent at work in a window.
 
-While an agent uses Hedgewren, an update can't be installed. Close the AI program first.
+An update of Hedgewren goes in while an agent uses it, as soon as no window is open. The agent keeps the version that it has until you quit the AI program and open it again.
 
 ## How it works
 
 `crates/agent` knows the protocol, the tools and how a page becomes short text. `crates/engine/src/reader.js` reads the page, and `crates/shell/src/agent.rs` connects the two. Clicks and keys take the same way as yours, so the rules about new tabs and the clipboard hold for them too.
 
 It speaks the protocol of 28 July 2026 and the four versions before it.
-
-## Updates
-
-An update of Hedgewren goes in while an AI program uses it, as soon as no window is open. The agent keeps the version that it has until you quit the AI program and open it again.
