@@ -9,11 +9,14 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+cadence-core.workspace = true
 euclid.workspace = true
+glow.workspace = true
+http.workspace = true
 log.workspace = true
 rustls.workspace = true
 servo.workspace = true
-url.workspace = true
+tempfile.workspace = true
 winit.workspace = true
 
 # ANGLE turns Servo's OpenGL calls into Direct3D.

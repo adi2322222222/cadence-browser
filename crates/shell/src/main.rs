@@ -1,16 +1,23 @@
 //! The Cadence browser program.
 //!
-//! `cadence [address]` opens a window. `cadence --check <address>...` opens each address
-//! without a window and reports whether it loaded, which is what the automatic tests use.
+//! `cadence [address]` opens a window, with the start page if there is no address.
+//! `cadence --check <address>...` opens each address without a window and reports whether it
+//! loaded, which is what the automatic tests use.
+
+// Without this, Windows opens an empty console next to the browser.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod check;
+mod chrome;
+mod controls;
+mod look;
+mod rules;
+mod tab;
 mod window;
 
 use std::process::ExitCode;
 
-use cadence_engine::Url;
-
-const START_PAGE: &str = "https://servo.org/";
+use cadence_core::{TemporaryProfile, Url};
 
 fn main() -> ExitCode {
     if let Some(token) = cadence_engine::page_process_token(std::env::args()) {
@@ -45,14 +52,18 @@ fn lock_down() {
 }
 
 fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
-    if let Some((flag, addresses)) = args.split_first()
-        && flag == "--check"
-    {
-        return check::run(&parse(addresses)?);
+    // Everything the engine writes goes in here. It is deleted at the end of this function.
+    let profile = TemporaryProfile::create(&std::env::temp_dir().join("Cadence"))?;
+    match args.split_first() {
+        Some((flag, addresses)) if flag == "--check" => {
+            check::run(&parse(addresses)?, profile.folder())
+        }
+        address => {
+            let url = address.map(|(address, _)| Url::parse(address)).transpose()?;
+            window::run(url, profile.folder())?;
+            Ok(ExitCode::SUCCESS)
+        }
     }
-    let address = args.first().map_or(START_PAGE, String::as_str);
-    window::run(Url::parse(address)?)?;
-    Ok(ExitCode::SUCCESS)
 }
 
 fn parse(addresses: &[String]) -> Result<Vec<Url>, Box<dyn std::error::Error>> {

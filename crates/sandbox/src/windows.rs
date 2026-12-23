@@ -3,27 +3,34 @@ use std::io::Error;
 use std::mem::{offset_of, size_of};
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, GetLastError, HANDLE, LUID};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_SUCCESS, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LUID,
+};
 use windows_sys::Win32::Security::{
     AdjustTokenPrivileges, GetTokenInformation, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
     SE_CHANGE_NOTIFY_NAME, SE_PRIVILEGE_REMOVED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
     TOKEN_QUERY, TokenPrivileges,
+};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
     JOBOBJECT_BASIC_LIMIT_INFORMATION, JobObjectBasicLimitInformation, SetInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcessToken, PROCESS_MITIGATION_POLICY, ProcessChildProcessPolicy,
-    ProcessDynamicCodePolicy, ProcessExtensionPointDisablePolicy, ProcessFontDisablePolicy,
-    ProcessImageLoadPolicy, ProcessSignaturePolicy, ProcessStrictHandleCheckPolicy,
-    SetProcessMitigationPolicy,
+    GetCurrentProcess, INFINITE, OpenProcess, OpenProcessToken, PROCESS_MITIGATION_POLICY,
+    PROCESS_SYNCHRONIZE, ProcessChildProcessPolicy, ProcessDynamicCodePolicy,
+    ProcessExtensionPointDisablePolicy, ProcessFontDisablePolicy, ProcessImageLoadPolicy,
+    ProcessSignaturePolicy, ProcessStrictHandleCheckPolicy, SetProcessMitigationPolicy,
+    TerminateProcess, WaitForSingleObject,
 };
 
 use crate::Lock;
 
 pub fn lock_down_page_process() -> Vec<Lock> {
     vec![
+        Lock { name: "ends with the browser", result: end_with_browser() },
         Lock { name: "no new programs (job object)", result: forbid_new_processes() },
         Lock { name: "no Windows privileges", result: drop_privileges() },
         // The bit values below come from the PROCESS_MITIGATION_*_POLICY structures.
@@ -61,6 +68,50 @@ impl Drop for Owned {
         // to us, and nothing else closes it.
         unsafe { CloseHandle(self.0) };
     }
+}
+
+/// Ends this process as soon as the browser is gone.
+///
+/// Without this, page processes stay when the browser is killed, with everything they know.
+fn end_with_browser() -> Result<(), String> {
+    // SAFETY: this call only returns a handle, which is checked below.
+    let browser = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, parent_process()?) };
+    if browser.is_null() {
+        return check(0);
+    }
+    // A raw handle can't move to another thread, but its number can.
+    let browser = browser as usize;
+    let wait = move || {
+        // SAFETY: nothing ever closes `browser`, and ending our own process is always allowed.
+        unsafe {
+            WaitForSingleObject(browser as HANDLE, INFINITE);
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+    };
+    let thread = std::thread::Builder::new().name("wait for the browser to end".to_owned());
+    thread.spawn(wait).map(drop).map_err(|error| error.to_string())
+}
+
+/// The id of the process that started this one.
+fn parent_process() -> Result<u32, String> {
+    // SAFETY: this takes no pointers. It returns a handle or INVALID_HANDLE_VALUE.
+    let list = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if list == INVALID_HANDLE_VALUE {
+        return Err(Error::last_os_error().to_string());
+    }
+    let list = Owned(list);
+    let mut process =
+        PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    // SAFETY: `list` is open and `process` has its size filled in, as both calls demand.
+    let mut found = unsafe { Process32FirstW(list.0, &mut process) };
+    while found != 0 {
+        if process.th32ProcessID == std::process::id() {
+            return Ok(process.th32ParentProcessID);
+        }
+        // SAFETY: as above.
+        found = unsafe { Process32NextW(list.0, &mut process) };
+    }
+    Err("Windows doesn't list this process".to_owned())
 }
 
 /// Puts this process in a job that has room for one process only: this one.

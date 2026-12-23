@@ -1,0 +1,57 @@
+# Well-known trackers and ad servers. The blocker has to stop every one of them on any site.
+# Each line is what the request is for, then its address.
+
+# Analytics
+script https://www.google-analytics.com/analytics.js
+data https://www.google-analytics.com/g/collect?v=2&tid=G-XXXXXXX
+script https://www.googletagmanager.com/gtag/js?id=G-XXXXXXX
+script https://static.hotjar.com/c/hotjar-1234567.js?sv=6
+script https://cdn.segment.com/analytics.js/v1/abcdef/analytics.min.js
+data https://api.segment.io/v1/t
+script https://cdn.mxpnl.com/libs/mixpanel-2-latest.min.js
+data https://api-js.mixpanel.com/track/
+script https://cdn.amplitude.com/libs/amplitude-8.21.4-min.gz.js
+data https://api2.amplitude.com/2/httpapi
+script https://js-agent.newrelic.com/nr-1234.min.js
+script https://edge.fullstory.com/s/fs.js
+script https://www.clarity.ms/tag/abcdef
+script https://mc.yandex.ru/metrika/tag.js
+script https://cdn.heapanalytics.com/js/heap-1234567.js
+script https://static.chartbeat.com/js/chartbeat.js
+script https://sb.scorecardresearch.com/beacon.js
+script https://secure.quantserve.com/quant.js
+image https://pixel.quantserve.com/pixel/p-abc.gif
+script https://cdn.mouseflow.com/projects/abc.js
+script https://script.crazyegg.com/pages/scripts/0012/3456.js
+
+# Social network trackers
+script https://connect.facebook.net/en_US/fbevents.js
+image https://www.facebook.com/tr?id=123456&ev=PageView&noscript=1
+script https://analytics.tiktok.com/i18n/pixel/events.js?sdkid=ABC
+script https://snap.licdn.com/li.lms-analytics/insight.min.js
+image https://px.ads.linkedin.com/collect/?pid=123&fmt=gif
+script https://static.ads-twitter.com/uwt.js
+image https://t.co/i/adsct?txn_id=abc
+script https://bat.bing.com/bat.js
+script https://s.pinimg.com/ct/core.js
+image https://ct.pinterest.com/v3/?tid=123
+script https://sc-static.net/scevent.min.js
+script https://www.redditstatic.com/ads/pixel.js
+
+# Advertising
+script https://securepubads.g.doubleclick.net/tag/js/gpt.js
+script https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js
+frame https://googleads.g.doubleclick.net/pagead/ads?client=ca-pub-1234
+image https://ad.doubleclick.net/ddm/activity/src=123
+script https://www.googleadservices.com/pagead/conversion.js
+script https://static.criteo.net/js/ld/ld.js
+script https://c.amazon-adsystem.com/aax2/apstag.js
+script https://cdn.taboola.com/libtrc/site/loader.js
+script https://widgets.outbrain.com/outbrain.js
+image https://ib.adnxs.com/getuid?https://x.example
+image https://pixel.rubiconproject.com/tap.php?v=1
+image https://us-u.openx.net/w/1.0/sd?id=1
+image https://cm.g.doubleclick.net/pixel?google_nid=x
+script https://ads.pubmatic.com/AdServer/js/pwt/1/2/pwt.js
+image https://match.adsrvr.org/track/cmf/generic
+image https://sync.outbrain.com/cookie-sync?p=x

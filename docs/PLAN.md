@@ -110,7 +110,7 @@ Finish each exit test before starting the next phase. Sizes compare the phases w
 ### Phase 1: a thin private browser on stock Servo (medium)
 
 1. Build tabs, address bar, back, forward and reload. A proper Stop button [arrived after 0.9.0](https://github.com/servo/servo/blob/main/components/servo/webview.rs), so it comes with the next upgrade.
-2. Use a temporary profile by default. Servo's is [a folder on disk, deleted when the browser closes cleanly](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/storage/data_directory.rs#L22), so also delete leftovers at start-up. It is not encrypted while the browser runs, so tell users to turn on BitLocker.
+2. Use a temporary profile by default. Servo 0.9.0 keeps cookies in memory when it has no profile folder, but it still writes some site data and uploaded files to the system's temporary folder and can leave them there. So give it a folder of our own, delete that when the browser closes, and delete leftovers at start-up. It is not encrypted while the browser runs, so tell users to turn on BitLocker.
 3. Turn on HTTPS-only. Keep [WebRTC off](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/config/prefs.rs#L544) and turn gamepad and WebXR off.
 4. Block ads and trackers through Servo's [request hook](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/servo/webview_delegate.rs#L1084), using EasyList and EasyPrivacy with [the credit their licence asks for](https://easylist.to/pages/licence.html).
 5. Strip tracking codes from links. Add the "Open in system browser" button.
