@@ -15,7 +15,7 @@ Don't use Hedgewren for banking or important accounts for now.
 - **Your device looks special:** a website can ask for the time zone, the language, the number of processor cores, the scaling of the screen, the installed fonts, the size of the page, and how a drawing comes out. Together they can point to you. Strict only rounds the size of the page. Hedgewren also tells websites that it runs on Servo, and few people use that.
 - **Shared connections:** two websites that load something from the same company can use one connection to it. The company could tell that both visits are yours. Cookies, stored data and cached files are separate for every website, so they don't give this away.
 - **Forms:** a new cookie without a `SameSite` rule goes along for two minutes when another website sends you to its owner with a form. The web standard allows that, and some sign-ins need it.
-- **Updates:** an installed copy asks GitHub for a newer version once a day, so GitHub sees your internet address and that you use Hedgewren. You can turn that off, but then security holes stay open until you update by hand.
+- **Updates:** an installed copy asks GitHub for a newer version at every start and once a day, so GitHub sees your internet address and that you use Hedgewren. You can turn that off, but then security holes stay open until you update by hand.
 - **Trackers that no list knows:** Hedgewren blocks what is on EasyList and EasyPrivacy. A website can also pass on by itself what you do there.
 
 ## What a hacked page can still do

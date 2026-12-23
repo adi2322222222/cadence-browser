@@ -1,11 +1,12 @@
 //! Starts page processes inside a container that Windows closes off.
 
-use std::ffi::{OsStr, c_void};
+use std::ffi::{OsStr, OsString, c_void};
 use std::fs::File;
 use std::io::{self, Error};
 use std::mem::size_of;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -35,9 +36,9 @@ use windows_sys::Win32::System::Threading::{
     PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
-    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
-    ProcessSystemCallDisablePolicy, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-    SetProcessMitigationPolicy, UpdateProcThreadAttribute, WaitForSingleObject,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, PROCESS_NAME_WIN32,
+    ProcessSystemCallDisablePolicy, QueryFullProcessImageNameW, STARTF_USESTDHANDLES,
+    STARTUPINFOEXW, SetProcessMitigationPolicy, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows_sys::Win32::System::WindowsProgramming::{
     PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT, PROCESS_CREATION_CHILD_PROCESS_RESTRICTED,
@@ -237,6 +238,23 @@ fn set_limits<T>(job: &OwnedHandle, class: JOBOBJECTINFOCLASS, limits: &T) -> io
     })
 }
 
+/// Where this program is now. An update moves it away while an agent uses it, and its pages have to
+/// be of the same version. `current_exe` still says where it was at the start.
+fn this_program() -> io::Result<PathBuf> {
+    let mut path = [0; 1024];
+    let mut length = path.len() as u32;
+    // SAFETY: `length` is the size of `path`, and Windows changes it to what it has written.
+    check(unsafe {
+        QueryFullProcessImageNameW(
+            GetCurrentProcess(),
+            PROCESS_NAME_WIN32,
+            path.as_mut_ptr(),
+            &mut length,
+        )
+    })?;
+    Ok(OsString::from_wide(&path[..length as usize]).into())
+}
+
 fn start(
     arguments: &[&str],
     code: MachineCode,
@@ -244,7 +262,7 @@ fn start(
     job: &OwnedHandle,
     container: &Container,
 ) -> io::Result<(OwnedHandle, u32)> {
-    let program = env::current_exe()?;
+    let program = this_program()?;
     let mut command = format!("\"{}\"", program.display());
     for argument in arguments {
         assert!(!argument.contains(['"', '\\']), "{argument} would need more than quotes");
