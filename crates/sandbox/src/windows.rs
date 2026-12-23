@@ -111,21 +111,28 @@ impl PageProcess {
 
     /// Waits until the process ends, and ends it if that takes too long. Returns its exit code.
     pub fn wait(&self) -> io::Result<u32> {
-        // SAFETY: `process` is open.
-        match unsafe {
-            WaitForSingleObject(self.process.as_raw_handle(), ENDING_TIME.as_millis() as u32)
-        } {
-            WAIT_FAILED => return Err(Error::last_os_error()),
-            WAIT_TIMEOUT => {
-                // SAFETY: `job` is open.
-                check(unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) })?;
+        if !self.has_ended()? {
+            // SAFETY: `job` is open.
+            check(unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) })?;
+            // Windows only starts to end it, and until then there is no exit code.
+            if !self.has_ended()? {
+                return Err(io::ErrorKind::TimedOut.into());
             }
-            _ => {}
         }
         let mut code = 0;
         // SAFETY: `process` is open and `code` is a valid place for the answer.
         check(unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) })?;
         Ok(code)
+    }
+
+    /// Waits a while for the process to end. Returns whether it did.
+    fn has_ended(&self) -> io::Result<bool> {
+        let time = ENDING_TIME.as_millis() as u32;
+        // SAFETY: `process` is open.
+        match unsafe { WaitForSingleObject(self.process.as_raw_handle(), time) } {
+            WAIT_FAILED => Err(Error::last_os_error()),
+            result => Ok(result != WAIT_TIMEOUT),
+        }
     }
 }
 
@@ -312,9 +319,11 @@ fn inheritable(handle: BorrowedHandle) -> Option<OwnedHandle> {
 
 fn environment(desk: HANDLE) -> Vec<u16> {
     let known = VARIABLES.iter().filter_map(|name| Some((*name, env::var(name).ok()?)));
-    let desk = (DESK, (desk as usize).to_string());
-    let mut block: Vec<u16> = known
-        .chain([desk])
+    let mut variables: Vec<_> = known.chain([(DESK, (desk as usize).to_string())]).collect();
+    // Windows asks for this order.
+    variables.sort_by_key(|(name, _)| name.to_ascii_uppercase());
+    let mut block: Vec<u16> = variables
+        .into_iter()
         .flat_map(|(name, value)| wide(format!("{name}={value}").as_ref()))
         .collect();
     block.push(0);

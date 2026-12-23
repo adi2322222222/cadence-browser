@@ -5,7 +5,7 @@
 use std::env;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle};
 use std::time::{Duration, Instant};
 
 use cadence_sandbox::{MachineCode, PageProcess, enter_page_process};
@@ -131,6 +131,17 @@ fn a_hostile_page_gets_nothing_from_the_desk() {
             assert_eq!(ask(&mut desk, 0, 1, &numbers), Some(vec![]), "handle {special}");
         }
         assert_eq!(ask(&mut desk, 1, 1, &[7; 16]), Some(vec![]), "a made-up ticket");
+        // It can't fill the cloakroom either.
+        let mut has_left = 0;
+        let refused = (0..100).any(|_| {
+            let handles = (0..1000)
+                .flat_map(|_| (desk.try_clone().unwrap().into_raw_handle() as u64).to_le_bytes());
+            let numbers: Vec<u8> = pipe.into_iter().chain(handles).collect();
+            let tickets = ask(&mut desk, 0, 1000, &numbers).unwrap();
+            has_left += tickets.len() / 16;
+            tickets.is_empty()
+        });
+        assert!(refused && has_left >= 10_000, "{has_left}");
         // An impossible question closes the desk.
         assert_eq!(ask(&mut desk, 1, u32::MAX, &[]), None);
         return;
