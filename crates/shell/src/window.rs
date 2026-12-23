@@ -884,7 +884,7 @@ impl ApplicationHandler<Signal> for App {
 
 /// Ends the program even if a page never does. The engine waits for every page, however long one
 /// takes, and nobody would notice that the program is still there without its window.
-fn end_soon(temporary_folder: PathBuf) {
+pub fn end_soon(temporary_folder: PathBuf) {
     thread::spawn(move || {
         thread::sleep(CLOSING_TIME);
         eprintln!("hedgewren: a page didn't end, so the browser ends without it");

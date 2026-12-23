@@ -2722,6 +2722,7 @@ dependencies = [
  "egui",
  "egui-winit",
  "egui_glow",
+ "hedgewren-agent",
  "hedgewren-blocker",
  "hedgewren-core",
  "hedgewren-engine",
@@ -2738,6 +2739,14 @@ dependencies = [
  "winit",
  "winresource",
  "zeroize",
+]
+
+[[package]]
+name = "hedgewren-agent"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2771,6 +2780,7 @@ dependencies = [
  "hedgewren-gate",
  "hedgewren-sandbox",
  "http",
+ "image",
  "ipc-channel",
  "log",
  "rustls",

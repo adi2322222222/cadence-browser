@@ -30,6 +30,7 @@ These are goals. The list below is what works today, and each line has a test.
 - Spaces, bookmarks and settings are kept in an encrypted file that only your Windows account can open. You can add a passphrase. If the file is damaged, Hedgewren says so and doesn't use it.
 - Cookies, history and everything else a website stores are thrown away when you close the browser. If the browser is killed, the next start cleans up.
 - The browser sends nothing by itself, with one exception: an installed copy asks GitHub for a newer version once a day. [The question](crates/updater/src/lib.rs) has no ID and no version in it, and you can turn it off. There are no statistics and no suggestions while you type.
+- AI agents such as Claude can use the browser: [set it up in a minute](docs/AGENTS.md). They get a browser of their own, without your cookies, bookmarks and clipboard, and can't open anything on your computer or home network. [Tests](crates/shell/tests/agent.rs) play an agent, and a page that tries to fool it.
 - Updates install themselves when you close the window. [A test](tests/update.ps1) offers an installed copy an older version, a changed one and a genuine one, and it takes only the last. New lists of ads and trackers come with them.
 
 ## What is missing

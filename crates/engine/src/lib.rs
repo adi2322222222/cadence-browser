@@ -9,6 +9,7 @@ mod icon;
 mod keys;
 mod page;
 mod page_process;
+mod reader;
 mod requests;
 mod settings;
 mod surface;
@@ -18,10 +19,11 @@ use std::rc::Rc;
 
 pub use find::Found;
 use hedgewren_core::Url;
-pub use hedgewren_gate::{Download, Failure, Progress};
+pub use hedgewren_gate::{Download, Failure, Progress, leads_home};
 pub use icon::ICON_SIZE;
 pub use page::{Control, ControlId, Page, PageEvent};
 pub use page_process::{page_process_token, run_page_process};
+pub use reader::{Later, NoAnswer, Reading, Reply};
 pub use requests::Rules;
 pub use servo::{
     ContextMenu, ContextMenuAction, ContextMenuItem, EventLoopWaker, SelectElement,
@@ -67,6 +69,18 @@ impl Engine {
     /// it has until it loads again. Another site inside such a page never gets this.
     pub fn allow_fast_scripts<'a>(&self, sites: impl IntoIterator<Item = &'a str>) {
         hedgewren_gate::allow_fast_scripts(sites);
+    }
+
+    /// Closes the person's own computer and home network to everyone, also to whoever uses the browser.
+    /// Meant for agents, because they open addresses that they found on websites.
+    pub fn close_home(&self) {
+        hedgewren_gate::close_home();
+    }
+
+    /// Gives the pages a clipboard of their own instead of the person's. An agent that uses the
+    /// browser would otherwise hand what the person copied to a website, or replace it.
+    pub fn use_own_clipboard(&self) {
+        clipboard::use_own();
     }
 
     /// Opens `url` as a new page that draws on `surface`. It stays hidden until [`Page::show`].
