@@ -38,6 +38,13 @@ pub(crate) fn preferences() -> Preferences {
         // How many files the browser keeps in memory, however big they are. Servo keeps 5,000.
         network_http_cache_size: 1000,
 
+        // How much memory the scripts of a page may use before the page process tidies up, in percent
+        // of what they needed the last time. Servo waits for up to 300, and a page that loads big
+        // files then kept more than twice as much. With these, scripts were as fast as before.
+        js_mem_gc_high_frequency_heap_growth_max: 150,
+        js_mem_gc_high_frequency_heap_growth_min: 120,
+        js_mem_gc_low_frequency_heap_growth: 120,
+
         // Pages can't ask about devices, places or the clipboard. Most of these are off in
         // Servo already. They are listed so that an upgrade can't switch one on unnoticed.
         devtools_server_enabled: false,
