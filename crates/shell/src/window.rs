@@ -465,6 +465,7 @@ impl Browser {
             // Websites may have stored something there before.
             self.engine.keep_sites(Some(self.keeper.store()));
         }
+        self.memory.set_familiar(self.keeper.familiar());
         let contents = self.memory.contents();
         let spaces: Vec<_> = contents.spaces().iter().map(|space| space.id).collect();
         if self.tabs.keep_spaces(&spaces) {
@@ -479,8 +480,9 @@ impl Browser {
                 Light::Computer => None,
             });
         }
-        if self.fast_sites != contents.fast_sites() {
-            let before = std::mem::replace(&mut self.fast_sites, contents.fast_sites().to_vec());
+        let fast_sites = self.memory.fast_sites();
+        if self.fast_sites != fast_sites {
+            let before = std::mem::replace(&mut self.fast_sites, fast_sites);
             self.engine.allow_fast_scripts(self.fast_sites.iter().map(String::as_str));
             // An open page keeps its JIT until it loads again.
             let lost: Vec<_> =
@@ -787,6 +789,7 @@ impl Browser {
                     return;
                 }
                 if self.is_typing_in_page() {
+                    self.count_day();
                     return self.with_page(|page| page.key(event, self.modifiers));
                 }
             }
@@ -800,6 +803,14 @@ impl Browser {
         }
         if self.ui.on_window_event(&self.window, event).repaint {
             self.request_redraw();
+        }
+    }
+
+    /// Notes that the person used the website in front today. Only a click or a key counts, because
+    /// a page can open others by itself.
+    fn count_day(&self) {
+        if let Some(address) = self.tabs.front().and_then(Tab::address) {
+            self.keeper.count_day(&address);
         }
     }
 
@@ -834,6 +845,7 @@ impl Browser {
                 self.ui.egui_ctx.memory_mut(|memory| memory.stop_text_input());
                 let place = self.place_in_page();
                 self.with_page(|page| page.mouse_button(button, state, place));
+                self.count_day();
                 self.request_redraw();
             }
             (_, ElementState::Released) if self.pressed_on_page == Some(button) => {

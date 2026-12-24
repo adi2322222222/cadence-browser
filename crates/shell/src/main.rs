@@ -16,6 +16,7 @@ mod controls;
 mod customise;
 mod dots;
 mod downloads;
+mod familiar;
 mod history;
 mod history_page;
 mod icon;

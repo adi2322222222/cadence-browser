@@ -29,6 +29,13 @@ pub const VERSIONS: &[Version] = &[
         number: "0.0.4",
         changes: &[
             Change {
+                icon: dots::FULL_BOLT,
+                what: "Faster on sites you use often",
+                how: "Heavy pages run several times faster once you use a site on three days. The \
+                      lightning bolt next to the address turns that on or off at once.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::FOLIO,
                 what: "Folios",
                 how: "A folio keeps pages together, like a folder. Drag a tab onto New folio in \

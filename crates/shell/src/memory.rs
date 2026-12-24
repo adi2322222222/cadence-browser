@@ -28,8 +28,10 @@ pub struct Contents {
     folders: Vec<Folder>,
     pub search: Search,
     pub preset: Preset,
-    /// The sites whose scripts may use the JIT.
+    /// The sites whose scripts may use the JIT because the person said so.
     fast_sites: Vec<String>,
+    /// The sites whose scripts may not, however often the person uses them.
+    slow_sites: Vec<String>,
     /// Whether to look for new versions of Hedgewren.
     pub updates: bool,
     #[serde(deserialize_with = "known_look")]
@@ -49,6 +51,7 @@ impl Default for Contents {
             search: Search::default(),
             preset: Preset::default(),
             fast_sites: Vec::new(),
+            slow_sites: Vec::new(),
             updates: true,
             look: Look::default(),
             news: String::new(),
@@ -236,18 +239,6 @@ impl Contents {
     pub fn spaces(&self) -> &[Space] {
         &self.spaces
     }
-
-    /// The sites whose scripts may use the JIT now.
-    pub fn fast_sites(&self) -> &[String] {
-        match self.preset {
-            Preset::Standard => &self.fast_sites,
-            Preset::Strict => &[],
-        }
-    }
-
-    pub fn has_fast_scripts(&self, site: &str) -> bool {
-        self.fast_sites().iter().any(|other| other == site)
-    }
 }
 
 impl Bookmark {
@@ -264,6 +255,8 @@ pub struct Memory {
     /// Missing if the file can't be opened. `problem` says why.
     vault: Option<Vault>,
     contents: Contents,
+    /// The sites that the person uses often. They are kept with the history and not in this file.
+    familiar: Vec<String>,
     /// With an open file, this is why the last change isn't in it.
     problem: Option<Error>,
     /// Why something that should be gone is still there.
@@ -282,6 +275,7 @@ impl Memory {
             choice,
             vault: None,
             contents: Contents::default(),
+            familiar: Vec::new(),
             problem: None,
             leftover: mode::forget(&folder, choice.mode).err(),
             folder,
@@ -603,11 +597,33 @@ impl Memory {
     pub fn set_fast_scripts(&mut self, site: &str, allowed: bool) {
         self.change(|contents| {
             contents.fast_sites.retain(|other| other != site);
-            if allowed {
-                contents.fast_sites.push(site.to_owned());
-                contents.fast_sites.sort();
-            }
+            contents.slow_sites.retain(|other| other != site);
+            let sites = if allowed { &mut contents.fast_sites } else { &mut contents.slow_sites };
+            sites.push(site.to_owned());
         });
+    }
+
+    /// Sets which sites the person uses often.
+    pub fn set_familiar(&mut self, sites: Vec<String>) {
+        self.familiar = sites;
+    }
+
+    /// The sites whose scripts may use the JIT now, in the order of the alphabet.
+    pub fn fast_sites(&self) -> Vec<String> {
+        // Until the file is open, nobody knows what the person said about them.
+        if !self.is_open() || self.contents.preset == Preset::Strict {
+            return Vec::new();
+        }
+        let is_allowed = |site: &&String| !self.contents.slow_sites.contains(site);
+        let familiar = self.familiar.iter().filter(is_allowed);
+        let mut sites: Vec<_> = self.contents.fast_sites.iter().chain(familiar).cloned().collect();
+        sites.sort_unstable();
+        sites.dedup();
+        sites
+    }
+
+    pub fn has_fast_scripts(&self, site: &str) -> bool {
+        self.fast_sites().iter().any(|other| other == site)
     }
 
     fn change(&mut self, change: impl FnOnce(&mut Contents)) {
@@ -851,13 +867,21 @@ mod tests {
     }
 
     #[test]
-    fn strict_lets_no_site_use_the_jit() {
-        let mut contents =
-            Contents { fast_sites: vec!["example.com".to_owned()], ..Contents::default() };
-        assert!(contents.has_fast_scripts("example.com"));
-        assert!(!contents.has_fast_scripts("example.org"));
-        contents.preset = Preset::Strict;
-        assert!(!contents.has_fast_scripts("example.com"));
+    fn the_person_decides_which_sites_use_the_jit() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut memory = Memory::open_at(folder.path().to_owned());
+        memory.set_fast_scripts("chosen.example", true);
+        memory.set_familiar(vec!["often.example".to_owned(), "chosen.example".to_owned()]);
+        assert_eq!(memory.fast_sites(), ["chosen.example", "often.example"]);
+        assert!(!memory.has_fast_scripts("other.example"));
+        // What the person says counts more than how often they are there.
+        memory.set_fast_scripts("often.example", false);
+        memory.set_fast_scripts("chosen.example", false);
+        assert!(memory.fast_sites().is_empty());
+        memory.set_fast_scripts("often.example", true);
+        assert_eq!(memory.fast_sites(), ["often.example"]);
+        memory.set_preset(Preset::Strict);
+        assert!(memory.fast_sites().is_empty());
     }
 
     #[test]

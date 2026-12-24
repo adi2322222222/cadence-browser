@@ -9,7 +9,7 @@
 
 use std::ops::Bound;
 use std::sync::Arc as StdArc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use headers::{
@@ -37,6 +37,22 @@ use tokio::sync::{OwnedRwLockWriteGuard, RwLock as TokioRwLock};
 
 use crate::disk_cache::DiskCache;
 use crate::fetch::methods::{Data, DoneChannel};
+
+/// Hedgewren patch 10: how many bytes the files in memory may have together. Servo only counts the
+/// files, so a page with a few big ones could fill the memory of the computer.
+const MOST_BYTES: usize = 64 * 1024 * 1024;
+
+/// Hedgewren patch 10: how many bytes may arrive before the cache adds up the sizes again. A file
+/// that is bigger than this is the first to go.
+const STEP: usize = MOST_BYTES / 8;
+
+/// Hedgewren patch 10: the number of the next use of a file, so that the cache can tell which one
+/// nobody used for the longest time.
+static NEXT_USE: AtomicU64 = AtomicU64::new(0);
+
+fn next_use() -> u64 {
+    NEXT_USE.fetch_add(1, Ordering::Relaxed)
+}
 
 /// A duration in seconds.
 ///
@@ -155,9 +171,21 @@ pub struct CachedResource {
     #[serde(skip)]
     revalidating: StdArc<AtomicBool>,
     last_validated: SystemTime,
+    /// Hedgewren patch 10
+    #[ignore_malloc_size_of = "It is only a number"]
+    #[serde(skip)]
+    last_use: AtomicU64,
 }
 
 impl CachedResource {
+    /// Hedgewren patch 10: how many bytes it has, or nothing if some are still on their way.
+    fn size(&self) -> Option<usize> {
+        match &*self.body.lock() {
+            ResponseBody::Done(bytes) => Some(bytes.len()),
+            ResponseBody::Empty | ResponseBody::Receiving(_) => None,
+        }
+    }
+
     pub(crate) fn is_done(&self) -> bool {
         self.body.lock().is_done()
     }
@@ -296,6 +324,8 @@ pub struct HttpCache {
     /// cached responses.
     entries: QuickCache,
     disk_cache: Option<std::sync::Arc<DiskCache>>,
+    /// Hedgewren patch 10: how many bytes arrived since the cache added up the sizes.
+    arrived: AtomicUsize,
 }
 
 impl std::fmt::Debug for HttpCache {
@@ -335,6 +365,7 @@ impl HttpCache {
         Self {
             entries: memory_cache,
             disk_cache,
+            arrived: AtomicUsize::new(0),
         }
     }
 
@@ -636,6 +667,9 @@ fn create_cached_response(
     if cached_resource.aborted.load(Ordering::Acquire) {
         return None;
     }
+    cached_resource
+        .last_use
+        .store(next_use(), Ordering::Relaxed);
     let resource_timing = ResourceFetchTiming::new(request.timing_type());
     let mut response = Response::new(cached_resource.metadata.final_url.clone(), resource_timing);
     response.headers = cached_headers.clone();
@@ -711,6 +745,7 @@ fn create_resource_with_bytes_from_resource(
         stale_while_revalidate: resource.stale_while_revalidate,
         revalidating: resource.revalidating.clone(),
         last_validated: resource.last_validated,
+        last_use: AtomicU64::new(next_use()),
     }
 }
 
@@ -1033,6 +1068,65 @@ impl HttpCache {
     /// whose response body was still receiving data when the resource was constructed,
     /// and whose response has now either been completed or cancelled.
     pub(crate) async fn update_awaiting_consumers(&self, request: &Request, response: &Response) {
+        self.wake_consumers(request, response).await;
+        self.make_room(response);
+    }
+
+    /// Hedgewren patch 10: gives back the memory that a file no longer needs once it is complete, and
+    /// that of others if all together have more than [`MOST_BYTES`].
+    fn make_room(&self, response: &Response) {
+        let size = match &mut *response.actual_response().body.lock() {
+            ResponseBody::Done(bytes) => {
+                // It grew in steps, so up to half of it can be empty.
+                bytes.shrink_to_fit();
+                bytes.len()
+            },
+            ResponseBody::Empty | ResponseBody::Receiving(_) => return,
+        };
+        if self.arrived.fetch_add(size, Ordering::Relaxed) + size < STEP {
+            return;
+        }
+        self.arrived.store(0, Ordering::Relaxed);
+
+        let mut files = Vec::new();
+        for (key, entry) in self.entries.iter() {
+            // Whoever has the lock is about to use the file or to replace it.
+            let Ok(resources) = entry.try_read() else {
+                continue;
+            };
+            let sizes = resources.iter().map(CachedResource::size);
+            // Others may wait for the rest of a file, and they hear about it only if it is here.
+            let Some(size) = sizes.sum::<Option<usize>>() else {
+                continue;
+            };
+            let uses = resources
+                .iter()
+                .map(|resource| resource.last_use.load(Ordering::Relaxed));
+            files.push((size <= STEP, uses.max(), size, key));
+        }
+        let mut total: usize = files.iter().map(|(_, _, size, _)| size).sum();
+        if total <= MOST_BYTES {
+            return;
+        }
+        files.sort_unstable_by_key(|(is_small, last_use, _, _)| (*is_small, *last_use));
+        for (_, _, size, key) in files {
+            if total <= MOST_BYTES {
+                break;
+            }
+            // While only the cache knows the entry, nobody can add something to it.
+            let is_unused = |entry: &CacheEntry| {
+                StdArc::strong_count(entry) == 1 &&
+                    entry
+                        .try_read()
+                        .is_ok_and(|resources| resources.iter().all(CachedResource::is_done))
+            };
+            if self.entries.remove_if(&key, is_unused).is_some() {
+                total -= size;
+            }
+        }
+    }
+
+    async fn wake_consumers(&self, request: &Request, response: &Response) {
         let entry_key = CacheKey::new(request);
 
         let cached_resources = match self.entries.get(&entry_key) {
@@ -1238,6 +1332,7 @@ impl<'a> CachedResourcesOrGuard<'a> {
             stale_while_revalidate,
             revalidating: StdArc::new(AtomicBool::new(false)),
             last_validated: SystemTime::now(),
+            last_use: AtomicU64::new(next_use()),
         };
 
         match self {

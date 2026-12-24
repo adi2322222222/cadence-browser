@@ -810,7 +810,7 @@ fn short_address(ui: &Ui, address: &Url, room: f32) -> String {
 
 /// The button for the JIT, and what it says about it.
 fn fast_scripts(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut Vec<Action>) {
-    let is_on = memory.contents().has_fast_scripts(site);
+    let is_on = memory.has_fast_scripts(site);
     let (name, icon) = if is_on {
         ("Faster scripts are on", dots::FULL_BOLT)
     } else {
@@ -826,14 +826,14 @@ fn fast_scripts(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut Vec<Acti
 }
 
 fn fast_scripts_choice(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut Vec<Action>) {
-    let is_on = memory.contents().has_fast_scripts(site);
+    let is_on = memory.has_fast_scripts(site);
     let title = if is_on { "on" } else { "off" };
     let title = format!("Faster scripts are {title} for {site}");
     ui.label(look::heading(title));
     ui.label(
-        "Games, editors and other heavy pages need them to run well, and some don't work without \
-         them. They also give an attacker more to work with, so turn them on only for sites you \
-         trust.",
+        "Heavy pages need them to run well, and some don't work without them. They also give an \
+         attacker more to work with, so they come on by themselves only for sites that you use \
+         often. For others, turn them on if you trust the site.",
     );
     if memory.contents().preset == Preset::Strict {
         ui.label("Strict protection keeps them off everywhere. You can change that in Settings.");
