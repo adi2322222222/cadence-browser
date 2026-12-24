@@ -4,13 +4,15 @@
 //! there. Clicks and keys go the same way as those of a person, and the rules for what a page may
 //! do after them are the same.
 
-use std::cell::RefCell;
 use std::fmt::Display;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+use image::codecs::png::PngEncoder;
+use image::imageops::{FilterType, resize};
+use image::{ExtendedColorType, ImageEncoder};
 use servo::{
-    Code, InputEvent, JSValue, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey,
+    Code, DevicePoint, InputEvent, JSValue, Key, KeyState, KeyboardEvent, Location, Modifiers,
+    MouseButton, MouseButtonAction, NamedKey,
 };
 
 use crate::Page;
@@ -21,8 +23,10 @@ const MOST_NUMBERS: u32 = 100_000;
 /// `reader.js` stops a bit earlier, but the page could answer in its place.
 const MOST_LETTERS: usize = 700_000;
 
-/// An answer that comes later.
-pub struct Later<T>(Rc<RefCell<Option<Result<T, NoAnswer>>>>);
+type Place<T> = Arc<Mutex<Option<Result<T, NoAnswer>>>>;
+
+/// An answer that comes later. Any thread can wait for it.
+pub struct Later<T>(Place<T>);
 
 /// The page can't answer, for example because it is gone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,14 +34,16 @@ pub struct NoAnswer;
 
 impl<T: 'static> Later<T> {
     pub(crate) fn new() -> (Self, impl FnOnce(Result<T, NoAnswer>) + 'static) {
-        let place = Rc::new(RefCell::new(None));
+        let place = Place::<T>::default();
         let answer = place.clone();
-        (Self(place), move |result| *answer.borrow_mut() = Some(result))
+        let answer =
+            move |result| *answer.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+        (Self(place), answer)
     }
 
     /// The answer, once it is there.
     pub fn take(&self) -> Option<Result<T, NoAnswer>> {
-        self.0.borrow_mut().take()
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 }
 
@@ -46,6 +52,15 @@ pub struct Reading {
     pub text: String,
     /// The first number that no element has yet.
     pub next: u32,
+}
+
+/// What is in sight of a page.
+pub struct Picture {
+    /// As a PNG file.
+    pub file: Vec<u8>,
+    pub size: (u32, u32),
+    /// How many pixels of the page one pixel of the picture shows.
+    pub scale: f32,
 }
 
 /// Why something can't be done, or what came of it. The first text says what it is, and the others
@@ -73,7 +88,22 @@ impl Page {
 
     /// Finds out where to click on an element, and scrolls there if `scrolls`.
     pub fn locate(&self, element: u32, scrolls: bool) -> Later<Reply> {
-        self.ask(format!("locate({element}, {scrolls})"), reply)
+        let pixels = f64::from(self.pixels());
+        self.ask(format!("locate({element}, {scrolls})"), move |answer| {
+            let mut reply = reply(answer)?;
+            reply.numbers.iter_mut().for_each(|number| *number *= pixels);
+            Some(reply)
+        })
+    }
+
+    /// Presses the main mouse button and lets it go, as often as `times` says.
+    pub fn click(&self, (x, y): (f32, f32), times: u32) {
+        self.agent_acted();
+        for _ in 0..times {
+            for action in [MouseButtonAction::Down, MouseButtonAction::Up] {
+                self.send_button(action, MouseButton::Primary, DevicePoint::new(x, y));
+            }
+        }
     }
 
     pub fn scroll_to(&self, element: u32) -> Later<Reply> {
@@ -99,17 +129,26 @@ impl Page {
         self.ask(format!("choose({element}, [{}])", options.join(", ")), reply)
     }
 
-    /// Takes a picture of what is in sight, as a PNG file. It waits for the pictures in the page.
-    pub fn picture(&self) -> Later<Vec<u8>> {
+    /// Takes a picture of what is in sight, and makes it smaller if it is larger than `most`. It
+    /// waits for the pictures in the page.
+    pub fn picture(&self, most: (u32, u32)) -> Later<Picture> {
         let (later, answer) = Later::new();
         self.view().take_screenshot(None, move |result| {
-            answer(result.map_err(|_| NoAnswer).and_then(|picture| {
-                let mut file = Vec::new();
+            answer(result.map_err(|_| NoAnswer).and_then(|mut picture| {
                 let (width, height) = picture.dimensions();
+                let scale = (width as f32 / most.0 as f32).max(height as f32 / most.1 as f32);
+                let scale = scale.max(1.0);
+                if scale > 1.0 {
+                    let smaller = |length: u32| ((length as f32 / scale).round() as u32).max(1);
+                    let (width, height) = (smaller(width), smaller(height));
+                    picture = resize(&picture, width, height, FilterType::Triangle);
+                }
+                let size = picture.dimensions();
+                let mut file = Vec::new();
                 PngEncoder::new(&mut file)
-                    .write_image(picture.as_raw(), width, height, ExtendedColorType::Rgba8)
+                    .write_image(picture.as_raw(), size.0, size.1, ExtendedColorType::Rgba8)
                     .map_err(|_| NoAnswer)?;
-                Ok(file)
+                Ok(Picture { file, size, scale })
             }));
         });
         later
@@ -120,11 +159,11 @@ impl Page {
     /// such a key.
     pub fn press(&self, key: &str) -> bool {
         let Some((key, modifiers)) = read_key(key) else { return false };
-        self.person_acted();
+        self.agent_acted();
         if modifiers.contains(Modifiers::CONTROL)
             && matches!(&key, Key::Character(letter) if letter.eq_ignore_ascii_case("v"))
         {
-            self.person_pasted();
+            self.agent_pasted();
         }
         for state in [KeyState::Down, KeyState::Up] {
             let (code, place) = (code(&key), Location::Standard);
@@ -156,7 +195,7 @@ impl Page {
     }
 
     fn write_letter(&self, letter: char) {
-        self.person_acted();
+        self.agent_acted();
         let key = Key::Character(letter.to_string());
         for state in [KeyState::Down, KeyState::Up] {
             let event = KeyboardEvent::new_without_event(

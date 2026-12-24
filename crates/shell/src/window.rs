@@ -26,6 +26,7 @@ use crate::chrome::{Action, Chrome, Sources, Zoom, wants_pointer};
 use crate::dialogs::{Dialogs, Purpose};
 use crate::downloads::{self, Downloads, State};
 use crate::errands::{Errands, Outcome};
+use crate::guest::Guests;
 use crate::icon::Icon;
 use crate::keeper::Keeper;
 use crate::left::{LeftTab, MOST_KEPT};
@@ -72,8 +73,8 @@ struct App {
 ///
 /// Fields are dropped in this order: pages have to go before the engine, and everything before
 /// the window they draw on.
-struct Browser {
-    tabs: Tabs<Tab>,
+pub struct Browser {
+    pub tabs: Tabs<Tab>,
     engine: Engine,
     /// The sites whose scripts may use the JIT, as the engine knows them.
     fast_sites: Vec<String>,
@@ -81,23 +82,26 @@ struct Browser {
     light: Light,
     ui: EguiGlow,
     surface: WindowSurface,
-    window: Window,
+    pub window: Window,
     /// The title that the window has now. Changing it is work for the whole desktop.
     title: String,
     /// The colours that the title bar has.
     #[cfg(windows)]
     title_bar: Option<crate::inks::Colours>,
-    /// Whether someone can see the window. If not, the page rests.
-    is_visible: bool,
+    /// Whether someone can see the window. If not, the page rests, unless an agent uses it.
+    pub is_visible: bool,
+    /// Whether the page in front goes on.
+    is_awake: bool,
     chrome: Chrome,
     /// All requests since the browser opened.
     session: RequestLog,
     downloads: Downloads,
     dialogs: Dialogs,
     errands: Errands,
-    memory: Memory,
+    pub memory: Memory,
     keeper: Keeper,
     updates: Updates,
+    pub guests: Guests,
     /// Whether the window closes as soon as possible.
     closes: bool,
     /// Whether a new version opens again once it is installed.
@@ -180,6 +184,7 @@ impl Browser {
             #[cfg(windows)]
             title_bar: None,
             is_visible: true,
+            is_awake: true,
             chrome: Chrome::default(),
             session: RequestLog::default(),
             downloads: Downloads::new(Box::new(Waker(proxy.clone()))),
@@ -188,6 +193,7 @@ impl Browser {
             memory,
             keeper: Keeper::new(),
             updates: Updates::new(Box::new(Waker(proxy.clone()))),
+            guests: Guests::new(proxy.clone(), folder),
             closes: false,
             starts_again: false,
             pointer: PhysicalPosition::default(),
@@ -213,10 +219,26 @@ impl Browser {
         self.tabs.front().filter(|tab| tab.shows_page())?.page.as_ref()
     }
 
+    /// Where the first tab like this is.
+    pub fn find_tab(&self, is_it: impl Fn(&Tab) -> bool) -> Option<usize> {
+        self.tabs.iter().position(is_it)
+    }
+
     /// Opens `url` in the tab in front.
     fn go_to(&mut self, url: Url) {
+        if let Some(tab) = self.tabs.front_mut() {
+            // Whoever goes somewhere else there wants the tab for themselves.
+            tab.take_back();
+        }
+        self.load(self.tabs.front_index(), url);
+        self.show_new_page();
+    }
+
+    /// Opens `url` in a tab.
+    pub fn load(&mut self, index: usize, url: Url) {
         let scale = self.window.scale_factor() as f32;
-        let Some(tab) = self.tabs.front_mut() else { return };
+        let is_front = index == self.tabs.front_index();
+        let Some(tab) = self.tabs.get_mut(index) else { return };
         tab.ask_for(url.clone());
         if let Some(page) = &tab.page {
             page.load(url);
@@ -224,11 +246,16 @@ impl Browser {
             let page = self.engine.open(url, &self.surface.pages(), scale);
             // Otherwise the page would see the size of the whole window first.
             page.resize(self.chrome.page_size(scale));
-            if self.is_visible {
-                page.show();
-            }
             tab.page = Some(page);
+            if is_front {
+                self.wake_front_page();
+            }
         }
+        self.request_redraw();
+    }
+
+    /// Gives the keyboard to the page that was just opened in front.
+    pub fn show_new_page(&mut self) {
         self.page_has_keyboard = true;
         // A new tab asks for the keyboard before it gets this page.
         self.chrome.stay_out_of_address();
@@ -243,7 +270,7 @@ impl Browser {
         }
     }
 
-    fn select_tab(&mut self, choose: impl FnOnce(&mut Tabs<Tab>)) {
+    pub fn select_tab(&mut self, choose: impl FnOnce(&mut Tabs<Tab>)) {
         self.leave_front_tab();
         choose(&mut self.tabs);
         // A start page is there only as long as someone looks at it.
@@ -267,7 +294,7 @@ impl Browser {
         }
     }
 
-    fn close_tab(&mut self, index: usize) {
+    pub fn close_tab(&mut self, index: usize) {
         let is_last = self.tabs.places().eq([index]);
         if is_last && self.tabs.get(index).is_some_and(|tab| !tab.is_start()) {
             // The window stays, and so does the space.
@@ -301,31 +328,47 @@ impl Browser {
                 tab.opened_by = left.opened_by;
                 tab.icon = left.icon;
             }
-        } else if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref()) {
-            if self.is_visible {
-                page.show();
-            }
-            self.page_has_keyboard = true;
         } else {
-            self.page_has_keyboard = false;
+            self.wake_front_page();
+        }
+        self.page_has_keyboard = self.tabs.front().is_some_and(|tab| tab.page.is_some());
+        if !self.page_has_keyboard {
             self.chrome.go_to_address();
         }
         self.request_redraw();
     }
 
-    /// Nobody can see a minimized window, so its page rests like one in another tab.
-    fn set_visible(&mut self, visible: bool) {
-        if std::mem::replace(&mut self.is_visible, visible) == visible {
+    /// Shows the page that just came to the front, unless it rests.
+    fn wake_front_page(&mut self) {
+        self.is_awake = self.is_visible || self.agent_needs_front();
+        if self.is_awake
+            && let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref())
+        {
+            page.show();
+        }
+    }
+
+    /// Lets the page in front go on or rest. Nobody can see a minimized window, so its page rests like
+    /// one in another tab, but an agent can still use it.
+    pub fn rouse(&mut self) {
+        let is_awake = self.is_visible || self.agent_needs_front();
+        if std::mem::replace(&mut self.is_awake, is_awake) == is_awake {
             return;
         }
         if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref()) {
-            if visible { page.show() } else { page.hide() }
+            if is_awake { page.show() } else { page.hide() }
         }
-        self.request_redraw();
+    }
+
+    fn set_visible(&mut self, visible: bool) {
+        if std::mem::replace(&mut self.is_visible, visible) != visible {
+            self.rouse();
+            self.request_redraw();
+        }
     }
 
     /// Draws the window soon, if someone can see it.
-    fn request_redraw(&self) {
+    pub fn request_redraw(&self) {
         if self.is_visible {
             self.window.request_redraw();
         }
@@ -554,6 +597,10 @@ impl Browser {
                 self.chrome.wants_to_close = false;
                 self.starts_again = false;
             }
+            Action::AgentAllow => self.answer_agent(true),
+            Action::AgentRefuse => self.answer_agent(false),
+            Action::AgentStop => self.stop_agent(),
+            Action::GoToAgent => self.go_to_agent(),
             Action::Update => {
                 self.starts_again = true;
                 self.may_close();
@@ -793,6 +840,7 @@ impl Browser {
 
     /// Lets Servo work and takes in what changed.
     fn update(&mut self) {
+        self.serve_guests();
         self.engine.work();
         if self.downloads.work() | self.updates.work() {
             self.request_redraw();
@@ -803,9 +851,15 @@ impl Browser {
             self.chrome.wants_to_close = false;
             self.closes = !self.downloads.has_failures();
         }
+        self.take_page_events();
+        self.rouse();
+    }
+
+    /// Takes in what happened in all pages.
+    pub fn take_page_events(&mut self) {
         let front = self.tabs.front_index();
-        let mut opened = Vec::new();
-        let mut closed = Vec::new();
+        // The menus and pickers of a page are for the one who opened them.
+        let works_in = self.guests.works_in();
         let mut redraw = false;
         let mut has_left = false;
         let mut has_new_visit = false;
@@ -815,11 +869,30 @@ impl Browser {
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             let events = tab.page.as_ref().map(Page::take_events).unwrap_or_default();
             for event in events {
+                if let Some(held) = &mut tab.agent {
+                    held.take_in(&event);
+                    if works_in == Some(held.id)
+                        && let PageEvent::Control(control) = &event
+                        && held.declines(control)
+                    {
+                        continue;
+                    }
+                }
                 // These two come all the time and matter only if someone can see them.
                 redraw |= !matches!(event, PageEvent::NewFrame | PageEvent::Requested { .. });
                 let has_moved = matches!(event, PageEvent::Changed | PageEvent::Loaded);
                 match event {
-                    PageEvent::NewFrame => redraw |= index == front,
+                    PageEvent::NewFrame => {
+                        redraw |= index == front;
+                        if index == front
+                            && self.is_awake
+                            && !self.is_visible
+                            && let Some(page) = &tab.page
+                        {
+                            // Nothing else draws it now, and it goes on only after that.
+                            page.paint();
+                        }
+                    }
                     PageEvent::Changed => tab.page_changed(),
                     PageEvent::Icon { address, icon } => {
                         tab.icon = icon.and_then(Icon::new);
@@ -859,8 +932,8 @@ impl Browser {
                         tab.crashed = true;
                         tab.controls.clear();
                     }
-                    PageEvent::Opened(page) => opened.push(page),
-                    PageEvent::Closed => closed.push(index),
+                    PageEvent::Opened(page) => tab.opened.push(page),
+                    PageEvent::Closed => tab.closes = true,
                     PageEvent::Control(Control::InputMethod(field)) => {
                         if index == front {
                             let place = field.position();
@@ -881,7 +954,11 @@ impl Browser {
                     PageEvent::Control(Control::FilePicker(wanted)) if index == front => {
                         picker = Some((wanted, tab.address()));
                     }
-                    PageEvent::FullScreen(is_full) if index == front => {
+                    // An agent has no use for that, and the person would wonder what happened.
+                    PageEvent::FullScreen(is_full)
+                        if index == front
+                            && works_in.is_none_or(|id| tab.held_as() != Some(id)) =>
+                    {
                         fills_screen = Some((is_full, tab.address()));
                     }
                     PageEvent::FullScreen(_) => {
@@ -929,20 +1006,25 @@ impl Browser {
             self.stop_finding();
             self.leave_full_page();
         }
-        for index in closed.into_iter().rev() {
-            self.close_tab(index);
-        }
-        // Someone who opens a link this way wants to stay where they are for now.
-        let stays = self.modifiers.control_key() || self.used_middle_button;
-        for page in opened {
-            if stays {
+        // Each of these moves other tabs.
+        while let Some(index) = self.find_tab(|tab| !tab.opened.is_empty()) {
+            let page = self.tabs.get_mut(index).map(|tab| tab.opened.remove(0));
+            let Some(page) = page.and_then(|page| self.agent_follows(index, page)) else {
+                continue;
+            };
+            // Someone who opens a link this way wants to stay where they are for now.
+            if self.modifiers.control_key() || self.used_middle_button {
                 page.resize(self.chrome.page_size(self.window.scale_factor() as f32));
                 page.hide();
-                self.tabs.open_behind(Tab::with_page(page));
+                self.tabs.open_behind(index, Tab::with_page(page));
                 self.request_redraw();
             } else {
                 self.select_tab(|tabs| tabs.open(Tab::with_page(page)));
             }
+        }
+        while let Some(index) = self.find_tab(|tab| tab.closes) {
+            self.agent_leaves(index);
+            self.close_tab(index);
         }
         if redraw {
             self.request_redraw();
@@ -976,6 +1058,7 @@ impl Browser {
             downloads: &self.downloads,
             updates: &self.updates,
             keeper: &self.keeper,
+            sight: self.guests.sight(self.tabs.front()),
             copy_page: &|| self.surface.copy_page(),
         };
         self.ui.run(&self.window, |root| {
@@ -1041,6 +1124,14 @@ impl Browser {
     }
 
     fn window_event(&mut self, event: &WindowEvent) {
+        if matches!(
+            event,
+            WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::KeyboardInput { is_synthetic: false, .. }
+        ) {
+            self.guests.person_acted();
+        }
         match event {
             WindowEvent::RedrawRequested => return self.draw(),
             // Windows gives a minimized window no size. Other systems say that it is covered.
@@ -1053,6 +1144,7 @@ impl Browser {
                 self.request_redraw();
             }
             WindowEvent::Occluded(covered) => self.set_visible(!covered),
+            WindowEvent::Focused(true) => self.guests.show_door(),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let pages = self.tabs.iter().filter_map(|tab| tab.page.as_ref());
                 pages.for_each(|page| page.set_scale(*scale_factor as f32));
@@ -1074,6 +1166,9 @@ impl Browser {
                 self.with_page(Page::pointer_left);
             }
             WindowEvent::MouseInput { state, button, .. } if self.mouse_button(*button, *state) => {
+                return;
+            }
+            WindowEvent::MouseWheel { .. } if self.is_over_page() && self.agent_has_hands() => {
                 return;
             }
             WindowEvent::MouseWheel { delta, .. }
@@ -1125,15 +1220,17 @@ impl Browser {
 
     fn is_typing_in_page(&self) -> bool {
         let covered = self.tabs.front().is_some_and(|tab| !tab.controls.is_empty());
-        self.page_has_keyboard && self.page().is_some() && !covered
+        self.page_has_keyboard && self.page().is_some() && !covered && !self.agent_has_hands()
     }
 
     fn move_pointer(&mut self) {
-        let over_page = self.is_over_page() || self.pressed_on_page.is_some();
+        // While an agent points at something, that is where the pointer of the page has to stay.
+        let is_taken = self.agent_has_hands();
+        let over_page = self.is_over_page() && !is_taken || self.pressed_on_page.is_some();
         let place = self.place_in_page();
         if over_page {
             self.with_page(|page| page.pointer_moved(place));
-        } else if self.pointer_on_page {
+        } else if self.pointer_on_page && !is_taken {
             self.with_page(Page::pointer_left);
         }
         if over_page != self.pointer_on_page {
@@ -1148,6 +1245,8 @@ impl Browser {
             (MouseButton::Back, ElementState::Pressed) => self.act(Action::Back),
             (MouseButton::Forward, ElementState::Pressed) => self.act(Action::Forward),
             (MouseButton::Back | MouseButton::Forward, ElementState::Released) => {}
+            // Two who use the same pointer would only confuse the page.
+            (_, ElementState::Pressed) if self.is_over_page() && self.agent_has_hands() => {}
             (_, ElementState::Pressed) if self.is_over_page() => {
                 self.pressed_on_page = Some(button);
                 self.used_middle_button = button == MouseButton::Middle;

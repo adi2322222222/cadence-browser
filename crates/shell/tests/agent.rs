@@ -1,4 +1,7 @@
-//! Uses the finished browser the way an AI agent does.
+//! Uses the finished browser the way an AI agent does: in the window that a person has open.
+//!
+//! Without a screen there is no window, so on Linux without one these tests do nothing. `xvfb-run`
+//! makes a screen that nobody sees.
 
 mod common;
 
@@ -10,14 +13,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
-use common::{Site, answer, header, page, path, redirect};
+use common::{Site, answer, end, header, page, path, processes, redirect};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const TIME_LIMIT: Duration = Duration::from_secs(50);
 
 struct Agent {
-    browser: Child,
+    /// The program that the AI program starts.
+    bridge: Child,
+    /// The browser of the person.
+    window: Child,
     input: Option<ChildStdin>,
     lines: Receiver<String>,
     calls: u32,
@@ -50,25 +56,40 @@ impl Reply {
     }
 }
 
-impl Agent {
-    fn start(arguments: &[&str]) -> Self {
-        Self::start_with(arguments, &json!({ "watched": false }))
-    }
-
-    /// Starts it as if the person had chosen this in the settings.
-    fn start_with(arguments: &[&str], rights: &Value) -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        allow(&folder, rights);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_hedgewren"));
-        command.arg("--agent").args(arguments);
-        for name in ["TMPDIR", "TMP", "TEMP"] {
-            command.env(name, folder.path());
+/// Gives up if there is no screen.
+macro_rules! agent {
+    ($($argument:expr),*) => {
+        match Agent::start($($argument),*) {
+            Some(agent) => agent,
+            None => return,
         }
-        command.env("HEDGEWREN_FOLDER", folder.path());
-        command.env_remove("https_proxy").env_remove("HTTPS_PROXY");
-        let mut browser =
-            command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("it starts");
-        let output = BufReader::new(browser.stdout.take().unwrap());
+    };
+}
+
+impl Agent {
+    /// Opens a window with this page, or with the start page, as if the person had chosen `rights` in
+    /// the settings. Then it starts an agent. Returns nothing if there is no screen.
+    fn start(rights: &Value, address: Option<&str>) -> Option<Self> {
+        let has_screen =
+            ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|name| env::var_os(name).is_some());
+        if cfg!(not(windows)) && !has_screen {
+            println!("not tested, because there is no screen");
+            return None;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let mut all = json!({ "asks": false, "home": true });
+        all.as_object_mut().unwrap().extend(rights.as_object().unwrap().clone());
+        allow(&folder, &all);
+        let window = browser(&folder).args(address).spawn().expect("it starts");
+        let start = Instant::now();
+        while !folder.path().join("door").exists() {
+            assert!(start.elapsed() < TIME_LIMIT, "the window doesn't open");
+            thread::sleep(Duration::from_millis(100));
+        }
+        let mut command = browser(&folder);
+        command.arg("--agent").stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut bridge = command.spawn().expect("it starts");
+        let output = BufReader::new(bridge.stdout.take().unwrap());
         let (sender, lines) = channel();
         thread::spawn(move || {
             for line in output.lines().map_while(Result::ok) {
@@ -76,8 +97,8 @@ impl Agent {
                 let _ = sender.send(line);
             }
         });
-        let input = browser.stdin.take();
-        Self { browser, input, lines, calls: 0, tab: Value::Null, folder }
+        let input = bridge.stdin.take();
+        Some(Self { bridge, window, input, lines, calls: 0, tab: Value::Null, folder })
     }
 
     fn say(&mut self, message: &Value) {
@@ -86,7 +107,7 @@ impl Agent {
 
     fn begin(&mut self, tool: &str, mut arguments: Value) -> u32 {
         self.calls += 1;
-        if arguments.get("tab").is_none() {
+        if arguments.get("tab").is_none() && tool != "read_open_page" {
             arguments["tab"] = self.tab.clone();
         }
         let parameters = json!({ "name": tool, "arguments": arguments });
@@ -124,18 +145,33 @@ impl Agent {
         reply
     }
 
-    /// Opens a page in a new tab, and goes on in the old one.
-    fn open_apart(&mut self, address: &str) -> Reply {
-        self.call("open_page", json!({ "address": address, "tab": null }))
-    }
-
-    /// Closes the line and returns how long the browser took to end.
+    /// Closes the line and returns how long the bridge took to end.
     fn leave(mut self) -> Duration {
+        let bridge = self.bridge.id();
+        let opened = processes(bridge).into_iter().filter(|program| program.id != bridge);
+        let opened: Vec<_> = opened.map(|window| window.id).collect();
         let start = Instant::now();
         drop(self.input.take());
-        assert!(self.browser.wait().unwrap().success());
-        start.elapsed()
+        assert!(self.bridge.wait().unwrap().success());
+        let time = start.elapsed();
+        for window in opened {
+            let programs = processes(window);
+            assert!(!programs.is_empty(), "a window that the agent opened belongs to the person");
+            programs.iter().for_each(|program| end(program.id));
+        }
+        time
     }
+}
+
+/// The browser with a place of its own for everything.
+fn browser(folder: &TempDir) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hedgewren"));
+    for name in ["TMPDIR", "TMP", "TEMP"] {
+        command.env(name, folder.path());
+    }
+    command.env("HEDGEWREN_FOLDER", folder.path());
+    command.env_remove("https_proxy").env_remove("HTTPS_PROXY");
+    command
 }
 
 /// Does what the settings do. The names are the ones in `rights.rs`.
@@ -147,8 +183,14 @@ fn allow(folder: &TempDir, rights: &Value) {
 
 impl Drop for Agent {
     fn drop(&mut self) {
-        let _ = self.browser.kill();
-        let _ = self.browser.wait();
+        // The bridge may have opened a window too.
+        let windows = [&self.window, &self.bridge].map(|program| processes(program.id()));
+        let mut others: Vec<_> = windows.iter().flatten().map(|program| program.id).collect();
+        let pages: Vec<_> = others.iter().flat_map(|id| processes(*id)).collect();
+        others.extend(pages.iter().map(|page| page.id));
+        others.into_iter().for_each(end);
+        let _ = self.bridge.wait();
+        let _ = self.window.wait();
     }
 }
 
@@ -166,7 +208,7 @@ fn an_agent_can_fill_in_a_form() {
         "/" => page(form),
         path => page(&format!("<title>Thanks</title><p>You asked for {path}</p>")),
     });
-    let mut agent = Agent::start(&["--allow-local"]);
+    let mut agent = agent!(&json!({}), None);
     let form = agent.open(&site.address());
     assert!(form.text.contains("# Order") && !form.text.contains("Nobody"), "{}", form.text);
 
@@ -208,7 +250,7 @@ fn a_page_cannot_speak_to_the_agent_directly() {
         </script>",
         json!(fake)
     ));
-    let mut agent = Agent::start(&["--allow-local"]);
+    let mut agent = agent!(&json!({}), None);
     // `end` fails if any other line comes first.
     let opened = agent.open(&site.address());
     assert!(opened.text.contains("answer_message"), "{}", opened.text);
@@ -229,7 +271,7 @@ fn agents_stay_away_from_the_persons_own_devices() {
             let _ = sender.send(());
         }
     });
-    let mut agent = Agent::start(&[]);
+    let mut agent = agent!(&json!({ "home": false }), None);
     let mut hosts = vec!["127.0.0.1", "localhost", "[::1]"];
     // The name has to be in the computer's own list of hosts, as in `pages.rs`.
     let name = "nas.hedgewren.example";
@@ -259,7 +301,7 @@ fn an_agent_can_use_tabs_messages_and_files() {
         "/away" => redirect("302 Found", "/new"),
         _ => page("<title>Second</title>new page"),
     });
-    let mut agent = Agent::start(&["--allow-local"]);
+    let mut agent = agent!(&json!({}), None);
     let start = agent.open(&site.address());
     let waited = agent.call("wait_for", json!({ "text": "Finally" }));
     assert!(waited.text.contains("finally here") && !waited.failed, "{}", waited.text);
@@ -271,7 +313,7 @@ fn an_agent_can_use_tabs_messages_and_files() {
 
     let file = agent.call("click", json!({ "ref": start.reference("File") }));
     assert!(file.text.contains("[file: a.txt]"), "{}", file.text);
-    assert!(file.text.contains("doesn't save files"), "{}", file.text);
+    assert!(file.text.contains("asks the person whether to save it"), "{}", file.text);
 
     let opened = agent.call("click", json!({ "ref": start.reference("Open") }));
     assert!(opened.text.contains("new page") && opened.text.contains("This is a new tab"));
@@ -287,40 +329,38 @@ fn an_agent_can_use_tabs_messages_and_files() {
     assert!(agent.call("take_screenshot", json!({})).has_picture);
 }
 
-/// One program can use the same browser for several tasks at once.
 #[test]
-fn tasks_dont_get_into_each_others_way() {
-    let close = "<button onclick='window.close()'>Close</button>";
+fn an_agent_stays_in_its_tab() {
     let site = Site::answering(move |request| match path(request) {
-        "/window" => page(close),
+        "/window" => page("<button onclick='window.close()'>Close</button>"),
         path => page(&format!(
             "<p>This is {path}</p><button onclick=\"window.open('/window')\">Open</button>"
         )),
     });
-    let mut agent = Agent::start(&["--allow-local"]);
+    let mut agent = agent!(&json!({}), None);
     // Without a tab, the browser doesn't guess.
     assert!(agent.call("read_page", json!({})).text.contains("tab is missing"));
-    let one = agent.open_apart(&format!("{}one", site.address()));
-    let two = agent.open_apart(&format!("{}two", site.address()));
+    let open = |path: &str| json!({ "address": format!("{}{path}", site.address()), "tab": null });
+    let one = agent.call("open_page", open("one"));
+    let two = agent.call("open_page", open("two"));
+    assert_eq!(one.tab(), two.tab());
     let read = |tab: &Reply| json!({ "tab": tab.tab() });
     let again = agent.call("read_page", read(&one));
-    assert!(again.text.contains("/one") && !again.text.contains("/two"), "{}", again.text);
-    let wrong = agent.call("click", json!({ "tab": two.tab(), "ref": one.reference("Open") }));
-    assert!(wrong.failed && wrong.text.contains("not in this page"), "{}", wrong.text);
+    assert!(again.text.contains("/two") && !again.text.contains("/one"), "{}", again.text);
 
-    // A window that closes itself leads back to the page that it came from, not to another task.
-    let click = json!({ "tab": one.tab(), "ref": one.reference("Open") });
+    // A window that closes itself leads back to the page that it came from.
+    let click = json!({ "tab": two.tab(), "ref": two.reference("Open") });
     let window = agent.call("click", click);
     let click = json!({ "tab": window.tab(), "ref": window.reference("Close") });
     let back = agent.call("click", click);
-    assert!(back.tab() == one.tab() && back.text.contains("closed itself"), "{}", back.text);
+    assert!(back.tab() == two.tab() && back.text.contains("closed itself"), "{}", back.text);
 
-    // Tabs that everybody forgot make place for new ones.
-    for number in 0..9 {
-        assert!(!agent.open_apart(&format!("{}{number}", site.address())).failed);
-        assert!(agent.call("read_page", read(&two)).text.contains("/two"));
-    }
-    assert!(agent.call("read_page", read(&one)).text.contains("is not open"));
+    // The tab of the person stays, but the agent has to begin again there.
+    let closed = agent.call("close_tab", read(&two));
+    assert!(closed.text.contains("belongs to the person"), "{}", closed.text);
+    assert!(agent.call("read_page", read(&two)).text.contains("is not open"));
+    let front = agent.call("read_open_page", json!({}));
+    assert!(front.text.contains("/two") && front.tab() != two.tab(), "{}", front.text);
 }
 
 #[test]
@@ -340,7 +380,7 @@ fn an_agent_knows_what_nobody_sees() {
         <table><tr><td>Map<td><iframe src='data:text/html,secret'></iframe></table>
 ",
     );
-    let mut agent = Agent::start(&["--allow-local"]);
+    let mut agent = agent!(&json!({}), None);
     let start = agent.open(&site.address());
     let count = |text: &str| start.text.matches(text).count();
     assert!(count("[invisible: Trap]") == 1 && count("Inner trap") == 1, "{}", start.text);
@@ -359,10 +399,31 @@ fn an_agent_knows_what_nobody_sees() {
 }
 
 /// Text that never ends would cost the browser a lot of memory.
+/// pypi.org has such a page. Servo goes through all of it for each label of each field.
+#[test]
+fn an_agent_can_read_a_page_with_many_fields() {
+    let boxes: String = (0..900)
+        .map(|number| {
+            format!(
+                "<p><input type=checkbox id=box{number}><label for=box{number}>Topic {number} of \
+                 <i>many</i></label></p>"
+            )
+        })
+        .collect();
+    let site = Site::new(format!("<title>Topics</title>{boxes}"));
+    let mut agent = agent!(&json!({}), None);
+    let topics = agent.open(&site.address());
+    assert!(topics.text.contains("of 900."), "{}", topics.text);
+    let found = agent.call("find_in_page", json!({ "text": "Topic 899" }));
+    let last =
+        agent.call("click", json!({ "ref": found.reference("checkbox: Topic 899 of many") }));
+    assert!(last.text.contains("checked"), "{}", last.text);
+}
+
 #[test]
 fn an_agent_doesnt_read_endless_text() {
     let site = Site::new("<p id=out></p><script>out.textContent = 'word '.repeat(200000)</script>");
-    let mut agent = Agent::start(&["--allow-local"]);
+    let mut agent = agent!(&json!({}), None);
     let start = agent.open(&site.address());
     assert!(start.text.contains(" of 601."), "{}", start.text);
     let end = agent.call("read_page", json!({ "from_line": 601 }));
@@ -387,7 +448,7 @@ fn an_agent_doesnt_send_something_else() {
         path => page(&format!("You sent {path}")),
     }
     });
-    let mut agent = Agent::start(&["--allow-local"]);
+    let mut agent = agent!(&json!({}), None);
     let start = agent.open(&site.address());
     for (title, text) in
         [("Secret", "new-one"), ("Secret", "new"), ("Small", "abcdef"), ("Restless", "a")]
@@ -415,7 +476,7 @@ fn an_agent_doesnt_send_something_else() {
 #[test]
 fn a_tab_in_a_text_stays_in_its_field() {
     let site = Site::new("<textarea title=one></textarea><input title=two>");
-    let mut agent = Agent::start(&["--allow-local"]);
+    let mut agent = agent!(&json!({}), None);
     let start = agent.open(&site.address());
     for (title, text) in [("one", "a\tb\nc"), ("two", "d\te")] {
         let typed = json!({ "ref": start.reference(title), "text": text });
@@ -436,7 +497,7 @@ fn a_tab_in_a_text_stays_in_its_field() {
 #[test]
 fn copied_text_stays_in_the_browser() {
     let site = Site::new("<input title=one value='some text'><input title=two>");
-    let mut agent = Agent::start(&["--allow-local"]);
+    let mut agent = agent!(&json!({}), None);
     let start = agent.open(&site.address());
     let mut focus = |title: &str, text: &str, keys: &[&str]| {
         let field = json!({ "ref": start.reference(title), "text": text, "append": true });
@@ -461,7 +522,7 @@ fn a_page_that_hangs_or_lies_does_no_harm() {
         ),
         _ => page("fine"),
     });
-    let mut agent = Agent::start(&["--allow-local"]);
+    let mut agent = agent!(&json!({}), None);
     let hang = agent.open(&format!("{}hang", site.address()));
     let hung = agent.call("click", json!({ "ref": hang.reference("Hang") }));
     assert!(hung.failed && hung.text.contains("doesn't answer"), "{}", hung.text);
@@ -474,7 +535,7 @@ fn a_page_that_hangs_or_lies_does_no_harm() {
 #[test]
 fn an_agent_can_change_its_mind() {
     let site = Site::new("fine");
-    let mut agent = Agent::start(&["--allow-local"]);
+    let mut agent = agent!(&json!({}), None);
     agent.open(&site.address());
     let start = Instant::now();
     let call = agent.begin("wait_for", json!({ "seconds": 30 }));
@@ -487,29 +548,51 @@ fn an_agent_can_change_its_mind() {
     assert!(start.elapsed() < Duration::from_secs(20));
 }
 
+/// The page of the person is the one that the agent goes on with, together with its sign-in.
 #[test]
-fn nobody_can_tell_what_the_person_did() {
+fn an_agent_goes_on_where_the_person_is() {
     let site = Site::answering(|request| {
         let cookies = header(request, "Cookie").to_owned();
-        answer(&["Content-Type: text/html", "Set-Cookie: a=b"], &format!("cookies: ({cookies})"))
+        let page = format!("cookies: ({cookies}) <input title=Name>");
+        answer(&["Content-Type: text/html", "Set-Cookie: a=b"], &page)
     });
-    for _ in 0..2 {
-        let mut agent = Agent::start(&["--allow-local"]);
-        assert!(agent.open(&site.address()).text.contains("cookies: ()"));
-        assert!(agent.open(&site.address()).text.contains("cookies: (a=b)"));
-        agent.leave();
-    }
+    let mut agent = agent!(&json!({}), Some(&site.address()));
+    let start = Instant::now();
+    let read = loop {
+        let read = agent.call("read_open_page", json!({}));
+        if !read.failed || start.elapsed() > TIME_LIMIT {
+            break read;
+        }
+    };
+    assert!(read.text.contains("cookies: ()"), "{}", read.text);
+    agent.tab = read.tab();
+    let name = json!({ "ref": read.reference("Name"), "text": "Ada" });
+    assert!(agent.call("type_text", name).text.contains("Name = \"Ada\""));
+    let again = agent.call("open_page", json!({ "address": site.address(), "tab": null }));
+    assert!(again.text.contains("cookies: (a=b)"), "{}", again.text);
+    assert_eq!(again.tab(), read.tab());
+}
+
+#[test]
+fn an_agent_has_to_ask_first() {
+    let site = Site::new("fine");
+    let mut agent = agent!(&json!({ "asks": true }), None);
+    let start = Instant::now();
+    let refused = agent.open(&site.address());
+    assert!(refused.failed && refused.text.contains("press Allow"), "{}", refused.text);
+    assert!(start.elapsed() > Duration::from_secs(20));
+    assert!(site.requests.try_recv().is_err());
 }
 
 #[test]
 fn the_person_decides_what_agents_may_do() {
     let site = Site::new("<button onclick='document.title = 1'>Buy</button><p>fine</p>");
     let rights = |change: Value| {
-        let mut rights = json!({ "watched": false, "home": true });
+        let mut rights = json!({ "asks": false, "home": true });
         rights.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
         rights
     };
-    let mut agent = Agent::start_with(&[], &rights(json!({ "acts": false })));
+    let mut agent = agent!(&json!({ "acts": false }), None);
     let opened = agent.open(&site.address());
     assert!(opened.text.contains("fine"), "{}", opened.text);
     let buy = json!({ "ref": opened.reference("Buy") });
@@ -538,32 +621,45 @@ fn the_person_decides_what_agents_may_do() {
     assert!(agent.open(&site.address()).text.contains("fine"));
     allow(&agent.folder, &rights(json!({ "home": false })));
     assert!(agent.call("read_page", json!({})).text.contains("is not open"));
-    let refused = agent.open_apart(&site.address());
-    assert!(refused.failed && refused.text.contains("under Agent"), "{}", refused.text);
+    agent.tab = Value::Null;
+    // The page is still there for the person, but the agent can't get at it any more.
+    for refused in [agent.open(&site.address()), agent.call("read_open_page", json!({}))] {
+        assert!(refused.failed && refused.text.contains("under Agent"), "{}", refused.text);
+    }
 }
 
-/// Without a screen there is no window. Then this only shows that the agent can work without one.
 #[test]
-fn the_person_can_watch_and_stop_an_agent() {
-    let site = Site::new("<button onclick='this.textContent = `Sold`'>Buy</button>");
-    let mut agent = Agent::start_with(&["--allow-local"], &json!({ "watched": true }));
-    let opened = agent.open(&site.address());
-    let sold = agent.call("click", json!({ "ref": opened.reference("Buy") }));
-    assert!(sold.text.contains("Sold"), "{}", sold.text);
-    // The size of the window has nothing to do with the page.
-    assert!(agent.call("take_screenshot", json!({})).has_picture);
-    #[cfg(windows)]
-    {
-        let id = agent.browser.id();
-        let script = format!("if (-not (Get-Process -Id {id}).CloseMainWindow()) {{ exit 1 }}");
-        let closed = Command::new("powershell").args(["-NoProfile", "-Command", &script]).status();
-        assert!(closed.unwrap().success(), "there is no window");
-        thread::sleep(Duration::from_secs(1));
-        let stopped = agent.call("read_page", json!({}));
-        assert!(stopped.failed && stopped.text.contains("stopped you"), "{}", stopped.text);
-        // The person may ask it to go on.
-        agent.tab = Value::Null;
-        assert!(agent.open(&site.address()).text.contains("Buy"));
-    }
+fn an_agent_stops_with_the_window_and_can_open_it_again() {
+    let site = Site::new("fine");
+    let mut agent = agent!(&json!({}), None);
+    agent.open(&site.address());
+    let call = agent.begin("wait_for", json!({ "seconds": 30 }));
+    thread::sleep(Duration::from_secs(1));
+    agent.window.kill().unwrap();
+    agent.window.wait().unwrap();
+    assert!(agent.end(call).text.contains("closed the browser"));
+    agent.tab = Value::Null;
+    // One more time, in case the agent didn't take that seriously.
+    assert!(agent.open(&site.address()).text.contains("closed the browser"));
+    assert!(agent.open(&site.address()).text.contains("fine"));
     assert!(agent.leave() < Duration::from_secs(10));
+}
+
+/// Only one agent can use the browser at a time.
+#[test]
+fn agents_wait_for_each_other() {
+    let site = Site::new("fine");
+    let mut one = agent!(&json!({}), None);
+    one.open(&site.address());
+    let mut command = browser(&one.folder);
+    let mut two =
+        command.arg("--agent").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let call = json!({ "name": "read_open_page" });
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call });
+    writeln!(two.stdin.as_mut().unwrap(), "{call}").unwrap();
+    let mut answer = String::new();
+    BufReader::new(two.stdout.as_mut().unwrap()).read_line(&mut answer).unwrap();
+    assert!(answer.contains("only one agent"), "{answer}");
+    drop(two.stdin.take());
+    two.wait().unwrap();
 }

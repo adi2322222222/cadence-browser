@@ -53,20 +53,26 @@ try {
     if ($page.ExitCode -ne 0) { throw "The installed browser can't open a page." }
     "ok: it opens a page without Microsoft's runtime in Windows"
 
-    # An AI program keeps its Hedgewren running, also during an update.
+    # An AI program keeps its end of the door running, also during an update.
+    '{"asks":false}' | Set-Content "$env:LOCALAPPDATA\$Name\agent"
     $start = [Diagnostics.ProcessStartInfo]::new($installed, "--agent")
     $start.UseShellExecute = $false
     $start.RedirectStandardInput = $start.RedirectStandardOutput = $true
     $agent = [Diagnostics.Process]::Start($start)
     function Open-WithAgent([string]$Address) {
-        $agent.StandardInput.WriteLine((@{ jsonrpc = "2.0"; id = 1; method = "tools/call"; params = @{ name = "open_page"; arguments = @{ address = $Address; tab = $null } } } | ConvertTo-Json -Compress -Depth 5))
+        $agent.StandardInput.WriteLine((@{ jsonrpc = "2.0"; id = 1; method = "tools/call"; params = @{ name = "open_page"; arguments = @{ address = $Address } } } | ConvertTo-Json -Compress -Depth 5))
         $answer = $agent.StandardOutput.ReadLineAsync()
         if (-not $answer.Wait(60000)) { throw "The agent got no answer." }
-        if ($answer.Result -notlike '*"isError":false*') { throw "The agent got: $($answer.Result)" }
+        $answer.Result
     }
-    Open-WithAgent "https://www.rust-lang.org/"
-    $aside = Join-Path (Split-Path $installed) earlier-1
+    $answer = Open-WithAgent "https://www.rust-lang.org/"
+    Show-Screen agent
+    if ($answer -notlike '*"isError":false*') { throw "The agent got: $answer" }
+    $browser.Refresh()
+    if ($browser.MainWindowTitle -notlike "*Rust*") { throw "The window shows '$($browser.MainWindowTitle)' and not the page of the agent." }
+    "ok: an agent works in the window that is open"
 
+    $aside = Join-Path (Split-Path $installed) earlier-1
     $update = Start-Process $Setup "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait -PassThru
     if ($update.ExitCode -eq 0 -or (Test-Path $aside)) { throw "An update changed the browser under an open window." }
     "ok: an update waits for the window"
@@ -77,12 +83,21 @@ try {
     $update = Start-Process $Setup "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait -PassThru
     if ($update.ExitCode -ne 0) { throw "The update ended with $($update.ExitCode)." }
     if (-not (Test-Path $installed) -or -not (Test-Path "$aside\hedgewren.exe")) { throw "The update didn't move the version of the agent aside." }
-    Open-WithAgent "https://www.wikipedia.org/"
-    $pages = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($agent.Id) and Name='hedgewren.exe'")
-    if ($pages.ExecutablePath -notcontains "$aside\hedgewren.exe") { throw "The agent's pages are in $($pages.ExecutablePath)." }
+    "ok: an update goes in while an AI program is open"
+
+    # Soon after the person closed the window, the agent only learns that. If it goes on, a new one opens.
+    $answer = Open-WithAgent "https://www.wikipedia.org/"
+    if ($answer -like "*closed the browser*") { $answer = Open-WithAgent "https://www.wikipedia.org/" }
+    Show-Screen agent-again
+    if ($answer -notlike '*"isError":false*') { throw "The agent got: $answer" }
+    $browser = Get-Process hedgewren | Where-Object MainWindowTitle | Select-Object -First 1
+    if ($browser.Path -ne $installed) { throw "The agent opened '$($browser.Path)'." }
     $agent.StandardInput.Close()
-    if (-not $agent.WaitForExit(20000)) { throw "The agent's browser didn't end." }
-    "ok: an update goes in while an agent is at work, and the agent goes on"
+    if (-not $agent.WaitForExit(20000)) { throw "The program of the agent didn't end." }
+    if ($browser.HasExited) { throw "The window closed together with the program of the agent." }
+    [void]$browser.CloseMainWindow()
+    if (-not $browser.WaitForExit(20000)) { throw "The browser didn't close." }
+    "ok: an agent opens the new version, and the window stays when the agent leaves"
 
     # Windows' virus scanner often reads the program for some seconds after it ended.
     $reader = [IO.File]::Open($installed, "Open", "Read", "ReadWrite, Delete")

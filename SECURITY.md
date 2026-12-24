@@ -22,7 +22,7 @@ Only the newest version gets fixes.
 - A page that reads or changes something of another website, of your computer or of the browser.
 - A way out of the sandbox, or something in it that should be locked and isn't.
 - A blocked tracker that gets through, a cookie that goes where it shouldn't, or something that is still on the disk after closing.
-- A page that speaks to an AI agent as if it were Hedgewren, or an agent that gets at something of the person. An AI that believes the text of a page is a known limit.
+- A page that speaks to an AI agent as if it were Hedgewren, an agent that starts without a yes although it should ask, or one that gets at another tab, the bookmarks, the history or the clipboard of the person. An AI that believes the text of a page is a known limit.
 - An update that isn't ours and gets installed.
 
 [What Hedgewren can't do](docs/LIMITS.md) lists what we know already. If you can make one of those worse than it says there, we want to hear about it.

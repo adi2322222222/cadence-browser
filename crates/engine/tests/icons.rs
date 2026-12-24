@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use std::{env, thread};
 
 use hedgewren_core::{Url, Verdict};
-use hedgewren_engine::{Engine, EventLoopWaker, ICON_SIZE, Later, Page, PageEvent, Surface};
+use hedgewren_engine::{Engine, EventLoopWaker, ICON_SIZE, Page, PageEvent, Surface};
 use winit::dpi::PhysicalSize;
 
 const TIME_LIMIT: Duration = Duration::from_secs(50);
@@ -61,11 +61,11 @@ fn main() {
 
     let start = Instant::now();
     loop {
-        let later: Later<Vec<u8>> = page.picture();
+        let later = page.picture((1280, 800));
         let picture = loop {
             page.paint();
             if let Some(picture) = later.take() {
-                break image::load_from_memory(&picture.unwrap()).unwrap().into_rgba8();
+                break image::load_from_memory(&picture.unwrap().file).unwrap().into_rgba8();
             }
             work("picture", start);
         };

@@ -19,13 +19,13 @@ use winit::event::{ElementState, Ime, KeyEvent, MouseButton};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::CursorIcon;
 
+use crate::Surface;
 use crate::clipboard::PageClipboard;
 use crate::find::{Finder, Found};
 use crate::helper::file_in;
 use crate::icon::shrink;
 use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
 use crate::requests::{Outcome, Rules, answer, kind, without_codes};
-use crate::{Picture, Surface};
 
 /// How long after a click or key press a page may open another tab. Without a limit, any page
 /// could open one at any time. The web's own rules use the same five seconds.
@@ -270,16 +270,9 @@ impl Page {
         self.surface.present();
     }
 
-    /// Draws the page and returns the picture, to show it somewhere else.
-    pub fn paint_and_copy(&self) -> Option<Picture> {
-        self.surface.make_current().ok()?;
-        self.listener.has_new_picture.set(false);
-        self.is_outdated.set(false);
-        self.view.paint();
-        // Afterwards, the picture is out of reach.
-        let picture = Picture::read(&*self.surface);
-        self.surface.present();
-        picture
+    pub fn size(&self) -> PhysicalSize<u32> {
+        let size = self.view.size();
+        PhysicalSize::new(size.width as u32, size.height as u32)
     }
 
     pub fn resize(&self, size: PhysicalSize<u32>) {
@@ -337,9 +330,17 @@ impl Page {
             MouseButton::Other(number) => servo::MouseButton::Other(number),
         };
         self.person_acted();
-        let point = DevicePoint::new(x, y);
+        self.send_button(action, button, DevicePoint::new(x, y));
+    }
+
+    pub(crate) fn send_button(
+        &self,
+        action: MouseButtonAction,
+        button: servo::MouseButton,
+        point: DevicePoint,
+    ) {
         if button == servo::MouseButton::Primary {
-            let is_pressed = state == ElementState::Pressed;
+            let is_pressed = action == MouseButtonAction::Down;
             self.listener.is_pressed.set(is_pressed);
             if is_pressed {
                 self.listener.press.set(Some((Instant::now(), point)));
@@ -354,7 +355,7 @@ impl Page {
 
     /// Tells the page that the person just did something on purpose. For a short time, it may then
     /// open a tab and copy something.
-    pub fn person_acted(&self) {
+    fn person_acted(&self) {
         self.listener.last_input.set(Some(Instant::now()));
         self.listener.clipboard.person_acted();
     }
@@ -367,8 +368,25 @@ impl Page {
         }
     }
 
-    pub(crate) fn person_pasted(&self) {
+    /// The same for an agent, which has a clipboard of its own.
+    pub(crate) fn agent_acted(&self) {
+        self.listener.last_input.set(Some(Instant::now()));
+        self.listener.clipboard.agent_acted();
+    }
+
+    pub(crate) fn agent_pasted(&self) {
         self.listener.clipboard.person_pasted();
+    }
+
+    /// How many pixels of the window one pixel of the page takes.
+    pub(crate) fn pixels(&self) -> f32 {
+        self.listener.scale.get() * self.zoom()
+    }
+
+    /// Closes the person's own computer and home network to everyone in this tab, or opens them
+    /// again. Meant for agents, because they open addresses that they found on websites.
+    pub fn close_home(&self, closes: bool) {
+        hedgewren_gate::close_home(self.view.id(), closes);
     }
 
     pub(crate) fn view(&self) -> &WebView {

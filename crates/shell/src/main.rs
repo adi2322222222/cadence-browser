@@ -3,13 +3,15 @@
 //! `hedgewren [address]` opens a window, with the start page if there is no address.
 //! `hedgewren --check <address>...` opens each address without a window and reports whether it
 //! loaded, which is what the automatic tests use.
-//! `hedgewren --agent` lets an AI agent use the browser. See `docs/AGENTS.md`.
+//! `hedgewren --agent` connects an AI program to the open window. See `docs/AGENTS.md`.
 
 // Without this, Windows opens an empty console next to the browser.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod agent;
+mod agent_card;
 mod agent_page;
+mod bridge;
 mod check;
 mod chrome;
 mod controls;
@@ -19,6 +21,7 @@ mod dots;
 mod downloads;
 mod downloads_page;
 mod errands;
+mod guest;
 mod history;
 mod history_page;
 mod icon;
@@ -41,7 +44,6 @@ mod start;
 mod suggest;
 mod tab;
 mod updates;
-mod watcher;
 mod window;
 
 #[cfg(windows)]
@@ -74,17 +76,20 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    if let Some((flag, others)) = args.split_first()
+        && flag == "--agent"
+    {
+        if !others.is_empty() {
+            return Err("--agent takes nothing else. What agents may do is in the settings.".into());
+        }
+        return Ok(bridge::run());
+    }
     // Everything the engine writes goes in here. It is deleted at the end of this function.
     let profile = TemporaryProfile::create(&std::env::temp_dir().join(NAME))?;
     match args.split_first() {
         Some((flag, addresses)) if flag == "--check" => {
             check::run(&parse(addresses)?, profile.folder())
         }
-        Some((flag, others)) if flag == "--agent" => match others {
-            [] => agent::run(false, profile.folder()),
-            [local] if local == "--allow-local" => agent::run(true, profile.folder()),
-            _ => Err("--agent takes only --allow-local".into()),
-        },
         address => {
             let memory = Memory::open();
             let search = memory.contents().search;
@@ -97,8 +102,8 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
     }
 }
 
-/// The setup program can put a new version in place while an agent uses the browser, but not while a
-/// window is open. It finds out by opening this file for writing, which fails as long as this lives.
+/// The setup program can put a new version in place while an AI program runs `--agent`, but not while
+/// a window is open. It finds out by opening this file for writing, which fails as long as this lives.
 #[cfg(windows)]
 fn show_that_a_window_is_open() -> std::io::Result<File> {
     const FILE_SHARE_READ: u32 = 1;

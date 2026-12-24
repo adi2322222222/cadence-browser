@@ -8,6 +8,6 @@ mod protocol;
 mod text;
 mod tools;
 
-pub use protocol::{Answer, Call, Incoming, answer, read};
+pub use protocol::{Answer, Call, Incoming, answer, program, read};
 pub use text::{Outline, page_block};
 pub use tools::{Action, Direction, Move, Order, Reference, Scroll, TabId, Tool};

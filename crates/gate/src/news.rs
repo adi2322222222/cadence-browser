@@ -14,6 +14,7 @@ use servo_base::id::WebViewId;
 use servo_url::ServoUrl;
 
 use crate::Download;
+use crate::home::close_home;
 
 pub enum News {
     /// The page at this address couldn't be loaded. Servo shows an error page in its place.
@@ -87,6 +88,7 @@ impl Drop for Mailbox {
         // Files nobody was asked about are deleted, which is better done without the lock.
         let unread = BROWSER.get().and_then(|browser| browser.unread().remove(&self.0));
         drop(unread);
+        close_home(self.0, false);
     }
 }
 

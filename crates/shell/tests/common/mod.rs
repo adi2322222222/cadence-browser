@@ -159,3 +159,73 @@ pub fn page_processes(output: &Output) -> HashSet<String> {
         .filter_map(|line| line.strip_prefix("page process ").map(str::to_owned))
         .collect()
 }
+
+/// A program that runs, and what it used since it started.
+#[derive(Debug)]
+pub struct Process {
+    pub id: u32,
+    pub time: Duration,
+    /// The memory that no other process shares.
+    pub bytes: u64,
+}
+
+/// The process with this number and the ones that it started.
+#[cfg(windows)]
+pub fn processes(browser: u32) -> Vec<Process> {
+    let answer = powershell(&format!(
+        "Get-CimInstance Win32_Process -Filter 'ProcessId={browser} OR ParentProcessId={browser}' |
+         ForEach-Object {{ '{{0}} {{1}} {{2}}' -f $_.ProcessId,
+             ($_.KernelModeTime + $_.UserModeTime), $_.PrivatePageCount }}"
+    ));
+    let read = |line: &str| {
+        let mut numbers = line.split_whitespace().map(|number| number.parse::<u64>().unwrap());
+        Some(Process {
+            id: numbers.next()? as u32,
+            // Windows counts in steps of 100 nanoseconds.
+            time: Duration::from_nanos(numbers.next()? * 100),
+            bytes: numbers.next()?,
+        })
+    };
+    answer.lines().filter_map(read).collect()
+}
+
+#[cfg(windows)]
+fn powershell(script: &str) -> String {
+    let output = Command::new("powershell").args(["-NoProfile", "-Command", script]).output();
+    let output = output.unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[cfg(windows)]
+pub fn end(process: u32) {
+    let _ = Command::new("taskkill").args(["/F", "/PID", &process.to_string()]).output();
+}
+
+#[cfg(not(windows))]
+pub fn processes(browser: u32) -> Vec<Process> {
+    let read = |id: u32| {
+        let state = std::fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
+        // The name of the program comes first and can contain spaces.
+        let numbers: Vec<_> = state.rsplit(')').next()?.split_whitespace().collect();
+        let number = |index: usize| numbers.get(index)?.parse::<u64>().ok();
+        if id != browser && number(1)? != u64::from(browser) {
+            return None;
+        }
+        let memory = std::fs::read_to_string(format!("/proc/{id}/smaps_rollup")).ok()?;
+        let private = memory.lines().find_map(|line| line.strip_prefix("Private_Dirty:"))?;
+        Some(Process {
+            id,
+            // Linux counts in hundredths of a second.
+            time: Duration::from_millis((number(11)? + number(12)?) * 10),
+            bytes: private.trim().strip_suffix(" kB")?.parse::<u64>().ok()? * 1024,
+        })
+    };
+    let folders = std::fs::read_dir("/proc").unwrap().map_while(Result::ok);
+    folders.filter_map(|folder| read(folder.file_name().to_str()?.parse().ok()?)).collect()
+}
+
+#[cfg(not(windows))]
+pub fn end(process: u32) {
+    let _ = Command::new("kill").args(["-9", &process.to_string()]).output();
+}

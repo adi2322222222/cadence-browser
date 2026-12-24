@@ -16,10 +16,12 @@ use hedgewren_core::{AddressError, Tabs, Url, parse_address, site};
 use hedgewren_engine::{CopyPage, Failure, Found, Page};
 use winit::dpi::PhysicalSize;
 
+use crate::agent_card::AgentCard;
 use crate::controls;
 use crate::dots;
 use crate::downloads::Downloads;
 use crate::downloads_page::{file_row, show_file, show_offer};
+use crate::guest::Sight;
 use crate::history::History;
 use crate::keeper::Keeper;
 use crate::look::{self, CARD, CONTROL, LARGE, LINE, accent, faded, ground, ink, paper, shade};
@@ -41,7 +43,7 @@ const LEAST_SUGGESTION: f32 = 320.0;
 const FILES_HEIGHT: f32 = 168.0;
 /// The steps of the page's size with the strict preset. They are the ones of Tor Browser.
 const ROUND_SIZE: Vec2 = vec2(200.0, 100.0);
-const TIME_TO_READ: Duration = Duration::from_millis(700);
+pub const TIME_TO_READ: Duration = Duration::from_millis(700);
 /// How long a short message stays over the page.
 const NOTICE_TIME: Duration = Duration::from_secs(4);
 
@@ -124,6 +126,12 @@ pub enum Action {
     /// The answer when closing would lose files.
     CloseNow,
     KeepOpen,
+    /// The answer to an agent that wants to start.
+    AgentAllow,
+    AgentRefuse,
+    AgentStop,
+    /// Goes to the tab that the agent uses.
+    GoToAgent,
     /// Closes the window, installs the new version and opens that.
     Update,
 }
@@ -141,6 +149,8 @@ pub struct Sources<'a> {
     pub downloads: &'a Downloads,
     pub updates: &'a Updates,
     pub keeper: &'a Keeper,
+    /// The agent that uses the browser.
+    pub sight: Sight<'a>,
     /// Returns a function that copies the last picture of the page into the window.
     pub copy_page: &'a dyn Fn() -> Option<CopyPage>,
 }
@@ -161,6 +171,7 @@ pub struct Chrome {
     /// Where the page goes, in egui's units.
     page_area: Rect,
     find: FindBar,
+    agent: AgentCard,
 }
 
 /// The field for an address or a search. There is only one: on the start page and above other pages,
@@ -169,6 +180,8 @@ pub struct AddressField {
     text: String,
     error: Option<AddressError>,
     pub wants_keyboard: bool,
+    /// Whether the cursor leaves the field, unless there is something in it already.
+    makes_way: bool,
     pub is_in_sidebar: bool,
     /// The part of the window that it covers in the sidebar, and next to it while someone types.
     area: Rect,
@@ -223,6 +236,7 @@ impl Default for Chrome {
                 text: String::new(),
                 error: None,
                 wants_keyboard: false,
+                makes_way: false,
                 is_in_sidebar: false,
                 area: Rect::NOTHING,
                 found: Vec::new(),
@@ -241,6 +255,7 @@ impl Default for Chrome {
                 wants_keyboard: false,
                 area: Rect::NOTHING,
             },
+            agent: AgentCard::default(),
         }
     }
 }
@@ -269,6 +284,7 @@ impl Chrome {
     /// Forgets that the address should get the cursor, because something else comes after all.
     pub fn stay_out_of_address(&mut self) {
         self.address.wants_keyboard = false;
+        self.address.makes_way = true;
     }
 
     /// Shows a short message over the page for a moment.
@@ -359,6 +375,7 @@ impl Chrome {
             self.page(root, tab, memory, sources, &mut actions);
         }
         self.show_notice(root.ctx());
+        self.agent.show(root, self.page_area, &sources.sight, &mut self.letters, &mut actions);
         actions
     }
 
@@ -594,6 +611,10 @@ impl AddressField {
         actions: &mut Vec<Action>,
     ) {
         let id = Id::new("address");
+        // An agent can open a page while the cursor still waits here on the start page.
+        if std::mem::take(&mut self.makes_way) && self.text.is_empty() {
+            ui.memory_mut(|memory| memory.surrender_focus(id));
+        }
         let editing = ui.memory(|memory| memory.has_focus(id));
         if editing {
             self.move_choice(ui);
@@ -1291,6 +1312,7 @@ pub fn wants_pointer(ctx: &Context, chrome: &Chrome, tab: Option<&Tab>, position
         || !chrome.page_area.contains(position)
         || chrome.find.area.contains(position)
         || chrome.address.area.contains(position)
+        || chrome.agent.area().contains(position)
 }
 
 #[cfg(test)]
@@ -1332,6 +1354,7 @@ mod tests {
                 downloads: &Downloads::new(Box::new(Waker)),
                 updates: &Updates::new(Box::new(Waker)),
                 keeper: &Keeper::new(),
+                sight: Sight::default(),
                 copy_page: &|| None,
             };
             let mut show = || {

@@ -7,14 +7,14 @@
 //! internet leads nowhere else until the browser restarts. Otherwise a website could be looked up
 //! once for the rules, and lead to a device at home a moment later.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use hedgewren_core::Url;
 use net_traits::request::Request;
+use servo_base::id::WebViewId;
 use servo_url::Host;
 
 /// How long the browser believes that a name leads home before it looks again. A laptop can move
@@ -25,8 +25,8 @@ const FRESH: Duration = Duration::from_secs(60);
 /// so that no page can fill the memory with names.
 const MOST_NAMES: usize = 50_000;
 
-/// Whether nothing at home opens at all, whoever asks.
-static IS_CLOSED: AtomicBool = AtomicBool::new(false);
+/// The tabs in which nothing at home opens at all, whoever asks.
+static CLOSED: LazyLock<Mutex<HashSet<WebViewId>>> = LazyLock::new(Mutex::default);
 
 static NAMES: LazyLock<Mutex<Names>> = LazyLock::new(Mutex::default);
 
@@ -114,14 +114,20 @@ fn name(request: &Request) -> Option<String> {
     }
 }
 
-/// From now on, nothing at home opens, not even if the person seems to ask. An agent opens addresses
-/// that it found on websites, so what it asks for is no wish of the person.
-pub fn close_home(closes: bool) {
-    IS_CLOSED.store(closes, Ordering::Relaxed);
+/// From now on, nothing at home opens in this tab, not even if the person seems to ask. An agent
+/// opens addresses that it found on websites, so what it asks for is no wish of the person.
+pub fn close_home(tab: WebViewId, closes: bool) {
+    let mut closed = CLOSED.lock().unwrap_or_else(PoisonError::into_inner);
+    if closes {
+        closed.insert(tab);
+    } else {
+        closed.remove(&tab);
+    }
 }
 
-pub(crate) fn is_closed() -> bool {
-    IS_CLOSED.load(Ordering::Relaxed)
+pub(crate) fn is_closed(tab: Option<WebViewId>) -> bool {
+    let closed = CLOSED.lock().unwrap_or_else(PoisonError::into_inner);
+    tab.is_some_and(|tab| closed.contains(&tab))
 }
 
 /// Whether an address leads to the person's own computer or home network, as far as the browser

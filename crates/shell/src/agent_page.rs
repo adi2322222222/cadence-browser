@@ -34,14 +34,16 @@ impl AgentPage {
     pub fn show(&mut self, ui: &mut Ui) {
         let before = self.rights;
         ui.label(
-            "An agent is an AI program, such as Claude, that opens and reads pages for you. It \
-             gets an empty browser of its own, so it never sees your tabs, sign-ins, bookmarks or \
-             history. What it reads usually goes to the company behind the AI.",
+            "An agent is an AI program, such as Claude, that uses websites for you. It works here \
+             in your window, in the tab that you have open, and a card says what it does. Websites \
+             know it as you, so it can see and use whatever you are signed in to. It can't see \
+             your other tabs, bookmarks, history or passwords. What it reads usually goes to the \
+             company behind the AI.",
         );
         ui.add_space(4.0);
         check(ui, &mut self.rights.allowed, "Let agents use Hedgewren");
         if !self.rights.allowed {
-            ui.label("Agents are turned off. One that was at work has lost its tabs.");
+            ui.label("Agents are turned off. One that was at work had to stop.");
         }
 
         ui.add_space(8.0);
@@ -59,8 +61,8 @@ impl AgentPage {
             (
                 true,
                 "Read, click and type",
-                "They can use a page as you do, also fill in and send forms. Many AI programs ask \
-                 you before that.",
+                "They can use a page as you do, also fill in and send forms, in your name where you \
+                 are signed in. Many AI programs ask you before that.",
             ),
             (
                 false,
@@ -76,10 +78,11 @@ impl AgentPage {
         ui.add_space(4.0);
         explained(
             ui,
-            &mut self.rights.watched,
-            "Show me what they do",
-            "A window opens with the page that the agent uses. If you close it, the agent has to \
-             stop.",
+            &mut self.rights.asks,
+            "Ask me before one starts",
+            "Nothing happens until you press Allow. An agent that did nothing for half an hour, or \
+             that you stopped, asks again. Without this, a program that you connected can start at \
+             any time.",
         );
         explained(
             ui,

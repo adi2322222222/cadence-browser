@@ -40,15 +40,19 @@ impl<T> Tabs<T> {
         self.insert(self.items.len(), tab);
     }
 
+    /// Adds a tab next to the one at `index`, in the same space, and leaves the one in front there.
+    pub fn open_behind(&mut self, index: usize, tab: T) {
+        let space = self.items.get(index).map_or(self.space, |item| item.space);
+        let place = (index + 1).min(self.items.len());
+        self.items.insert(place, Item { tab, space, seen: 0 });
+        if place <= self.front && self.items.len() > 1 {
+            self.front += 1;
+        }
+    }
+
     fn insert(&mut self, index: usize, tab: T) {
         self.items.insert(index, Item { tab, space: self.space, seen: 0 });
         self.select(index);
-    }
-
-    /// Adds a tab next to the one in front, which stays there.
-    pub fn open_behind(&mut self, tab: T) {
-        let index = (self.front + 1).min(self.items.len());
-        self.items.insert(index, Item { tab, space: self.space, seen: 0 });
     }
 
     /// Adds a tab to a space, after all others. The one in front stays there.
@@ -190,6 +194,19 @@ mod tests {
         let front = tabs.iter().position(|name| *name == front);
         tabs.select(front.unwrap());
         tabs
+    }
+
+    #[test]
+    fn a_tab_can_open_behind_the_others() {
+        let mut tabs = tabs("abc", 'b');
+        tabs.open_behind(0, 'x');
+        tabs.open_behind(3, 'y');
+        assert_eq!(tabs.iter().collect::<String>(), "axbcy");
+        assert_eq!(tabs.front(), Some(&'b'));
+        tabs.go_to_space(7, || 'z');
+        tabs.open_behind(0, 'w');
+        assert_eq!(tabs.front(), Some(&'z'));
+        assert_eq!(tabs.places().count(), 1);
     }
 
     #[test]
