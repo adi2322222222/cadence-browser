@@ -44,7 +44,8 @@ An [AI agent that you allow](AGENTS.md) works in your window, and websites know 
 
 ## What Hedgewren deletes
 
-- **Files that you saved** stay in your Downloads folder, whatever you choose.
+- **Files that you saved** stay where you put them, whatever you choose. Hedgewren forgets the list of them when you close it.
+- **What you copied** stays in the clipboard of the computer until you copy something else.
 - **Short memory** deletes the list of pages that you visited, but websites that you used can still have cookies here. Someone who can open Hedgewren on your computer sees where you are signed in.
 - **Deleted files** can sometimes be found on a disk with special tools. The ones of Hedgewren are encrypted. In Clean slate, the key is deleted too, but the same tools might find it, and then only your Windows account or your passphrase protects the rest.
 - **Two windows at once:** if you start Hedgewren twice and use the same website in both, what the last one saved counts.
@@ -60,12 +61,15 @@ A harmful program that you run can read your bookmarks, settings, history and si
 - **Screen readers** can read the buttons and menus of Hedgewren, but not the pages. If you need one, you can't use Hedgewren yet.
 - **Video and sound**, 3D graphics (WebGL), video calls, and web apps that work offline.
 - **Encryption by websites themselves** (`crypto.subtle`). Some sign-ins, password managers and messengers need it.
-- **Choosing a file or a colour**, printing, showing PDF files, and the sign-in window that some company websites and routers use.
+- **Printing**, showing PDF files, dragging files into a page, and the sign-in window that some company websites and routers use.
+- **Copying more than text**: the copy buttons of websites copy plain text, without bold words or pictures. You can copy a picture with a right click.
+- **Saving a page** saves its text and what it is made of in one file, but not its pictures.
+- **A download that breaks off** starts from the beginning when you try again.
 - **Going back** more than three pages loads the page again, so text that you typed there is gone. Keeping more pages would need a process for each website.
 - **Find in page** doesn't search frames of other websites. A page can notice which match is selected, so it can guess what you look for.
 - **A page process that is killed** leaves its page frozen until you reload it.
 
-If a page doesn't work, the button at the right end of the toolbar opens it in your usual browser. The protections of Hedgewren don't apply there.
+If a page doesn't work, "Open in system browser" in the menu at the end of the toolbar opens it in your usual browser. The protections of Hedgewren don't apply there.
 
 ## Found another one?
 

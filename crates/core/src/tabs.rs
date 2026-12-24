@@ -55,6 +55,11 @@ impl<T> Tabs<T> {
         self.select(index);
     }
 
+    /// Adds a tab to a space, after all others. The one in front stays there.
+    pub fn add_to_space(&mut self, space: u32, tab: T) {
+        self.items.push(Item { tab, space, seen: 0 });
+    }
+
     /// Closes a tab. If it was in front, the tab after it in the same space takes its place. If the
     /// space has no other tab, the one that was in front last does, wherever it is.
     pub fn close(&mut self, index: usize) -> Option<T> {
@@ -93,6 +98,11 @@ impl<T> Tabs<T> {
                 self.close(index);
             }
         }
+    }
+
+    /// The space that a tab is in.
+    pub fn space_of(&self, index: usize) -> Option<u32> {
+        self.items.get(index).map(|item| item.space)
     }
 
     /// The places of the tabs in this space.
@@ -287,5 +297,17 @@ mod tests {
         assert!(tabs.keep_spaces(&[0]));
         assert_eq!((tabs.front(), tabs.space()), (Some(&'y'), 0));
         assert_eq!(tabs.places().count(), 4);
+    }
+
+    #[test]
+    fn tabs_of_the_last_time_go_back_to_their_space() {
+        let mut tabs = tabs("a", 'a');
+        tabs.add_to_space(7, 'x');
+        tabs.add_to_space(0, 'b');
+        assert_eq!((tabs.front(), tabs.space()), (Some(&'a'), 0));
+        assert_eq!(tabs.places().collect::<Vec<_>>(), [0, 2]);
+        assert_eq!((tabs.space_of(1), tabs.space_of(3)), (Some(7), None));
+        tabs.select(1);
+        assert_eq!((tabs.front(), tabs.space()), (Some(&'x'), 7));
     }
 }

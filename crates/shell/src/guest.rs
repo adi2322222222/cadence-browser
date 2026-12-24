@@ -209,7 +209,7 @@ impl Held {
             PageEvent::File { download, in_tab } => {
                 self.is_loading &= !in_tab;
                 if self.files.len() < MOST_FILES {
-                    self.files.push(download.name.clone());
+                    self.files.push(download.name());
                 }
             }
             PageEvent::Control(Control::SimpleDialog(_))

@@ -10,6 +10,7 @@
 mod asker;
 mod cookies;
 mod download;
+mod errand;
 mod gate;
 mod home;
 mod kept;
@@ -24,6 +25,7 @@ use servo_url::{Host, ImmutableOrigin};
 pub use asker::{Asker, headers_with_asker, is_stranger};
 pub use cookies::Cookies;
 pub use download::{Arriving, Download, Progress, show_text};
+pub use errand::{Errand, fetch, is_errand};
 pub use gate::{Gate, Load, Move, Next, Tab, Way, after, allow_fast_scripts};
 pub use home::{close_home, leads_home, learn, outdated_name, unknown_name};
 pub use kept::{CookieJar, SiteStore, cookies_changed, forget_sites, gather, keep_sites, use_jar};

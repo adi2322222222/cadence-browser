@@ -6,16 +6,18 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use hedgewren_core::{Url, file_name, is_attachment, keep};
+use hedgewren_core::{Url, file_name, is_attachment, keep, keep_as};
 use http::header::{CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE};
-use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use mime::Mime;
+use net_traits::NetworkError;
 use net_traits::fetch::headers::extract_mime_type_as_mime;
 use net_traits::mime_classifier::{MediaType, MimeClassifier};
-use net_traits::request::{Destination, Request};
+use net_traits::request::{Destination, Origin, Request};
 use net_traits::response::{Response, ResponseBody};
 use uuid::Uuid;
 
+use crate::errand::{self, Errand};
 use crate::news::{self, News};
 
 /// How far a file has come.
@@ -25,6 +27,10 @@ pub enum Progress {
     Complete,
     /// The connection or the disk failed, so a part is missing.
     Broken,
+    /// The website has no such file, or doesn't answer.
+    Missing,
+    /// It is on a block list, or a website had no business asking for it.
+    Refused,
     /// The person doesn't want it.
     Stopped,
 }
@@ -33,17 +39,53 @@ pub enum Progress {
 pub struct Download {
     /// Where it comes from.
     pub address: Url,
-    /// A safe name, based on what the website called it.
-    pub name: String,
-    /// How many bytes it will have, if the website said so.
-    pub size: Option<u64>,
+    /// How to ask for it once more, if that makes sense.
+    pub again: Option<Box<Errand>>,
     file: Arriving,
 }
 
 impl Download {
+    /// Makes room for a file that the browser is about to ask for.
+    pub(crate) fn ask_for(errand: Errand) -> Option<(Self, Arriving)> {
+        let name = file_name(&errand.address, None, errand.name.as_deref(), None);
+        let file = Arriving::new(name, false)?;
+        let mut part = file.part();
+        part.page_name.clone_from(&errand.name);
+        part.is_answered = false;
+        drop(part);
+        let address = errand.address.clone();
+        Some((Self { address, again: Some(Box::new(errand)), file: file.clone() }, file))
+    }
+
+    /// A file that the browser made itself. `address` is the page that it is about. Returns nothing if
+    /// there is no room for it.
+    pub fn of_page(address: Url, name: &str, contents: &[u8]) -> Option<Self> {
+        let file = Arriving::new(file_name(&address, None, Some(name), None), false)?;
+        file.write(contents);
+        file.end(true);
+        file.part().size = Some(contents.len() as u64);
+        Some(Self { address, again: None, file })
+    }
+
     /// Tells this file apart from every other one, even from the same address.
     pub fn id(&self) -> &Arc<Path> {
         &self.file.path
+    }
+
+    /// A safe name, based on what the website called it. It can change until the website answers.
+    pub fn name(&self) -> String {
+        self.file.part().name.clone()
+    }
+
+    /// How many bytes it will have, if the website said so.
+    pub fn size(&self) -> Option<u64> {
+        self.file.part().size
+    }
+
+    /// Whether the website answered, so that the name stays as it is from now on.
+    pub fn is_answered(&self) -> bool {
+        let part = self.file.part();
+        part.is_answered || part.progress != Progress::Arriving
     }
 
     /// How far it is and how many bytes of it are here.
@@ -54,7 +96,20 @@ impl Download {
 
     /// Moves the complete file to `folder` and returns where it is.
     pub fn keep(self, folder: &Path) -> io::Result<PathBuf> {
-        keep(&self.file.path, folder, &self.name)
+        keep(&self.file.path, folder, &self.name())
+    }
+
+    /// Moves the complete file to this place, whatever is there now.
+    pub fn keep_as(self, place: &Path) -> io::Result<()> {
+        keep_as(&self.file.path, place)
+    }
+
+    /// Returns what is in the complete file, unless that is more than `most` bytes.
+    pub fn read(self, most: u64) -> io::Result<Vec<u8>> {
+        if self.progress().1 > most {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        fs::read(&self.file.path)
     }
 }
 
@@ -78,15 +133,43 @@ pub struct Arriving {
 
 /// The part of the file that is here already.
 struct Part {
+    name: String,
+    /// What the page calls the file.
+    page_name: Option<String>,
+    is_answered: bool,
+    size: Option<u64>,
     file: Option<File>,
     length: u64,
     progress: Progress,
 }
 
 impl Arriving {
+    /// Makes an empty file in the temporary folder of the browser.
+    fn new(name: String, in_tab: bool) -> Option<Self> {
+        let path = news::folder()?.join(Uuid::new_v4().simple().to_string());
+        // A page must not get the file just because there is no room for it on the disk.
+        let file = File::create_new(&path).ok();
+        let progress = if file.is_some() { Progress::Arriving } else { Progress::Broken };
+        let part = Part {
+            name,
+            page_name: None,
+            is_answered: true,
+            size: None,
+            file,
+            length: 0,
+            progress,
+        };
+        let part = Arc::new(Mutex::new(part));
+        Some(Self { path: path.into(), part, in_tab })
+    }
+
     /// Takes over the answer to `request` and tells the browser, if the answer is a file and not
     /// a page.
     pub fn start(request: &Request, response: &Response) -> Option<Self> {
+        if let Some(asked_for) = errand::take(request) {
+            asked_for.answer(request, response);
+            return Some(asked_for);
+        }
         let in_tab = request.destination == Destination::Document;
         if !in_tab && !matches!(request.destination, Destination::IFrame | Destination::Frame) {
             return None;
@@ -104,26 +187,52 @@ impl Arriving {
             return None;
         }
 
-        let path = news::folder()?.join(Uuid::new_v4().simple().to_string());
-        // A page must not get the file just because there is no room for it on the disk.
-        let file = File::create_new(&path).ok();
-        let progress = if file.is_some() { Progress::Arriving } else { Progress::Broken };
-        let part = Arc::new(Mutex::new(Part { file, length: 0, progress }));
-        let arriving = Self { path: path.into(), part, in_tab };
-
-        // The length of a compressed answer isn't the length of the file.
-        let length = text(&answer.headers, CONTENT_LENGTH)
-            .filter(|_| !answer.headers.contains_key(CONTENT_ENCODING));
         let address = request.current_url().into_url();
         let kind = kind.as_ref().map(|kind| kind.essence_str());
-        let download = Download {
-            name: file_name(&address, disposition.as_deref(), kind),
-            address,
-            size: length.and_then(|length| length.trim().parse().ok()),
-            file: arriving.clone(),
-        };
+        let name = file_name(&address, disposition.as_deref(), None, kind);
+        let arriving = Self::new(name, in_tab)?;
+        arriving.part().size = length(&answer.headers);
+        let again = (request.method == Method::GET).then(|| {
+            Box::new(Errand {
+                address: request.url_list.first().map_or(&address, |first| first.as_url()).clone(),
+                page: asked_by(request),
+                is_picture: false,
+                name: None,
+            })
+        });
+        let download = Download { address, again, file: arriving.clone() };
         news::tell(tab, News::File { download, in_tab });
         Some(arriving)
+    }
+
+    /// Takes over the answer to what the browser asked for itself, whatever it is.
+    fn answer(&self, request: &Request, response: &Response) {
+        let answer = response.actual_response();
+        let mut part = self.part();
+        let problem = match response.get_network_error() {
+            // The rules of the browser do this.
+            Some(NetworkError::LoadCancelled) => Some(Progress::Refused),
+            Some(_) => Some(Progress::Missing),
+            None if !answer.status.is_success() => Some(Progress::Missing),
+            None => None,
+        };
+        if let Some(problem) = problem {
+            part.file = None;
+            if part.progress == Progress::Arriving {
+                part.progress = problem;
+            }
+            return;
+        }
+        let kind = extract_mime_type_as_mime(&answer.headers);
+        let kind = kind.as_ref().map(|kind| kind.essence_str());
+        let disposition = text(&answer.headers, CONTENT_DISPOSITION);
+        let address = request.current_url().into_url();
+        part.size = length(&answer.headers);
+        let page_name = part.page_name.take();
+        part.name = file_name(&address, disposition.as_deref(), page_name.as_deref(), kind);
+        part.is_answered = true;
+        drop(part);
+        news::wake();
     }
 
     /// What the page gets in place of the file. A page in a tab stays as it is. A frame becomes
@@ -172,6 +281,21 @@ impl Arriving {
     fn part(&self) -> MutexGuard<'_, Part> {
         self.part.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// How long the file is, if the website said so.
+fn length(headers: &HeaderMap) -> Option<u64> {
+    // The length of a compressed answer isn't the length of the file.
+    let length = text(headers, CONTENT_LENGTH).filter(|_| !headers.contains_key(CONTENT_ENCODING));
+    length?.trim().parse().ok()
+}
+
+/// The page that asked, unless the person did.
+fn asked_by(request: &Request) -> Option<Url> {
+    let client = request.client.as_ref()?;
+    client.network_partition_key.as_ref()?;
+    let Origin::Origin(origin) = &client.origin else { return None };
+    Url::parse(&origin.ascii_serialization()).ok()
 }
 
 /// A header as text. Letters that aren't UTF-8 are lost, which only makes a file name ugly.
@@ -229,10 +353,11 @@ pub fn show_text(request: &Request, response: &mut Response) {
 
 #[cfg(test)]
 mod tests {
-    use net_traits::{NetworkError, ResourceFetchTiming, ResourceTimingType};
+    use net_traits::{ResourceFetchTiming, ResourceTimingType};
     use servo_base::id::TEST_WEBVIEW_ID;
 
     use super::*;
+    use crate::headers_with_asker;
     use crate::news::{Failure, Mailbox, listen, report_failure};
     use crate::test_requests::{request, url};
 
@@ -275,7 +400,7 @@ mod tests {
         let mailbox = Mailbox::new(TEST_WEBVIEW_ID);
         let network = Arriving::start(&page, &pdf).unwrap();
         let download = only_download(&mailbox);
-        assert_eq!((download.name.as_str(), download.size), ("report.pdf", Some(10)));
+        assert_eq!((download.name().as_str(), download.size()), ("report.pdf", Some(10)));
         network.write(b"01234");
         network.write(b"56789");
         assert_eq!(download.progress(), (Progress::Arriving, 10));
@@ -298,6 +423,62 @@ mod tests {
         assert!(!network.is_wanted());
         network.write(b"01234");
         network.end(true);
+        assert_eq!(files(), 0);
+
+        // What the browser asks for itself is a file whatever it is, and has an end in any case.
+        let ask_for = |is_picture, name: Option<&str>| {
+            let errand = Errand {
+                address: Url::parse(ADDRESS).unwrap(),
+                page: None,
+                is_picture,
+                name: name.map(str::to_owned),
+            };
+            let (download, arriving) = Download::ask_for(errand).unwrap();
+            let kind = if is_picture { Destination::Image } else { Destination::Document };
+            let request = request(ADDRESS, kind, ADDRESS).build();
+            errand::expect(&request, arriving);
+            (download, request)
+        };
+        let (download, picture) = ask_for(true, None);
+        let network = Arriving::start(&picture, &answer("text/html", "inline")).unwrap();
+        network.write(b"0123456789");
+        assert_eq!(download.progress(), (Progress::Arriving, 10));
+        network.end(true);
+        assert_eq!(download.progress(), (Progress::Complete, 10));
+        assert_eq!((download.name().as_str(), download.size()), ("report.pdf", Some(10)));
+        assert_eq!(download.read(10).unwrap(), b"0123456789");
+        assert_eq!(files(), 0);
+
+        let (download, page) = ask_for(false, Some("mine"));
+        assert_eq!(download.name(), "mine");
+        Arriving::start(&page, &answer("text/html", "inline")).unwrap().end(true);
+        assert_eq!(download.name(), "mine.html");
+        drop(download);
+        // Nobody has to answer questions about it.
+        assert!(mailbox.take().is_empty());
+
+        let (download, page) = ask_for(false, None);
+        assert!(headers_with_asker(&page).contains_key("hedgewren-errand"));
+        let mut missing = answer("text/html", "inline");
+        missing.status = StatusCode::NOT_FOUND.into();
+        Arriving::start(&page, &missing).unwrap().end(true);
+        assert_eq!(download.progress().0, Progress::Missing);
+        assert!(!headers_with_asker(&page).contains_key("hedgewren-errand"));
+        drop(download);
+        for (error, progress) in [
+            (NetworkError::LoadCancelled, Progress::Refused),
+            (NetworkError::ConnectionFailure, Progress::Missing),
+        ] {
+            let (download, page) = ask_for(false, None);
+            let network = Arriving::start(&page, &Response::network_error(error)).unwrap();
+            assert!(!network.is_wanted());
+            network.end(true);
+            assert_eq!(download.progress().0, progress);
+        }
+        let (download, page) = ask_for(false, None);
+        drop(download);
+        assert!(!Arriving::start(&page, &pdf).unwrap().is_wanted());
+        assert!(mailbox.take().is_empty());
         assert_eq!(files(), 0);
 
         // Closing the tab answers the question too.

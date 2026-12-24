@@ -55,7 +55,8 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - Servo asks for `/favicon.ico` if a page names no icon. The browser cancels that for the empty page in place of a blocked one, because the site would learn from it that someone wanted to go there.
   - An icon can be an SVG. Servo waits for the drawing of one, but nothing tells it when it is done, so a website such as GitHub had no icon. `image_cache.rs` now draws a picture of that size at once.
   - The gate refuses a request in the name of a tab that the page process has no part in. Otherwise a hacked page could show a file or an error in another tab.
-- **Not there yet:** the `download` attribute of links (its name is ignored, and a file that a tab can show opens in the tab), "Save link as", and going on after a broken connection.
+- **Files that someone asks for:** "Save link", "Save image" and a link with the `download` attribute need no patch. The browser sends the request itself, in the name of the tab, and remembers its number. The gate then turns the answer into a file, also if a tab could show it. This is `errand.rs` in `crates/gate`. A script that runs before the ones of the page, `crates/engine/src/helper.js`, tells the browser about links with that attribute.
+- **Not there yet:** going on after a broken connection.
 - **Tests:** `crates/gate`, `crates/core/src/files.rs`, the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`, and `crates/engine/tests/icons.rs`.
 - **Delete it when:** Servo tells its host about downloads, failed pages, redirects and who asked, and uses icons that are an SVG.
 

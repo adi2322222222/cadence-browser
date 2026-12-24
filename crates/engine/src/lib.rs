@@ -5,6 +5,7 @@
 
 mod clipboard;
 mod find;
+mod helper;
 mod icon;
 mod keys;
 mod pace;
@@ -19,25 +20,28 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
+pub use clipboard::{CopiedPicture, copied_text};
 pub use find::Found;
 use hedgewren_core::Url;
-pub use hedgewren_gate::{Download, Failure, Progress, SiteStore, gather, leads_home};
+pub use hedgewren_gate::{Download, Errand, Failure, Progress, SiteStore, gather, leads_home};
 pub use icon::ICON_SIZE;
 pub use page::{Control, ControlId, Page, PageEvent};
 pub use page_process::{page_process_token, run_page_process};
 pub use reader::{Later, NoAnswer, Picture, Reading, Reply};
 pub use requests::Rules;
 pub use servo::{
-    ContextMenu, ContextMenuAction, ContextMenuItem, EventLoopWaker, SelectElement,
-    SelectElementOption, SelectElementOptionOrOptgroup, SimpleDialog,
+    ColorPicker, ContextMenu, ContextMenuAction, ContextMenuItem, EventLoopWaker, FilePicker,
+    RgbColor, SelectElement, SelectElementOption, SelectElementOptionOrOptgroup, SimpleDialog,
 };
-use servo::{Servo, ServoBuilder, WebViewBuilder};
+use servo::{Servo, ServoBuilder, UserContentManager, WebViewBuilder};
 pub use surface::{CopyPage, Surface, SurfaceError, WindowSurface};
 
 /// The running web engine. There is one per browser.
 pub struct Engine {
     servo: Servo,
     rules: Rules,
+    /// What every page gets in addition to its own scripts.
+    additions: Rc<UserContentManager>,
 }
 
 impl Engine {
@@ -59,7 +63,8 @@ impl Engine {
             .build();
         servo.setup_logging();
         servo.set_delegate(Rc::new(requests::Workers(rules.clone())));
-        Self { servo, rules }
+        let additions = helper::additions(&servo);
+        Self { servo, rules, additions }
     }
 
     /// Handles everything Servo has queued up since the last call.
@@ -88,7 +93,9 @@ impl Engine {
 
     /// Opens `url` as a new page that draws on `surface`. It stays hidden until [`Page::show`].
     pub fn open(&self, url: Url, surface: &Surface, scale: f32) -> Page {
-        let builder = WebViewBuilder::new(&self.servo, surface.0.clone()).url(url);
+        let builder = WebViewBuilder::new(&self.servo, surface.0.clone())
+            .user_content_manager(self.additions.clone())
+            .url(url);
         Page::build(builder, surface, scale, self.rules.clone())
     }
 }

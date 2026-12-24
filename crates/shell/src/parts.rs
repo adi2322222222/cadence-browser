@@ -1,13 +1,14 @@
 //! The parts that the window is made of. Everything new is put together from these, so that it looks
 //! and works like the rest. `docs/DESIGN.md` says when to use which.
 
-use egui::text::LayoutJob;
+use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::text_edit::TextEditState;
 use egui::{
-    Align, Button, Color32, FontId, Frame, Id, Key, Layout, Margin, Panel, Rect, Response,
-    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, WidgetType,
-    pos2, vec2,
+    Align, Button, Color32, FontId, Frame, Id, Key, Layout, Margin, Panel, Popup,
+    PopupCloseBehavior, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit,
+    Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
+use hedgewren_engine::copied_text;
 
 use crate::dots::{self, Icon};
 use crate::look::{self, CARD, CONTROL, LINE, faded, ground, ink, paper, shade};
@@ -193,9 +194,111 @@ pub fn secret(ui: &mut Ui, name: &str, text: &mut String) -> bool {
             .frame(frame.inner_margin(Margin::symmetric(10, 6)))
             .desired_width(280.0);
         let response = ui.add(field).labelled_by(label);
+        field_menu(ui, &response, text, true);
         response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))
     })
     .inner
+}
+
+/// The look of every menu.
+pub fn menu<'a>(popup: Popup<'a>, ui: &Ui) -> Popup<'a> {
+    popup
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .layout(Layout::top_down(Align::Min))
+        .style(egui::style::StyleModifier::default())
+        .frame(Frame::popup(ui.style()).inner_margin(12))
+        .width(250.0)
+}
+
+/// Something to do in a menu, with its shortcut. Returns whether someone chose it, which closes the
+/// menu.
+pub fn menu_item(ui: &mut Ui, name: &str, shortcut: &str, enabled: bool) -> bool {
+    let shortcut = RichText::new(shortcut).font(look::small()).color(faded());
+    let button = Button::selectable(false, name).shortcut_text(shortcut);
+    let size = vec2(ui.available_width(), 28.0);
+    let is_chosen = ui.add_enabled(enabled, button.min_size(size)).clicked();
+    if is_chosen {
+        ui.close();
+    }
+    is_chosen
+}
+
+/// The menu of a field in which someone types. Returns whether they changed the text with it. What is
+/// in a secret field can't be copied.
+pub fn field_menu(ui: &Ui, field: &Response, text: &mut String, is_secret: bool) -> bool {
+    keep_selection(ui, field);
+    let mut chosen = None;
+    menu(Popup::context_menu(field), ui).width(180.0).show(|ui| {
+        let has_text = !text.is_empty();
+        for (name, keys, enabled) in [
+            ("Cut", "Ctrl+X", has_text && !is_secret),
+            ("Copy", "Ctrl+C", has_text && !is_secret),
+            ("Paste", "Ctrl+V", true),
+            ("Select all", "Ctrl+A", has_text),
+        ] {
+            if menu_item(ui, name, keys, enabled) {
+                chosen = Some(name);
+            }
+        }
+    });
+    let Some(chosen) = chosen else { return false };
+    let mut state = TextEditState::load(ui.ctx(), field.id).unwrap_or_default();
+    let letters: Vec<char> = text.chars().collect();
+    let all = 0..letters.len();
+    let selected = state.cursor.char_range().map(|range| {
+        let [first, last] = range.sorted_cursors();
+        first.index.0.min(all.end)..last.index.0.min(all.end)
+    });
+    let selected = selected.unwrap_or(all.end..all.end);
+    // Without a selection, copying is about everything.
+    let part = if selected.is_empty() { all.clone() } else { selected.clone() };
+    let mut put = |part: std::ops::Range<usize>, new: &str| {
+        let [start, end] = [&letters[..part.start], &letters[part.end..]];
+        *text = start.iter().chain(&new.chars().collect::<Vec<_>>()).chain(end).collect();
+        let place = CCursor::new(part.start + new.chars().count());
+        state.cursor.set_char_range(Some(CCursorRange::one(place)));
+    };
+    let changed = match chosen {
+        "Paste" => {
+            // A field has only one line.
+            let new = copied_text().unwrap_or_default().replace(['\r', '\n'], " ");
+            put(selected, new.trim_end());
+            true
+        }
+        "Select all" => {
+            let everything = CCursorRange::two(CCursor::new(0), CCursor::new(all.end));
+            state.cursor.set_char_range(Some(everything));
+            false
+        }
+        _ => {
+            ui.ctx().copy_text(letters[part.clone()].iter().collect());
+            let is_cut = chosen == "Cut";
+            if is_cut {
+                put(part, "");
+            }
+            is_cut
+        }
+    };
+    state.store(ui.ctx(), field.id);
+    field.request_focus();
+    ui.ctx().request_repaint();
+    changed
+}
+
+/// Lets a field keep what is selected while someone opens its menu. egui would move the cursor.
+fn keep_selection(ui: &Ui, field: &Response) {
+    let place = field.id.with("selection");
+    let Some(mut state) = TextEditState::load(ui.ctx(), field.id) else { return };
+    let is_opening = field.hovered() && ui.input(|input| input.pointer.secondary_down());
+    if !is_opening {
+        ui.data_mut(|data| data.insert_temp(place, state.cursor.char_range()));
+        return;
+    }
+    let before = ui.data(|data| data.get_temp::<Option<CCursorRange>>(place)).flatten();
+    if let Some(before) = before.filter(|range| !range.is_empty()) {
+        state.cursor.set_char_range(Some(before));
+        state.store(ui.ctx(), field.id);
+    }
 }
 
 /// Wipes what someone typed into the field with this name. egui keeps its own copy, to undo typing.

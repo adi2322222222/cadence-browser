@@ -34,6 +34,10 @@ pub struct Contents {
     pub updates: bool,
     #[serde(deserialize_with = "known_look")]
     pub look: Look,
+    /// Whether the person says for every file where it goes.
+    pub asks_where: bool,
+    /// Whether the tabs of the last time open again. This works only where the history stays.
+    pub opens_tabs_again: bool,
     /// The version whose news the person saw last. Before the first time, it is empty.
     pub news: String,
     /// Opens the files of [`Place`]. There is none before the first one.
@@ -51,6 +55,8 @@ impl Default for Contents {
             fast_sites: Vec::new(),
             updates: true,
             look: Look::default(),
+            asks_where: false,
+            opens_tabs_again: false,
             news: String::new(),
             key: None,
         }
@@ -589,6 +595,19 @@ impl Memory {
 
     pub fn set_updates(&mut self, allowed: bool) {
         self.change(|contents| contents.updates = allowed);
+    }
+
+    pub fn set_asks_where(&mut self, asks: bool) {
+        self.change(|contents| contents.asks_where = asks);
+    }
+
+    pub fn set_opens_tabs_again(&mut self, opens: bool) {
+        self.change(|contents| contents.opens_tabs_again = opens);
+    }
+
+    /// Whether the tabs that are open now open again the next time.
+    pub fn keeps_tabs(&self) -> bool {
+        self.contents.opens_tabs_again && self.mode() == Mode::Everyday && self.lasts()
     }
 
     pub fn set_look(&mut self, look: Look) {

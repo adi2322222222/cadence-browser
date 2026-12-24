@@ -108,24 +108,40 @@ pub fn is_attachment(disposition: &str) -> bool {
     is_word && !kind.is_empty() && !kind.eq_ignore_ascii_case("inline")
 }
 
+/// Endings of addresses that say which program made the answer, and nothing about what it is.
+const MADE_BY: [&str; 6] = ["asp", "aspx", "cgi", "jsp", "php", "phtml"];
+
 /// A safe name for a file from `address`. `disposition` is its `Content-Disposition` header and
-/// `kind` its type, such as `application/pdf`.
-pub fn file_name(address: &Url, disposition: Option<&str>, kind: Option<&str>) -> String {
+/// `kind` its type, such as `application/pdf`. `page_name` is what the page with the link calls it.
+pub fn file_name(
+    address: &Url,
+    disposition: Option<&str>,
+    page_name: Option<&str>,
+    kind: Option<&str>,
+) -> String {
     let last_part = || {
         // Other addresses, such as `blob:`, end in something that means nothing to people.
         let mut parts = address.path_segments().filter(|_| address.has_host())?;
         Some(percent_decode_str(parts.next_back()?).decode_utf8_lossy().into_owned())
     };
-    let name = disposition
+    let usable = |name: String| Some(safe(&name)).filter(|name| !name.is_empty());
+    let mut name = disposition
         .and_then(name_in)
-        .map(|name| safe(&name))
-        .filter(|name| !name.is_empty())
-        .or_else(|| last_part().map(|name| safe(&name)).filter(|name| !name.is_empty()))
+        .and_then(usable)
+        .or_else(|| usable(page_name?.to_owned()))
+        .or_else(|| usable(last_part()?))
         .unwrap_or_else(|| "download".to_owned());
-    match kind.and_then(usual_ending) {
-        Some(ending) if self::ending(&name).is_none() => format!("{name}.{ending}"),
-        _ => name,
+    if let Some(usual) = kind.and_then(usual_ending) {
+        if let Some(ending) = ending(&name)
+            && MADE_BY.contains(&ending.to_ascii_lowercase().as_str())
+        {
+            name.truncate(name.len() - ending.len() - 1);
+        }
+        if ending(&name).is_none() {
+            name = format!("{name}.{usual}");
+        }
     }
+    name
 }
 
 /// Whether the file can do anything on this computer once someone opens it.
@@ -152,6 +168,17 @@ pub fn keep(file: &Path, folder: &Path, name: &str) -> io::Result<PathBuf> {
         let _ = fs::remove_file(&place);
     }
     moved.map(|()| place)
+}
+
+/// Moves a finished file to the place that the person chose, whatever is there now.
+pub fn keep_as(file: &Path, place: &Path) -> io::Result<()> {
+    fs::metadata(file)?;
+    mark_as_downloaded(file);
+    fs::rename(file, place).or_else(|_| {
+        fs::copy(file, place)?;
+        mark_as_downloaded(place);
+        fs::remove_file(file)
+    })
 }
 
 /// Makes an empty file with a name that was still free.
@@ -293,10 +320,17 @@ fn usual_ending(kind: &str) -> Option<&'static str> {
         "application/pdf" => "pdf",
         "application/zip" => "zip",
         "audio/mpeg" => "mp3",
+        "image/avif" => "avif",
+        "image/bmp" => "bmp",
+        "image/gif" => "gif",
         "image/jpeg" => "jpg",
         "image/png" => "png",
+        "image/svg+xml" => "svg",
+        "image/vnd.microsoft.icon" | "image/x-icon" => "ico",
+        "image/webp" => "webp",
         "text/calendar" => "ics",
         "text/csv" => "csv",
+        "text/html" | "application/xhtml+xml" => "html",
         "text/plain" => "txt",
         "text/vcard" => "vcf",
         "video/mp4" => "mp4",
@@ -323,7 +357,7 @@ mod tests {
 
     fn named(disposition: &str) -> String {
         let address = Url::parse("https://a.example/from/address.zip?name=x").unwrap();
-        file_name(&address, Some(disposition), None)
+        file_name(&address, Some(disposition), None, None)
     }
 
     #[test]
@@ -357,7 +391,7 @@ mod tests {
 
     #[test]
     fn without_a_header_the_name_comes_from_the_address() {
-        let name = |address: &str, kind| file_name(&Url::parse(address).unwrap(), None, kind);
+        let name = |address: &str, kind| file_name(&Url::parse(address).unwrap(), None, None, kind);
         assert_eq!(name("https://a.example/a%20b/c%2Fd.pdf#x", None), "d.pdf");
         assert_eq!(name("https://a.example/get", Some("application/pdf")), "get.pdf");
         assert_eq!(name("https://a.example/", Some("application/pdf")), "download.pdf");
@@ -365,6 +399,21 @@ mod tests {
         assert_eq!(name("https://a.example/a.bin", Some("application/pdf")), "a.bin");
         assert_eq!(name("blob:https://a.example/0a1b-2c3d", Some("text/csv")), "download.csv");
         assert_eq!(name("data:text/csv,a/b.exe", Some("text/csv")), "download.csv");
+        // What made a picture says nothing about it.
+        assert_eq!(name("https://a.example/show.php?id=3", Some("image/webp")), "show.webp");
+        assert_eq!(name("https://a.example/show.php?id=3", Some("other/kind")), "show.php");
+        assert_eq!(name("https://a.example/news", Some("text/html")), "news.html");
+    }
+
+    #[test]
+    fn a_page_can_name_a_file_unless_the_website_does() {
+        let address = Url::parse("https://a.example/from/address.zip").unwrap();
+        let name = |disposition, page| file_name(&address, disposition, Some(page), None);
+        assert_eq!(name(None, "mine.zip"), "mine.zip");
+        assert_eq!(name(Some("inline"), "mine.zip"), "mine.zip");
+        assert_eq!(name(Some("attachment; filename=its.zip"), "mine.zip"), "its.zip");
+        assert_eq!(name(None, ""), "address.zip");
+        assert_eq!(name(None, "../CON.lnk"), "_CON.lnk.download");
     }
 
     #[test]
@@ -428,6 +477,19 @@ mod tests {
         }
         assert!(keep(&root.path().join("missing"), &folder, "b").is_err());
         assert!(!folder.join("b").exists());
+    }
+
+    #[test]
+    fn a_file_can_take_the_place_of_the_one_that_someone_chose() {
+        let root = tempfile::tempdir().unwrap();
+        let (file, place) = (root.path().join("arriving"), root.path().join("a.txt"));
+        fs::write(&place, "old").unwrap();
+        fs::write(&file, "new").unwrap();
+        keep_as(&file, &place).unwrap();
+        assert_eq!(fs::read_to_string(&place).unwrap(), "new");
+        assert!(!file.exists());
+        assert!(keep_as(&file, &place).is_err());
+        assert_eq!(fs::read_to_string(&place).unwrap(), "new");
     }
 
     #[cfg(windows)]

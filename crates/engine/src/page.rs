@@ -5,14 +5,14 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use hedgewren_core::{RequestKind, Url};
-use hedgewren_gate::{Asker, Download, Failure, Mailbox, News};
+use hedgewren_gate::{Asker, Download, Errand, Failure, Mailbox, News, is_errand};
 use servo::{
-    CompositionEvent, CompositionState, ContextMenuAction, CreateNewWebViewRequest, Cursor,
-    DeviceIntPoint, DeviceIntRect, DevicePoint, EmbedderControl, EmbedderControlId, ImeEvent,
-    InputEvent, LoadStatus, MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent,
-    MouseMoveEvent, NavigationRequest, RenderingContext, ScreenGeometry, WebResourceLoad,
-    WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate, WheelDelta, WheelEvent,
-    WheelMode,
+    CompositionEvent, CompositionState, ConsoleLogLevel, ContextMenuAction,
+    CreateNewWebViewRequest, Cursor, DeviceIntPoint, DeviceIntRect, DevicePoint, EmbedderControl,
+    EmbedderControlId, ImeEvent, InputEvent, LoadStatus, MouseButtonAction, MouseButtonEvent,
+    MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest, RenderingContext, ScreenGeometry,
+    WebResourceLoad, WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate, WheelDelta,
+    WheelEvent, WheelMode,
 };
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton};
@@ -22,9 +22,10 @@ use winit::window::CursorIcon;
 use crate::Surface;
 use crate::clipboard::PageClipboard;
 use crate::find::{Finder, Found};
+use crate::helper::file_in;
 use crate::icon::shrink;
 use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
-use crate::requests::{Outcome, Rules, answer, kind};
+use crate::requests::{Outcome, Rules, answer, kind, without_codes};
 
 /// How long after a click or key press a page may open another tab. Without a limit, any page
 /// could open one at any time. The web's own rules use the same five seconds.
@@ -73,6 +74,9 @@ pub enum PageEvent {
     Opened(Page),
     /// The page closed itself.
     Closed,
+    /// The page wants to fill the whole screen, or doesn't any more. The person clicked in it
+    /// shortly before.
+    FullScreen(bool),
     /// The page wants to show a menu or a message, or to receive text.
     Control(Control),
     ControlGone(ControlId),
@@ -219,6 +223,17 @@ impl Page {
 
     pub fn reload(&self) {
         self.view.reload();
+    }
+
+    /// Brings a file for the person, whatever it is. The page doesn't hear of it. The file goes on
+    /// arriving even if the page closes.
+    pub fn fetch(&self, errand: Errand) -> Option<Download> {
+        self.listener.fetch(&self.view, errand)
+    }
+
+    /// Tells the page that it doesn't fill the whole screen any more.
+    pub fn leave_full_screen(&self) {
+        self.view.exit_fullscreen();
     }
 
     pub fn load(&self, url: Url) {
@@ -467,6 +482,15 @@ impl Listener {
         self.events.borrow_mut().push(event);
     }
 
+    fn fetch(&self, view: &WebView, errand: Errand) -> Option<Download> {
+        hedgewren_gate::fetch(view.id(), without_codes(&self.rules, errand))
+    }
+
+    /// Whether the person did something in the page just now.
+    fn is_in_use(&self) -> bool {
+        self.last_input.get().is_some_and(|time| time.elapsed() <= NEW_TAB_TIME)
+    }
+
     fn read_news(&self) {
         for news in self.news.get().map(Mailbox::take).unwrap_or_default() {
             let event = match news {
@@ -552,16 +576,44 @@ impl WebViewDelegate for Listener {
         }
     }
 
-    fn request_create_new(&self, _: WebView, request: CreateNewWebViewRequest) {
-        if self.last_input.take().is_none_or(|time| time.elapsed() > NEW_TAB_TIME) {
+    fn request_create_new(&self, view: WebView, request: CreateNewWebViewRequest) {
+        let may_open = self.is_in_use();
+        // One click is good for one tab.
+        self.last_input.take();
+        if !may_open {
             return;
         }
-        let builder = request.builder(self.surface.0.clone());
+        let mut builder = request.builder(self.surface.0.clone());
+        if let Some(additions) = view.user_content_manager() {
+            builder = builder.user_content_manager(additions);
+        }
         let page = Page::build(builder, &self.surface, self.scale.get(), self.rules.clone());
         self.push(PageEvent::Opened(page));
     }
 
+    fn notify_fullscreen_state_changed(&self, view: WebView, is_full: bool) {
+        // Otherwise a page could cover everything at any time, and look like another program.
+        if is_full && !self.is_in_use() {
+            view.exit_fullscreen();
+        } else {
+            self.push(PageEvent::FullScreen(is_full));
+        }
+    }
+
+    fn show_console_message(&self, view: WebView, _: ConsoleLogLevel, message: String) {
+        let errand = file_in(&message, view.url().as_ref());
+        if let Some(download) = errand.and_then(|errand| self.fetch(&view, errand)) {
+            self.push(PageEvent::File { download, in_tab: false });
+        }
+    }
+
     fn load_web_resource(&self, _: WebView, load: WebResourceLoad) {
+        if is_errand(&load.request().headers) {
+            // The page in the tab has nothing to do with it.
+            let page = self.shown.borrow().clone();
+            answer(&self.rules, load, page, None);
+            return;
+        }
         let is_page = kind(load.request()) == RequestKind::Page;
         if is_page {
             let address = load.request().url.clone().into_url();
@@ -611,6 +663,11 @@ impl WebViewDelegate for Listener {
     fn show_embedder_control(&self, _: WebView, control: EmbedderControl) {
         if matches!(control, EmbedderControl::SelectElement(_)) {
             self.menu.set(Some(control.id()));
+        }
+        let is_window = matches!(control, EmbedderControl::FilePicker(_));
+        if is_window && !self.is_in_use() {
+            // Dropping it means that the person chose no file.
+            return;
         }
         self.push(PageEvent::Control(control));
     }

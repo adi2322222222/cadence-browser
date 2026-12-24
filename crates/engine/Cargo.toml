@@ -57,6 +57,10 @@ name = "find"
 harness = false
 
 [[test]]
+name = "basics"
+harness = false
+
+[[test]]
 name = "remember"
 harness = false
 

@@ -9,7 +9,7 @@ use egui_glow::EguiGlow;
 use egui_winit::accesskit_winit;
 use hedgewren_core::{Tabs, Url, site};
 use hedgewren_engine::{
-    Control, ControlId, Download, Engine, EventLoopWaker, Page, PageEvent, SurfaceError,
+    Control, ControlId, Download, Engine, Errand, EventLoopWaker, Page, PageEvent, SurfaceError,
     WindowSurface,
 };
 use winit::application::ApplicationHandler;
@@ -20,13 +20,16 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
-use winit::window::{Theme, Window, WindowId};
+use winit::window::{Fullscreen, Theme, Window, WindowId};
 
-use crate::chrome::{Action, Chrome, Sources, wants_pointer};
-use crate::downloads::{Downloads, State};
+use crate::chrome::{Action, Chrome, Sources, Zoom, wants_pointer};
+use crate::dialogs::{Dialogs, Purpose};
+use crate::downloads::{self, Downloads, State};
+use crate::errands::{Errands, Outcome};
 use crate::guest::Guests;
 use crate::icon::Icon;
 use crate::keeper::Keeper;
+use crate::left::{LeftTab, MOST_KEPT};
 use crate::memory::{Light, Memory};
 use crate::recent::is_same;
 use crate::start::Front;
@@ -36,7 +39,9 @@ use crate::{controls, look, rules, sidebar};
 
 /// How far one notch of a mouse wheel scrolls.
 const PIXELS_PER_LINE: f64 = 76.0;
-const ZOOM_STEP: f32 = 1.1;
+/// The sizes that a page can have, where 1 is the usual one.
+const ZOOMS: [f32; 15] =
+    [0.3, 0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
 /// How many files a tab may offer at the same time. Without a limit, a page could fill the
 /// window with questions and the disk with files.
 const MOST_OFFERS: usize = 5;
@@ -91,6 +96,8 @@ pub struct Browser {
     /// All requests since the browser opened.
     session: RequestLog,
     downloads: Downloads,
+    dialogs: Dialogs,
+    errands: Errands,
     pub memory: Memory,
     keeper: Keeper,
     updates: Updates,
@@ -99,16 +106,32 @@ pub struct Browser {
     closes: bool,
     /// Whether a new version opens again once it is installed.
     starts_again: bool,
+    /// Where the pointer is, or where it was when it left the window.
     pointer: PhysicalPosition<f64>,
+    pointer_left: bool,
     modifiers: ModifiersState,
     /// Whether typing goes to the page or to the browser's own parts.
     page_has_keyboard: bool,
     /// The button that went down on the page. The page also gets it when it goes up elsewhere.
     pressed_on_page: Option<MouseButton>,
+    /// Whether the last thing that someone did in the page was a click with the middle button.
+    used_middle_button: bool,
+    /// How far the person turned the wheel to zoom, since the last step.
+    zoom_notches: f32,
+    /// Who wants the page to fill the whole screen.
+    full_screen: FullScreen,
+    /// The tabs that the keeper knows about, if they open again the next time.
+    kept_tabs: Vec<LeftTab>,
     pointer_on_page: bool,
     /// The text field in the page that receives text from an input method.
     text_field: Option<ControlId>,
     next_drawing: Arc<Mutex<Option<Instant>>>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct FullScreen {
+    for_person: bool,
+    for_page: bool,
 }
 
 impl Browser {
@@ -167,6 +190,8 @@ impl Browser {
             chrome: Chrome::default(),
             session: RequestLog::default(),
             downloads: Downloads::new(Box::new(Waker(proxy.clone()))),
+            dialogs: Dialogs::new(Box::new(Waker(proxy.clone()))),
+            errands: Errands::new(Box::new(Waker(proxy.clone()))),
             memory,
             keeper: Keeper::new(),
             updates: Updates::new(Box::new(Waker(proxy.clone()))),
@@ -174,9 +199,14 @@ impl Browser {
             closes: false,
             starts_again: false,
             pointer: PhysicalPosition::default(),
+            pointer_left: false,
             modifiers: ModifiersState::empty(),
             page_has_keyboard: false,
             pressed_on_page: None,
+            used_middle_button: false,
+            zoom_notches: 0.0,
+            full_screen: FullScreen::default(),
+            kept_tabs: Vec::new(),
             pointer_on_page: false,
             text_field: None,
             next_drawing,
@@ -247,8 +277,9 @@ impl Browser {
         self.leave_front_tab();
         choose(&mut self.tabs);
         // A start page is there only as long as someone looks at it.
-        self.tabs.close_empty(|tab| tab.page.is_none());
+        self.tabs.close_empty(Tab::is_start);
         self.show_front_tab();
+        self.keep_tabs();
     }
 
     /// Goes to the tab that is `steps` further down in the sidebar.
@@ -268,15 +299,25 @@ impl Browser {
 
     pub fn close_tab(&mut self, index: usize) {
         let is_last = self.tabs.places().eq([index]);
-        if is_last && self.tabs.get(index).is_some_and(|tab| tab.page.is_some()) {
+        if is_last && self.tabs.get(index).is_some_and(|tab| !tab.is_start()) {
             // The window stays, and so does the space.
             self.act(Action::NewTab);
+        }
+        let space = self.tabs.space_of(index).unwrap_or_default();
+        let left = self.tabs.get(index).and_then(|tab| LeftTab::new(tab, space, false));
+        if let Some(left) = left {
+            self.keeper.add_closed(left);
         }
         self.select_tab(|tabs| drop(tabs.close(index)));
     }
 
     fn leave_front_tab(&mut self) {
+        self.leave_full_page();
         if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref()) {
+            if self.pointer_on_page {
+                // Otherwise a link that was under the pointer still counts later.
+                page.pointer_left();
+            }
             page.hide();
         }
         self.pressed_on_page = None;
@@ -288,7 +329,15 @@ impl Browser {
     fn show_front_tab(&mut self) {
         // Give up what was typed in the address field, since it belongs to the other tab.
         self.ui.egui_ctx.memory_mut(|memory| memory.stop_text_input());
-        self.wake_front_page();
+        if let Some(left) = self.tabs.front_mut().and_then(Tab::wake) {
+            self.go_to(left.address);
+            if let Some(tab) = self.tabs.front_mut() {
+                tab.opened_by = left.opened_by;
+                tab.icon = left.icon;
+            }
+        } else {
+            self.wake_front_page();
+        }
         self.page_has_keyboard = self.tabs.front().is_some_and(|tab| tab.page.is_some());
         if !self.page_has_keyboard {
             self.chrome.go_to_address();
@@ -406,6 +455,44 @@ impl Browser {
             Action::ForgetSites => self.keeper.forget_sites(&self.engine),
             Action::SelectTab(index) => self.select_tab(|tabs| tabs.select(index)),
             Action::CloseTab(index) => self.close_tab(index),
+            Action::CloseOthers(index) => {
+                self.select_tab(|tabs| tabs.select(index));
+                let others: Vec<_> = self.tabs.places().collect();
+                // Closing one moves the ones after it.
+                for other in others.into_iter().rev() {
+                    if other != self.tabs.front_index() {
+                        self.close_tab(other);
+                    }
+                }
+            }
+            Action::ReopenTab => {
+                if let Some(left) = self.keeper.take_closed() {
+                    let spaces = self.memory.contents().spaces();
+                    let space = left.space;
+                    if spaces.iter().any(|other| other.id == space) {
+                        self.select_tab(|tabs| tabs.go_to_space(space, Tab::default));
+                    }
+                    self.select_tab(|tabs| tabs.open_last(Tab::asleep(left)));
+                }
+            }
+            Action::CopyTab(index) => {
+                if let Some(url) = self.tabs.get(index).and_then(Tab::address) {
+                    self.select_tab(|tabs| {
+                        tabs.select(index);
+                        tabs.open(Tab::default());
+                    });
+                    self.go_to(url);
+                }
+            }
+            Action::ReloadTab(index) if index == self.tabs.front_index() => {
+                self.act(Action::Reload);
+            }
+            Action::ReloadTab(index) => {
+                if let Some(tab) = self.tabs.get_mut(index) {
+                    tab.load_again();
+                }
+            }
+            Action::CopyAddress(url) => self.ui.egui_ctx.copy_text(url.into()),
             Action::Back => self.move_in_tab(Page::go_back),
             Action::Forward => self.move_in_tab(Page::go_forward),
             Action::Reload => self.move_in_tab(Page::reload),
@@ -429,6 +516,17 @@ impl Browser {
                     }
                 }
             }
+            Action::Zoom(zoom) => self.zoom(zoom),
+            Action::FillScreen => {
+                let is_full = self.full_screen != FullScreen::default();
+                self.leave_full_page();
+                let for_person = !is_full && self.page().is_some();
+                self.fill_screen(FullScreen { for_person, for_page: false });
+                if for_person {
+                    self.chrome.tell("Press F11 to leave the full screen.");
+                }
+            }
+            Action::StartFinding => self.start_finding(),
             Action::Find(text) => self.with_page(|page| page.find(&text)),
             Action::FindNext(forward) => self.with_page(|page| page.find_next(forward)),
             Action::StopFinding => self.stop_finding(),
@@ -447,19 +545,58 @@ impl Browser {
                 }
             }
             Action::LeaveAddress => self.page_has_keyboard = self.page().is_some(),
+            Action::SavePage => self.save_page(),
+            Action::SaveLink(url) => {
+                if let Some(download) = self.fetch(url, false) {
+                    self.save(download);
+                }
+            }
+            Action::SaveImage(url) => {
+                if let Some(download) = self.fetch(url, true) {
+                    self.save(download);
+                }
+            }
+            Action::CopyImage(url) => {
+                if let Some(download) = self.fetch(url, true) {
+                    self.errands.copy_picture(download);
+                }
+            }
+            Action::Downloads => self.bring_to_front(Front::Downloads),
             Action::SaveFile(index) => {
                 if let Some(download) = self.answer_offer(index) {
-                    self.downloads.save(download);
+                    self.save(download);
+                }
+            }
+            Action::SaveFileAs(index) => {
+                if let Some(download) = self.answer_offer(index) {
+                    self.downloads.save(download, true);
                 }
             }
             Action::RefuseFile(index) => drop(self.answer_offer(index)),
             Action::DropFile(index) => self.downloads.remove(index),
             Action::ShowFile(index) => {
                 if let State::Saved(file) = &self.downloads.items()[index].state
-                    && let Some(folder) = file.parent()
-                    && let Err(error) = open::that_detached(folder)
+                    && let Err(error) = downloads::show_in_folder(file)
                 {
                     eprintln!("hedgewren: can't show the folder: {error}");
+                }
+            }
+            Action::PutAwayFile(index) => self.downloads.put_away(index),
+            Action::OpenFile(index) => {
+                if let State::Saved(file) = &self.downloads.items()[index].state
+                    && let Err(error) = downloads::open_file(file)
+                {
+                    eprintln!("hedgewren: can't open a file: {error}");
+                    self.chrome.tell("No program on this computer opens that file.");
+                }
+            }
+            Action::TryFile(index) => self.try_file(index),
+            Action::ClearFiles => self.downloads.clear(),
+            Action::OpenFolder => {
+                if let Some(folder) = downloads::usual_folder()
+                    && let Err(error) = downloads::open_file(&folder)
+                {
+                    eprintln!("hedgewren: can't open the Downloads folder: {error}");
                 }
             }
             Action::CloseNow => self.closes = true,
@@ -477,6 +614,134 @@ impl Browser {
             }
         }
         self.request_redraw();
+    }
+
+    /// Asks the website of the page in front for a file.
+    fn fetch(&self, address: Url, is_picture: bool) -> Option<Download> {
+        let page = self.page()?;
+        page.fetch(Errand { address, page: page.address(), is_picture, name: None })
+    }
+
+    fn save(&mut self, download: Download) {
+        self.downloads.save(download, self.memory.contents().asks_where);
+    }
+
+    fn save_page(&mut self) {
+        let title = self.tabs.front().map(Tab::label).unwrap_or_default();
+        let page = self.page().and_then(|page| Some((page.address()?, page.contents())));
+        if let Some((address, contents)) = page {
+            self.errands.save_page(contents, address, title);
+        }
+    }
+
+    /// Gets a file once more. Any page can ask for it, because the errand says whose it is.
+    fn try_file(&mut self, index: usize) {
+        let Some(errand) = self.downloads.items()[index].again.clone() else { return };
+        let address = errand.address.clone();
+        let page = self.page().or_else(|| self.tabs.iter().find_map(|tab| tab.page.as_ref()));
+        match page.and_then(|page| page.fetch(*errand)) {
+            Some(download) => self.downloads.start_again(index, download),
+            None => {
+                self.downloads.remove(index);
+                self.act(Action::OpenInNewTab(address));
+            }
+        }
+    }
+
+    /// Opens the window in which someone chooses where a file goes, if one is waiting for that.
+    fn ask_for_places(&mut self) {
+        if let Some((purpose, answer)) = self.dialogs.answer() {
+            let files = answer.unwrap_or_else(|_| {
+                let text = "This computer has no window for choosing files. Install zenity.";
+                self.chrome.tell(text);
+                Vec::new()
+            });
+            match purpose {
+                Purpose::Save(number) => self.downloads.answer(number, files.into_iter().next()),
+                Purpose::Upload(picker) if files.is_empty() => picker.dismiss(),
+                Purpose::Upload(mut picker) => {
+                    picker.select(&files);
+                    picker.submit();
+                }
+            }
+            self.request_redraw();
+        }
+        if !self.dialogs.is_open()
+            && let Some((number, name)) = self.downloads.next_question()
+        {
+            self.dialogs.ask_where(&self.window, number, name);
+        }
+    }
+
+    /// Goes on with what the browser does for the person besides showing pages.
+    fn run_errands(&mut self) {
+        for outcome in self.errands.work() {
+            match outcome {
+                Outcome::Page(download) => self.save(download),
+                Outcome::Other(address) => {
+                    if let Some(download) = self.fetch(address, false) {
+                        self.save(download);
+                    }
+                }
+                Outcome::Tell(text) => self.chrome.tell(text),
+            }
+            self.request_redraw();
+        }
+    }
+
+    /// Gives the whole screen to the page, or takes it back.
+    fn fill_screen(&mut self, wanted: FullScreen) {
+        self.full_screen = wanted;
+        let is_full = wanted != FullScreen::default();
+        if self.chrome.fills_screen != is_full {
+            self.chrome.fills_screen = is_full;
+            // It may still say how to leave.
+            self.chrome.forget_notice();
+            self.window.set_fullscreen(is_full.then_some(Fullscreen::Borderless(None)));
+            self.request_redraw();
+        }
+    }
+
+    /// Ends the full screen that a page asked for. The one of the person stays.
+    fn leave_full_page(&mut self) {
+        if !self.full_screen.for_page {
+            return;
+        }
+        if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref()) {
+            page.leave_full_screen();
+        }
+        self.fill_screen(FullScreen { for_page: false, ..self.full_screen });
+    }
+
+    /// Remembers the open tabs for the next start, if the person wants that.
+    fn keep_tabs(&mut self) {
+        let mut tabs = Vec::new();
+        if self.memory.keeps_tabs() {
+            let front = self.tabs.front_index();
+            let all = self.tabs.iter().enumerate().filter_map(|(index, tab)| {
+                LeftTab::new(tab, self.tabs.space_of(index)?, index == front)
+            });
+            tabs = all.take(MOST_KEPT).collect();
+        }
+        if self.kept_tabs != tabs {
+            self.kept_tabs.clone_from(&tabs);
+            self.keeper.keep_tabs(tabs);
+        }
+    }
+
+    /// Brings back the tabs of the last time. Only the one in front loads its page now.
+    fn open_last_tabs(&mut self) {
+        let mut front = None;
+        let is_new = self.tabs.iter().all(Tab::is_start);
+        for left in self.keeper.last_tabs() {
+            if left.is_front && is_new {
+                front = Some(self.tabs.len());
+            }
+            self.tabs.add_to_space(left.space, Tab::asleep(left));
+        }
+        if let Some(front) = front {
+            self.select_tab(|tabs| tabs.select(front));
+        }
     }
 
     /// Shows something of the browser's own in a tab without a page.
@@ -509,6 +774,9 @@ impl Browser {
         if self.keeper.set(self.memory.place(), self.memory.mode()) {
             // Websites may have stored something there before.
             self.engine.keep_sites(Some(self.keeper.store()));
+            if self.memory.keeps_tabs() {
+                self.open_last_tabs();
+            }
         }
         let contents = self.memory.contents();
         let spaces: Vec<_> = contents.spaces().iter().map(|space| space.id).collect();
@@ -584,6 +852,8 @@ impl Browser {
         if self.downloads.work() | self.updates.work() {
             self.request_redraw();
         }
+        self.run_errands();
+        self.ask_for_places();
         if self.chrome.wants_to_close && self.downloads.unfinished() == 0 {
             self.chrome.wants_to_close = false;
             self.closes = !self.downloads.has_failures();
@@ -599,6 +869,9 @@ impl Browser {
         let works_in = self.guests.works_in();
         let mut redraw = false;
         let mut has_left = false;
+        let mut has_new_visit = false;
+        let mut picker = None;
+        let mut fills_screen = None;
         let front_has_page = self.page().is_some();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             let events = tab.page.as_ref().map(Page::take_events).unwrap_or_default();
@@ -684,6 +957,22 @@ impl Browser {
                             );
                         }
                     }
+                    // Nobody would know which page asks if it were in another tab.
+                    PageEvent::Control(Control::FilePicker(wanted)) if index == front => {
+                        picker = Some((wanted, tab.address()));
+                    }
+                    // An agent has no use for that, and the person would wonder what happened.
+                    PageEvent::FullScreen(is_full)
+                        if index == front
+                            && works_in.is_none_or(|id| tab.held_as() != Some(id)) =>
+                    {
+                        fills_screen = Some((is_full, tab.address()));
+                    }
+                    PageEvent::FullScreen(_) => {
+                        if let Some(page) = &tab.page {
+                            page.leave_full_screen();
+                        }
+                    }
                     PageEvent::Control(control) => {
                         if controls::is_supported(&control) {
                             tab.controls.push(control);
@@ -699,16 +988,44 @@ impl Browser {
                 }
                 if has_moved && let Some(visit) = tab.new_visit() {
                     self.keeper.visit(visit);
+                    has_new_visit = true;
                 }
             }
         }
+        let name = |address: Option<Url>| {
+            let site = address.as_ref().and_then(site);
+            site.unwrap_or("this page").to_owned()
+        };
+        if let Some((picker, address)) = picker {
+            self.dialogs.upload(&self.window, picker, &name(address));
+        }
+        if let Some((for_page, address)) = fills_screen {
+            self.fill_screen(FullScreen { for_page, ..self.full_screen });
+            if for_page {
+                let text = format!("{} fills the screen. Press Esc to leave.", name(address));
+                self.chrome.tell(text);
+            }
+        }
+        if has_new_visit {
+            self.keep_tabs();
+        }
         if has_left {
             self.stop_finding();
+            self.leave_full_page();
         }
         // Each of these moves other tabs.
         while let Some(index) = self.find_tab(|tab| !tab.opened.is_empty()) {
             let page = self.tabs.get_mut(index).map(|tab| tab.opened.remove(0));
-            if let Some(page) = page.and_then(|page| self.agent_follows(index, page)) {
+            let Some(page) = page.and_then(|page| self.agent_follows(index, page)) else {
+                continue;
+            };
+            // Someone who opens a link this way wants to stay where they are for now.
+            if self.modifiers.control_key() || self.used_middle_button {
+                page.resize(self.chrome.page_size(self.window.scale_factor() as f32));
+                page.hide();
+                self.tabs.open_behind(index, Tab::with_page(page));
+                self.request_redraw();
+            } else {
                 self.select_tab(|tabs| tabs.open(Tab::with_page(page)));
             }
         }
@@ -822,6 +1139,15 @@ impl Browser {
         ) {
             self.guests.person_acted();
         }
+        if self.pointer_left
+            && let WindowEvent::MouseInput { device_id, .. }
+            | WindowEvent::MouseWheel { device_id, .. } = event
+        {
+            // Another window was above this one and is gone. As long as nobody moves the pointer,
+            // Windows doesn't say that it is here again.
+            let position = self.pointer;
+            self.window_event(&WindowEvent::CursorMoved { device_id: *device_id, position });
+        }
         match event {
             WindowEvent::RedrawRequested => return self.draw(),
             // Windows gives a minimized window no size. Other systems say that it is covered.
@@ -842,6 +1168,7 @@ impl Browser {
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = *position;
+                self.pointer_left = false;
                 let was_on_page = self.pointer_on_page;
                 self.move_pointer();
                 let is_dragging = self.ui.egui_ctx.egui_is_using_pointer();
@@ -851,14 +1178,33 @@ impl Browser {
                     return;
                 }
             }
-            WindowEvent::CursorLeft { .. } if self.pointer_on_page => {
-                self.pointer_on_page = false;
-                self.with_page(Page::pointer_left);
+            WindowEvent::CursorLeft { .. } => {
+                self.pointer_left = true;
+                if self.pointer_on_page {
+                    self.pointer_on_page = false;
+                    self.with_page(Page::pointer_left);
+                }
             }
             WindowEvent::MouseInput { state, button, .. } if self.mouse_button(*button, *state) => {
                 return;
             }
             WindowEvent::MouseWheel { .. } if self.is_over_page() && self.agent_has_hands() => {
+                return;
+            }
+            WindowEvent::MouseWheel { delta, .. }
+                if self.modifiers == ModifiersState::CONTROL && self.is_over_page() =>
+            {
+                let notches = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => *y,
+                    MouseScrollDelta::PixelDelta(delta) => (delta.y / PIXELS_PER_LINE) as f32,
+                };
+                // A touchpad sends many small parts of a notch.
+                self.zoom_notches += notches;
+                let zoom = if notches > 0.0 { Zoom::Larger } else { Zoom::Smaller };
+                while self.zoom_notches.abs() >= 1.0 {
+                    self.zoom_notches -= self.zoom_notches.signum();
+                    self.zoom(zoom);
+                }
                 return;
             }
             WindowEvent::MouseWheel { delta, .. } if self.is_over_page() => {
@@ -923,6 +1269,7 @@ impl Browser {
             (_, ElementState::Pressed) if self.is_over_page() && self.agent_has_hands() => {}
             (_, ElementState::Pressed) if self.is_over_page() => {
                 self.pressed_on_page = Some(button);
+                self.used_middle_button = button == MouseButton::Middle;
                 self.page_has_keyboard = true;
                 self.ui.egui_ctx.memory_mut(|memory| memory.stop_text_input());
                 let place = self.place_in_page();
@@ -953,7 +1300,15 @@ impl Browser {
         let alt = self.modifiers == ModifiersState::ALT;
         let plain = self.modifiers.is_empty();
         let front = self.tabs.front_index();
+        self.used_middle_button = false;
         match &event.logical_key {
+            // A page can't take this away.
+            Key::Named(NamedKey::Escape) if self.full_screen.for_page => self.leave_full_page(),
+            Key::Named(NamedKey::F11) if plain => self.act(Action::FillScreen),
+            Key::Named(NamedKey::F4) if control => self.act(Action::CloseTab(front)),
+            Key::Named(NamedKey::PageDown) if control => self.move_through_tabs(1),
+            Key::Named(NamedKey::PageUp) if control => self.move_through_tabs(-1),
+            Key::Character(text) if alt && text.eq_ignore_ascii_case("d") => self.edit_address(),
             Key::Named(NamedKey::Tab) if control => self.move_through_tabs(1),
             Key::Named(NamedKey::Tab) if control_shift => self.move_through_tabs(-1),
             Key::Named(NamedKey::ArrowLeft) if alt => self.act(Action::Back),
@@ -973,6 +1328,16 @@ impl Browser {
             Key::Character(text) if control || control_shift => {
                 match text.to_lowercase().as_str() {
                     "t" if control => self.act(Action::NewTab),
+                    "t" => self.act(Action::ReopenTab),
+                    "s" if control => self.act(Action::SavePage),
+                    "j" if control => self.act(Action::Downloads),
+                    "p" if control && self.page().is_some() => {
+                        self.chrome.tell(
+                            "Hedgewren can't print yet. The menu with the dots opens this page in \
+                             your system browser, which can.",
+                        );
+                        self.request_redraw();
+                    }
                     "w" if control => self.act(Action::CloseTab(front)),
                     "l" if control => self.edit_address(),
                     "f" if control => self.start_finding(),
@@ -980,9 +1345,9 @@ impl Browser {
                     "h" if control => self.act(Action::History),
                     "," if control => self.act(Action::Settings),
                     "r" => self.act(Action::Reload),
-                    "+" | "=" => self.zoom(|zoom| zoom * ZOOM_STEP),
-                    "-" => self.zoom(|zoom| zoom / ZOOM_STEP),
-                    "0" if control => self.zoom(|_| 1.0),
+                    "+" | "=" => self.zoom(Zoom::Larger),
+                    "-" => self.zoom(Zoom::Smaller),
+                    "0" if control => self.zoom(Zoom::Usual),
                     "9" if control => {
                         let order = sidebar::order(&self.tabs, self.memory.contents());
                         if let Some(&last) = order.last() {
@@ -1005,12 +1370,17 @@ impl Browser {
         true
     }
 
-    fn zoom(&self, change: impl FnOnce(f32) -> f32) {
-        self.with_page(|page| page.set_zoom(change(page.zoom()).clamp(0.3, 5.0)));
+    fn zoom(&self, zoom: Zoom) {
+        self.with_page(|page| page.set_zoom(next_zoom(page.zoom(), zoom)));
+        // The toolbar shows it.
+        self.request_redraw();
     }
 
     fn edit_address(&mut self) {
         self.page_has_keyboard = false;
+        // Otherwise there would be no address to see.
+        self.leave_full_page();
+        self.fill_screen(FullScreen::default());
         // On an empty tab, the field is on the start page.
         self.chrome.bring_to_front(Front::Start);
         self.chrome.go_to_address();
@@ -1041,6 +1411,18 @@ fn digit(key: PhysicalKey) -> Option<usize> {
     digits.iter().position(|digit| *digit == code).map(|index| index + 1)
 }
 
+/// The next size of a page.
+fn next_zoom(now: f32, zoom: Zoom) -> f32 {
+    let mut sizes = ZOOMS.into_iter();
+    // What Servo gives back may be a tiny bit different.
+    let next = match zoom {
+        Zoom::Larger => sizes.find(|&size| size > now + 0.01),
+        Zoom::Smaller => sizes.rfind(|&size| size < now - 0.01),
+        Zoom::Usual => Some(1.0),
+    };
+    next.unwrap_or(now)
+}
+
 fn open_in_system_browser(url: &Url) {
     // Windows starts a program for some other kinds of address.
     if matches!(url.scheme(), "http" | "https")
@@ -1060,6 +1442,7 @@ impl ApplicationHandler<Signal> for App {
             Ok(mut browser) => {
                 match self.url.take() {
                     Some(url) => browser.go_to(url),
+                    None if browser.page().is_some() => {}
                     None => browser.edit_address(),
                 }
                 self.browser = Some(browser);
@@ -1133,6 +1516,8 @@ impl ApplicationHandler<Signal> for App {
         }
         end_soon(self.folder.clone());
         if let Some(browser) = &mut self.browser {
+            // Closing the window isn't the same as closing its tabs.
+            browser.keep_tabs();
             // The engine still knows what websites stored.
             browser.keeper.finish();
             browser.memory.end();
@@ -1180,5 +1565,23 @@ impl EventLoopWaker for Waker {
     fn wake(&self) {
         // This fails only once the window is closed, when there is nothing left to do.
         let _ = self.0.send_event(Signal::Work);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_gets_larger_and_smaller_in_steps() {
+        let mut zoom = 1.0;
+        for _ in 0..3 {
+            zoom = next_zoom(zoom, Zoom::Larger);
+        }
+        assert_eq!(zoom, 1.5);
+        assert_eq!(next_zoom(1.099_999, Zoom::Smaller), 1.0);
+        assert_eq!(next_zoom(0.3, Zoom::Smaller), 0.3);
+        assert_eq!(next_zoom(5.0, Zoom::Larger), 5.0);
+        assert_eq!(next_zoom(zoom, Zoom::Usual), 1.0);
     }
 }

@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use hedgewren_core::{Request, RequestKind, Url, Verdict};
-use hedgewren_gate::Asker;
+use hedgewren_gate::{Asker, Errand, is_errand};
 use http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue};
 use servo::{ServoDelegate, WebResourceLoad, WebResourceRequest, WebResourceResponse};
@@ -56,6 +56,7 @@ pub(crate) fn answer(
         block(load);
         return Outcome::Blocked;
     }
+    let is_errand = is_errand(&request.headers);
     let request = Request {
         url: request.url.clone().into_url(),
         page,
@@ -69,6 +70,8 @@ pub(crate) fn answer(
             Outcome::Internal
         }
         Verdict::Allow => Outcome::Sent,
+        // A page that leads somewhere else would become the file.
+        Verdict::OpenInstead(_) if is_errand => Outcome::Sent,
         Verdict::Block => {
             block(load);
             Outcome::Blocked
@@ -89,10 +92,29 @@ pub(crate) fn answer(
     }
 }
 
+/// The same errand for an address without tracking codes.
+pub(crate) fn without_codes(rules: &Rules, mut errand: Errand) -> Errand {
+    if errand.is_picture || !matches!(errand.address.scheme(), "http" | "https") {
+        return errand;
+    }
+    let request = Request {
+        url: errand.address.clone(),
+        page: Some(errand.address.clone()),
+        kind: RequestKind::Page,
+        method: "GET".to_owned(),
+        asked_by_person: errand.page.is_none(),
+    };
+    if let Verdict::OpenInstead(address) = rules(&request) {
+        errand.address = address;
+    }
+    errand
+}
+
 fn block(load: WebResourceLoad) {
     let request = load.request();
     let address = request.url.clone().into_url();
-    if matches!(kind(request), RequestKind::Page | RequestKind::Frame) {
+    let is_in_page = matches!(kind(request), RequestKind::Page | RequestKind::Frame);
+    if is_in_page && !is_errand(&request.headers) {
         // Servo waits forever for a frame whose request was cancelled, and the page around it
         // never finishes loading. An empty page takes the place of the answer instead. In a tab,
         // the browser covers it with a message.
