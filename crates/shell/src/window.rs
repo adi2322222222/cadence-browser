@@ -106,7 +106,9 @@ pub struct Browser {
     closes: bool,
     /// Whether a new version opens again once it is installed.
     starts_again: bool,
+    /// Where the pointer is, or where it was when it left the window.
     pointer: PhysicalPosition<f64>,
+    pointer_left: bool,
     modifiers: ModifiersState,
     /// Whether typing goes to the page or to the browser's own parts.
     page_has_keyboard: bool,
@@ -197,6 +199,7 @@ impl Browser {
             closes: false,
             starts_again: false,
             pointer: PhysicalPosition::default(),
+            pointer_left: false,
             modifiers: ModifiersState::empty(),
             page_has_keyboard: false,
             pressed_on_page: None,
@@ -1136,6 +1139,15 @@ impl Browser {
         ) {
             self.guests.person_acted();
         }
+        if self.pointer_left
+            && let WindowEvent::MouseInput { device_id, .. }
+            | WindowEvent::MouseWheel { device_id, .. } = event
+        {
+            // Another window was above this one and is gone. As long as nobody moves the pointer,
+            // Windows doesn't say that it is here again.
+            let position = self.pointer;
+            self.window_event(&WindowEvent::CursorMoved { device_id: *device_id, position });
+        }
         match event {
             WindowEvent::RedrawRequested => return self.draw(),
             // Windows gives a minimized window no size. Other systems say that it is covered.
@@ -1156,6 +1168,7 @@ impl Browser {
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = *position;
+                self.pointer_left = false;
                 let was_on_page = self.pointer_on_page;
                 self.move_pointer();
                 let is_dragging = self.ui.egui_ctx.egui_is_using_pointer();
@@ -1165,9 +1178,12 @@ impl Browser {
                     return;
                 }
             }
-            WindowEvent::CursorLeft { .. } if self.pointer_on_page => {
-                self.pointer_on_page = false;
-                self.with_page(Page::pointer_left);
+            WindowEvent::CursorLeft { .. } => {
+                self.pointer_left = true;
+                if self.pointer_on_page {
+                    self.pointer_on_page = false;
+                    self.with_page(Page::pointer_left);
+                }
             }
             WindowEvent::MouseInput { state, button, .. } if self.mouse_button(*button, *state) => {
                 return;
