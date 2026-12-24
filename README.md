@@ -34,7 +34,7 @@ These are goals. The list below is what works today, and each line has a test.
 - Every website opens over HTTPS. A site that can't do that doesn't open.
 - An advertiser or widget that is part of several websites can't recognise you through cookies, stored data or cached files. Every website gets its own copy, and embedded ones get no cookies at all.
 - A website whose certificate is wrong doesn't open, and there is no way around it.
-- A file is saved only if you say so. Its name can't pretend to be a different kind of file, programs come with a warning, and Windows is told that the file is from the internet.
+- You can save links, images and whole pages, choose where each file goes, and see all of them on one page. A website can only offer you a file, and it is saved only if you say so. Its name can't pretend to be a different kind of file, programs come with a warning, and Windows is told that the file is from the internet.
 - A website can't send anything to programs on your computer or devices in your home network. It can't open their pages either, unless you say so. Some sign-ins of programs need that.
 - Every website runs in its own process, and a widget inside it in another one. On Windows, each process is in a sandbox: [a test that plays a hacked page](crates/sandbox/tests/escape.rs) can't read or write files, use the network, start a program, reach the browser process, use the clipboard or draw on the screen.
 - A page process gets only the cookies, stored data and pages of its own website. [A test with a hacked page next to a bank](crates/engine/tests/hacked_page.rs) checks that it can't read the bank's data, change the bank's title or address, draw over it, or read the clipboard.
@@ -44,10 +44,12 @@ These are goals. The list below is what works today, and each line has a test.
 - The sidebar has the icons of the websites that you opened last, your tabs, and what you keep: bookmarks, and folios, which are folders for pages. Drag tabs into them. Work and private things stay apart in spaces, and every space has a picture and colours of its own. Icons come only from websites that you open, and the list of them goes wherever your history goes.
 - The search bar is above the page or in the sidebar, as you like. In the sidebar it shows whose page you see, and the whole address when you click it.
 - Ctrl+F finds text in a page, also across bold words and links.
+- The copy buttons of websites work, but only right after you click. A website can't read what you copied unless you paste it there, and it gets only the files that you choose for it.
+- What you know from other browsers is there too: a full screen, zoom, tabs that come back after you closed them, links that open behind the page, and a menu for tabs and text fields.
 - You choose what Hedgewren remembers. **Everyday** works like other browsers. **Short memory** deletes your history every time, and you stay signed in. **Clean slate** deletes everything every time, also bookmarks, sign-ins and settings. [A test](crates/shell/tests/modes.rs) opens and closes the browser in each of them, lets it crash, and looks at what is left on the disk.
 - Everything that stays is in encrypted files that only your Windows account can open: spaces, bookmarks, settings, history, and what websites stored. You can add a passphrase. If the file with your bookmarks is damaged, Hedgewren says so and doesn't use it.
 - Hedgewren never writes down your history or what websites store while your choice doesn't keep it. If you kept it before, it is deleted when you close the browser, or at the next start if the browser was killed.
-- The browser sends nothing by itself, with one exception: an installed copy asks GitHub for a newer version at every start and once a day. [The question](crates/updater/src/lib.rs) has no ID and no version in it, and you can turn it off. There are no statistics and no suggestions while you type.
+- The browser sends nothing by itself, with one exception: an installed copy asks GitHub for a newer version at every start and once a day. [The question](crates/updater/src/lib.rs) has no ID and no version in it, and you can turn it off. There are no statistics. What the search bar suggests while you type comes from your own bookmarks and history.
 - It rests when there is nothing to do: a page in a minimized window or another tab stops drawing, and only the last three pages behind the Back button stay in memory. [A test](crates/shell/tests/light.rs) opens the window, measures the processor time and counts the processes on every change.
 - AI agents such as Claude can use the browser: [connect them in the settings](docs/AGENTS.md). They ask first, work in the tab that you have open, and a card shows every step, with a button that stops them. Websites know them as you. They can't see your other tabs, bookmarks, history and clipboard, and can't open anything on your computer or home network. [Tests](crates/shell/tests/agent.rs) play an agent, and a page that tries to fool it.
 - Updates install themselves when you close the window, and a short note then says what is new. [A test](tests/update.ps1) offers an installed copy an older version, a changed one and a genuine one, and it takes only the last. New lists of ads and trackers come with them.
@@ -57,7 +59,7 @@ These are goals. The list below is what works today, and each line has a test.
 - An independent check. The sandbox and the rules around it have only our own tests.
 - Signed updates. They are built and tested, but the first test version comes without them. It says so on its start page.
 - Protection against websites that recognise your device by details such as fonts, screen scaling and time zone.
-- Video and sound, file uploads, and screen reader support for page content.
+- Video and sound, printing, PDF files, and screen reader support for page content.
 
 [What Hedgewren can't do](docs/LIMITS.md) has the full list, including what a hacked page could still do.
 

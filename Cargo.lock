@@ -2728,6 +2728,7 @@ dependencies = [
  "hedgewren-blocker",
  "hedgewren-core",
  "hedgewren-engine",
+ "hedgewren-gate",
  "hedgewren-sandbox",
  "hedgewren-updater",
  "hedgewren-vault",

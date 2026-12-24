@@ -99,7 +99,7 @@ fn risky_features_are_off() {
             'WebAssembly', 'RTCPeerConnection', 'Notification', 'GPU',
             'indexedDB', 'caches', 'cookieStore',
         ].filter(name => name in window).concat([
-            'getGamepads', 'xr', 'geolocation', 'bluetooth', 'clipboard',
+            'getGamepads', 'xr', 'geolocation', 'bluetooth',
             'serviceWorker', 'storage', 'locks',
         ].filter(name => name in navigator)).join(' ') || 'nothing'";
     assert_eq!(title_from(script), "nothing");

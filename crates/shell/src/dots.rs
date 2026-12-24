@@ -70,6 +70,9 @@ pub const ARRIVE: Icon =
 /// A file on its way to where it stays.
 pub const SAVE: Icon =
     &["...#...", "...#...", "...#...", ".#.#.#.", "..###..", "...#...", ".......", "#######"];
+/// Two sheets that are the same.
+pub const COPY: Icon =
+    &["#####...", "#...#...", "#.######", "#.#....#", "###....#", "..#....#", "..######"];
 /// A page that fills everything up to its corners.
 pub const SCREEN: Icon =
     &["###..###", "#......#", "........", "........", "........", "#......#", "###..###"];

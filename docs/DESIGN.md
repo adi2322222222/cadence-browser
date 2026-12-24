@@ -81,6 +81,11 @@ Redaction is printed in dots. At its two sizes, one of its dots is exactly 1 or 
 | `secret` | For a passphrase. |
 | `deletes` | For a button that deletes something nobody can bring back. It asks first. |
 | `keys` | For a keyboard shortcut. |
+| `menu`, `menu_item` | For what someone can do with a thing after a right click, or behind the three dots. A shortcut is at the end of the row. |
+| `field_menu` | Next to every field in which someone types, for copying and pasting. |
+| `file_row` | For a file: what it is on the left, and what to do with it on the right. |
+
+What just happened without a sign of its own, such as "The image is copied", lies for four seconds over the top of the page. Nobody has to press it away, so it never has a button and never says anything that someone could miss.
 
 Everything that can be pressed gets a line in ink when it has the keyboard, and a name for screen readers. Every change shows at once, so there is no button to save settings.
 
@@ -93,9 +98,9 @@ From top to bottom, and each thing is in only one of these places:
 1. **The picture and the name of the space.** The picture ends in dots that get fewer, from `dots::rise`. In a low window it makes room for the rest. The name has the menu of the space.
 2. **The search bar**, if someone chose to have it here, on a card of paper with the buttons for the page. It shows whose page it is. While someone types, it grows over the page as far as the text needs.
 3. **The trail**: the icons of the six websites that were opened last, with dots between them. A new one comes first, and the others keep their order, because nobody finds an icon that moves.
-4. **Tabs**, on the bare ground, because they come and go.
+4. **Tabs**, on the bare ground, because they come and go. A right click shows what can be done with one.
 5. **What someone keeps**, on sheets of paper with a folded corner: one for the bookmarks, and one for each folio. They are at the bottom and grow upwards. A closed folio shows the icons of its first four pages, and has the edges of more sheets below it if there are more pages. While a bookmark is open, its row is also the row of its tab.
-6. **New tab**, the history and the settings.
+6. **New tab**, the downloads, the history and the settings.
 
 The wren of the app icon sits on the row of the page in front. The start page is no tab, so there it sits on "New tab". It is the only one in the window, and it never moves by itself.
 

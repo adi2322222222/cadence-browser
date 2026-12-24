@@ -1359,9 +1359,12 @@ mod tests {
             };
             let mut show = || {
                 let input = egui::RawInput { screen_rect: Some(window), ..Default::default() };
-                ctx.run_ui(input, |root| {
+                let mut output = ctx.run_ui(input, |root| {
                     chrome.show(root, &mut tabs, &mut memory, &sources);
-                })
+                });
+                // Nobody draws it, and egui checks that.
+                output.textures_delta.clear();
+                output
             };
             show();
             let output = show();
@@ -1389,7 +1392,7 @@ mod tests {
     fn a_short_address_ends_with_the_site() {
         let ctx = Context::default();
         look::apply(&ctx);
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let short =
                 |address: &str, room| short_address(ui, &Url::parse(address).unwrap(), room);
             let address = "https://www.bank.com.evil.example/bank.com?q=1";
@@ -1399,6 +1402,7 @@ mod tests {
             let end = short("https://www-bank-com-sign-in-here.example/", 120.0);
             assert!(end.starts_with('…') && end.ends_with("here.example"), "{end}");
         });
+        output.textures_delta.clear();
     }
 
     #[test]

@@ -290,7 +290,66 @@ pub fn short(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::time::{Duration, Instant};
+
     use super::*;
+
+    struct Waker;
+
+    impl EventLoopWaker for Waker {
+        fn clone_box(&self) -> Box<dyn EventLoopWaker> {
+            Box::new(Self)
+        }
+
+        fn wake(&self) {}
+    }
+
+    #[test]
+    fn a_file_goes_where_the_person_says() {
+        let folder = tempfile::tempdir().unwrap();
+        // Files wait there until the person decides.
+        hedgewren_gate::listen(folder.path(), || {});
+        let mut downloads = Downloads::new(Box::new(Waker));
+        let file = |name: &str| {
+            let address = Url::parse("https://news.example/today").unwrap();
+            Download::of_page(address, name, b"some text").unwrap()
+        };
+        downloads.save(file("one.html"), true);
+        downloads.save(file("two.html"), true);
+        let (first, name) = downloads.next_question().unwrap();
+        assert_eq!(name, "one.html");
+        let (second, _) = downloads.next_question().unwrap();
+        assert!(downloads.next_question().is_none(), "nobody asks twice");
+        assert_eq!(downloads.unfinished(), 2);
+
+        // They changed their mind about the second one.
+        downloads.answer(second, None);
+        assert_eq!(downloads.items().len(), 1);
+        let place = folder.path().join("mine.html");
+        downloads.answer(first, Some(place.clone()));
+        let end = Instant::now() + Duration::from_secs(20);
+        while downloads.unfinished() > 0 && Instant::now() < end {
+            thread::sleep(Duration::from_millis(5));
+            downloads.work();
+        }
+        let item = &downloads.items()[0];
+        assert!(matches!(&item.state, State::Saved(path) if *path == place));
+        assert_eq!((item.name.as_str(), item.is_in_usual_place()), ("mine.html", false));
+        assert_eq!(fs::read(&place).unwrap(), b"some text");
+
+        // The list is one thing, and the files are another.
+        downloads.clear();
+        assert!(downloads.items().is_empty() && place.exists());
+    }
+
+    #[test]
+    fn a_file_that_a_page_made_comes_from_its_website() {
+        let sender = |address: &str| sender(&Url::parse(address).unwrap());
+        assert_eq!(sender("https://www.news.example/a.zip").as_deref(), Some("news.example"));
+        assert_eq!(sender("blob:https://www.news.example/0a1b").as_deref(), Some("news.example"));
+        assert_eq!(sender("data:text/plain,hi"), None);
+    }
 
     #[test]
     fn sizes_are_easy_to_read() {

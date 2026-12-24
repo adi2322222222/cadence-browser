@@ -298,4 +298,16 @@ mod tests {
         assert_eq!((tabs.front(), tabs.space()), (Some(&'y'), 0));
         assert_eq!(tabs.places().count(), 4);
     }
+
+    #[test]
+    fn tabs_of_the_last_time_go_back_to_their_space() {
+        let mut tabs = tabs("a", 'a');
+        tabs.add_to_space(7, 'x');
+        tabs.add_to_space(0, 'b');
+        assert_eq!((tabs.front(), tabs.space()), (Some(&'a'), 0));
+        assert_eq!(tabs.places().collect::<Vec<_>>(), [0, 2]);
+        assert_eq!((tabs.space_of(1), tabs.space_of(3)), (Some(7), None));
+        tabs.select(1);
+        assert_eq!((tabs.front(), tabs.space()), (Some(&'x'), 7));
+    }
 }

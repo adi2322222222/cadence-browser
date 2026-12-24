@@ -1,5 +1,5 @@
 // Runs in every page before its own scripts, and adds what Servo 0.9.0 leaves out: links that save
-// a file, the names of files that someone chose, links that open with the middle button, and the
+// a file, the files and colours that someone chose, links that open with the middle button, and the
 // ways to copy that the "Copy" buttons of websites use.
 //
 // A page can change or break all of this for itself. It gains nothing: the browser asks its own
@@ -48,23 +48,50 @@
         seen.add(event);
         const file = { address: link.href, name: link.download, page: location.origin };
         wanted.add(file.address);
+
         // Servo would open the file in place of the page. The page must still be able to stop this
         // itself, and mustn't notice that someone else did.
-        event.preventDefault();
-        let isStopped = false;
-        const stop = () => { isStopped ||= event.cancelable; };
+        let isTaken = false;
+        const take = () => {
+            if (isTaken) return;
+            isTaken = true;
+            let isStopped = event.defaultPrevented;
+            event.preventDefault();
+            const stop = () => { isStopped ||= event.cancelable; };
+            Object.defineProperties(event, {
+                preventDefault: { value: stop, configurable: true },
+                defaultPrevented: { get: () => isStopped, configurable: true },
+                returnValue: {
+                    get: () => !isStopped,
+                    set: value => { if (!value) stop(); },
+                    configurable: true,
+                },
+            });
+            later(() => {
+                if (!isStopped) say('%s', 'hedgewren-file:' + JSON.stringify(file));
+            }, 0);
+        };
+        if (!event.bubbles) return take();
+        // The page comes first, unless it keeps the event from getting any further.
+        const { currentTarget: place, stopPropagation, stopImmediatePropagation } = event;
+        const isLast = other => { if (other === event) take(); };
+        place.addEventListener('click', isLast);
+        later(() => place.removeEventListener('click', isLast), 0);
+        const end = method => () => {
+            take();
+            method.call(event);
+        };
         Object.defineProperties(event, {
-            preventDefault: { value: stop, configurable: true },
-            defaultPrevented: { get: () => isStopped, configurable: true },
-            returnValue: {
-                get: () => !isStopped,
-                set: value => { if (!value) stop(); },
+            stopPropagation: { value: end(stopPropagation), configurable: true },
+            stopImmediatePropagation: {
+                value: end(stopImmediatePropagation), configurable: true,
+            },
+            cancelBubble: {
+                get: () => isTaken,
+                set: value => { if (value) end(stopPropagation)(); },
                 configurable: true,
             },
         });
-        later(() => {
-            if (!isStopped) say('%s', 'hedgewren-file:' + JSON.stringify(file));
-        }, 0);
     };
     window.addEventListener('click', watch, true);
 
@@ -93,7 +120,7 @@
         else revoke();
     };
 
-    // --- Files that someone chose for a page ---
+    // --- Files and colours that someone chose for a page ---
 
     // Servo gives them to the page, but goes on saying that there are none. It looks again when any
     // attribute changes.
@@ -102,6 +129,23 @@
         if (!event.isTrusted || !(field instanceof HTMLInputElement) || field.type !== 'file') return;
         field.toggleAttribute('data-hedgewren');
         field.toggleAttribute('data-hedgewren');
+    }, true);
+
+    // Servo puts the colour into the field, but the page hears nothing of it. While someone chooses,
+    // nobody clicks in the page.
+    const [again, enough] = [setInterval.bind(window), clearInterval.bind(window)];
+    let looking;
+    window.addEventListener('click', event => {
+        enough(looking);
+        const field = event.composedPath()[0];
+        if (!(field instanceof HTMLInputElement) || field.type !== 'color') return;
+        const before = field.value;
+        looking = again(() => {
+            if (field.value === before) return;
+            enough(looking);
+            field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+        }, 200);
     }, true);
 
     // --- Links that open in a new tab with the middle button ---

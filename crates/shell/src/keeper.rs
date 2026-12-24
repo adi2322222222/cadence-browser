@@ -540,6 +540,38 @@ mod tests {
     }
 
     #[test]
+    fn tabs_are_as_secret_as_the_history() {
+        let tab = |name: &str| LeftTab {
+            address: visit(name).address,
+            title: name.to_owned(),
+            icon: Some(Icon::filled(1)),
+            space: 2,
+            opened_by: None,
+            is_front: name == "two",
+        };
+        let (_folder, place) = place();
+        let mut keeper = keeper(&place, Mode::Everyday);
+        keeper.keep_tabs(vec![tab("one"), tab("two")]);
+        keeper.add_closed(tab("three"));
+        keeper.finish();
+
+        let mut keeper = self::keeper(&place, Mode::Everyday);
+        assert_eq!(keeper.last_tabs(), [tab("one"), tab("two")]);
+        assert!(!keeper.has_closed(), "closed tabs come back only until the browser closes");
+        for number in 0..=MOST_CLOSED {
+            keeper.add_closed(tab(&number.to_string()));
+        }
+        let closed = std::iter::from_fn(|| keeper.take_closed()).map(|tab| tab.title);
+        assert!(closed.eq((1..=MOST_CLOSED).rev().map(|number| number.to_string())));
+
+        keeper.add_closed(tab("four"));
+        keeper.forget_history();
+        assert!(keeper.last_tabs().is_empty() && !keeper.has_closed());
+        keeper.finish();
+        assert!(!place.history.exists());
+    }
+
+    #[test]
     fn an_icon_is_there_the_next_time() {
         let (_folder, place) = place();
         let mut keeper = keeper(&place, Mode::Everyday);
