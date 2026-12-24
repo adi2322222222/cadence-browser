@@ -1,0 +1,20 @@
+<!doctype html><meta charset=utf-8><title>running</title><pre id=o></pre><div id=d></div><img src=/hold><script>
+const R={ua:navigator.userAgent};const now=()=>performance.now();
+const t=async(n,f)=>{const s=now();let r;try{r=await f()}catch(e){r='ERR '+e}R[n]=typeof r==='number'?+r.toFixed(1):(r===undefined?+(now()-s).toFixed(1):r)};
+(async()=>{
+ await t('cpu_loop_ms',()=>{let x=0;for(let i=0;i<2e7;i++){x=(x*31+i)|0}window.x=x});
+ await t('objects_ms',()=>{let a=[];for(let i=0;i<4e5;i++){a.push({i,s:'k'+(i%99)})}a.sort((p,q)=>p.s<q.s?-1:p.s>q.s?1:0);window.y=a.length});
+ await t('json_ms',()=>{const o=[...Array(4e4)].map((_,i)=>({i,n:'n'+i,l:[1,2,3]}));for(let i=0;i<4;i++)JSON.parse(JSON.stringify(o))});
+ await t('dom_ms',()=>{const d=document.getElementById('d');for(let i=0;i<6000;i++){const e=document.createElement('p');e.textContent='row '+i;d.appendChild(e)}window.h=d.offsetHeight;d.textContent=''});
+ const small=async(n,par)=>{const s=now();let i=0;const w=async()=>{while(i<n){const k=i++;await (await fetch('/s?'+par+'-'+k+'-'+Math.random())).text()}};await Promise.all([...Array(par)].map(w));return (now()-s)/n};
+ await t('small_req_serial_ms_each',()=>small(60,1));
+ await t('small_req_20par_ms_each',()=>small(200,20));
+ const big=async(u)=>{const s=now();const b=await (await fetch(u)).arrayBuffer();return b.byteLength*8/1e3/(now()-s)};
+ await t('local_100MB_mbps',()=>big('/big?n=100000000'));
+ if(location.search.includes('net')){
+  await t('cf_ping_ms',async()=>{const a=[];for(let i=0;i<8;i++){const s=now();await (await fetch('https://speed.cloudflare.com/__down?bytes=0&'+Math.random())).text();a.push(now()-s)}return a.sort((x,y)=>x-y)[4]});
+  await t('cf_25MB_mbps',()=>big('https://speed.cloudflare.com/__down?bytes=25000000'));
+  await t('cf_4x25MB_mbps',async()=>{const s=now();const r=await Promise.all([1,2,3,4].map(()=>fetch('https://speed.cloudflare.com/__down?bytes=25000000').then(r=>r.arrayBuffer())));return r.reduce((a,b)=>a+b.byteLength,0)*8/1e3/(now()-s)});
+ }
+ document.getElementById('o').textContent=JSON.stringify(R);await fetch('/result',{method:'POST',body:JSON.stringify(R)});document.title='DONE';document.body.append('ALLDONE');
+})()</script>

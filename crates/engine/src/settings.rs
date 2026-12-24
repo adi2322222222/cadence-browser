@@ -18,6 +18,30 @@ pub(crate) fn options() -> Opts {
 }
 
 pub(crate) fn preferences() -> Preferences {
+    let mut all = usual();
+    let number = |name: &str| std::env::var(name).ok()?.parse::<u64>().ok();
+    if let Some(value) = number("TRY_GC_MAX") {
+        all.js_mem_gc_high_frequency_heap_growth_max = value;
+    }
+    if let Some(value) = number("TRY_GC_MIN") {
+        all.js_mem_gc_high_frequency_heap_growth_min = value;
+    }
+    if let Some(value) = number("TRY_GC_LOW") {
+        all.js_mem_gc_low_frequency_heap_growth = value;
+    }
+    if let Some(value) = number("TRY_GC_MALLOC") {
+        all.js_mem_gc_malloc_threshold_base_mb = value;
+    }
+    if number("TRY_GC_COMPACT").is_some() {
+        all.js_mem_gc_compacting_enabled = true;
+    }
+    if let Some(value) = number("TRY_LAYOUT") {
+        all.layout_threads = value;
+    }
+    all
+}
+
+fn usual() -> Preferences {
     Preferences {
         // About half of the serious bugs in Firefox's JavaScript engine in 2026 involved the
         // JIT or WebAssembly. This switches both off, and the page process then forbids new

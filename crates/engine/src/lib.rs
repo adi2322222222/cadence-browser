@@ -59,12 +59,39 @@ impl Engine {
             .build();
         servo.setup_logging();
         servo.set_delegate(Rc::new(requests::Workers(rules.clone())));
+        if let Ok(sites) = std::env::var("TRY_FAST") {
+            hedgewren_gate::allow_fast_scripts(sites.split(' '));
+        }
         Self { servo, rules }
     }
 
     /// Handles everything Servo has queued up since the last call.
     pub fn work(&self) {
         self.servo.spin_event_loop();
+        if let Ok(place) = std::env::var("TRY_REPORT") {
+            let ask = format!("{place}.ask");
+            if std::fs::remove_file(ask).is_ok() {
+                let callback = servo_base::generic_channel::GenericCallback::new(
+                    move |result: Result<servo::profile_traits::mem::MemoryReportResult, _>| {
+                        let Ok(result) = result else { return };
+                        let mut text = String::new();
+                        for process in &result.results {
+                            for report in &process.reports {
+                                text += &format!(
+                                    "{} {} {:?} {}\n",
+                                    process.pid,
+                                    report.size,
+                                    report.kind,
+                                    report.path.join("/")
+                                );
+                            }
+                        }
+                        let _ = std::fs::write(&place, text);
+                    },
+                );
+                self.servo.create_memory_report(callback.unwrap());
+            }
+        }
     }
 
     /// Sets the sites whose scripts may use the JIT and WebAssembly. A page that is open keeps what

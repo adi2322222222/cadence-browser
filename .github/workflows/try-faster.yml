@@ -1,0 +1,67 @@
+# Measures the trial branch next to the version before it. Not meant for the main branch.
+name: Try speed
+on:
+  push:
+    branches: [claude/try-faster]
+permissions:
+  actions: read
+  contents: read
+env:
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: base, ref: dev }
+          - { name: new, ref: "" }
+          - { name: lto, ref: "", lto: thin, units: "1" }
+    runs-on: windows-2022
+    timeout-minutes: 200
+    env:
+      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto || 'false' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ matrix.units || '16' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+        with:
+          shared-key: ${{ matrix.lto && 'windows-lto' || 'windows' }}
+          save-if: ${{ matrix.lto != '' }}
+      - run: cargo build --release --locked -p hedgewren
+      - run: cp -v target/release/build/mozangle-*/out/{libEGL,libGLESv2}.dll target/release/
+        shell: bash
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: program-${{ matrix.name }}
+          path: |
+            target/release/hedgewren.exe
+            target/release/*.dll
+          retention-days: 7
+  measure:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: program-*
+          path: programs
+      - run: |
+          foreach ($name in "Hedgewren") {
+            New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\$name" | Out-Null
+            '{"allowed":true,"acts":true,"watched":false,"home":true}' | Set-Content -NoNewline "$env:LOCALAPPDATA\$name\agent"
+          }
+          Get-ChildItem programs -Recurse | ForEach-Object { "$($_.FullName) $($_.Length)" }
+          pip install --quiet psutil
+          python tests/speed/bench.py programs/program-base/hedgewren.exe programs/program-new/hedgewren.exe programs/program-lto/hedgewren.exe
