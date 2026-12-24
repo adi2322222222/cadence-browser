@@ -2,21 +2,26 @@
 //! open with the middle button, and the ways to copy that the buttons of websites use. The script in
 //! the page is `helper.js`.
 //!
-//! The page can say whatever it wants in the name of that script. So nothing here may do more than
-//! any page can do anyway.
+//! A page can't speak in the name of that script, because it doesn't know the secret of it. But a
+//! hacked page can. So nothing here may do more than any page can do anyway.
 
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 use hedgewren_core::Url;
 use hedgewren_gate::{Errand, leads_home};
 use servo::{JSValue, Servo, UserContentManager, UserScript};
+use uuid::Uuid;
 
 use crate::Page;
 use crate::reader::{Later, NoAnswer};
 
 const HELPER: &str = include_str!("helper.js");
-/// What the script puts in front of a file that the page offers.
-const MARK: &str = "hedgewren-file:";
+/// Stands in the script where [`MARK`] belongs.
+const PLACE: &str = "hedgewren-file:";
+/// What the script puts in front of a file that the page offers. It is another one at each start, so
+/// a page inside another one can't offer files in the name of the page around it.
+static MARK: LazyLock<String> = LazyLock::new(|| format!("{}:", Uuid::new_v4().simple()));
 
 /// The page as it looks now, as a file that works without its scripts. The answer is empty if this
 /// is no page, but a picture, for example.
@@ -38,13 +43,13 @@ const CONTENTS: &str = "(() => {
 /// Returns what goes into every page.
 pub(crate) fn additions(servo: &Servo) -> Rc<UserContentManager> {
     let additions = UserContentManager::new(servo);
-    additions.add_script(Rc::new(UserScript::new(HELPER.to_owned(), None)));
+    additions.add_script(Rc::new(UserScript::new(HELPER.replace(PLACE, &MARK), None)));
     Rc::new(additions)
 }
 
 /// The file that a page offers with a message, if it is one of ours. `shown` is the page in the tab.
 pub(crate) fn file_in(message: &str, shown: Option<&Url>) -> Option<Errand> {
-    let (_, file) = message.split_once(MARK)?;
+    let (_, file) = message.split_once(MARK.as_str())?;
     let file: serde_json::Value = serde_json::from_str(file).ok()?;
     let text = |name: &str| file[name].as_str();
     let (address, page) = (Url::parse(text("address")?).ok()?, Url::parse(text("page")?).ok()?);
@@ -85,7 +90,7 @@ mod tests {
         let shown = Url::parse("https://news.example/today").unwrap();
         let file = |address: &str, page: &str| {
             let file = serde_json::json!({ "address": address, "name": " ", "page": page });
-            file_in(&format!("group {MARK}{file}"), Some(&shown))
+            file_in(&format!("group {}{file}", *MARK), Some(&shown))
         };
         let page = "https://news.example/a";
         let errand = file("https://news.example/list.csv", page).unwrap();
@@ -105,5 +110,10 @@ mod tests {
         assert!(file("https://frame.example/a", "https://frame.example/").is_some());
         assert!(file("http://192.168.0.1/restart", "http://192.168.0.1/").is_none());
         assert!(file_in("something else", Some(&shown)).is_none());
+
+        // The script is the only one that knows how to say it.
+        assert_eq!(HELPER.matches(PLACE).count(), 1);
+        let guess = format!(r#"{PLACE}{{ "address": "{page}", "page": "{page}" }}"#);
+        assert!(file_in(&guess, Some(&shown)).is_none());
     }
 }

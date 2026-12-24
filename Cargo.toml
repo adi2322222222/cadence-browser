@@ -54,6 +54,7 @@ servo = { version = "=0.9.0", default-features = false, features = [
 ] }
 tempfile = "3.27"
 url = { version = "2.5", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
 winit = "0.30.13"
 zeroize = "1.9"
 

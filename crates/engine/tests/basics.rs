@@ -83,6 +83,14 @@ const PAGE: &str = "<!DOCTYPE html><title>start</title><style>
         document.documentElement.requestFullscreen().catch(() => {});
         files.click();
         open('/other');
+    </script>
+    <iframe style='top: 560px' sandbox='allow-scripts' src='/frame'></iframe>";
+
+/// Something in the page from another website, which offers a file in the name of the page.
+const FRAME: &str = "<!DOCTYPE html><script>
+        const page = document.referrer;
+        const file = { address: page + 'plain', name: 'wrong.txt', page };
+        console.debug('hedgewren-file:' + JSON.stringify(file));
     </script>";
 
 fn main() {
@@ -102,6 +110,7 @@ fn main() {
             let (kind, body) = match request.first().and_then(|line| line.split(' ').nth(1)) {
                 Some("/") => ("text/html", PAGE),
                 Some("/other") => ("text/html", "<title>other</title>"),
+                Some("/frame") => ("text/html", FRAME),
                 Some("/echo") => {
                     let header = |name| request.iter().find_map(|line| line.strip_prefix(name));
                     let length = header("Content-Length: ").or(header("content-length: "));
