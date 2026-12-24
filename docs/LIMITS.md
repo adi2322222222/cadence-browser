@@ -40,7 +40,7 @@ If a name led to the internet and later leads to a device in your network, for e
 
 ## AI agents
 
-If you [let an AI agent use Hedgewren](AGENTS.md), a website can try to talk it into something. Hedgewren marks what comes from a website and leaves out most of what a person wouldn't see, but no AI resists every trick. The agent can't reach your cookies, bookmarks, clipboard or home network through the browser. What it knows from elsewhere, such as your files, it could still give away: opening an address is enough for that.
+An [AI agent that you allow](AGENTS.md) works in your window, and websites know it as you. **It can see and do whatever you can where you are signed in**, for example read your e-mails. A website can try to talk it into something. Hedgewren marks what comes from a website and leaves out most of what a person wouldn't see, but no AI resists every trick. What protects you is that it asks before it starts, that you see every step and can stop it, and that it can't reach your other tabs, bookmarks, history, clipboard or home network. What it knows from elsewhere, such as your files, it could still give away: opening an address is enough for that.
 
 ## What Hedgewren deletes
 

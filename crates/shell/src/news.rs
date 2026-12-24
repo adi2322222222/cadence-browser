@@ -29,6 +29,13 @@ pub const VERSIONS: &[Version] = &[
         number: "0.0.4",
         changes: &[
             Change {
+                icon: dots::ROBOT,
+                what: "Agents work in your window",
+                how: "If you allow it, an AI agent uses the tab that you have open. Websites know \
+                      it as you. A card shows each step and has a button that stops it.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::FULL_BOLT,
                 what: "Faster on sites you use often",
                 how: "Heavy pages run several times faster once you use a site on three days. The \
@@ -85,8 +92,8 @@ pub const VERSIONS: &[Version] = &[
             Change {
                 icon: dots::ROBOT,
                 what: "Settings for AI agents",
-                how: "Connect a program such as Claude with one click, choose what its agents may \
-                      do, and watch them in a window. It is all under Agent in Settings.",
+                how: "Connect a program such as Claude with one click, and choose what its agents \
+                      may do. It is all under Agent in Settings.",
                 offers_look: false,
             },
         ],

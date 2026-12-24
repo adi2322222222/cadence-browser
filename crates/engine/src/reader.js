@@ -11,6 +11,8 @@
         + '[role=checkbox], [role=radio], [role=switch], [role=tab], [role=menuitem], '
         + '[role=menuitemcheckbox], [role=menuitemradio], [role=option], [role=combobox], '
         + '[role=textbox], [role=searchbox], [role=slider], [role=spinbutton], [role=treeitem]';
+    // What a label can belong to.
+    const LABELLED = 'button, input:not([type=hidden]), select, textarea';
     const ROLES = ['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'menuitem',
         'menuitemcheckbox', 'menuitemradio', 'option', 'combobox', 'textbox', 'searchbox',
         'slider', 'spinbutton', 'treeitem'];
@@ -76,13 +78,33 @@
         return text;
     };
 
+    // The labels of all fields, looked up once. `element.labels` goes through the whole page for
+    // every label, every time, which takes minutes on a page with hundreds of them.
+    const labelled = new Map();
+    const labelsOf = element => {
+        const root = element.getRootNode();
+        if (!labelled.has(root)) {
+            const fields = new Map();
+            for (const label of root.querySelectorAll('label')) {
+                const field = label.hasAttribute('for')
+                    ? root.getElementById?.(label.htmlFor)
+                    : label.querySelector(LABELLED);
+                if (!field?.matches(LABELLED)) continue;
+                if (!fields.has(field)) fields.set(field, []);
+                fields.get(field).push(label);
+            }
+            labelled.set(root, fields);
+        }
+        return labelled.get(root).get(element) ?? [];
+    };
+
     const nameOf = element => {
         const { localName } = element;
         const names = [];
         // What a person sees comes first. A website could describe a button as something else.
         if (!isField(element) && localName !== 'input') names.push(textIn(element));
         if (localName === 'input' && !isField(element)) names.push(element.value);
-        for (const label of element.labels ?? [])
+        for (const label of labelsOf(element))
             if (opacityOf(label) >= FAINT) names.push(textIn(label));
         names.push(element.getAttribute('aria-label'));
         for (const id of (element.getAttribute('aria-labelledby') ?? '').split(/\s+/))
@@ -270,7 +292,7 @@
                 const hasInner = [...node.querySelectorAll(CONTROLS)].some(isControl)
                     && !['select', 'button'].includes(localName);
                 const name = hasInner || control || nameOf(node);
-                const labels = [...node.labels ?? []].filter(isShown);
+                const labels = labelsOf(node).filter(isShown);
                 const isSeen = style.visibility === 'visible' && (isShown(node) || labels.length);
                 if (name && isSeen) {
                     const text = describe(node, numberOf(node), withAddresses, hasInner);
@@ -348,7 +370,7 @@
         const element = find(number);
         if (!element) return ['gone'];
         if (isDisabled(element)) return ['disabled'];
-        const seen = [element, ...element.labels ?? []].find(other =>
+        const seen = [element, ...labelsOf(element)].find(other =>
             [...other.getClientRects()].some(({ width, height }) => width > 0 && height > 0));
         if (!seen || !isField(element) && opacityOf(element) < FAINT) return ['hidden'];
         if (scrolls) {

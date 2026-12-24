@@ -4,9 +4,11 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::time::{Duration, Instant};
 
+use hedgewren_agent::TabId;
 use hedgewren_core::{Position, Url, site};
 use hedgewren_engine::{Control, Download, Failure, Page};
 
+use crate::guest::Held;
 use crate::history::Visit;
 use crate::icon::Icon;
 
@@ -197,6 +199,12 @@ pub struct Tab {
     pub offers: Vec<Download>,
     /// Menus and messages that the page is showing. The last one is on top.
     pub controls: Vec<Control>,
+    /// Pages that the page opened and that have no tab yet.
+    pub opened: Vec<Page>,
+    /// Whether the page closed itself.
+    pub closes: bool,
+    /// What an agent has to know about this tab, if it uses it.
+    pub agent: Option<Held>,
     /// The address someone just asked for, and the one the page was at when they did.
     asked_for: Option<(Url, Option<Url>)>,
     /// The page that the history knows about, its title, and since when it is there.
@@ -206,6 +214,20 @@ pub struct Tab {
 impl Tab {
     pub fn with_page(page: Page) -> Self {
         Self { page: Some(page), ..Self::default() }
+    }
+
+    /// The name that the agent in this tab has for it, if there is one.
+    pub fn held_as(&self) -> Option<TabId> {
+        self.agent.as_ref().map(|held| held.id)
+    }
+
+    /// Takes the tab away from the agent. From then on, it is one like all others.
+    pub fn take_back(&mut self) {
+        if self.agent.take().is_some()
+            && let Some(page) = &self.page
+        {
+            page.close_home(false);
+        }
     }
 
     /// Remembers what someone asked for, because the page only changes its address once the
