@@ -208,7 +208,7 @@ try {
     (Get-Folder chosen).Quit()
     Start-Sleep 1
     Click ($width - 122) 270
-    Wait-Until "Windows shows the file there" { (Get-Folder chosen).Document.SelectedItems() | Where-Object Path -eq ([IO.Path]::GetFullPath("$folder/chosen/mine.csv")) }
+    Wait-Until "Windows shows the file there" { Get-Folder chosen | ForEach-Object { $_.Document.SelectedItems() } | Where-Object Path -eq ([IO.Path]::GetFullPath("$folder/chosen/mine.csv")) }
     Show-Screen folder
     (Get-Folder chosen).Quit()
     "ok: 'Show in folder' leads to the file"
