@@ -14,6 +14,7 @@ use http::Method;
 use embedder_traits::{EmbedderMsg, EventLoopWaker, ScriptToEmbedderChan};
 use net_traits::request::Referrer;
 use paint_api::CrossProcessPaintApi;
+use paint_api::display_list::PaintDisplayListInfo;
 use script_traits::NewPipelineInfo;
 use servo_base::id::BroadcastChannelRouterId;
 use servo_url::MutableOrigin;
@@ -388,16 +389,17 @@ fn may_tell(gate: &Gate, message: &EmbedderMsg) -> bool {
 
 /// Gives a page process a connection to the painter. It leads through a check.
 ///
-/// The check has a thread of its own. The parts of a big picture don't fit into a pipe, so whoever
-/// passes them on waits until the painter reads them. One thread delivers the messages of all pages,
-/// and if that one waited here, the whole browser would stand still.
+/// The check runs on the thread that delivers the messages of all pages. So a picture reaches the
+/// painter before anything that the page tells the constellation afterwards, for example that it is
+/// ready for a screenshot. But that thread must never wait for the painter, or the whole browser
+/// would stand still.
 pub(crate) fn connect_to_painter(gate: Gate, painter: PaintProxy) -> CrossProcessPaintApi {
-    let (sender, messages) = crossbeam_channel::unbounded();
+    let (sender, infos) = crossbeam_channel::unbounded::<(GenericSender<_>, _)>();
     std::thread::Builder::new()
-        .name("DrawingCheck".into())
+        .name("PictureInfo".into())
         .spawn(move || {
-            for message in messages {
-                pass_on_drawing(&gate, &painter, message);
+            for (to_painter, info) in infos {
+                let _ = to_painter.send(info);
             }
         })
         .expect("Failed to start a thread");
@@ -405,7 +407,9 @@ pub(crate) fn connect_to_painter(gate: Gate, painter: PaintProxy) -> CrossProces
         let Ok(message) = message else {
             return warn!("A page sent the painter something unreadable");
         };
-        let _ = sender.send(message);
+        pass_on_drawing(&gate, &painter, message, |to_painter, info| {
+            let _ = sender.send((to_painter, info));
+        });
     });
     CrossProcessPaintApi::new(check.expect("Failed to create channel"))
 }
@@ -413,7 +417,12 @@ pub(crate) fn connect_to_painter(gate: Gate, painter: PaintProxy) -> CrossProces
 /// Passes a message on to the painter if the page process may say it.
 ///
 /// All tabs share one painter, so without this a page could draw over another one.
-fn pass_on_drawing(gate: &Gate, painter: &PaintProxy, message: PaintMessage) {
+fn pass_on_drawing(
+    gate: &Gate,
+    painter: &PaintProxy,
+    message: PaintMessage,
+    send_later: impl FnOnce(GenericSender<PaintDisplayListInfo>, PaintDisplayListInfo),
+) {
     let PaintMessage::SendDisplayList {
         webview_id,
         display_list_descriptor,
@@ -442,8 +451,8 @@ fn pass_on_drawing(gate: &Gate, painter: &PaintProxy, message: PaintMessage) {
         display_list_info_receiver,
         display_list_data_receiver,
     });
-    // This comes last, because it may wait until the painter has the receiver and reads from it.
-    let _ = sender.send(info);
+    // If this part is too big for a pipe, sending it takes until the painter reads it.
+    send_later(sender, info);
 }
 
 /// Whether a page process may say this to the painter. Pictures are checked above.
