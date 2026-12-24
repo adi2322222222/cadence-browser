@@ -5,8 +5,7 @@ param([Parameter(Mandatory)][string]$Program)
 $ErrorActionPreference = "Stop"
 
 $port = 8123
-# Not in the folder for temporary files, because its name can have a sign that means Enter below.
-$folder = [IO.Path]::GetFullPath("$HOME/basics-$PID")
+$folder = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetTempPath()) "basics-$PID"))
 [void](New-Item -ItemType Directory $folder, "$folder/chosen")
 
 #region Windows
@@ -55,12 +54,22 @@ function Press([string]$Keys) {
     [Windows.Forms.SendKeys]::SendWait($Keys)
     Start-Sleep -Milliseconds 500
 }
-# Types the place of a file into the window from Windows that has this title.
+# Puts the place of a file into the window from Windows that has this title. Typing it isn't safe:
+# Windows completes names there, and loses letters meanwhile.
 function Select-File([string]$Title, [string]$File) {
     Wait-Until "Windows asks '$Title'" { [Native.Window]::FindWindow("#32770", $Title) -ne [IntPtr]::Zero }
     Start-Sleep 2
     Show-Screen $Title.Split(" ")[0].ToLower()
-    Press "$File{ENTER}"
+    Set-Clipboard $File
+    Press "^v"
+    Press "{ENTER}"
+}
+# The file that Windows points at in a window with this folder. Closes the window.
+function Get-ShownFile([string]$Folder) {
+    $shown = (New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationName -eq $Folder }
+    $file = $shown.Document.SelectedItems() | ForEach-Object Path
+    if ($file) { $shown.Quit() }
+    $file
 }
 function Get-CopiedPicture {
     $picture = [Windows.Forms.Clipboard]::GetImage()
@@ -193,6 +202,10 @@ try {
     Press "^j"
     Start-Sleep 1
     Show-Screen downloads
+    Click ($width - 122) 270
+    Wait-Until "Windows shows the file" { (Get-ShownFile chosen) -eq [IO.Path]::GetFullPath("$folder/chosen/mine.csv") }
+    "ok: 'Show in folder' shows it there"
+    Click $x ($height - 80)
     Press "{ESC}"
 
     "chosen by a person" | Set-Content -NoNewline "$folder/chosen/notes.txt"
