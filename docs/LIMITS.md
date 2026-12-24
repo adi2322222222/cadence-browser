@@ -32,7 +32,7 @@ The browser process draws the pages and reads the fonts they bring along. A mist
 
 There is no sandbox on Linux. We only use Linux for testing.
 
-**Faster scripts:** the lightning bolt gives a website the JIT and WebAssembly, the parts that attackers use most. The sandbox stays on. A page that is already open keeps its setting until it loads again.
+**Faster scripts:** a website that you use on three different days gets the JIT and WebAssembly, the parts that attackers use most. If someone breaks into such a website, they have more to work with. The sandbox stays on. The lightning bolt next to the address turns them on or off for a website at once, and Strict keeps them off everywhere. A page that is already open keeps its setting until it loads again.
 
 ## Devices at home and at work
 

@@ -14,6 +14,7 @@ use crate::agent_page::AgentPage;
 use crate::chrome::{Action, Sources};
 use crate::customise;
 use crate::dots::{self, Icon, draw};
+use crate::familiar::DAYS;
 use crate::keeper::Keeper;
 use crate::look::{self, ink};
 use crate::memory::{Memory, Preset};
@@ -453,8 +454,8 @@ fn protection(ui: &mut Ui, memory: &mut Memory) {
         (
             Preset::Standard,
             "Standard",
-            "Blocks ads and trackers, and keeps websites apart. You can turn on faster scripts for \
-             a site you trust.",
+            "Blocks ads and trackers, and keeps websites apart. Faster scripts are on for sites \
+             that you use often, and for others that you choose.",
         ),
         (
             Preset::Strict,
@@ -471,15 +472,21 @@ fn protection(ui: &mut Ui, memory: &mut Memory) {
 
     ui.add_space(8.0);
     ui.label(look::heading("Faster scripts"));
-    let sites = memory.contents().fast_sites().to_vec();
-    ui.label(match (memory.contents().preset, sites.is_empty()) {
-        (Preset::Strict, _) => "They are off everywhere, because the protection is strict.",
-        (Preset::Standard, true) => {
-            "They are off everywhere. The lightning bolt next to the address turns them on for a \
-             site. They make games and maps faster, and attacks easier."
-        }
-        (Preset::Standard, false) => "They are on for these sites:",
-    });
+    let sites = memory.fast_sites();
+    if memory.contents().preset == Preset::Strict {
+        ui.label("They are off everywhere, because the protection is strict.");
+    } else {
+        ui.label(format!(
+            "They make heavy pages about twice as fast, and attacks easier. They come on once you \
+             use a site on {DAYS} different days, and the lightning bolt next to the address turns \
+             them on or off at once."
+        ));
+        ui.label(if sites.is_empty() {
+            "They are off everywhere for now."
+        } else {
+            "They are on for these sites:"
+        });
+    }
     for site in sites {
         ui.horizontal(|ui| {
             ui.label(&site);

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use common::powershell;
-use common::{Process, Site, end, page, processes};
+use common::{Process, Site, answer, end, page, path, processes};
 use tempfile::TempDir;
 
 /// How long the browser gets to start and to finish what it began.
@@ -104,6 +104,12 @@ impl Used {
 
     fn megabytes(&self) -> u64 {
         self.processes.iter().map(|process| process.bytes).sum::<u64>() / 1_000_000
+    }
+
+    /// What the browser itself needs, without its page processes.
+    fn megabytes_of(&self, browser: &Browser) -> u64 {
+        let own = self.processes.iter().find(|process| process.id == browser.program.id());
+        own.unwrap().bytes / 1_000_000
     }
 }
 
@@ -209,6 +215,39 @@ fn minimize(window: u64, minimized: bool) {
          [Native.Window]::IsIconic([IntPtr]{window})"
     ));
     assert_eq!(answer.trim().eq_ignore_ascii_case("true"), minimized);
+}
+
+/// The browser keeps files for the next time, but a page with many big ones must not fill the memory.
+#[test]
+fn files_for_later_have_a_limit() {
+    const FILES: usize = 30;
+    const MEGABYTES: usize = 10;
+    let _shared = SCREEN.read().unwrap_or_else(PoisonError::into_inner);
+    let html = format!(
+        "<!DOCTYPE html><title>files</title><script>(async () => {{
+            await fetch('/until-done');
+            for (let i = 0; i < {FILES}; i++) await (await fetch(`/file/${{i}}`)).text();
+            await fetch('/ready');
+         }})()</script>"
+    );
+    let file = "a".repeat(MEGABYTES * 1_000_000);
+    let site = Site::answering(move |request| match path(request) {
+        name if name.starts_with("/file/") => {
+            answer(&["Content-Type: text/plain", "Cache-Control: max-age=3600"], &file)
+        }
+        _ => page(&html),
+    });
+    let Some(browser) = Browser::open(Some(&site.address())) else { return };
+    site.wait_for("/until-done");
+    thread::sleep(START);
+    let before = browser.used().megabytes_of(&browser);
+    let mut start = TcpStream::connect(("127.0.0.1", site.port)).unwrap();
+    start.write_all(b"GET /done HTTP/1.1\r\n\r\n").unwrap();
+    site.wait_for("/ready");
+    thread::sleep(Duration::from_secs(2));
+    let after = browser.used().megabytes_of(&browser);
+    println!("{FILES} files of {MEGABYTES} MB: from {before} to {after} MB");
+    assert!(after < before + 150);
 }
 
 /// Going back is quicker if the page is still there, but every page that waits needs memory, and a

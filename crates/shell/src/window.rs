@@ -778,6 +778,7 @@ impl Browser {
                 self.open_last_tabs();
             }
         }
+        self.memory.set_familiar(self.keeper.familiar());
         let contents = self.memory.contents();
         let spaces: Vec<_> = contents.spaces().iter().map(|space| space.id).collect();
         if self.tabs.keep_spaces(&spaces) {
@@ -792,12 +793,14 @@ impl Browser {
                 Light::Computer => None,
             });
         }
-        if self.fast_sites != contents.fast_sites() {
-            let before = std::mem::replace(&mut self.fast_sites, contents.fast_sites().to_vec());
+        let fast_sites = self.memory.fast_sites();
+        if self.fast_sites != fast_sites {
+            let before = std::mem::replace(&mut self.fast_sites, fast_sites);
             self.engine.allow_fast_scripts(self.fast_sites.iter().map(String::as_str));
-            // An open page keeps its JIT until it loads again.
+            // An open page keeps its JIT until it loads again. That is now if the person said no,
+            // but not if they only deleted the history, or they would lose what they typed there.
             let lost: Vec<_> =
-                before.into_iter().filter(|site| !self.fast_sites.contains(site)).collect();
+                before.into_iter().filter(|site| self.memory.refuses_fast_scripts(site)).collect();
             for tab in self.tabs.iter_mut().filter(|tab| tab.may_be_of(&lost)) {
                 tab.load_again();
             }
@@ -1222,6 +1225,7 @@ impl Browser {
                     return;
                 }
                 if self.is_typing_in_page() {
+                    self.count_day();
                     return self.with_page(|page| page.key(event, self.modifiers));
                 }
             }
@@ -1235,6 +1239,14 @@ impl Browser {
         }
         if self.ui.on_window_event(&self.window, event).repaint {
             self.request_redraw();
+        }
+    }
+
+    /// Notes that the person used the website in front today. Only a click or a key counts, because
+    /// a page can open others by itself.
+    fn count_day(&self) {
+        if let Some(address) = self.tabs.front().and_then(Tab::page_address) {
+            self.keeper.count_day(&address);
         }
     }
 
@@ -1274,6 +1286,7 @@ impl Browser {
                 self.ui.egui_ctx.memory_mut(|memory| memory.stop_text_input());
                 let place = self.place_in_page();
                 self.with_page(|page| page.mouse_button(button, state, place));
+                self.count_day();
                 self.request_redraw();
             }
             (_, ElementState::Released) if self.pressed_on_page == Some(button) => {

@@ -376,7 +376,8 @@ impl Tab {
         }
     }
 
-    fn page_address(&self) -> Option<Url> {
+    /// Where the page is that the tab shows now, even if it is on its way to another.
+    pub fn page_address(&self) -> Option<Url> {
         self.page.as_ref()?.address().filter(|url| url.as_str() != "about:blank")
     }
 

@@ -120,9 +120,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 ## 9. The JIT is a setting of each page process
 
 - **Where:** `constellation.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, marked "Hedgewren patch 9". Which sites get it is decided in `crates/gate`.
-- **Why:** Servo has one JIT setting for the whole browser. We keep the JIT off, but a few pages need it.
+- **Why:** Servo has one JIT setting for the whole browser. We keep the JIT off for websites that the person doesn't know, but heavy pages need it.
 - **What changed:**
-  - A page process gets the JIT and WebAssembly only if the person allowed them for its website, and only if that website is the one in the tab. Another website inside the page never gets them.
+  - A page process gets the JIT and WebAssembly only if the person allowed them for its website or uses it often, and only if that website is the one in the tab. Another website inside the page never gets them.
   - Only such a process may create machine code. For all others, Windows forbids it.
   - Servo uses one process for all pages of a website that belong together. Now it starts a new one if the setting has changed since. An open page keeps what it had until it loads again, so the browser loads the pages of a site again when the site loses the JIT.
   - Going back to a page that has the JIT and may no longer have it loads the page again, without sending a form for a second time. Servo would show the old page with its old process.
@@ -130,17 +130,18 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/engine/tests/fast_scripts.rs`, and `crates/sandbox/tests/escape.rs`, which checks that a process with the JIT can still do nothing else.
 - **Delete it when:** Servo lets its host choose this for each website.
 
-## 10. The cache is separate for every website
+## 10. The cache is separate for every website, and has a limit
 
 - **Where:** `http_cache.rs` and `disk_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
-- **Why:** a widget could give every visitor a slightly different file, and recognise them by the copy in the cache.
-- **What changed:** the website in the tab is part of the key. The list of permitted cross-site requests has a place for the same note, so it is separate too. Servo's cache on disk ignores the note, so it is off. Servo switched it on by itself for browsers that keep nothing.
-- **Delete it when:** Servo does the same.
+- **Why:** a widget could give every visitor a slightly different file, and recognise them by the copy in the cache. Servo also counts the files in memory and not their size: 40 files of 10 MB took 430 MB, and kept 412 MB of them after the tab was closed.
+- **What changed:** the files may have 64 MB together. After that, the ones that nobody used for the longest time go, and files of more than 8 MB go first. A complete file also gives back the room that it doesn't need. The website in the tab is part of the key. The list of permitted cross-site requests has a place for the same note, so it is separate too. Servo's cache on disk ignores the note, so it is off. Servo switched it on by itself for browsers that keep nothing.
+- **Delete it when:** Servo keeps the cache separate and limits its size.
 
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
 - `crates/shell/tests/across_sites.rs` opens two websites that share a tracker, in the finished program.
+- `crates/shell/tests/light.rs` loads more files than the cache may keep, and measures the memory of the browser.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
 ### How to move patches 2, 3, 4, 8, 9 and 10 to a new Servo release
