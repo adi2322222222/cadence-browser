@@ -7,6 +7,8 @@ use std::thread;
 use crossbeam_channel::{Receiver, RecvError, never, select};
 use http::StatusCode;
 use log::warn;
+use net_traits::blob_url_store::BlobURLStoreError;
+use net_traits::filemanager_thread::FileManagerThreadMsg;
 use net_traits::pub_domains::Site;
 use net_traits::request::{
     Destination, InsecureRequestsPolicy, Origin, PreloadedResources, RedirectMode, Request,
@@ -22,7 +24,7 @@ use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
 
 use crate::home::is_at_home;
-use crate::{kept, site};
+use crate::{errand, kept, site};
 
 /// Servo's limit for how often an address may lead to another one.
 const MOST_REDIRECTS: u32 = 20;
@@ -240,6 +242,7 @@ impl Gate {
     where
         T: Send + 'static + serde::Serialize + for<'de> serde::Deserialize<'de>,
     {
+        errand::use_network(&network);
         let own_tab = self.own_tab();
         if let Some(site) = &own_tab {
             kept::bring_back(site, &storage);
@@ -337,7 +340,8 @@ impl Gate {
                 history.retain(|entry, _| !entries.contains(entry));
                 true
             }
-            Cancel(_) | ToFileManager(_) | TotalSizeOfInFlightKeepAliveRecords(..) => true,
+            ToFileManager(message) => self.check_files(message),
+            Cancel(_) | TotalSizeOfInFlightKeepAliveRecords(..) => true,
             // The rest is for the browser itself or belongs to features that are off.
             _ => false,
         };
@@ -345,6 +349,40 @@ impl Gate {
             warn!("Refused what a page asked the network for");
         }
         allowed.then_some(message)
+    }
+
+    /// Whether these pages may ask this about files. They get a file of the person only if the person
+    /// chose it, and whatever a page makes up itself belongs to its own site.
+    fn check_files(&self, message: &mut FileManagerThreadMsg) -> bool {
+        use FileManagerThreadMsg::*;
+        match message {
+            SelectFiles(id, request, _) => {
+                // With these two, Servo would hand over any file without asking anyone. They are
+                // for its own tests.
+                request.accept_current_paths_for_testing = false;
+                request.current_paths.clear();
+                self.has_tab(id.webview_id) && self.owns(&request.origin)
+            }
+            ReadFile(_, _, origin) | PromoteMemory(_, _, _, origin) => self.owns(origin),
+            // A page waits for these answers.
+            AddSlicedURLEntry(_, _, reply, origin) => {
+                let allowed = self.owns(origin);
+                if !allowed {
+                    let _ = reply.send(Err(BlobURLStoreError::InvalidOrigin));
+                }
+                allowed
+            }
+            DecRef(_, origin, reply)
+            | ActivateBlobURL(_, reply, origin)
+            | RevokeBlobURL(_, origin, reply) => {
+                let allowed = self.owns(origin);
+                if !allowed {
+                    let _ = reply.send(Err(BlobURLStoreError::InvalidOrigin));
+                }
+                allowed
+            }
+            GetTokenForFile(..) | RevokeTokenForFile(..) => true,
+        }
     }
 
     /// Returns what may go on to the storage, or `None` if nothing may.
@@ -597,11 +635,12 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::mpsc::{Receiver as Moves, channel as moves};
 
-    use net_traits::blob_url_store::UrlWithBlobClaim;
+    use embedder_traits::{EmbedderControlId, FilePickerRequest};
+    use net_traits::blob_url_store::{BlobBuf, UrlWithBlobClaim};
     use net_traits::response::ResponseInit;
     use net_traits::{FetchChannels, ResourceTimingType};
     use servo_base::generic_channel::GenericCallback;
-    use servo_base::id::{PipelineNamespace, PipelineNamespaceId, TEST_WEBVIEW_ID};
+    use servo_base::id::{PainterId, PipelineNamespace, PipelineNamespaceId, TEST_WEBVIEW_ID};
     use storage_traits::webstorage_thread::WebStorageType;
 
     use super::*;
@@ -910,6 +949,65 @@ mod tests {
         // The page may come back in another process of the same site.
         assert!(read(&news) && read(&Process::in_tab(NEWS)));
         assert!(!read(&shop) && !read(&nameless));
+    }
+
+    #[test]
+    fn a_page_gets_only_files_that_the_person_chose() {
+        allow_names();
+        let other_tab = WebViewId::new(PainterId::next());
+        let choose = |tab, address: &str| {
+            let id = EmbedderControlId {
+                webview_id: tab,
+                pipeline_id: PipelineId::new(),
+                index: Default::default(),
+            };
+            let request = FilePickerRequest {
+                origin: origin(address),
+                current_paths: vec!["/home/me/secrets".into()],
+                filter_patterns: Vec::new(),
+                allow_select_multiple: false,
+                accept_current_paths_for_testing: true,
+                select_directory: false,
+            };
+            let nobody = profile_traits::generic_callback::GenericCallback::new(|_| ()).unwrap();
+            let message = FileManagerThreadMsg::SelectFiles(id, request, nobody);
+            let message = CoreResourceMsg::ToFileManager(message);
+            match Process::in_tab(NEWS).gate.check_network(message)? {
+                CoreResourceMsg::ToFileManager(FileManagerThreadMsg::SelectFiles(_, asked, _)) => {
+                    Some((asked.accept_current_paths_for_testing, asked.current_paths.len()))
+                }
+                other => panic!("the gate turned a question into {other:?}"),
+            }
+        };
+        assert_eq!(choose(TEST_WEBVIEW_ID, NEWS), Some((false, 0)));
+        assert_eq!(choose(TEST_WEBVIEW_ID, SHOP), None);
+        assert_eq!(choose(other_tab, NEWS), None);
+    }
+
+    #[test]
+    fn a_page_makes_files_only_in_its_own_name() {
+        let may_make = |address: &str| {
+            let contents =
+                BlobBuf { filename: None, type_string: String::new(), size: 0, bytes: Vec::new() };
+            let message = FileManagerThreadMsg::PromoteMemory(
+                Uuid::new_v4(),
+                contents,
+                true,
+                origin(address),
+            );
+            Process::in_tab(NEWS)
+                .gate
+                .check_network(CoreResourceMsg::ToFileManager(message))
+                .is_some()
+        };
+        assert!(may_make(NEWS) && may_make("data:text/html,") && !may_make(SHOP));
+
+        // Whoever is refused gets an answer at once, or the page would wait forever.
+        let (reply, answer) = new_channel();
+        let message = FileManagerThreadMsg::RevokeBlobURL(Uuid::new_v4(), origin(SHOP), reply);
+        let message = CoreResourceMsg::ToFileManager(message);
+        assert!(Process::in_tab(NEWS).gate.check_network(message).is_none());
+        assert!(answer.recv().unwrap().is_err());
     }
 
     fn stores(process: &Process, address: &str) -> ImmutableOrigin {

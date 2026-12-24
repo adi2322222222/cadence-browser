@@ -26,6 +26,53 @@ struct Change {
 /// nobody can forget to say what is new.
 pub const VERSIONS: &[Version] = &[
     Version {
+        number: "0.0.5",
+        changes: &[
+            Change {
+                icon: dots::SAVE,
+                what: "Files are easy to save",
+                how: "Right-click a link or an image, or press Ctrl+S for the page. Ctrl+J shows \
+                      all files, and you can choose where each one goes.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::COPY,
+                what: "Copying works everywhere",
+                how: "The copy buttons of websites work now. You can also copy an image with a \
+                      right click, and every text field has a menu.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::SIDEBAR,
+                what: "Tabs come back",
+                how: "Ctrl+Shift+T opens the tab again that you closed last. The middle mouse \
+                      button opens a link behind the page you read.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::SEARCH,
+                what: "Pages you know, as you type",
+                how: "The search bar suggests your own bookmarks and pages from your history. \
+                      Nothing that you type leaves the computer for that.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::SCREEN,
+                what: "The whole screen, and any size",
+                how: "F11 gives the page the whole screen. Hold Ctrl and turn the mouse wheel to \
+                      make it larger or smaller. Websites can also ask you for a file now.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::FULL_BOLT,
+                what: "Faster on sites you use often",
+                how: "Heavy pages run about twice as fast once you use a site on three days. The \
+                      lightning bolt next to the address turns that on or off at once.",
+                offers_look: false,
+            },
+        ],
+    },
+    Version {
         number: "0.0.4",
         changes: &[
             Change {
@@ -33,13 +80,6 @@ pub const VERSIONS: &[Version] = &[
                 what: "Agents work in your window",
                 how: "If you allow it, an AI agent uses the tab that you have open. Websites know \
                       it as you. A card shows each step and has a button that stops it.",
-                offers_look: false,
-            },
-            Change {
-                icon: dots::FULL_BOLT,
-                what: "Faster on sites you use often",
-                how: "Heavy pages run several times faster once you use a site on three days. The \
-                      lightning bolt next to the address turns that on or off at once.",
                 offers_look: false,
             },
             Change {

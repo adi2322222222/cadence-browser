@@ -6,7 +6,7 @@ use servo_url::ServoUrl;
 
 use crate::gate::is_led_from_outside;
 use crate::home::{is_at_home, is_closed};
-use crate::{site, tab};
+use crate::{errand, site, tab};
 
 /// Only the browser's copy of a request has this. It never goes to a website.
 const NOTE: HeaderName = HeaderName::from_static("hedgewren-asker");
@@ -96,6 +96,7 @@ pub fn headers_with_asker(request: &Request) -> HeaderMap {
     };
     // Replaces what a page may have written there.
     headers.insert(NOTE, note);
+    errand::note(request, &mut headers);
     headers
 }
 

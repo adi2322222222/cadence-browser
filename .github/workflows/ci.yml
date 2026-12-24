@@ -118,6 +118,10 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: tests/try-window.ps1
+      - name: Copy, save and choose files like a person does
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: tests/use-basics.ps1 -Program target/release/hedgewren.exe
       - name: Keep the program for trying it out
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -155,6 +159,9 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: hedgewren-windows
@@ -164,6 +171,9 @@ jobs:
           if (-not $page.WaitForExit(90000)) { Get-Content errors; throw "The page never opened." }
           Get-Content pages, errors
           exit $page.ExitCode
+      - name: Copy, save and choose files like a person does
+        if: ${{ !cancelled() }}
+        run: tests/use-basics.ps1 -Program program/hedgewren.exe
 
   # Phase 1 promises that the browser sends nothing by itself.
   idle:

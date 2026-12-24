@@ -46,6 +46,7 @@ const PROTECTION: &str = if cfg!(windows) {
 const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["Ctrl", "T"], "New tab"),
     (&["Ctrl", "W"], "Close the tab"),
+    (&["Ctrl", "Shift", "T"], "Reopen the closed tab"),
     (&["Ctrl", "Tab"], "Next tab"),
     (&["Ctrl", "Shift", "Tab"], "Tab before"),
     (&["Ctrl", "1"], "First tab, and so on up to 8"),
@@ -53,13 +54,16 @@ const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["Ctrl", "L"], "Search or type an address"),
     (&["Ctrl", "F"], "Find in the page"),
     (&["Ctrl", "D"], "Add to bookmarks, or remove"),
+    (&["Ctrl", "S"], "Save the page"),
+    (&["Ctrl", "J"], "Downloads"),
     (&["Ctrl", "H"], "History"),
     (&["Alt", "Left"], "Back"),
     (&["Alt", "Right"], "Forward"),
     (&["Ctrl", "R"], "Reload"),
-    (&["Ctrl", "+"], "Make the page larger"),
+    (&["Ctrl", "+"], "Make the page larger, also with the wheel"),
     (&["Ctrl", "-"], "Make the page smaller"),
     (&["Ctrl", "0"], "Usual size of the page"),
+    (&["F11"], "Full screen, on and off"),
     (&["F9"], "Show or hide the sidebar"),
     (&["Ctrl", ","], "Settings"),
 ];
@@ -69,6 +73,7 @@ enum Subject {
     #[default]
     Look,
     Search,
+    Files,
     Privacy,
     Protection,
     Passphrase,
@@ -79,9 +84,10 @@ enum Subject {
 }
 
 impl Subject {
-    const ALL: [(Self, &str, Icon); 9] = [
+    const ALL: [(Self, &str, Icon); 10] = [
         (Self::Look, "Look", dots::BRUSH),
         (Self::Search, "Search", dots::SEARCH),
+        (Self::Files, "Files", dots::SAVE),
         (Self::Privacy, "Privacy", dots::HOURGLASS),
         (Self::Protection, "Protection", dots::SHIELD),
         (Self::Passphrase, "Passphrase", dots::KEY),
@@ -192,7 +198,7 @@ impl Settings {
                 });
             });
         });
-        let stays = matches!(wish, Wish::Stay | Wish::Do(Action::ForgetSites));
+        let stays = matches!(wish, Wish::Stay | Wish::Do(Action::ForgetSites | Action::OpenFolder));
         if !stays {
             self.forget(root);
         }
@@ -243,6 +249,7 @@ impl Settings {
                 }
             }
             Subject::Search => search(ui, memory),
+            Subject::Files => wish = files(ui, memory),
             Subject::Privacy => wish = self.privacy(ui, memory, sources.keeper),
             Subject::Protection => protection(ui, memory),
             Subject::Passphrase => self.passphrase(ui, memory),
@@ -280,6 +287,12 @@ impl Settings {
                 "Nothing protects your files here yet, so Hedgewren forgets everything, whatever \
                  you choose. Set a passphrase to change that.",
             );
+        }
+        if memory.mode() == Mode::Everyday {
+            let mut opens = memory.contents().opens_tabs_again;
+            if check(ui, &mut opens, "Open my tabs again when Hedgewren starts") {
+                memory.set_opens_tabs_again(opens);
+            }
         }
 
         ui.add_space(8.0);
@@ -403,8 +416,8 @@ fn what_goes(memory: &Memory) -> String {
 
 fn search(ui: &mut Ui, memory: &mut Memory) {
     ui.label(
-        "What you type goes to this search engine once you press Enter, and not before. So there \
-         are no suggestions while you type.",
+        "What you type goes to this search engine once you press Enter, and not before. The pages \
+         that Hedgewren suggests while you type are your own bookmarks and the ones you visited.",
     );
     ui.add_space(4.0);
     for search in Search::ALL {
@@ -418,6 +431,22 @@ fn search(ui: &mut Ui, memory: &mut Memory) {
             memory.set_search(search);
         }
     }
+}
+
+fn files(ui: &mut Ui, memory: &mut Memory) -> Wish {
+    ui.label(
+        "Files that you save go to the Downloads folder of this computer. Ctrl+J shows what you \
+         saved since you opened Hedgewren.",
+    );
+    let mut asks = memory.contents().asks_where;
+    if check(ui, &mut asks, "Ask me every time where a file goes") {
+        memory.set_asks_where(asks);
+    }
+    ui.add_space(4.0);
+    if ui.button("Open the Downloads folder").clicked() {
+        return Wish::Do(Action::OpenFolder);
+    }
+    Wish::Stay
 }
 
 fn protection(ui: &mut Ui, memory: &mut Memory) {
@@ -448,7 +477,7 @@ fn protection(ui: &mut Ui, memory: &mut Memory) {
         ui.label("They are off everywhere, because the protection is strict.");
     } else {
         ui.label(format!(
-            "They make heavy pages several times faster, and attacks easier. They come on once you \
+            "They make heavy pages about twice as fast, and attacks easier. They come on once you \
              use a site on {DAYS} different days, and the lightning bolt next to the address turns \
              them on or off at once."
         ));

@@ -56,7 +56,7 @@ pub fn run(urls: &[Url], temporary_folder: &Path) -> Result<ExitCode, Box<dyn st
         background = Some(page);
         for file in files {
             let (progress, length) = file.progress();
-            println!("file\t{time} ms\t{url}\t{}\t{length} bytes\t{progress:?}", file.name);
+            println!("file\t{time} ms\t{url}\t{}\t{length} bytes\t{progress:?}", file.name());
         }
         match outcome {
             Outcome::Failed(why) => {

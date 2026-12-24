@@ -45,10 +45,13 @@ pub(crate) fn preferences() -> Preferences {
         js_mem_gc_high_frequency_heap_growth_min: 120,
         js_mem_gc_low_frequency_heap_growth: 120,
 
-        // Pages can't ask about devices, places or the clipboard. Most of these are off in
-        // Servo already. They are listed so that an upgrade can't switch one on unnoticed.
+        // The "Copy" buttons of websites need this. `clipboard.rs` decides when a page may copy, and
+        // no page reads what the person copied elsewhere.
+        dom_async_clipboard_enabled: true,
+
+        // Pages can't ask about devices or places. Most of these are off in Servo already. They are
+        // listed so that an upgrade can't switch one on unnoticed.
         devtools_server_enabled: false,
-        dom_async_clipboard_enabled: false,
         dom_bluetooth_enabled: false,
         dom_gamepad_enabled: false,
         dom_geolocation_enabled: false,

@@ -32,6 +32,7 @@ pub const LEAVE: Icon = &[
 pub const CROSS: Icon = &["#...#", ".#.#.", "..#..", ".#.#.", "#...#"];
 pub const TICK: Icon = &["....#", "#..#.", ".##.."];
 pub const PLUS: Icon = &["..#..", "..#..", "#####", "..#..", "..#.."];
+pub const MINUS: Icon = &["#####"];
 pub const RIBBON: Icon = &["#####", "#...#", "#...#", "#...#", "#...#", "##.##", "#...#"];
 pub const FULL_RIBBON: Icon = &["#####", "#####", "#####", "#####", "#####", "##.##", "#...#"];
 pub const BOLT: Icon =
@@ -66,6 +67,15 @@ pub const KEYBOARD: Icon =
     &["#########", "#.......#", "#.#.#.#.#", "#.......#", "#..###..#", "#########"];
 pub const ARRIVE: Icon =
     &["...##...", "...##...", ".#.##.#.", "..####..", "#..##..#", "#......#", "########"];
+/// A file on its way to where it stays.
+pub const SAVE: Icon =
+    &["...#...", "...#...", "...#...", ".#.#.#.", "..###..", "...#...", ".......", "#######"];
+/// Two sheets that are the same.
+pub const COPY: Icon =
+    &["#####...", "#...#...", "#.######", "#.#....#", "###....#", "..#....#", "..######"];
+/// A page that fills everything up to its corners.
+pub const SCREEN: Icon =
+    &["###..###", "#......#", "........", "........", "........", "#......#", "###..###"];
 pub const ROBOT: Icon =
     &["...##...", ".######.", "########", "#..##..#", "########", ".##..##.", ".######."];
 /// Where an agent points, and the line around it.
@@ -324,6 +334,9 @@ mod tests {
             CROSS,
             TICK,
             PLUS,
+            MINUS,
+            SAVE,
+            SCREEN,
             RIBBON,
             FULL_RIBBON,
             BOLT,

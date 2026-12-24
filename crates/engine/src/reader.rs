@@ -33,7 +33,7 @@ pub struct Later<T>(Place<T>);
 pub struct NoAnswer;
 
 impl<T: 'static> Later<T> {
-    fn new() -> (Self, impl FnOnce(Result<T, NoAnswer>) + 'static) {
+    pub(crate) fn new() -> (Self, impl FnOnce(Result<T, NoAnswer>) + 'static) {
         let place = Place::<T>::default();
         let answer = place.clone();
         let answer =

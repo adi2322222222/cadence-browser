@@ -10,7 +10,7 @@ mod tracking;
 
 pub use address::{AddressError, Search, parse_address, site};
 pub use edition::{IS_DEV, NAME};
-pub use files::{file_name, is_attachment, is_program, keep};
+pub use files::{file_name, is_attachment, is_program, keep, keep_as};
 pub use profile::TemporaryProfile;
 pub use request::{Request, RequestKind, Verdict};
 pub use tabs::Tabs;

@@ -1,5 +1,5 @@
-//! What a tab without a page shows: the start page, the settings and the history. The browser draws
-//! them itself, so they load nothing.
+//! What a tab without a page shows: the start page, the settings, the history and the files. The
+//! browser draws them itself, so they load nothing.
 
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 use crate::chrome::{Action, AddressField, Sources, Spot};
 use crate::customise;
 use crate::dots;
+use crate::downloads_page;
 use crate::history_page::HistoryPage;
 use crate::keeper::Keeper;
 use crate::look::{self, LARGE, ground, ink};
@@ -51,6 +52,7 @@ pub enum Front {
     Start,
     Settings(Settings),
     History(HistoryPage),
+    Downloads,
 }
 
 impl Front {
@@ -200,7 +202,12 @@ impl StartPage {
 
     /// Until the file is open, the start page asks for the passphrase.
     fn is_start(&self, memory: &Memory) -> bool {
-        self.front.is_start() || !memory.is_open()
+        self.front.is_start() || !memory.is_open() && !self.is_downloads()
+    }
+
+    /// Whether the page with all files is in front.
+    pub fn is_downloads(&self) -> bool {
+        matches!(self.front, Front::Downloads)
     }
 
     /// The name of what is in front.
@@ -208,6 +215,7 @@ impl StartPage {
         match self.front {
             Front::Settings(_) if memory.is_open() => "Settings",
             Front::History(_) if memory.is_open() => "History",
+            Front::Downloads => "Downloads",
             _ => "Start page",
         }
     }
@@ -222,6 +230,12 @@ impl StartPage {
         actions: &mut Vec<Action>,
     ) {
         match &mut self.front {
+            Front::Downloads => {
+                if downloads_page::show(root, sources.downloads, letters, actions) {
+                    self.bring_to_front(Front::Start);
+                }
+                return;
+            }
             _ if !memory.is_open() => {}
             Front::Start => {}
             Front::Settings(settings) => {
@@ -246,7 +260,7 @@ impl StartPage {
         self.bottom(root, memory);
         CentralPanel::default().frame(Frame::new()).show(root, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                self.start(ui, sources.session, memory, address, actions);
+                self.start(ui, memory, sources, address, letters, actions);
             });
         });
     }
@@ -255,9 +269,10 @@ impl StartPage {
     fn start(
         &mut self,
         ui: &mut Ui,
-        session: &RequestLog,
         memory: &mut Memory,
+        sources: &Sources,
         address: &mut AddressField,
+        letters: &mut look::MoreLetters,
         actions: &mut Vec<Action>,
     ) {
         // The upper part of every scene is calm.
@@ -280,9 +295,9 @@ impl StartPage {
                     ui.add_space(4.0);
                 }
                 if !address.is_in_sidebar {
-                    address.show(ui, Spot::StartPage, memory, actions);
+                    address.show(ui, Spot::StartPage, memory, sources, letters, actions);
                 }
-                if let Some(blocked) = blocked(session) {
+                if let Some(blocked) = blocked(sources.session) {
                     note(ui, |ui| ui.label(RichText::new(blocked).small().color(ink())));
                 }
                 if let Some(problem) = memory.problem().filter(|_| memory.is_open()) {
