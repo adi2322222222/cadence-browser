@@ -311,6 +311,10 @@ impl Browser {
     fn leave_front_tab(&mut self) {
         self.leave_full_page();
         if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref()) {
+            if self.pointer_on_page {
+                // Otherwise a link that was under the pointer still counts later.
+                page.pointer_left();
+            }
             page.hide();
         }
         self.pressed_on_page = None;
