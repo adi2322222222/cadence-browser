@@ -15,6 +15,7 @@ use hedgewren_vault::{SealedFolder, delete};
 
 use crate::history::{History, Visit};
 use crate::icon::Icon;
+use crate::left::{self, LeftTab, MOST_CLOSED};
 use crate::memory::Place;
 use crate::mode::Mode;
 use crate::recent::Recent;
@@ -23,10 +24,11 @@ use crate::recent::Recent;
 const WAIT: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(20) };
 /// How many websites may keep something. The ones that nobody used for the longest time go first.
 const MOST_SITES: usize = 1000;
-/// The names of the two files in the folder for the history: the pages, and the websites that
-/// someone opened last. Whatever deletes the history deletes both.
+/// The names of the files in the folder for the history: the pages, the websites that someone opened
+/// last, and the tabs that were open. Whatever deletes the history deletes all of them.
 const PAGES: &str = "pages";
 const RECENT: &str = "recent";
+const TABS: &str = "tabs";
 
 /// Returns what a site stored, like [`hedgewren_engine::gather`].
 type Gather = fn(&str) -> Option<Vec<u8>>;
@@ -57,6 +59,10 @@ struct State {
     /// The websites that someone opened last, and whether the file has them.
     recent: Recent,
     has_new_recent: bool,
+    /// The tabs that are open now, if the file doesn't have them.
+    tabs: Option<Vec<LeftTab>>,
+    /// The tabs that someone closed. They are never in a file.
+    closed: Vec<LeftTab>,
     /// When to write next.
     due: Option<Instant>,
     ends: bool,
@@ -85,7 +91,10 @@ impl State {
         self.folders.is_some()
             && match self.mode {
                 Mode::Everyday => {
-                    !self.sites.is_empty() || !self.visits.is_empty() || self.has_new_recent
+                    !self.sites.is_empty()
+                        || !self.visits.is_empty()
+                        || self.has_new_recent
+                        || self.tabs.is_some()
                 }
                 Mode::ShortMemory => !self.sites.is_empty(),
                 Mode::CleanSlate => false,
@@ -174,6 +183,38 @@ impl Keeper {
         });
     }
 
+    /// The tabs that were open the last time. They are there only until other ones are.
+    pub fn last_tabs(&self) -> Vec<LeftTab> {
+        let folders = lock(&self.shared.state).folders.clone();
+        let file = folders.and_then(|folders| folders.history.read(TABS));
+        file.map_or_else(Vec::new, |file| left::read(&file))
+    }
+
+    /// Remembers the open tabs for the next time.
+    pub fn keep_tabs(&self, tabs: Vec<LeftTab>) {
+        let mut state = lock(&self.shared.state);
+        state.tabs = Some(tabs);
+        self.shared.write_soon(&mut state);
+    }
+
+    /// Remembers a tab that someone closed, until the browser closes.
+    pub fn add_closed(&self, tab: LeftTab) {
+        let closed = &mut lock(&self.shared.state).closed;
+        if closed.len() == MOST_CLOSED {
+            closed.remove(0);
+        }
+        closed.push(tab);
+    }
+
+    /// The tab that someone closed last, which then isn't a closed one any more.
+    pub fn take_closed(&self) -> Option<LeftTab> {
+        lock(&self.shared.state).closed.pop()
+    }
+
+    pub fn has_closed(&self) -> bool {
+        !lock(&self.shared.state).closed.is_empty()
+    }
+
     /// Everything that the browser remembers now, whether or not it stays.
     pub fn history(&self) -> History {
         let (folders, visits) = {
@@ -190,6 +231,7 @@ impl Keeper {
         self.shared.delete(|state| {
             state.visits.forget(address);
             state.recent.forget(address);
+            state.closed.retain(|tab| tab.address != *address);
             let folders = state.folders.clone();
             move || {
                 let Some(folders) = folders else { return Ok(()) };
@@ -208,6 +250,8 @@ impl Keeper {
             state.visits = History::default();
             state.recent = Recent::default();
             state.has_new_recent = false;
+            state.tabs = None;
+            state.closed.clear();
             let folders = state.folders.clone();
             move || folders.map_or(Ok(()), |folders| delete(&folders.place.history))
         });
@@ -274,7 +318,7 @@ impl Shared {
     /// Writes everything that is new and that should stay.
     fn save(&self) {
         let _turn = lock(&self.files);
-        let (folders, sites, visits, recent) = {
+        let (folders, sites, visits, recent, tabs) = {
             let mut state = lock(&self.state);
             if !state.has_work() {
                 return;
@@ -285,7 +329,8 @@ impl Shared {
                 if keeps_history { std::mem::take(&mut state.visits) } else { History::default() };
             let is_new = keeps_history && std::mem::take(&mut state.has_new_recent);
             let recent = is_new.then(|| state.recent.clone());
-            (folders, std::mem::take(&mut state.sites), visits, recent)
+            let tabs = if keeps_history { state.tabs.take() } else { None };
+            (folders, std::mem::take(&mut state.sites), visits, recent, tabs)
         };
 
         let mut problem = None;
@@ -327,6 +372,12 @@ impl Shared {
             });
             has_new_recent = result.is_err();
             problem = problem.or(result.err());
+        }
+        if let Some(tabs) = tabs {
+            // Of two windows, the one that changed last counts.
+            let write =
+                |_| Some(tabs).filter(|tabs| !tabs.is_empty()).map(|tabs| left::write(&tabs));
+            problem = problem.or(folders.history.change(TABS, write).err());
         }
 
         let mut state = lock(&self.state);

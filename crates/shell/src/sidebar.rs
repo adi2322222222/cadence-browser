@@ -6,8 +6,8 @@ use std::sync::Arc;
 use egui::emath::GuiRounding;
 use egui::{
     Align, Align2, Color32, DragAndDrop, Frame, Id, Key, LayerId, Margin, Order, Panel, Popup,
-    PopupCloseBehavior, Pos2, Rect, Response, ScrollArea, Sense, SetOpenCommand, Shape, Stroke,
-    StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    Pos2, Rect, Response, ScrollArea, Sense, SetOpenCommand, Shape, Stroke, StrokeKind, TextEdit,
+    Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 use hedgewren_core::{Tabs, Url, site};
 
@@ -19,7 +19,10 @@ use crate::icon::Icon;
 use crate::look::{self, CARD, CONTROL, LINE, faded, ground, ink, paper, picked, shade};
 use crate::memory::{Bookmark, Contents, Folder, Kept, Memory, Side, Space};
 use crate::mode::Mode;
-use crate::parts::{BUTTON, ROW_HEIGHT, focus_ring, icon_button, row, row_background, text, width};
+use crate::parts::{
+    BUTTON, ROW_HEIGHT, field_menu, focus_ring, icon_button, menu, menu_item, row, row_background,
+    text, width,
+};
 use crate::recent::{self, Recent, Site};
 use crate::start::StartPage;
 use crate::tab::Tab;
@@ -83,6 +86,8 @@ struct Parts<'a> {
     memory: &'a mut Memory,
     letters: &'a mut look::MoreLetters,
     actions: &'a mut Vec<Action>,
+    /// Whether there is a closed tab that can come back.
+    can_reopen: bool,
 }
 
 /// A page on its way to a folio, and the tab that it is in.
@@ -150,7 +155,9 @@ impl Sidebar {
             // Right after someone unlocked the file, the tabs can be in a space that isn't there.
             let space = spaces.iter().find(|space| space.id == tabs.space()).unwrap_or(&spaces[0]);
             let recent = sources.keeper.recent();
-            let parts = &mut Parts { space, spaces: &spaces, tabs, memory, letters, actions };
+            let can_reopen = sources.keeper.has_closed();
+            let parts =
+                &mut Parts { space, spaces: &spaces, tabs, memory, letters, actions, can_reopen };
 
             let bottom = Panel::bottom("bottom of the sidebar").frame(Frame::NONE);
             bottom.show_separator_line(false).resizable(false).show(ui, |ui| {
@@ -159,7 +166,8 @@ impl Sidebar {
             });
             self.title(ui, address.is_in_sidebar, parts);
             if let Some(tab) = tabs.front().filter(|_| address.is_in_sidebar) {
-                side_controls(ui, address, tab, space.id, parts.memory, parts.actions);
+                let Parts { memory, letters, actions, .. } = parts;
+                side_controls(ui, address, (tab, space.id), memory, sources, letters, actions);
             }
             if ui.available_height() < LOW {
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -425,7 +433,10 @@ impl Sidebar {
             name,
             icon: tab.and_then(Tab::icon).or(bookmark.icon.as_ref()),
             address: Some(address),
-            color: if tab.is_some_and(|tab| !tab.is_loading()) { ink() } else { faded() },
+            color: match tab {
+                Some(tab) if !tab.is_loading() && !tab.is_asleep() => ink(),
+                _ => faded(),
+            },
             is_on_sheet: true,
             is_front,
             can_close: tab.is_some(),
@@ -447,15 +458,14 @@ impl Sidebar {
                 ui.close();
             }
             ui.separator();
-            if let Some(index) = index
-                && ui.button("Close the tab").clicked()
-            {
-                parts.actions.push(Action::CloseTab(index));
-                ui.close();
-            }
-            if ui.button("Remove bookmark").clicked() {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            if menu_item(ui, "Remove the bookmark", "", true) {
                 parts.memory.toggle_bookmark(parts.space.id, "", address, None);
-                ui.close();
+            }
+            if let Some(index) = index {
+                tab_choices(ui, index, Some(address), parts);
+            } else if menu_item(ui, "Copy address", "", true) {
+                parts.actions.push(Action::CopyAddress(address.clone()));
             }
         });
         if let Some(index) = index.filter(|_| closes) {
@@ -573,7 +583,7 @@ impl Sidebar {
                 name: &label,
                 icon: tab.icon(),
                 address: address.as_ref(),
-                color: if tab.is_loading() { faded() } else { ink() },
+                color: if tab.is_loading() || tab.is_asleep() { faded() } else { ink() },
                 is_on_sheet: false,
                 is_front,
                 can_close: true,
@@ -600,10 +610,8 @@ impl Sidebar {
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("Close the tab").clicked() {
-                    parts.actions.push(Action::CloseTab(index));
-                    ui.close();
-                }
+                ui.spacing_mut().item_spacing.y = 1.0;
+                tab_choices(ui, index, tab.address().as_ref(), parts);
             });
             if closes || response.middle_clicked() {
                 parts.actions.push(Action::CloseTab(index));
@@ -640,6 +648,7 @@ impl Sidebar {
                 .desired_width(150.0);
             let response = ui.add(field);
             response.widget_info(|| WidgetInfo::text_edit(true, "", &*name, title));
+            field_menu(ui, &response, name, false);
             if is_new {
                 response.request_focus();
                 select_everything(ui, id, name);
@@ -654,13 +663,13 @@ impl Sidebar {
         self.typing.take().map(|(_, name)| name)
     }
 
-    /// The buttons for a new tab, the history and the settings.
+    /// The buttons for a new tab, the files, the history and the settings.
     fn bottom_row(&self, ui: &mut Ui, parts: &mut Parts) {
-        let Parts { memory, actions, .. } = parts;
+        let Parts { memory, actions, can_reopen, .. } = parts;
         ui.add_space(GAP);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            let size = vec2(ui.available_width() - 2.0 * BUTTON - GAP, BUTTON);
+            let size = vec2(ui.available_width() - 3.0 * BUTTON - GAP, BUTTON);
             let (rect, new) = ui.allocate_exact_size(size, Sense::click());
             let is_front = self.front == Some("Start page");
             new.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, is_front, "New tab"));
@@ -671,15 +680,26 @@ impl Sidebar {
             };
             row_background(ui, &new, rect, Some(fill));
             draw(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), ink(), dots::PLUS);
-            text(ui, rect.with_min_x(rect.left() + 34.0), "New tab", look::row(), ink());
-            if is_front {
+            // In a narrow sidebar, the icon has to say it.
+            let place = rect.with_min_x(rect.left() + 34.0);
+            let is_wide = place.width() >= width(ui, "New tab", look::row());
+            if is_wide {
+                text(ui, place, "New tab", look::row(), ink());
+            }
+            if is_front && is_wide {
                 wren(ui, rect.right_bottom() - vec2(10.0, 0.0));
             }
+            menu(Popup::context_menu(&new), ui).show(|ui| {
+                if menu_item(ui, "Reopen closed tab", "Ctrl+Shift+T", *can_reopen) {
+                    actions.push(Action::ReopenTab);
+                }
+            });
             if new.on_hover_text("New tab (Ctrl+T)").clicked() {
                 actions.push(Action::NewTab);
             }
             ui.add_space(GAP);
             for (name, help, is_enabled, icon, action) in [
+                ("Downloads", "Downloads (Ctrl+J)", true, dots::SAVE, Action::Downloads),
                 ("History", "History (Ctrl+H)", memory.is_open(), dots::CLOCK, Action::History),
                 ("Settings", "Settings (Ctrl+,)", true, dots::SLIDERS, Action::Settings),
             ] {
@@ -693,6 +713,27 @@ impl Sidebar {
                 }
             }
         });
+    }
+}
+
+/// What someone can do with an open tab.
+fn tab_choices(ui: &mut Ui, index: usize, address: Option<&Url>, parts: &mut Parts) {
+    let others = parts.tabs.places().filter(|&other| other != index);
+    let has_others =
+        others.into_iter().any(|other| parts.tabs.get(other).is_some_and(|tab| !tab.is_start()));
+    let mut choices = vec![("Reload", "", true, Action::ReloadTab(index))];
+    if let Some(address) = address {
+        choices.push(("Duplicate", "", true, Action::CopyTab(index)));
+        choices.push(("Copy address", "", true, Action::CopyAddress(address.clone())));
+    }
+    choices.push(("Close", "", true, Action::CloseTab(index)));
+    choices.push(("Close other tabs", "", has_others, Action::CloseOthers(index)));
+    let reopen = ("Reopen closed tab", "Ctrl+Shift+T", parts.can_reopen, Action::ReopenTab);
+    choices.push(reopen);
+    for (name, keys, enabled, action) in choices {
+        if menu_item(ui, name, keys, enabled) {
+            parts.actions.push(action);
+        }
     }
 }
 
@@ -840,7 +881,7 @@ fn loose_tabs(tabs: &Tabs<Tab>, contents: &Contents) -> Vec<usize> {
     let bookmarks = contents.bookmarks_in(tabs.space());
     let taken: Vec<_> = bookmarks.filter_map(|bookmark| tab_of(tabs, bookmark)).collect();
     let is_loose = |index: &usize| {
-        !taken.contains(index) && tabs.get(*index).is_some_and(|tab| tab.page.is_some())
+        !taken.contains(index) && tabs.get(*index).is_some_and(|tab| !tab.is_start())
     };
     tabs.places().filter(is_loose).collect()
 }
@@ -923,15 +964,6 @@ fn update_button(ui: &mut Ui, updates: &Updates, actions: &mut Vec<Action>) {
     if ui.add(button).on_hover_text(help).clicked() {
         actions.push(Action::Update);
     }
-}
-
-fn menu<'a>(popup: Popup<'a>, ui: &Ui) -> Popup<'a> {
-    popup
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .layout(egui::Layout::top_down(Align::Min))
-        .style(egui::style::StyleModifier::default())
-        .frame(Frame::popup(ui.style()).inner_margin(12))
-        .width(250.0)
 }
 
 /// Draws the icon of a website, or the first letter of its name if it has none.

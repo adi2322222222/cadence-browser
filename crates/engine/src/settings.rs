@@ -38,10 +38,13 @@ pub(crate) fn preferences() -> Preferences {
         // How many files the browser keeps in memory, however big they are. Servo keeps 5,000.
         network_http_cache_size: 1000,
 
-        // Pages can't ask about devices, places or the clipboard. Most of these are off in
-        // Servo already. They are listed so that an upgrade can't switch one on unnoticed.
+        // The "Copy" buttons of websites need this. `clipboard.rs` decides when a page may copy, and
+        // no page reads what the person copied elsewhere.
+        dom_async_clipboard_enabled: true,
+
+        // Pages can't ask about devices or places. Most of these are off in Servo already. They are
+        // listed so that an upgrade can't switch one on unnoticed.
         devtools_server_enabled: false,
-        dom_async_clipboard_enabled: false,
         dom_bluetooth_enabled: false,
         dom_gamepad_enabled: false,
         dom_geolocation_enabled: false,

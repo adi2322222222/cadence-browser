@@ -1,0 +1,173 @@
+// Runs in every page before its own scripts, and adds what Servo 0.9.0 leaves out: links that save
+// a file, the names of files that someone chose, links that open with the middle button, and the
+// ways to copy that the "Copy" buttons of websites use.
+//
+// A page can change or break all of this for itself. It gains nothing: the browser asks its own
+// rules about every file, and a page can copy only right after the person did something in it.
+(() => {
+    'use strict';
+    const say = console.debug.bind(console);
+    const later = setTimeout.bind(window);
+    // How long a page's own file stays after the page is done with it.
+    const TIME_TO_SAVE = 60_000;
+
+    // --- Links that save a file ---
+
+    // Scripts look for this property before they make such a link.
+    for (const { prototype } of [HTMLAnchorElement, HTMLAreaElement]) {
+        if ('download' in prototype) continue;
+        Object.defineProperty(prototype, 'download', {
+            get() { return this.getAttribute('download') ?? ''; },
+            set(name) { this.setAttribute('download', name); },
+            enumerable: true,
+            configurable: true,
+        });
+    }
+
+    const seen = new WeakSet();
+    const wanted = new Set();
+
+    const isSaveLink = node =>
+        (node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement)
+        && node.hasAttribute('download') && node.href;
+
+    // Only the website itself may name a file like that. A link to another one stays a link.
+    const isOwn = address => {
+        try {
+            const { protocol, origin } = new URL(address);
+            return protocol === 'data:' || origin === location.origin;
+        } catch {
+            return false;
+        }
+    };
+
+    const watch = event => {
+        if (event.type !== 'click' || seen.has(event)) return;
+        const link = event.composedPath().find(isSaveLink);
+        if (!link || event.defaultPrevented || !isOwn(link.href)) return;
+        seen.add(event);
+        const file = { address: link.href, name: link.download, page: location.origin };
+        wanted.add(file.address);
+        // Servo would open the file in place of the page. The page must still be able to stop this
+        // itself, and mustn't notice that someone else did.
+        event.preventDefault();
+        let isStopped = false;
+        const stop = () => { isStopped ||= event.cancelable; };
+        Object.defineProperties(event, {
+            preventDefault: { value: stop, configurable: true },
+            defaultPrevented: { get: () => isStopped, configurable: true },
+            returnValue: {
+                get: () => !isStopped,
+                set: value => { if (!value) stop(); },
+                configurable: true,
+            },
+        });
+        later(() => {
+            if (!isStopped) say('%s', 'hedgewren-file:' + JSON.stringify(file));
+        }, 0);
+    };
+    window.addEventListener('click', watch, true);
+
+    // A click on a link that is in no page never passes the window.
+    const follow = node => {
+        if (node instanceof Node && isSaveLink(node) && !node.isConnected) {
+            node.getRootNode().addEventListener('click', watch, { capture: true, once: true });
+        }
+    };
+    const { click } = HTMLElement.prototype;
+    HTMLElement.prototype.click = function () {
+        follow(this);
+        return click.call(this);
+    };
+    const { dispatchEvent } = EventTarget.prototype;
+    EventTarget.prototype.dispatchEvent = function (event) {
+        if (event?.type === 'click') follow(this);
+        return dispatchEvent.call(this, event);
+    };
+
+    // Pages throw their files away as soon as someone clicked, which would be too early here.
+    const { revokeObjectURL } = URL;
+    URL.revokeObjectURL = function (address) {
+        const revoke = () => revokeObjectURL.call(URL, address);
+        if (wanted.has(String(address))) later(revoke, TIME_TO_SAVE);
+        else revoke();
+    };
+
+    // --- Files that someone chose for a page ---
+
+    // Servo gives them to the page, but goes on saying that there are none. It looks again when any
+    // attribute changes.
+    window.addEventListener('input', event => {
+        const field = event.composedPath()[0];
+        if (!event.isTrusted || !(field instanceof HTMLInputElement) || field.type !== 'file') return;
+        field.toggleAttribute('data-hedgewren');
+        field.toggleAttribute('data-hedgewren');
+    }, true);
+
+    // --- Links that open in a new tab with the middle button ---
+
+    const open = window.open.bind(window);
+    window.addEventListener('auxclick', event => {
+        if (event.button !== 1 || !event.isTrusted || event.defaultPrevented) return;
+        const link = event.composedPath().find(node =>
+            node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement);
+        if (link && /^https?:$/.test(link.protocol)) open(link.href, '_blank', 'noopener');
+    });
+
+    // --- Copying ---
+
+    const clipboard = navigator.clipboard;
+    if (!clipboard) return;
+    const { writeText, readText } = Clipboard.prototype;
+    const refusal = text => new DOMException(text, 'NotAllowedError');
+
+    Clipboard.prototype.readText = async function () {
+        const text = await readText.call(this);
+        // The browser says nothing else if the person didn't paste.
+        if (!text) throw refusal('Paste with Ctrl+V.');
+        return text;
+    };
+    Clipboard.prototype.write = async function (items) {
+        for (const item of items) {
+            if (!item.types.includes('text/plain')) continue;
+            const text = await (await item.getType('text/plain')).text();
+            return writeText.call(this, text);
+        }
+        throw refusal('Only text can be copied.');
+    };
+
+    const selected = () => {
+        const field = document.activeElement;
+        if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
+            return field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0);
+        }
+        return String(getSelection() ?? '');
+    };
+    const copy = () => {
+        // The page can put something else there.
+        const clipboardData = new DataTransfer();
+        const event = new ClipboardEvent('copy', {
+            clipboardData, bubbles: true, cancelable: true, composed: true,
+        });
+        const target = getSelection()?.anchorNode;
+        const place = target instanceof Element ? target : target?.parentElement;
+        (document.activeElement ?? place ?? document.body ?? document).dispatchEvent(event);
+        const text = event.defaultPrevented ? clipboardData.getData('text/plain') : selected();
+        if (!text) return false;
+        writeText.call(clipboard, text);
+        return true;
+    };
+    const isCopy = command => String(command).toLowerCase() === 'copy';
+    if (!('execCommand' in Document.prototype)) {
+        const methods = {
+            execCommand(command) { return isCopy(command) && copy(); },
+            queryCommandSupported(command) { return isCopy(command); },
+            queryCommandEnabled(command) { return isCopy(command) && selected() !== ''; },
+        };
+        for (const [name, value] of Object.entries(methods)) {
+            Object.defineProperty(Document.prototype, name, {
+                value, writable: true, enumerable: true, configurable: true,
+            });
+        }
+    }
+})();

@@ -9,6 +9,7 @@ use hedgewren_engine::{Control, Download, Failure, Page};
 
 use crate::history::Visit;
 use crate::icon::Icon;
+use crate::left::LeftTab;
 
 /// How many of the latest requests the row of ticks can show.
 const REMEMBERED: usize = 2000;
@@ -184,6 +185,8 @@ impl PageLogs {
 #[derive(Default)]
 pub struct Tab {
     pub page: Option<Page>,
+    /// The page that comes once someone goes to the tab. Until then, it takes no memory.
+    asleep: Option<Box<LeftTab>>,
     logs: PageLogs,
     pub crashed: bool,
     /// The icon that the page in the tab has now.
@@ -206,6 +209,25 @@ pub struct Tab {
 impl Tab {
     pub fn with_page(page: Page) -> Self {
         Self { page: Some(page), ..Self::default() }
+    }
+
+    /// A tab that loads its page only when someone goes there.
+    pub fn asleep(tab: LeftTab) -> Self {
+        Self { opened_by: tab.opened_by.clone(), asleep: Some(Box::new(tab)), ..Self::default() }
+    }
+
+    /// Returns the page to open now that someone sees the tab, if it isn't open yet.
+    pub fn wake(&mut self) -> Option<LeftTab> {
+        self.asleep.take().map(|tab| *tab)
+    }
+
+    pub fn is_asleep(&self) -> bool {
+        self.asleep.is_some()
+    }
+
+    /// Whether there is nothing in the tab, so that it shows the start page.
+    pub fn is_start(&self) -> bool {
+        self.page.is_none() && self.asleep.is_none()
     }
 
     /// Remembers what someone asked for, because the page only changes its address once the
@@ -295,6 +317,9 @@ impl Tab {
 
     /// The icon, unless the browser shows a message in place of the page.
     pub fn icon(&self) -> Option<&Icon> {
+        if let Some(tab) = &self.asleep {
+            return tab.icon.as_ref();
+        }
         self.icon.as_ref().filter(|_| self.shows_page())
     }
 
@@ -318,6 +343,9 @@ impl Tab {
     }
 
     pub fn address(&self) -> Option<Url> {
+        if let Some(tab) = &self.asleep {
+            return Some(tab.address.clone());
+        }
         let current = self.page_address();
         match &self.asked_for {
             // Once the page moves, its own address counts, or it could pretend to be another.
@@ -331,6 +359,9 @@ impl Tab {
     }
 
     pub fn label(&self) -> String {
+        if let Some(tab) = &self.asleep {
+            return tab.title.clone();
+        }
         if self.page.is_none() {
             return "Start page".to_owned();
         }

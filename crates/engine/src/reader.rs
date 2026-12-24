@@ -29,7 +29,7 @@ pub struct Later<T>(Rc<RefCell<Option<Result<T, NoAnswer>>>>);
 pub struct NoAnswer;
 
 impl<T: 'static> Later<T> {
-    fn new() -> (Self, impl FnOnce(Result<T, NoAnswer>) + 'static) {
+    pub(crate) fn new() -> (Self, impl FnOnce(Result<T, NoAnswer>) + 'static) {
         let place = Rc::new(RefCell::new(None));
         let answer = place.clone();
         (Self(place), move |result| *answer.borrow_mut() = Some(result))

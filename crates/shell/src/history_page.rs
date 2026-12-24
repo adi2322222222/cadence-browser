@@ -16,7 +16,7 @@ use crate::keeper::Keeper;
 use crate::look::{self, CONTROL, LINE, faded, ink, paper};
 use crate::memory::Memory;
 use crate::mode::Mode;
-use crate::parts::{self, ROW_HEIGHT, deletes, focus_ring, icon_button, row, text};
+use crate::parts::{self, ROW_HEIGHT, deletes, field_menu, focus_ring, icon_button, row, text};
 use crate::sidebar::icon;
 
 /// How wide the list is at most. Titles are longer than lines of text.
@@ -170,7 +170,7 @@ impl HistoryPage {
         if !std::mem::replace(&mut self.has_asked_for_keyboard, true) {
             response.request_focus();
         }
-        if response.changed() {
+        if field_menu(ui, &response, &mut self.search, false) || response.changed() {
             self.find();
         }
     }

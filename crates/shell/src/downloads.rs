@@ -1,37 +1,76 @@
 //! The files that the person wants to keep. The browser forgets this list when it closes.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread;
+use std::{io, thread};
 
-use hedgewren_core::site;
-use hedgewren_engine::{Download, EventLoopWaker, Progress};
+use hedgewren_core::{Url, site};
+use hedgewren_engine::{Download, Errand, EventLoopWaker, Progress};
 
 /// How a file is doing.
 pub enum State {
     Arriving(Download),
-    /// It is on its way to the Downloads folder. On another drive, that takes a while.
+    /// It is on its way to its folder. On another drive, that takes a while.
     Moving,
     Saved(PathBuf),
     Failed(&'static str),
 }
 
+/// Where a file goes.
+#[derive(Clone, PartialEq)]
+enum Place {
+    /// The Downloads folder of this computer.
+    Usual,
+    /// Where the person says, once somebody asks them.
+    Unknown,
+    /// Somebody is asking them now.
+    Asked,
+    Chosen(PathBuf),
+}
+
 pub struct Item {
     number: usize,
     pub name: String,
+    /// Where it comes from.
+    pub address: Url,
     pub state: State,
+    /// How to get it once more.
+    pub again: Option<Box<Errand>>,
+    /// Whether it is above the page. Files leave that place when someone has seen them there, but
+    /// they stay on the list.
+    pub is_new: bool,
+    place: Place,
 }
 
 pub struct Downloads {
     items: Vec<Item>,
     next_number: usize,
-    /// Reports the files that arrived in the Downloads folder.
+    /// Reports the files that arrived in their folder.
     moved: Receiver<(usize, State)>,
     mover: Sender<(usize, State)>,
     waker: Box<dyn EventLoopWaker>,
 }
 
-pub const INCOMPLETE: &str = "The connection broke off or the disk is full.";
+const INCOMPLETE: &str = "The connection broke off or the disk is full.";
+const MISSING: &str = "The website doesn't have it, or doesn't answer.";
+const REFUSED: &str = "It belongs to ads or trackers, or to your home network, which websites \
+                       should leave alone.";
+
+impl Item {
+    /// Whether the person still has to say where it goes.
+    pub fn waits(&self) -> bool {
+        matches!(self.place, Place::Unknown | Place::Asked)
+    }
+
+    pub fn is_finished(&self) -> bool {
+        matches!(self.state, State::Saved(_) | State::Failed(_))
+    }
+
+    /// Whether it is in the Downloads folder, and not where the person wanted it.
+    pub fn is_in_usual_place(&self) -> bool {
+        self.place == Place::Usual
+    }
+}
 
 impl Downloads {
     /// `waker` has to make the browser call [`Downloads::work`] soon.
@@ -40,13 +79,26 @@ impl Downloads {
         Self { items: Vec::new(), next_number: 0, moved, mover, waker }
     }
 
-    pub fn save(&mut self, download: Download) {
-        let name = download.name.clone();
-        self.items.push(Item { number: self.next_number, name, state: State::Arriving(download) });
+    /// Keeps a file. If it `asks`, the person says where. Otherwise it goes to the usual folder.
+    pub fn save(&mut self, download: Download, asks: bool) {
+        // The ones that are done make room for the new one.
+        for item in &mut self.items {
+            item.is_new &= !matches!(item.state, State::Saved(_));
+        }
+        self.items.push(Item {
+            number: self.next_number,
+            name: download.name(),
+            address: download.address.clone(),
+            again: download.again.clone(),
+            state: State::Arriving(download),
+            is_new: true,
+            place: if asks { Place::Unknown } else { Place::Usual },
+        });
         self.next_number += 1;
         self.work();
     }
 
+    /// All files, the latest one last.
     pub fn items(&self) -> &[Item] {
         &self.items
     }
@@ -56,14 +108,57 @@ impl Downloads {
         self.items.remove(index);
     }
 
+    /// Takes a file away from above the page.
+    pub fn put_away(&mut self, index: usize) {
+        self.items[index].is_new = false;
+    }
+
+    /// Takes everything off the list that isn't on its way.
+    pub fn clear(&mut self) {
+        self.items.retain(|item| !item.is_finished());
+    }
+
+    /// Gets a file once more that didn't arrive.
+    pub fn start_again(&mut self, index: usize, download: Download) {
+        let item = &mut self.items[index];
+        item.state = State::Arriving(download);
+        item.is_new = true;
+        self.work();
+    }
+
+    /// A file for which the person has to choose a place, and what it is called. Every one comes once.
+    pub fn next_question(&mut self) -> Option<(usize, String)> {
+        let is_ready = |item: &&mut Item| {
+            let is_known = matches!(&item.state, State::Arriving(file) if file.is_answered());
+            item.place == Place::Unknown && is_known
+        };
+        let item = self.items.iter_mut().find(is_ready)?;
+        item.place = Place::Asked;
+        Some((item.number, item.name.clone()))
+    }
+
+    /// Takes the answer to [`Downloads::next_question`]. Without a place, nobody wants the file.
+    pub fn answer(&mut self, number: usize, place: Option<PathBuf>) {
+        let Some(index) = self.items.iter().position(|item| item.number == number) else { return };
+        match place {
+            Some(place) => {
+                if let Some(name) = place.file_name() {
+                    self.items[index].name = name.to_string_lossy().into_owned();
+                }
+                self.items[index].place = Place::Chosen(place);
+            }
+            None => self.remove(index),
+        }
+        self.work();
+    }
+
     /// How many files would be lost if the browser closed now.
     pub fn unfinished(&self) -> usize {
-        let is_unfinished = |item: &&Item| matches!(item.state, State::Arriving(_) | State::Moving);
-        self.items.iter().filter(is_unfinished).count()
+        self.items.iter().filter(|item| !item.is_finished()).count()
     }
 
     pub fn has_failures(&self) -> bool {
-        self.items.iter().any(|item| matches!(item.state, State::Failed(_)))
+        self.items.iter().any(|item| item.is_new && matches!(item.state, State::Failed(_)))
     }
 
     /// Takes care of the files that are complete. Returns whether anything is different now.
@@ -71,25 +166,38 @@ impl Downloads {
         let mut changed = false;
         for item in &mut self.items {
             let State::Arriving(download) = &item.state else { continue };
+            if !matches!(item.place, Place::Chosen(_)) && item.name != download.name() {
+                item.name = download.name();
+                changed = true;
+            }
             let next = match download.progress().0 {
-                Progress::Arriving => continue,
+                Progress::Complete if item.waits() => continue,
                 Progress::Complete => State::Moving,
+                Progress::Arriving => continue,
                 Progress::Broken | Progress::Stopped => State::Failed(INCOMPLETE),
+                Progress::Missing => State::Failed(MISSING),
+                Progress::Refused => State::Failed(REFUSED),
             };
             changed = true;
             if let State::Arriving(download) = std::mem::replace(&mut item.state, next)
                 && matches!(item.state, State::Moving)
             {
                 let (number, mover) = (item.number, self.mover.clone());
-                let waker = self.waker.clone_box();
+                let (place, waker) = (item.place.clone(), self.waker.clone_box());
                 thread::spawn(move || {
-                    let _ = mover.send((number, keep(download)));
+                    let _ = mover.send((number, keep(download, place)));
                     waker.wake();
                 });
             }
         }
         for (number, state) in self.moved.try_iter() {
             if let Some(item) = self.items.iter_mut().find(|item| item.number == number) {
+                if let State::Saved(place) = &state
+                    && let Some(name) = place.file_name()
+                {
+                    // Another file may have had its name already.
+                    item.name = name.to_string_lossy().into_owned();
+                }
                 item.state = state;
                 changed = true;
             }
@@ -98,24 +206,52 @@ impl Downloads {
     }
 }
 
-fn keep(download: Download) -> State {
-    // Linux knows this folder only if someone set it up.
-    let folder = dirs::download_dir().or_else(|| Some(dirs::home_dir()?.join("Downloads")));
-    let Some(folder) = folder else {
-        return State::Failed("This computer has no Downloads folder.");
+/// The folder for files if the person says nothing else. Linux knows it only if someone set it up.
+pub fn usual_folder() -> Option<PathBuf> {
+    dirs::download_dir().or_else(|| Some(dirs::home_dir()?.join("Downloads")))
+}
+
+fn keep(download: Download, place: Place) -> State {
+    let (result, problem) = match place {
+        Place::Chosen(place) => (
+            download.keep_as(&place).map(|()| place),
+            "Hedgewren can't write to the place that you chose.",
+        ),
+        _ => {
+            let Some(folder) = usual_folder() else {
+                return State::Failed("This computer has no Downloads folder.");
+            };
+            (download.keep(&folder), "Hedgewren can't write to the Downloads folder.")
+        }
     };
-    match download.keep(&folder) {
+    match result {
         Ok(place) => State::Saved(place),
         Err(error) => {
             eprintln!("hedgewren: can't save a file: {error}");
-            State::Failed("Hedgewren can't write to the Downloads folder.")
+            State::Failed(problem)
         }
     }
 }
 
+/// Opens the folder that a file is in, with the file selected where that is possible.
+pub fn show_in_folder(file: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    if file.exists() {
+        use std::os::windows::process::CommandExt;
+        // Explorer reads this in its own way. A name can't have quotation marks on Windows.
+        let mut explorer = std::process::Command::new("explorer.exe");
+        return explorer.raw_arg(format!("/select,\"{}\"", file.display())).spawn().map(drop);
+    }
+    open_file(file.parent().unwrap_or(file))
+}
+
+/// Opens a file or a folder with the program for it.
+pub fn open_file(file: &Path) -> io::Result<()> {
+    open::that_detached(file)
+}
+
 /// Whose website a file comes from, or `None` if a page made it up itself.
-pub fn sender(download: &Download) -> Option<String> {
-    let address = &download.address;
+pub fn sender(address: &Url) -> Option<String> {
     let site_of = |address| site(address).map(str::to_owned);
     match address.scheme() {
         "blob" => site_of(&address.path().parse().ok()?),

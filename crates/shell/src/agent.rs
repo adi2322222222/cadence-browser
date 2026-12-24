@@ -283,7 +283,7 @@ impl Tab {
                 self.is_loading &= !in_tab;
                 // Dropping it stops and deletes it.
                 if self.files.len() < MOST_FILES {
-                    self.files.push(download.name.clone());
+                    self.files.push(download.name());
                 }
             }
             PageEvent::Control(control @ Control::SimpleDialog(_)) => {

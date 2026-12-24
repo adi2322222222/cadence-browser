@@ -45,6 +45,17 @@ impl<T> Tabs<T> {
         self.select(index);
     }
 
+    /// Adds a tab next to the one in front, which stays there.
+    pub fn open_behind(&mut self, tab: T) {
+        let index = (self.front + 1).min(self.items.len());
+        self.items.insert(index, Item { tab, space: self.space, seen: 0 });
+    }
+
+    /// Adds a tab to a space, after all others. The one in front stays there.
+    pub fn add_to_space(&mut self, space: u32, tab: T) {
+        self.items.push(Item { tab, space, seen: 0 });
+    }
+
     /// Closes a tab. If it was in front, the tab after it in the same space takes its place. If the
     /// space has no other tab, the one that was in front last does, wherever it is.
     pub fn close(&mut self, index: usize) -> Option<T> {
@@ -83,6 +94,11 @@ impl<T> Tabs<T> {
                 self.close(index);
             }
         }
+    }
+
+    /// The space that a tab is in.
+    pub fn space_of(&self, index: usize) -> Option<u32> {
+        self.items.get(index).map(|item| item.space)
     }
 
     /// The places of the tabs in this space.

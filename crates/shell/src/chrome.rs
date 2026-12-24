@@ -7,35 +7,43 @@ use std::time::{Duration, Instant};
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use egui::text_edit::TextEditState;
 use egui::{
-    Align, Button, CentralPanel, Color32, Context, CornerRadius, Frame, Id, Key, Margin, Painter,
-    Panel, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder, Vec2,
-    WidgetInfo, pos2, vec2,
+    Align, CentralPanel, Color32, Context, CornerRadius, Frame, Id, Key, Margin, Modifiers,
+    Painter, Panel, Popup, PopupCloseBehavior, Pos2, Rect, Response, RichText, ScrollArea, Sense,
+    Shape, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_glow::CallbackFn;
-use hedgewren_core::{AddressError, Tabs, Url, is_program, parse_address, site};
-use hedgewren_engine::{CopyPage, Download, Failure, Found, Page};
+use hedgewren_core::{AddressError, Tabs, Url, parse_address, site};
+use hedgewren_engine::{CopyPage, Failure, Found, Page};
 use winit::dpi::PhysicalSize;
 
 use crate::controls;
 use crate::dots;
-use crate::downloads::{self, Downloads, State};
+use crate::downloads::Downloads;
+use crate::downloads_page::{file_row, show_file, show_offer};
+use crate::history::History;
 use crate::keeper::Keeper;
 use crate::look::{self, CARD, CONTROL, LARGE, LINE, accent, faded, ground, ink, paper, shade};
 use crate::memory::{Bar, Kept, Memory, Preset, Side};
-use crate::parts::{self, BUTTON, icon_button};
-use crate::sidebar::Sidebar;
+use crate::parts::{self, BUTTON, ROW_HEIGHT, field_menu, icon_button, menu, menu_item};
+use crate::sidebar::{self, Sidebar};
 use crate::start::{Front, StartPage};
+use crate::suggest::{self, Suggestion};
 use crate::tab::{RequestLog, Tab};
 use crate::updates::Updates;
 
 const FIELD_HEIGHT: f32 = 37.0;
 /// How wide the address in the sidebar gets at most while someone types in it.
 const WIDEST_FIELD: f32 = 640.0;
+/// How wide the list of suggestions is at least. In the sidebar, the field is too short for most
+/// addresses.
+const LEAST_SUGGESTION: f32 = 320.0;
 /// Room for about four files. The rest can be scrolled to.
 const FILES_HEIGHT: f32 = 168.0;
 /// The steps of the page's size with the strict preset. They are the ones of Tor Browser.
 const ROUND_SIZE: Vec2 = vec2(200.0, 100.0);
 const TIME_TO_READ: Duration = Duration::from_millis(700);
+/// How long a short message stays over the page.
+const NOTICE_TIME: Duration = Duration::from_secs(4);
 
 /// Something the person asked for with the browser's own buttons.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +65,14 @@ pub enum Action {
     NewTab,
     SelectTab(usize),
     CloseTab(usize),
+    /// Closes all other tabs of this space.
+    CloseOthers(usize),
+    /// Brings back the tab that someone closed last.
+    ReopenTab,
+    /// Opens the page of this tab in another one.
+    CopyTab(usize),
+    ReloadTab(usize),
+    CopyAddress(Url),
     GoToSpace(u32),
     NewSpace,
     ToggleSidebar,
@@ -72,6 +88,10 @@ pub enum Action {
     OpenInSystemBrowser,
     /// Adds the page to the bookmarks, or removes it.
     Bookmark,
+    Zoom(Zoom),
+    /// Lets the page fill the whole screen, or ends that.
+    FillScreen,
+    StartFinding,
     /// Looks for this text in the page.
     Find(String),
     /// Goes to the next match, or to the one before.
@@ -81,17 +101,38 @@ pub enum Action {
     FastScripts(bool),
     /// The person is done with the address, so typing goes to the page again.
     LeaveAddress,
+    SavePage,
+    SaveLink(Url),
+    SaveImage(Url),
+    CopyImage(Url),
+    /// The page with all files.
+    Downloads,
     /// The answer to a file that a website offers.
     SaveFile(usize),
+    SaveFileAs(usize),
     RefuseFile(usize),
     /// Takes a file off the list, or stops it.
     DropFile(usize),
+    /// Takes a file away from above the page, but not off the list.
+    PutAwayFile(usize),
+    OpenFile(usize),
     ShowFile(usize),
+    /// Gets a file once more that didn't arrive.
+    TryFile(usize),
+    ClearFiles,
+    OpenFolder,
     /// The answer when closing would lose files.
     CloseNow,
     KeepOpen,
     /// Closes the window, installs the new version and opens that.
     Update,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zoom {
+    Larger,
+    Smaller,
+    Usual,
 }
 
 /// What the browser's own parts only show.
@@ -108,6 +149,10 @@ pub struct Sources<'a> {
 pub struct Chrome {
     /// The person wants to close the window, but files are still arriving.
     pub wants_to_close: bool,
+    /// Whether a page gets the whole window.
+    pub fills_screen: bool,
+    /// A short message over the page, and until when.
+    notice: Option<(String, Instant)>,
     address: AddressField,
     sidebar: Sidebar,
     letters: look::MoreLetters,
@@ -127,6 +172,11 @@ pub struct AddressField {
     pub is_in_sidebar: bool,
     /// The part of the window that it covers in the sidebar, and next to it while someone types.
     area: Rect,
+    /// Where someone may want to go, and which of these they chose with the keys.
+    found: Vec<Suggestion>,
+    chosen: Option<usize>,
+    /// Where they were before. This is here only while they type.
+    history: Option<History>,
 }
 
 /// Where the address is, and the tab that it belongs to.
@@ -167,12 +217,17 @@ impl Default for Chrome {
     fn default() -> Self {
         Self {
             wants_to_close: false,
+            fills_screen: false,
+            notice: None,
             address: AddressField {
                 text: String::new(),
                 error: None,
                 wants_keyboard: false,
                 is_in_sidebar: false,
                 area: Rect::NOTHING,
+                found: Vec::new(),
+                chosen: None,
+                history: None,
             },
             sidebar: Sidebar::default(),
             letters: look::MoreLetters::default(),
@@ -214,6 +269,15 @@ impl Chrome {
     /// Forgets that the address should get the cursor, because something else comes after all.
     pub fn stay_out_of_address(&mut self) {
         self.address.wants_keyboard = false;
+    }
+
+    /// Shows a short message over the page for a moment.
+    pub fn tell(&mut self, text: impl Into<String>) {
+        self.notice = Some((text.into(), Instant::now() + NOTICE_TIME));
+    }
+
+    pub fn forget_notice(&mut self) {
+        self.notice = None;
     }
 
     pub fn toggle_sidebar(&mut self, window_width: f32) {
@@ -260,7 +324,8 @@ impl Chrome {
     ) -> Vec<Action> {
         let mut actions = Vec::new();
         let has_page = tabs.front().is_some_and(|tab| tab.page.is_some());
-        let has_sidebar = self.sidebar.is_shown(root.ctx().content_rect().width());
+        let is_alone = has_page && self.fills_screen;
+        let has_sidebar = !is_alone && self.sidebar.is_shown(root.ctx().content_rect().width());
         self.address.is_in_sidebar = has_sidebar && memory.contents().look.bar == Bar::Sidebar;
         self.address.area = Rect::NOTHING;
         if !has_page {
@@ -285,12 +350,15 @@ impl Chrome {
             } else {
                 self.start.put_away();
             }
-            if !self.address.is_in_sidebar {
-                self.toolbar(root, tab, space, memory, &mut actions);
+            if !self.address.is_in_sidebar && !is_alone {
+                self.toolbar(root, tab, space, memory, sources, &mut actions);
             }
-            self.files(root, tab, sources.downloads, &mut actions);
+            if !is_alone || self.wants_to_close {
+                self.files(root, tab, sources.downloads, &mut actions);
+            }
             self.page(root, tab, memory, sources, &mut actions);
         }
+        self.show_notice(root.ctx());
         actions
     }
 
@@ -300,6 +368,7 @@ impl Chrome {
         tab: &Tab,
         space: u32,
         memory: &Memory,
+        sources: &Sources,
         actions: &mut Vec<Action>,
     ) {
         let has_scene = self.start.has_scene();
@@ -336,6 +405,12 @@ impl Chrome {
                         if !is_left {
                             sidebar_button(ui, has_scene, actions);
                         }
+                        let current = tab.address();
+                        let more = icon_button(ui, "More", current.is_some(), dots::MORE);
+                        if let Some(address) = &current {
+                            menu(Popup::from_toggle_button_response(&more), ui)
+                                .show(|ui| more_choices(ui, address, page, actions));
+                        }
                         let leave = icon_button(
                             ui,
                             "Open in system browser",
@@ -345,6 +420,7 @@ impl Chrome {
                         if leave.clicked() {
                             actions.push(Action::OpenInSystemBrowser);
                         }
+                        zoomed(ui, page, actions);
                         if tab.page.is_some() {
                             ui.add_space(4.0);
                             let (count, color, help) = blocked(tab.requests());
@@ -358,7 +434,8 @@ impl Chrome {
                             }
                             ui.add_space(2.0);
                         }
-                        self.address.show(ui, Spot::Toolbar(tab), memory, actions);
+                        let Self { address, letters, .. } = self;
+                        address.show(ui, Spot::Toolbar(tab), memory, sources, letters, actions);
                     });
                 });
                 let (row, _) =
@@ -379,7 +456,11 @@ impl Chrome {
         actions: &mut Vec<Action>,
     ) {
         let wait = self.questions.wait(tab.offers.iter().map(|offer| offer.id().clone()).collect());
-        if tab.offers.is_empty() && downloads.items().is_empty() {
+        // The page with all files already has them.
+        let is_listed = tab.page.is_none() && self.start.is_downloads();
+        let items = downloads.items().iter().enumerate();
+        let items = items.filter(|(_, item)| item.is_new && !is_listed).collect::<Vec<_>>();
+        if tab.offers.is_empty() && items.is_empty() && !self.wants_to_close {
             return;
         }
         let can_answer = wait.is_zero();
@@ -409,12 +490,12 @@ impl Chrome {
                 let list = ScrollArea::vertical().max_height(FILES_HEIGHT);
                 list.min_scrolled_height(FILES_HEIGHT).show(ui, |ui| {
                     for (index, offer) in tab.offers.iter().enumerate() {
-                        self.letters.load_for(ui.ctx(), &offer.name);
+                        self.letters.load_for(ui.ctx(), &offer.name());
                         show_offer(ui, index, offer, can_answer, actions);
                     }
-                    for (index, item) in downloads.items().iter().enumerate() {
+                    for (index, item) in items {
                         self.letters.load_for(ui.ctx(), &item.name);
-                        show_file(ui, index, item, actions);
+                        show_file(ui, index, item, false, actions);
                     }
                 });
             },
@@ -472,16 +553,53 @@ impl Chrome {
         let controls = std::mem::take(&mut tab.controls).into_iter();
         tab.controls = controls
             .filter_map(|control| {
-                controls::show(root.ctx(), control, page, &from, self.page_area.min)
+                controls::show(root.ctx(), control, page, &from, self.page_area.min, actions)
             })
             .collect();
+    }
+
+    /// The short message, at the top of the page. Someone can click through it.
+    fn show_notice(&mut self, ctx: &Context) {
+        let Some((text, until)) = &self.notice else { return };
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            self.notice = None;
+            return;
+        }
+        ctx.request_repaint_after(left);
+        let corners = CornerRadius { sw: CARD, se: CARD, ..CornerRadius::ZERO };
+        let frame = Frame::new().fill(ground()).corner_radius(corners);
+        egui::Area::new(Id::new("notice"))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(self.page_area.center_top())
+            .show(ctx, |ui| {
+                frame.inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| {
+                    ui.set_max_width(self.page_area.width() - 48.0);
+                    ui.label(RichText::new(text).color(ink()));
+                });
+            });
     }
 }
 
 impl AddressField {
-    pub fn show(&mut self, ui: &mut Ui, spot: Spot, memory: &Memory, actions: &mut Vec<Action>) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        spot: Spot,
+        memory: &Memory,
+        sources: &Sources,
+        letters: &mut look::MoreLetters,
+        actions: &mut Vec<Action>,
+    ) {
         let id = Id::new("address");
         let editing = ui.memory(|memory| memory.has_focus(id));
+        if editing {
+            self.move_choice(ui);
+        } else {
+            self.stop_suggesting();
+        }
         let current = match spot {
             Spot::StartPage => None,
             Spot::Toolbar(tab) | Spot::Sidebar(tab, _) => tab.address(),
@@ -571,14 +689,21 @@ impl AddressField {
             }
             select_everything(ui, id, &self.text);
         }
-        if response.changed() {
+        if field_menu(ui, &response, &mut self.text, false) || response.changed() {
             self.error = None;
+            self.suggest(memory, sources.keeper);
             // Now the field may need another width.
             ui.ctx().request_repaint();
         }
+        self.suggestions(ui, &response, letters, actions);
         if response.lost_focus() {
             self.error = None;
             if ui.input(|input| input.key_pressed(Key::Enter)) {
+                let chosen = self.chosen.and_then(|index| self.found.get(index));
+                if let Some(page) = chosen {
+                    actions.push(Action::Open(page.address.clone()));
+                    return;
+                }
                 match parse_address(&self.text, memory.contents().search) {
                     Ok(url) => actions.push(Action::Open(url)),
                     Err(AddressError::Empty) => {}
@@ -599,6 +724,110 @@ impl AddressField {
                 .show(|ui| ui.label(error.to_string()));
         }
     }
+}
+
+/// The pages that the browser suggests while someone types.
+impl AddressField {
+    fn suggest(&mut self, memory: &Memory, keeper: &Keeper) {
+        self.chosen = None;
+        self.found.clear();
+        if memory.is_open() {
+            // It is in a file, so it is read only once.
+            let history = self.history.get_or_insert_with(|| keeper.history());
+            self.found = suggest::find(&self.text, memory.contents(), history);
+        }
+    }
+
+    fn stop_suggesting(&mut self) {
+        self.found.clear();
+        self.chosen = None;
+        self.history = None;
+    }
+
+    /// Goes through the list with the arrow keys. Before the first page and after the last one, what
+    /// the person typed counts.
+    fn move_choice(&mut self, ui: &Ui) {
+        let count = self.found.len();
+        if count == 0 {
+            return;
+        }
+        let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
+        let (down, up) = (pressed(Key::ArrowDown), pressed(Key::ArrowUp));
+        let place = self.chosen.unwrap_or(count);
+        let place = match (down, up) {
+            (true, false) => (place + 1) % (count + 1),
+            (false, true) => (place + count) % (count + 1),
+            _ => place,
+        };
+        self.chosen = Some(place).filter(|place| *place < count);
+    }
+
+    fn suggestions(
+        &mut self,
+        ui: &Ui,
+        field: &Response,
+        letters: &mut look::MoreLetters,
+        actions: &mut Vec<Action>,
+    ) {
+        if self.found.is_empty() || self.error.is_some() || Popup::is_any_open(ui.ctx()) {
+            return;
+        }
+        let popup = Popup::from_response(field)
+            .id(field.id.with("suggestions"))
+            .open(true)
+            .close_behavior(PopupCloseBehavior::IgnoreClicks)
+            .frame(Frame::popup(ui.style()).inner_margin(6))
+            .gap(6.0)
+            .width(field.rect.width().max(LEAST_SUGGESTION));
+        let mut wanted = None;
+        popup.show(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (index, page) in self.found.iter().enumerate() {
+                letters.load_for(ui.ctx(), &page.title);
+                // The field loses the keyboard as soon as someone lets go, and the list with it.
+                if show_suggestion(ui, page, self.chosen == Some(index)) {
+                    wanted = Some(page.address.clone());
+                }
+            }
+        });
+        if let Some(address) = wanted {
+            actions.push(Action::Open(address));
+            field.surrender_focus();
+            self.stop_suggesting();
+        }
+    }
+}
+
+/// Returns whether someone presses on it.
+fn show_suggestion(ui: &mut Ui, page: &Suggestion, is_chosen: bool) -> bool {
+    let address = page.address.as_str();
+    let name = if page.title.is_empty() { address } else { &page.title };
+    let size = vec2(ui.available_width(), ROW_HEIGHT);
+    let (rect, row) = ui.allocate_exact_size(size, Sense::click());
+    let label = format!("{name}, {address}");
+    row.widget_info(|| WidgetInfo::selected(WidgetType::Link, true, is_chosen, &label));
+    let fill = (is_chosen || row.hovered()).then_some(shade());
+    parts::row_background(ui, &row, rect, fill);
+    let center = pos2(rect.left() + 18.0, rect.center().y);
+    let site = site(&page.address);
+    sidebar::icon(ui, center, page.icon.as_ref(), site);
+    let mut place = rect.with_min_x(rect.left() + 36.0).with_max_x(rect.right() - 10.0);
+    if page.is_bookmark {
+        place.max.x -= 14.0;
+        let center = pos2(rect.right() - 15.0, rect.center().y);
+        dots::draw(ui.painter(), center, faded(), dots::FULL_RIBBON);
+    }
+    // The address gets what the title leaves, but always enough to see whose page it is.
+    let least = parts::width(ui, site.unwrap_or_default(), look::small()) + 12.0;
+    let room = place.with_max_x((place.right() - least).max(place.center().x));
+    let end = parts::text(ui, room, name, look::row(), ink());
+    if !page.title.is_empty() {
+        let address = address.split_once("://").map_or(address, |(_, address)| address);
+        let address = address.strip_suffix('/').unwrap_or(address);
+        let place = place.with_min_x(end + 10.0);
+        parts::text(ui, place, address, look::small(), faded());
+    }
+    row.is_pointer_button_down_on() && ui.input(|input| input.pointer.primary_pressed())
 }
 
 impl FindBar {
@@ -660,7 +889,7 @@ impl FindBar {
             response.request_focus();
             select_everything(ui, id, &self.text);
         }
-        if response.changed() {
+        if field_menu(ui, &response, &mut self.text, false) || response.changed() {
             actions.push(Action::Find(self.text.clone()));
         }
         if response.lost_focus() {
@@ -702,26 +931,34 @@ fn rounded(area: Rect, scale: f32) -> Rect {
 pub fn side_controls(
     ui: &mut Ui,
     address: &mut AddressField,
-    tab: &Tab,
-    space: u32,
+    (tab, space): (&Tab, u32),
     memory: &Memory,
+    sources: &Sources,
+    letters: &mut look::MoreLetters,
     actions: &mut Vec<Action>,
 ) {
     let page = tab.page.as_ref();
     let back = ui.painter().add(Shape::Noop);
     let card = ui.scope(|ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        address.show(ui, Spot::Sidebar(tab, space), memory, actions);
+        address.show(ui, Spot::Sidebar(tab, space), memory, sources, letters, actions);
         let row = ui.horizontal(|ui| {
             ui.add_space(2.0);
             move_buttons(ui, page, [0, 1, 2], actions);
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(2.0);
                 let current = tab.address();
-                let more = icon_button(ui, "More for this page", current.is_some(), dots::MORE);
+                let more = icon_button(ui, "More", current.is_some(), dots::MORE);
                 if let Some(address) = &current {
-                    more_choices(&more, address, memory, actions);
+                    menu(Popup::from_toggle_button_response(&more), ui).width(320.0).show(|ui| {
+                        more_choices(ui, address, page, actions);
+                        if let Some(site) = site(address) {
+                            ui.separator();
+                            fast_scripts_choice(ui, site, memory, actions);
+                        }
+                    });
                 }
+                zoomed(ui, page, actions);
                 if page.is_some() {
                     let (count, color, help) = blocked(tab.requests());
                     let count = RichText::new(count).font(look::small()).color(color);
@@ -769,23 +1006,53 @@ fn ribbon(ui: &mut Ui, address: &Url, space: u32, memory: &Memory, actions: &mut
     }
 }
 
-/// What someone can do with a page that the sidebar has no room for.
-fn more_choices(button: &egui::Response, page: &Url, memory: &Memory, actions: &mut Vec<Action>) {
-    let popup = egui::Popup::from_toggle_button_response(button)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .frame(Frame::popup(&button.ctx.global_style()).inner_margin(14))
-        .gap(6.0)
-        .width(320.0);
-    popup.show(|ui| {
-        if ui.button("Open in system browser").clicked() {
-            actions.push(Action::OpenInSystemBrowser);
-            ui.close();
+/// What someone can do with a page and that they don't need all the time.
+fn more_choices(ui: &mut Ui, address: &Url, page: Option<&Page>, actions: &mut Vec<Action>) {
+    ui.spacing_mut().item_spacing.y = 1.0;
+    for (name, keys, action) in [
+        ("Find in the page", "Ctrl+F", Action::StartFinding),
+        ("Save the page", "Ctrl+S", Action::SavePage),
+        ("Copy address", "", Action::CopyAddress(address.clone())),
+        ("Full screen", "F11", Action::FillScreen),
+        ("Downloads", "Ctrl+J", Action::Downloads),
+        ("Open in system browser", "", Action::OpenInSystemBrowser),
+    ] {
+        if menu_item(ui, name, keys, page.is_some()) {
+            actions.push(action);
         }
-        if let Some(site) = site(page) {
-            ui.separator();
-            fast_scripts_choice(ui, site, memory, actions);
-        }
+    }
+    let Some(page) = page else { return };
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.label("Zoom");
+        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if icon_button(ui, "Larger (Ctrl+Plus)", true, dots::PLUS).clicked() {
+                actions.push(Action::Zoom(Zoom::Larger));
+            }
+            let usual = ui.button(percent(page)).on_hover_text("Usual size (Ctrl+0)");
+            if usual.clicked() {
+                actions.push(Action::Zoom(Zoom::Usual));
+            }
+            if icon_button(ui, "Smaller (Ctrl+Minus)", true, dots::MINUS).clicked() {
+                actions.push(Action::Zoom(Zoom::Smaller));
+            }
+        });
     });
+}
+
+/// Says that the page is larger or smaller than usual. A click ends that.
+fn zoomed(ui: &mut Ui, page: Option<&Page>, actions: &mut Vec<Action>) {
+    let Some(page) = page.filter(|page| page.zoom() != 1.0) else { return };
+    let text = RichText::new(percent(page)).font(look::small());
+    if ui.button(text).on_hover_text("Back to the usual size (Ctrl+0)").clicked() {
+        actions.push(Action::Zoom(Zoom::Usual));
+    }
+}
+
+fn percent(page: &Page) -> String {
+    format!("{:.0}%", page.zoom() * 100.0)
 }
 
 /// The address in few letters. Where not even the site fits, its end counts: everyone can choose
@@ -879,94 +1146,6 @@ fn ticks(painter: &Painter, row: Rect, requests: &[bool], spacing: f32) {
             painter.vline(x, row.top() + 2.0..=middle, Stroke::new(width, faded()));
         }
     }
-}
-
-/// A row with text on the left and buttons on the right.
-fn file_row(ui: &mut Ui, text: &[RichText], buttons: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            buttons(ui);
-            ui.add_space(8.0);
-            ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for part in text {
-                    ui.label(part.clone());
-                }
-            });
-        });
-    });
-}
-
-/// Asks whether to keep a file that a website sent.
-fn show_offer(
-    ui: &mut Ui,
-    index: usize,
-    offer: &Download,
-    can_answer: bool,
-    actions: &mut Vec<Action>,
-) {
-    let sender = downloads::sender(offer).unwrap_or_else(|| "This page".to_owned());
-    let sender = downloads::short(&sender);
-    let size = offer.size.map_or_else(String::new, |size| format!("({})", downloads::size(size)));
-    let text = [
-        RichText::new(format!("{sender} wants to give you the file")).color(faded()),
-        look::heading(downloads::short(&offer.name)),
-        RichText::new(size).color(faded()),
-    ];
-    let is_program = is_program(&offer.name);
-    file_row(ui, &text, |ui| {
-        if ui.add_enabled(can_answer, Button::new("Don't save")).clicked() {
-            actions.push(Action::RefuseFile(index));
-        }
-        let save = if is_program { "Save program" } else { "Save" };
-        if ui.add_enabled(can_answer, Button::new(save)).clicked() {
-            actions.push(Action::SaveFile(index));
-        }
-    });
-    if is_program {
-        let warning = format!(
-            "This is a program. Once you open it, it can do anything on this computer, so save it \
-             only if you trust {sender}."
-        );
-        ui.label(RichText::new(warning).color(ink()));
-        ui.add_space(4.0);
-    }
-}
-
-fn show_file(ui: &mut Ui, index: usize, item: &downloads::Item, actions: &mut Vec<Action>) {
-    let state = match &item.state {
-        State::Arriving(download) => {
-            // Nothing else tells the window that more of the file is here.
-            ui.ctx().request_repaint_after(Duration::from_millis(250));
-            let (_, length) = download.progress();
-            match download.size {
-                Some(size) => {
-                    format!("is arriving: {} of {}", downloads::size(length), downloads::size(size))
-                }
-                None => format!("is arriving: {} so far", downloads::size(length)),
-            }
-        }
-        State::Moving => "is on its way to your Downloads folder.".to_owned(),
-        State::Saved(_) => "is in your Downloads folder.".to_owned(),
-        State::Failed(why) => format!("isn't saved. {why}"),
-    };
-    let text = [look::heading(downloads::short(&item.name)), RichText::new(state).color(faded())];
-    file_row(ui, &text, |ui| match &item.state {
-        State::Arriving(_) => {
-            if ui.button("Stop").clicked() {
-                actions.push(Action::DropFile(index));
-            }
-        }
-        State::Moving => {}
-        State::Saved(_) | State::Failed(_) => {
-            if ui.button("Clear").clicked() {
-                actions.push(Action::DropFile(index));
-            }
-            if matches!(item.state, State::Saved(_)) && ui.button("Show folder").clicked() {
-                actions.push(Action::ShowFile(index));
-            }
-        }
-    });
 }
 
 /// Why a tab shows a message from the browser and not a page.
