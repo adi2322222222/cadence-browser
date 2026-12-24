@@ -15,6 +15,8 @@ use std::sync::{PoisonError, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+use common::powershell;
 use common::{Process, Site, end, page, processes};
 use tempfile::TempDir;
 

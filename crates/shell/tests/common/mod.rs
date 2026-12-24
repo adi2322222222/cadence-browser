@@ -190,7 +190,7 @@ pub fn processes(browser: u32) -> Vec<Process> {
 }
 
 #[cfg(windows)]
-fn powershell(script: &str) -> String {
+pub fn powershell(script: &str) -> String {
     let output = Command::new("powershell").args(["-NoProfile", "-Command", script]).output();
     let output = output.unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
