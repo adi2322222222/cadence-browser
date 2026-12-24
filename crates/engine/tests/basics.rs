@@ -2,7 +2,7 @@
 //! files, copy, open links behind the page, take files, and fill the screen.
 
 use std::cell::RefCell;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::rc::Rc;
 use std::sync::mpsc::{SyncSender, sync_channel};
@@ -40,6 +40,7 @@ const PAGE: &str = "<!DOCTYPE html><title>start</title><style>
     <button style='top: 440px' onclick='read()'>read</button>
     <a style='top: 480px' href='/plain' download='kept.txt'
         onclick='event.stopPropagation(); say(event.defaultPrevented)'>kept to itself</a>
+    <button style='top: 520px' onclick='send()'>send</button>
     <script>
         const say = text => { document.title = text; };
         const made = () => {
@@ -57,6 +58,24 @@ const PAGE: &str = "<!DOCTYPE html><title>start</title><style>
             say(`${document.queryCommandSupported('copy')} ${document.execCommand('copy')}`);
         };
         const read = () => navigator.clipboard.readText().then(say, error => say(error.name));
+        const send = async () => {
+            const [file] = files.files;
+            const post = { method: 'POST', body: file };
+            const request = new XMLHttpRequest();
+            request.open('POST', '/echo');
+            request.send(file);
+            navigator.sendBeacon('/echo', file);
+            const form = new FormData();
+            form.append('file', file);
+            const answers = [
+                fetch('/echo', post),
+                fetch(new Request('/echo', post)),
+                fetch('/echo', { method: 'POST', body: file.slice(3) }),
+                fetch('/echo', { method: 'POST', body: form }),
+            ];
+            const texts = await Promise.all(answers.map(async answer => (await answer).text()));
+            say(`${texts.slice(0, 3)},${texts[3].includes('12345')},${request.responseText}`);
+        };
         target.oninput = () => say(`pasted ${target.value}`);
         files.onchange = () => say([...files.files].map(file => file.name + file.size));
         color.onchange = () => say(color.value);
@@ -76,12 +95,20 @@ fn main() {
     thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
-            let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
-            let request = lines.next().unwrap_or_default();
-            lines.take_while(|line| !line.is_empty()).for_each(drop);
-            let (kind, body) = match request.split(' ').nth(1) {
+            let mut reader = BufReader::new(&stream);
+            let lines = reader.by_ref().lines().map_while(Result::ok);
+            let request: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+            let mut sent = String::new();
+            let (kind, body) = match request.first().and_then(|line| line.split(' ').nth(1)) {
                 Some("/") => ("text/html", PAGE),
                 Some("/other") => ("text/html", "<title>other</title>"),
+                Some("/echo") => {
+                    let header = |name| request.iter().find_map(|line| line.strip_prefix(name));
+                    let length = header("Content-Length: ").or(header("content-length: "));
+                    let length = length.map_or(0, |length| length.parse().unwrap());
+                    let _ = reader.take(length).read_to_string(&mut sent);
+                    ("text/plain", &*sent)
+                }
                 _ => ("text/plain", "only text"),
             };
             let length = body.len();
@@ -215,6 +242,9 @@ fn main() {
     picker.select(&chosen);
     picker.submit();
     expect("one.txt5,two.txt5");
+    // Servo ends the page when it sends a file in most of these ways.
+    click(13);
+    expect("12345,12345,45,true,12345");
     click(9);
     let picker = next("a question for a colour", &is_control);
     let PageEvent::Control(Control::ColorPicker(mut picker)) = picker else { panic!() };

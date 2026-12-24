@@ -131,6 +131,30 @@
         field.toggleAttribute('data-hedgewren');
     }, true);
 
+    // Servo ends the page if a script sends such a file by itself, but not if it is in the page's
+    // memory. A part of a file counts too, and looks like any other data.
+    const held = data => data instanceof Blob ? new Blob([data], { type: data.type }) : data;
+    const holding = ([target, init, ...rest]) => init?.body instanceof Blob
+        ? [target, Object.create(init, { body: { value: held(init.body) } }), ...rest]
+        : [target, init, ...rest];
+    const { fetch, Request: PageRequest } = window;
+    window.fetch = function (...request) {
+        return fetch.apply(this, request.length > 1 ? holding(request) : request);
+    };
+    window.Request = new Proxy(PageRequest, {
+        construct: (kind, request, called) =>
+            Reflect.construct(kind, request.length > 1 ? holding(request) : request, called),
+    });
+    PageRequest.prototype.constructor = window.Request;
+    const { send } = XMLHttpRequest.prototype;
+    XMLHttpRequest.prototype.send = function (data) {
+        return send.call(this, held(data));
+    };
+    const { sendBeacon } = Navigator.prototype;
+    Navigator.prototype.sendBeacon = function (address, ...data) {
+        return sendBeacon.call(this, address, ...data.map(held));
+    };
+
     // Servo puts the colour into the field, but the page hears nothing of it. While someone chooses,
     // nobody clicks in the page.
     const [again, enough] = [setInterval.bind(window), clearInterval.bind(window)];
