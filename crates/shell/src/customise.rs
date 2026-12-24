@@ -107,6 +107,13 @@ pub fn choices(ui: &mut Ui, look: &mut Look, scenery: &mut Scenery) {
     }
 
     ui.add_space(8.0);
+    ui.label(look::heading("Movement"));
+    let mut moves = !look.is_still;
+    if check(ui, &mut moves, "Dots move when I do something") {
+        look.is_still = !moves;
+    }
+
+    ui.add_space(8.0);
     ui.label(look::heading("On the start page"));
     let title = [(Title::Name, "Name"), (Title::Time, "Time"), (Title::Nothing, "Nothing")];
     segments(ui, &mut look.title, &title);

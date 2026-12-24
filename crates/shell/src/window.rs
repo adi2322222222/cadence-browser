@@ -1,11 +1,11 @@
 //! The browser window: it passes events to the page or to the browser's own parts.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{fs, process, thread};
 
-use egui_glow::EguiGlow;
 use egui_winit::accesskit_winit;
 use hedgewren_core::{Tabs, Url, site};
 use hedgewren_engine::{
@@ -22,6 +22,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Theme, Window, WindowId};
 
+use crate::canvas::Canvas;
 use crate::chrome::{Action, Chrome, Sources, Zoom, wants_pointer};
 use crate::dialogs::{Dialogs, Purpose};
 use crate::downloads::{self, Downloads, State};
@@ -35,7 +36,7 @@ use crate::recent::is_same;
 use crate::start::Front;
 use crate::tab::{Counted, RequestLog, Tab};
 use crate::updates::Updates;
-use crate::{controls, look, rules, sidebar};
+use crate::{controls, look, motion, rules, sidebar};
 
 /// How far one notch of a mouse wheel scrolls.
 const PIXELS_PER_LINE: f64 = 76.0;
@@ -80,7 +81,7 @@ pub struct Browser {
     fast_sites: Vec<String>,
     /// Whether the title bar is light or dark.
     light: Light,
-    ui: EguiGlow,
+    ui: Canvas,
     surface: WindowSurface,
     pub window: Window,
     /// The title that the window has now. Changing it is work for the whole desktop.
@@ -126,6 +127,8 @@ pub struct Browser {
     /// The text field in the page that receives text from an input method.
     text_field: Option<ControlId>,
     next_drawing: Arc<Mutex<Option<Instant>>>,
+    /// Whether the window needs more than the next step of what moves.
+    has_news: Cell<bool>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -156,7 +159,7 @@ impl Browser {
         };
         let window = event_loop.create_window(attributes)?;
         let surface = WindowSurface::new(&window, window.inner_size())?;
-        let mut ui = EguiGlow::new(event_loop, surface.gl(), None, None, false);
+        let mut ui = Canvas::new(event_loop, surface.gl())?;
         ui.egui_winit.init_accesskit(event_loop, &window, proxy.clone());
         look::apply(&ui.egui_ctx);
 
@@ -210,6 +213,7 @@ impl Browser {
             pointer_on_page: false,
             text_field: None,
             next_drawing,
+            has_news: Cell::new(true),
         };
         browser.engine.keep_sites(Some(browser.keeper.store()));
         // The first page opens before the window is drawn.
@@ -241,6 +245,9 @@ impl Browser {
     pub fn load(&mut self, index: usize, url: Url) {
         let scale = self.window.scale_factor() as f32;
         let is_front = index == self.tabs.front_index();
+        if is_front && self.page().is_none() {
+            self.turn_page();
+        }
         let Some(tab) = self.tabs.get_mut(index) else { return };
         tab.ask_for(url.clone());
         if let Some(page) = &tab.page {
@@ -274,6 +281,7 @@ impl Browser {
     }
 
     pub fn select_tab(&mut self, choose: impl FnOnce(&mut Tabs<Tab>)) {
+        self.turn_page();
         self.leave_front_tab();
         choose(&mut self.tabs);
         // A start page is there only as long as someone looks at it.
@@ -377,11 +385,32 @@ impl Browser {
     /// Draws the window soon, if someone can see it.
     pub fn request_redraw(&self) {
         if self.is_visible {
+            self.has_news.set(true);
             self.window.request_redraw();
         }
     }
 
+    /// Lets the whole window turn into what it shows next. Call this before the page changes.
+    fn turn_page(&mut self) {
+        if self.is_visible && self.ui.motion.turn_window(&self.ui.egui_ctx, None) {
+            self.surface.prepare();
+            self.ui.keep(&self.window);
+            self.request_redraw();
+        }
+    }
+
+    /// Where the page is, unless the window shows something of its own there.
+    fn page_place(&self) -> Option<egui::Rect> {
+        self.page().map(|_| self.chrome.page_area())
+    }
+
     fn act(&mut self, action: Action) {
+        // Some of these come from the keyboard, and egui doesn't hear of that.
+        let page = self.page_place();
+        if self.is_visible && self.ui.motion.turn_window(&self.ui.egui_ctx, page) {
+            self.surface.prepare();
+            self.ui.keep(&self.window);
+        }
         match action {
             Action::Open(url) => self.go_to(url),
             Action::NewTab => {
@@ -443,6 +472,7 @@ impl Browser {
                 }
             }
             Action::ToggleSidebar => {
+                self.turn_page();
                 let width = self.window.inner_size().to_logical(self.window.scale_factor()).width;
                 self.chrome.toggle_sidebar(width);
             }
@@ -779,6 +809,7 @@ impl Browser {
             }
         }
         self.memory.set_familiar(self.keeper.familiar());
+        self.set_still();
         let contents = self.memory.contents();
         let spaces: Vec<_> = contents.spaces().iter().map(|space| space.id).collect();
         if self.tabs.keep_spaces(&spaces) {
@@ -807,6 +838,12 @@ impl Browser {
         }
         // Until the file is open, nobody knows whether the person wants updates.
         self.updates.allow(self.memory.is_open() && contents.updates);
+    }
+
+    /// Lets nothing move if the person wants that, here or in Windows.
+    fn set_still(&mut self) {
+        let is_still = self.memory.contents().look.is_still || motion::is_unwanted();
+        self.ui.motion.set_still(is_still);
     }
 
     /// Goes back, forward or reloads, whether the tab shows a page or a message about it.
@@ -1048,6 +1085,13 @@ impl Browser {
     }
 
     fn draw(&mut self) {
+        if !self.has_news.replace(false) {
+            // Only the next step of what moves is due, or Windows lost the picture.
+            self.surface.prepare();
+            self.ui.paint_again(&self.window);
+            self.surface.present();
+            return;
+        }
         *self.next_drawing.lock().unwrap_or_else(|error| error.into_inner()) = None;
         let title = self.tabs.front().filter(|tab| tab.page.is_some()).map(Tab::label);
         let title = title.unwrap_or_else(|| hedgewren_core::NAME.to_owned());
@@ -1075,7 +1119,7 @@ impl Browser {
             actions = self.chrome.show(root, &mut self.tabs, &mut self.memory, &sources);
         });
         self.surface.prepare();
-        self.ui.paint(&self.window);
+        self.ui.paint(&self.window, self.page_place());
         self.surface.present();
         // The person may have changed a setting or opened the file with them.
         self.apply_settings();
@@ -1134,6 +1178,15 @@ impl Browser {
     }
 
     fn window_event(&mut self, event: &WindowEvent) {
+        match event {
+            WindowEvent::KeyboardInput { is_synthetic: false, .. } => {
+                self.ui.motion.is_typing = true;
+            }
+            WindowEvent::MouseInput { .. } | WindowEvent::CursorMoved { .. } => {
+                self.ui.motion.is_typing = false;
+            }
+            _ => {}
+        }
         if matches!(
             event,
             WindowEvent::MouseInput { .. }
@@ -1159,11 +1212,15 @@ impl Browser {
             }
             WindowEvent::Resized(size) => {
                 self.surface.resize(*size);
+                self.ui.motion.stop();
                 self.set_visible(true);
                 self.request_redraw();
             }
             WindowEvent::Occluded(covered) => self.set_visible(!covered),
-            WindowEvent::Focused(true) => self.guests.show_door(),
+            WindowEvent::Focused(true) => {
+                self.guests.show_door();
+                self.set_still();
+            }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let pages = self.tabs.iter().filter_map(|tab| tab.page.as_ref());
                 pages.for_each(|page| page.set_scale(*scale_factor as f32));
@@ -1469,7 +1526,13 @@ impl ApplicationHandler<Signal> for App {
 
     fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
         if let (StartCause::ResumeTimeReached { .. }, Some(browser)) = (cause, &self.browser) {
-            browser.request_redraw();
+            let next = *browser.next_drawing.lock().unwrap_or_else(|error| error.into_inner());
+            if next.is_some_and(|time| time <= Instant::now()) {
+                browser.request_redraw();
+            } else {
+                // Only something that moves is due.
+                browser.window.request_redraw();
+            }
         }
     }
 
@@ -1511,16 +1574,16 @@ impl ApplicationHandler<Signal> for App {
             return;
         }
         let next = *browser.next_drawing.lock().unwrap_or_else(|error| error.into_inner());
-        event_loop.set_control_flow(match next {
-            Some(time) if browser.is_visible && time > Instant::now() => {
-                ControlFlow::WaitUntil(time)
-            }
-            Some(_) => {
-                browser.request_redraw();
-                ControlFlow::Wait
-            }
-            None => ControlFlow::Wait,
-        });
+        let step = browser.ui.next_step().filter(|_| browser.is_visible);
+        let now = Instant::now();
+        if next.is_some_and(|time| !browser.is_visible || time <= now) {
+            browser.request_redraw();
+        } else if step.is_some_and(|time| time <= now) {
+            browser.window.request_redraw();
+        }
+        let times = next.filter(|_| browser.is_visible).into_iter().chain(step);
+        let later = times.filter(|time| *time > now).min();
+        event_loop.set_control_flow(later.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {

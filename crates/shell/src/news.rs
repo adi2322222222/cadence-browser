@@ -26,6 +26,16 @@ struct Change {
 /// nobody can forget to say what is new.
 pub const VERSIONS: &[Version] = &[
     Version {
+        number: "0.0.6",
+        changes: &[Change {
+            icon: dots::DISSOLVE,
+            what: "The window answers in dots",
+            how: "Buttons, menus, tabs and colours turn over dot by dot, beginning at your \
+                  pointer. If you want everything to stand still, turn that off under Movement.",
+            offers_look: true,
+        }],
+    },
+    Version {
         number: "0.0.5",
         changes: &[
             Change {

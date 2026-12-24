@@ -4,14 +4,12 @@
 //! picture goes with every set of colours.
 
 use std::hash::{BuildHasher, RandomState};
-use std::time::{Duration, Instant};
 
 use egui::{
     Color32, ColorImage, Context, Painter, Rect, Shape, TextureHandle, TextureId, TextureOptions,
     Vec2, pos2, vec2,
 };
 
-use crate::dots::threshold;
 use crate::inks::{Colours, Inks, TONES, contrast};
 use crate::memory::{Look, Picture};
 
@@ -23,9 +21,6 @@ const CALM: Rect = Rect::from_min_max(pos2(200.0, 48.0), pos2(440.0, 88.0));
 pub const SMALL: Vec2 = vec2(84.0, 52.0);
 /// The size of the view of a scene that is at the top of the sidebar, in dots.
 const STRIP: Vec2 = vec2(180.0, 48.0);
-/// How long one picture takes to turn into another.
-const CHANGE: Duration = Duration::from_millis(320);
-const STEPS: f32 = 16.0;
 
 /// A picture that `tools/scenes/draw.py` draws.
 pub struct Scene {
@@ -86,15 +81,6 @@ struct Shown {
     texture: TextureHandle,
     /// The colour of a title on it.
     title: Color32,
-    change: Option<Change>,
-}
-
-/// One picture turns into another, dot by dot.
-struct Change {
-    from: Vec<Color32>,
-    to: Vec<Color32>,
-    since: Instant,
-    step: f32,
 }
 
 impl Default for Scenery {
@@ -165,22 +151,19 @@ impl Scenery {
         let ctx = painter.ctx();
         let is_same = |shown: &Shown| shown.scene == scene && shown.colours == colours;
         if !self.shown.as_ref().is_some_and(is_same) {
-            let to = pixels(scene, &colours);
-            let title = title(&to, &colours);
-            self.shown = Some(match self.shown.take() {
-                None => {
-                    let texture = ctx.load_texture("scene", image(&to), TextureOptions::NEAREST);
-                    Shown { scene, colours, texture, title, change: None }
+            let pixels = pixels(scene, &colours);
+            let title = title(&pixels, &colours);
+            let image = ColorImage::new([WIDTH, HEIGHT], pixels);
+            let texture = match self.shown.take() {
+                None => ctx.load_texture("scene", image, TextureOptions::NEAREST),
+                Some(Shown { mut texture, .. }) => {
+                    texture.set(image, TextureOptions::NEAREST);
+                    texture
                 }
-                Some(Shown { scene: old, colours: before, texture, .. }) => {
-                    let from = pixels(old, &before);
-                    let change = Some(Change { from, to, since: Instant::now(), step: 0.0 });
-                    Shown { scene, colours, texture, title, change }
-                }
-            });
+            };
+            self.shown = Some(Shown { scene, colours, texture, title });
         }
-        let shown = self.shown.as_mut()?;
-        shown.go_on(ctx);
+        let shown = self.shown.as_ref()?;
         let size = vec2(WIDTH as f32, HEIGHT as f32);
         let place = cover(area, size, painter.pixels_per_point());
         Some(Shape::image(shown.texture.id(), place, WHOLE, Color32::WHITE))
@@ -232,33 +215,6 @@ fn cover(area: Rect, size: Vec2, scale: f32) -> Rect {
     let size = size * dot;
     let corner = vec2(((pixels.x - size.x) / 2.0).round(), 0.0);
     Rect::from_min_size(area.min + corner / scale, size / scale)
-}
-
-impl Shown {
-    fn go_on(&mut self, ctx: &Context) {
-        let Some(change) = &mut self.change else { return };
-        let part = change.since.elapsed().as_secs_f32() / CHANGE.as_secs_f32();
-        let step = (part * STEPS).floor();
-        if step >= STEPS {
-            self.texture.set(image(&change.to), TextureOptions::NEAREST);
-            self.change = None;
-            return;
-        }
-        if step != change.step {
-            change.step = step;
-            let dot = |index: usize| {
-                let is_new = threshold(index % WIDTH, index / WIDTH) < step / STEPS;
-                if is_new { change.to[index] } else { change.from[index] }
-            };
-            let mixed: Vec<_> = (0..WIDTH * HEIGHT).map(dot).collect();
-            self.texture.set(image(&mixed), TextureOptions::NEAREST);
-        }
-        ctx.request_repaint_after(CHANGE.div_f32(STEPS));
-    }
-}
-
-fn image(pixels: &[Color32]) -> ColorImage {
-    ColorImage::new([WIDTH, HEIGHT], pixels.to_vec())
 }
 
 /// The scene by day or by night, in these colours.
@@ -384,26 +340,5 @@ mod tests {
         assert!(scenery.scene(&unknown).is_some());
         let plain = Look { picture: Picture::Nothing, ..Look::default() };
         assert_eq!((scenery.scene(&plain), scenery.inks(&plain)), (None, Inks::Moss));
-    }
-
-    #[test]
-    fn one_picture_turns_into_the_next_and_then_rests() {
-        let mut scenery = Scenery::default();
-        let ctx = Context::default();
-        let mut show = |scene| {
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 400.0));
-                scenery.show(ui.painter(), area, scene, Inks::Moss.colours(false));
-            });
-            // Nobody draws here, and egui wants to hear that this is on purpose.
-            output.textures_delta.clear();
-            scenery.shown.as_ref().unwrap().change.is_some()
-        };
-        assert!(!show(0));
-        assert!(show(1));
-        std::thread::sleep(CHANGE);
-        assert!(!show(1));
-        scenery.put_away();
-        assert!(scenery.shown.is_none());
     }
 }

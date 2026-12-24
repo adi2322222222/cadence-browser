@@ -21,7 +21,7 @@ use crate::memory::{Bookmark, Contents, Folder, Kept, Memory, Side, Space};
 use crate::mode::Mode;
 use crate::parts::{
     BUTTON, ROW_HEIGHT, field_menu, focus_ring, icon_button, menu, menu_item, row, row_background,
-    text, width,
+    text, touched, width,
 };
 use crate::recent::{self, Recent, Site};
 use crate::start::StartPage;
@@ -249,7 +249,7 @@ impl Sidebar {
         let tile = ui.interact(rect, id, Sense::click_and_drag());
         tile.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, host));
         let back = Rect::from_center_size(rect.center(), Vec2::splat(ROW_HEIGHT));
-        row_background(ui, &tile, back, tile.hovered().then_some(shade()));
+        row_background(ui, &tile, back, touched(&tile, shade()));
         icon(ui, rect.center(), recent.icon.as_ref(), site(address));
 
         let name = if title.is_empty() { host } else { title };
@@ -378,7 +378,7 @@ impl Sidebar {
             let (rect, title) = ui.allocate_exact_size(size, sense);
             let name = format!("Space {}", space.name);
             title.widget_info(|| WidgetInfo::labeled(WidgetType::Button, is_open, &name));
-            row_background(ui, &title, rect, title.hovered().then_some(shade()));
+            row_background(ui, &title, rect, touched(&title, shade()));
             let place = rect.with_min_x(rect.left() + 8.0).with_max_x(rect.right() - 24.0);
             text(ui, place, &space.name, look::printed_name(), ink());
             if is_open {
@@ -529,7 +529,7 @@ impl Sidebar {
         row.widget_info(|| {
             WidgetInfo::selected(WidgetType::CollapsingHeader, true, *is_open, name)
         });
-        row_background(ui, &row, rect, row.hovered().then_some(picked()));
+        row_background(ui, &row, rect, touched(&row, picked()));
         // Room for the folded corner.
         let mut right = rect.right() - 16.0;
         if !is_open {
@@ -677,11 +677,8 @@ impl Sidebar {
             let (rect, new) = ui.allocate_exact_size(size, Sense::click());
             let is_front = self.front == Some("Start page");
             new.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, is_front, "New tab"));
-            let fill = match (is_front, new.hovered()) {
-                (true, _) => paper(),
-                (false, true) => picked(),
-                (false, false) => shade(),
-            };
+            let fill = if is_front { None } else { touched(&new, picked()).or(Some(shade())) };
+            let fill = fill.unwrap_or(paper());
             row_background(ui, &new, rect, Some(fill));
             draw(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), ink(), dots::PLUS);
             // In a narrow sidebar, the icon has to say it.
@@ -839,8 +836,7 @@ impl PageRow<'_> {
         } else {
             (rect, shade())
         };
-        let fill =
-            if self.is_front { Some(paper()) } else { response.hovered().then_some(hovered) };
+        let fill = if self.is_front { Some(paper()) } else { touched(&response, hovered) };
         row_background(ui, &response, rect, fill);
         let mut right = rect.right() - 8.0;
         let mut closes = false;
@@ -851,8 +847,7 @@ impl PageRow<'_> {
             let name = format!("Close {}", self.name);
             close.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
             if self.is_front || response.hovered() || close.hovered() || close.has_focus() {
-                if close.hovered() {
-                    let fill = if self.is_front { shade() } else { paper() };
+                if let Some(fill) = touched(&close, if self.is_front { shade() } else { paper() }) {
                     ui.painter().rect_filled(place, CONTROL, fill);
                 }
                 focus_ring(ui, &close, place);

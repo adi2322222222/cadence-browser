@@ -11,7 +11,7 @@ use egui::{
 use hedgewren_engine::copied_text;
 
 use crate::dots::{self, Icon};
-use crate::look::{self, CARD, CONTROL, LINE, faded, ground, ink, paper, shade};
+use crate::look::{self, CARD, CONTROL, LINE, faded, ground, ink, paper, picked, shade};
 use crate::scenery::SMALL;
 
 pub const ROW_HEIGHT: f32 = 32.0;
@@ -54,13 +54,22 @@ pub fn icon_button(ui: &mut Ui, name: &str, enabled: bool, icon: Icon) -> Respon
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), sense);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
-    if enabled && response.hovered() {
-        ui.painter().rect_filled(rect, CONTROL, shade());
+    if let Some(fill) = touched(&response, shade()).filter(|_| enabled) {
+        ui.painter().rect_filled(rect, CONTROL, fill);
     }
     focus_ring(ui, &response, rect);
     let color = if enabled { ink() } else { faded().gamma_multiply(0.45) };
     dots::draw(ui.painter(), rect.center(), color, icon);
     response.on_hover_text(name)
+}
+
+/// What is behind something that is under the pointer or pressed. `hovered` is the ink for the first.
+pub fn touched(response: &Response, hovered: Color32) -> Option<Color32> {
+    if response.is_pointer_button_down_on() {
+        Some(if hovered == picked() { paper() } else { picked() })
+    } else {
+        response.hovered().then_some(hovered)
+    }
 }
 
 pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
@@ -321,7 +330,7 @@ pub fn chip(ui: &mut Ui, name: &str, help: &str, icon: Icon, room: f32) -> bool 
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let label = format!("{name}. {help}");
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
-    let fill = if response.hovered() { shade() } else { ground() };
+    let fill = touched(&response, shade()).unwrap_or(ground());
     ui.painter().rect_filled(rect, CONTROL, fill);
     focus_ring(ui, &response, rect);
     ui.painter().galley(rect.min + vec2(10.0, 6.0), text, ink());
@@ -335,7 +344,7 @@ pub fn row(ui: &mut Ui, is_front: bool, indent: f32) -> (Rect, Response) {
     let size = vec2(ui.available_width(), ROW_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let rect = rect.with_min_x(rect.left() + indent);
-    let fill = if is_front { Some(paper()) } else { response.hovered().then_some(shade()) };
+    let fill = if is_front { Some(paper()) } else { touched(&response, shade()) };
     row_background(ui, &response, rect, fill);
     (rect, response)
 }

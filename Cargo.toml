@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["third_party", "tools"]
 
 [workspace.package]
-version = "0.0.5"
+version = "0.0.6"
 edition = "2024"
 license = "MPL-2.0"
 repository = "https://github.com/adi2322222222/cadence-browser"
