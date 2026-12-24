@@ -610,20 +610,24 @@ impl Memory {
 
     /// The sites whose scripts may use the JIT now, in the order of the alphabet.
     pub fn fast_sites(&self) -> Vec<String> {
-        // Until the file is open, nobody knows what the person said about them.
-        if !self.is_open() || self.contents.preset == Preset::Strict {
-            return Vec::new();
-        }
-        let is_allowed = |site: &&String| !self.contents.slow_sites.contains(site);
-        let familiar = self.familiar.iter().filter(is_allowed);
-        let mut sites: Vec<_> = self.contents.fast_sites.iter().chain(familiar).cloned().collect();
+        let sites = self.contents.fast_sites.iter().chain(&self.familiar);
+        let mut sites: Vec<_> =
+            sites.filter(|site| !self.refuses_fast_scripts(site)).cloned().collect();
         sites.sort_unstable();
         sites.dedup();
         sites
     }
 
     pub fn has_fast_scripts(&self, site: &str) -> bool {
-        self.fast_sites().iter().any(|other| other == site)
+        let mut sites = self.contents.fast_sites.iter().chain(&self.familiar);
+        !self.refuses_fast_scripts(site) && sites.any(|other| other == site)
+    }
+
+    /// Whether the person said no to the JIT for this site. Until the file is open, nobody knows.
+    pub fn refuses_fast_scripts(&self, site: &str) -> bool {
+        !self.is_open()
+            || self.contents.preset == Preset::Strict
+            || self.contents.slow_sites.iter().any(|other| other == site)
     }
 
     fn change(&mut self, change: impl FnOnce(&mut Contents)) {
@@ -877,7 +881,8 @@ mod tests {
         // What the person says counts more than how often they are there.
         memory.set_fast_scripts("often.example", false);
         memory.set_fast_scripts("chosen.example", false);
-        assert!(memory.fast_sites().is_empty());
+        assert!(memory.fast_sites().is_empty() && !memory.has_fast_scripts("often.example"));
+        assert!(!memory.refuses_fast_scripts("other.example"));
         memory.set_fast_scripts("often.example", true);
         assert_eq!(memory.fast_sites(), ["often.example"]);
         memory.set_preset(Preset::Strict);

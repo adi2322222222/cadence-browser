@@ -732,6 +732,9 @@ fn create_resource_with_bytes_from_resource(
     bytes: &[u8],
     resource: &CachedResource,
 ) -> CachedResource {
+    // Hedgewren patch 10: whoever asks for a part uses the whole file.
+    let last_use = next_use();
+    resource.last_use.store(last_use, Ordering::Relaxed);
     CachedResource {
         request_headers: resource.request_headers.clone(),
         body: Arc::new(ParkingLotMutex::new(ResponseBody::Done(bytes.to_owned()))),
@@ -745,7 +748,7 @@ fn create_resource_with_bytes_from_resource(
         stale_while_revalidate: resource.stale_while_revalidate,
         revalidating: resource.revalidating.clone(),
         last_validated: resource.last_validated,
-        last_use: AtomicU64::new(next_use()),
+        last_use: AtomicU64::new(last_use),
     }
 }
 
