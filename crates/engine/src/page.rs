@@ -25,7 +25,7 @@ use crate::find::{Finder, Found};
 use crate::helper::file_in;
 use crate::icon::shrink;
 use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
-use crate::requests::{Outcome, Rules, answer, kind, without_codes};
+use crate::requests::{Outcome, Rules, answer, is_unnamed_icon, kind, without_codes};
 
 /// How long after a click or key press a page may open another tab. Without a limit, any page
 /// could open one at any time. The web's own rules use the same five seconds.
@@ -627,10 +627,7 @@ impl WebViewDelegate for Listener {
         let url = load.request().url.clone().into_url();
         // Servo asks for this icon if a page names none. The site must not hear that from a page
         // that was blocked.
-        if self.is_empty.get()
-            && url.path() == "/favicon.ico"
-            && kind(load.request()) == RequestKind::Image
-        {
+        if self.is_empty.get() && is_unnamed_icon(load.request()) {
             load.intercept(WebResourceResponse::new(url)).cancel();
             return;
         }

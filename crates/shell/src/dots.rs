@@ -76,6 +76,10 @@ pub const COPY: Icon =
 /// A page that fills everything up to its corners.
 pub const SCREEN: Icon =
     &["###..###", "#......#", "........", "........", "........", "#......#", "###..###"];
+/// A square that turns over dot by dot.
+pub const DISSOLVE: Icon = &[
+    "####.#.#", "###.#.#.", "####.#..", "###.#...", "##.#.#..", "###.#...", "##.#....", "###.#.#.",
+];
 pub const ROBOT: Icon =
     &["...##...", ".######.", "########", "#..##..#", "########", ".##..##.", ".######."];
 /// Where an agent points, and the line around it.
@@ -91,7 +95,7 @@ pub const WREN: Icon = &[
 ];
 
 /// The size of a dot in pixels. All dots have the same size on every screen.
-fn dot(scale: f32) -> f32 {
+pub fn dot(scale: f32) -> f32 {
     (DOT * scale).round().max(1.0)
 }
 
@@ -354,6 +358,7 @@ mod tests {
             HOURGLASS,
             KEYBOARD,
             ARRIVE,
+            DISSOLVE,
             ROBOT,
             WREN,
         ] {

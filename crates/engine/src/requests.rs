@@ -152,11 +152,23 @@ pub(crate) fn kind(request: &WebResourceRequest) -> RequestKind {
     }
 }
 
-/// Handles requests from background workers, which belong to no page.
+/// Whether Servo asks for the icon of a page that names none.
+pub(crate) fn is_unnamed_icon(request: &WebResourceRequest) -> bool {
+    request.url.path() == "/favicon.ico" && kind(request) == RequestKind::Image
+}
+
+/// Handles requests that belong to no tab. They come from background workers, or from a page whose
+/// tab has just closed.
 pub(crate) struct Workers(pub(crate) Rules);
 
 impl ServoDelegate for Workers {
     fn load_web_resource(&self, load: WebResourceLoad) {
+        // No worker asks for this, so a tab closed while Servo was about to. Nobody knows any more
+        // whether its page was blocked, and the site must not hear from a page that was.
+        if is_unnamed_icon(load.request()) {
+            block(load);
+            return;
+        }
         let page = load.request().referrer_url.clone().map(|url| url.into_url());
         answer(&self.0, load, page, None);
     }

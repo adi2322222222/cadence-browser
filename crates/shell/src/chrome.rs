@@ -26,6 +26,7 @@ use crate::history::History;
 use crate::keeper::Keeper;
 use crate::look::{self, CARD, CONTROL, LARGE, LINE, accent, faded, ground, ink, paper, shade};
 use crate::memory::{Bar, Kept, Memory, Preset, Side};
+use crate::motion;
 use crate::parts::{self, BUTTON, ROW_HEIGHT, field_menu, icon_button, menu, menu_item};
 use crate::sidebar::{self, Sidebar};
 use crate::start::{Front, StartPage};
@@ -1266,6 +1267,7 @@ fn show_status(ui: &Ui, area: Rect, status: &str) {
     let painter = ui.ctx().layer_painter(layer);
     painter.rect_filled(rect, CornerRadius { ne: CARD, ..CornerRadius::ZERO }, paper());
     painter.galley(rect.min + vec2(10.0, 5.0), text, ink());
+    motion::mark(ui.ctx(), layer.id, rect, egui::epaint::util::hash(status));
 }
 
 /// Lays out an address so that the part that says whose site it is stands out.

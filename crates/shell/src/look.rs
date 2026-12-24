@@ -167,6 +167,8 @@ pub fn apply(ctx: &Context) {
             (TextStyle::Heading, bold(body())),
         ]
         .into();
+        // `motion.rs` moves things. egui would let them fade in, and nothing here is see-through.
+        style.animation_time = 0.0;
         style.spacing.button_padding = vec2(12.0, 6.0);
         style.spacing.item_spacing = vec2(8.0, 6.0);
         style.spacing.interact_size.y = 30.0;

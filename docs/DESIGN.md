@@ -10,7 +10,7 @@ If you add something, put it together from [`parts.rs`](../crates/shell/src/part
 2. **Everything is made of dots that are 2 units wide.** Icons, corners, lines and the big letters all use the same dot, on every screen.
 3. **The accent means "blocked".** It is the only warm colour in the window, so use it for nothing else, not even for a mistake or a warning.
 4. **Only the picture is loud.** Everything else is flat and calm. There are no shadows, gradients or see-through layers.
-5. **Nothing moves by itself.** That would take processor time, and it draws the eye away from the page.
+5. **Nothing moves by itself.** That would take processor time, and it draws the eye away from the page. What moves is an answer to a person, it is made of dots, and it is over in a moment. See [Movement](#movement).
 
 ## Colours
 
@@ -115,6 +115,27 @@ While an AI agent uses the browser, a card lies over the page, at the bottom in 
 - **A line in ink goes around its page**, an arrow of dots shows where it points, and its tab has a robot in the sidebar.
 
 The card goes away half a minute after the last step. The accent isn't in it, because nothing is blocked.
+
+## Movement
+
+Whatever someone does, the window answers in dots: the old picture turns into the new one, dot by dot, beginning at the pointer. The dots are 2 units wide and turn over in the order that the pictures are printed in. This is the only movement there is. Nothing slides, grows, bounces or fades.
+
+| What someone does | What turns over | How long |
+| --- | --- | --- |
+| Types a letter or deletes one | The place of that letter | 90 ms |
+| Points at something, presses it, or gets there with the keyboard | That button or row | 130 ms |
+| Opens or closes a menu, a tip, or anything else that lies over the page | That menu | 170 ms |
+| Clicks or uses a shortcut | Everything around the page that is different now | 200 ms |
+| Goes to another tab, space or page of the browser, or hides the sidebar | The whole window | 280 ms |
+| Changes the colours | The whole window, but not the page | 360 ms |
+
+- **It never makes anyone wait.** What is new works from the first moment, also while its dots still arrive. The next click doesn't wait for the last one.
+- **What follows the hand has no dots.** Scrolling, dragging and changing the width of the sidebar happen at once, or they would feel slow.
+- **A website is never part of it**, except when the browser shows another page in its place.
+- **A press is the ink picked**, which spreads from the pointer. On a sheet of paper, where that is already what is under the pointer, it is paper.
+- **It can be turned off**, in Customise and in Settings, under Look. If someone turned off animations in Windows, Hedgewren follows that.
+
+New parts don't have to do anything for this. [`motion.rs`](../crates/shell/src/motion.rs) sees after every drawing what the person did and what came or went, and the graphics card does the rest in [`dissolve.rs`](../crates/shell/src/dissolve.rs). Something that is only painted, without a widget or an area of its own, needs one line with `motion::mark`.
 
 ## Pictures
 

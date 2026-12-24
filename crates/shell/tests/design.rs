@@ -17,7 +17,8 @@ const RULES: &[(&str, &[&str], &str)] = &[
     (".checkbox(", &[], "use `check` of `parts.rs`"),
     (".radio", &[], "use `option` or `segments` of `parts.rs`"),
     (".spinner(", &[], "nothing moves by itself"),
-    ("animate_", &[], "nothing moves by itself"),
+    ("animate_", &[], "`motion.rs` lets everything move"),
+    ("set_opacity(", &[], "nothing is see-through"),
 ];
 
 #[test]

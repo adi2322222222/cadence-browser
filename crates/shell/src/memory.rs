@@ -99,6 +99,8 @@ pub struct Look {
     pub hides_strip: bool,
     /// Whether the sidebar leaves out the websites that someone opened last.
     pub hides_recent: bool,
+    /// Whether everything changes at once, without moving dots.
+    pub is_still: bool,
 }
 
 /// What is behind the start page.
