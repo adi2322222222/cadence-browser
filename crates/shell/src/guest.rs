@@ -101,7 +101,7 @@ pub struct Guest {
     session: u64,
     pub program: String,
     /// The tab that its last call was about.
-    tab: Option<TabId>,
+    pub tab: Option<TabId>,
     /// What it did last, the newest at the end.
     pub steps: VecDeque<String>,
     pub is_at_work: bool,
@@ -479,6 +479,8 @@ impl Browser {
         self.guests.refused.remove(&question.session);
         if allows {
             self.guests.allowed.insert(question.session, Instant::now());
+            // The click on the answer doesn't mean that the person uses the tab in front.
+            self.guests.touched = None;
         } else {
             self.guests.refused.insert(question.session, Instant::now());
         }
