@@ -7,6 +7,9 @@
 (() => {
     'use strict';
     const say = console.debug.bind(console);
+    // The browser puts a secret here, so nothing that a page can change may get to see it.
+    const MARK = 'hedgewren-file:';
+    const { stringify } = JSON;
     const later = setTimeout.bind(window);
     // How long a page's own file stays after the page is done with it.
     const TIME_TO_SAVE = 60_000;
@@ -46,7 +49,10 @@
         const link = event.composedPath().find(isSaveLink);
         if (!link || event.defaultPrevented || !isOwn(link.href)) return;
         seen.add(event);
-        const file = { address: link.href, name: link.download, page: location.origin };
+        // Without the prototype, because the page could add its own `toJSON` there.
+        const file = {
+            __proto__: null, address: link.href, name: link.download, page: location.origin,
+        };
         wanted.add(file.address);
 
         // Servo would open the file in place of the page. The page must still be able to stop this
@@ -68,7 +74,7 @@
                 },
             });
             later(() => {
-                if (!isStopped) say('%s', 'hedgewren-file:' + JSON.stringify(file));
+                if (!isStopped) say('%s', MARK + stringify(file));
             }, 0);
         };
         if (!event.bubbles) return take();

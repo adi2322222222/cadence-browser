@@ -2801,6 +2801,7 @@ dependencies = [
  "servo-storage-traits",
  "servo-url",
  "tempfile",
+ "uuid",
  "webrender_api",
  "winit",
 ]
