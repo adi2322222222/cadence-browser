@@ -1,8 +1,8 @@
 //! What AI agents may do. See `agent.rs`.
 //!
-//! This is in a file of its own that isn't encrypted. The browser of an agent runs without the
-//! person, so nobody could type a passphrase, and it must never open the file with their bookmarks.
-//! It looks into this one again and again, so a change counts at once.
+//! This is in a file of its own that isn't encrypted, so that it counts before the person types their
+//! passphrase, and stays with Clean slate. The threads of agents look into it again and again, so a
+//! change counts at once.
 
 use std::path::Path;
 use std::time::Duration;
@@ -22,23 +22,23 @@ pub struct Rights {
     pub allowed: bool,
     /// Whether they may also click and type.
     pub acts: bool,
-    /// Whether the person can watch them in a window.
-    pub watched: bool,
+    /// Whether each one has to ask before it starts.
+    pub asks: bool,
     /// Whether they may open pages of this computer and the home network.
     pub home: bool,
 }
 
 impl Default for Rights {
     fn default() -> Self {
-        // Nothing starts an agent but a program that the person connected, so this is no risk.
-        Self { allowed: true, acts: true, watched: true, home: false }
+        // Nobody but the person can answer the question, so this is no risk.
+        Self { allowed: true, acts: true, asks: true, home: false }
     }
 }
 
 impl Rights {
     /// Reads the file. If nobody can tell what the person chose, agents may do nothing.
     pub fn read(folder: &Path) -> Self {
-        let nothing = Self { allowed: false, acts: false, watched: true, home: false };
+        let nothing = Self { allowed: false, acts: false, asks: true, home: false };
         // On Windows, a file can be out of reach for a moment, for example while it is replaced. An
         // agent at work shouldn't lose its tabs because of that.
         for _ in 0..TRIES {
@@ -67,7 +67,7 @@ mod tests {
         let place = tempfile::tempdir().unwrap();
         let folder = place.path().join("Hedgewren");
         assert_eq!(Rights::read(&folder), Rights::default());
-        let rights = Rights { allowed: true, acts: false, watched: false, home: true };
+        let rights = Rights { allowed: true, acts: false, asks: false, home: true };
         rights.write(&folder).unwrap();
         assert_eq!(Rights::read(&folder), rights);
         for text in ["", "{", r#"{"allowed":"yes"}"#] {
@@ -79,8 +79,8 @@ mod tests {
         fs::create_dir(folder.join(RIGHTS)).unwrap();
         assert!(!Rights::read(&folder).allowed);
         fs::remove_dir(folder.join(RIGHTS)).unwrap();
-        // A newer version may know more.
-        fs::write(folder.join(RIGHTS), r#"{"acts":false,"more":1}"#).unwrap();
+        // Another version may know more. The one before had a choice about a window to watch.
+        fs::write(folder.join(RIGHTS), r#"{"acts":false,"watched":false}"#).unwrap();
         assert_eq!(Rights::read(&folder), Rights { acts: false, ..Rights::default() });
     }
 }

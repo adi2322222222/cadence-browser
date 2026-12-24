@@ -101,6 +101,8 @@ struct PageRow<'a> {
     /// Whether the page is kept, so that its row lies on a sheet.
     is_on_sheet: bool,
     is_front: bool,
+    /// Whether an agent uses the page.
+    has_agent: bool,
     can_close: bool,
 }
 
@@ -428,6 +430,7 @@ impl Sidebar {
             color: if tab.is_some_and(|tab| !tab.is_loading()) { ink() } else { faded() },
             is_on_sheet: true,
             is_front,
+            has_agent: tab.is_some_and(|tab| tab.agent.is_some()),
             can_close: tab.is_some(),
         };
         let (response, closes) = page.show(ui);
@@ -576,6 +579,7 @@ impl Sidebar {
                 color: if tab.is_loading() { faded() } else { ink() },
                 is_on_sheet: false,
                 is_front,
+                has_agent: tab.agent.is_some(),
                 can_close: true,
             };
             let (response, closes) = page.show(ui);
@@ -818,6 +822,10 @@ impl PageRow<'_> {
         }
         if self.is_front {
             wren(ui, pos2(right, rect.bottom()));
+            right -= 22.0;
+        }
+        if self.has_agent {
+            draw(ui.painter(), pos2(right - 8.0, rect.center().y), ink(), dots::ROBOT);
             right -= 22.0;
         }
         let center = pos2(rect.left() + 18.0, rect.center().y);

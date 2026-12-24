@@ -25,14 +25,14 @@ pub use hedgewren_gate::{Download, Failure, Progress, SiteStore, gather, leads_h
 pub use icon::ICON_SIZE;
 pub use page::{Control, ControlId, Page, PageEvent};
 pub use page_process::{page_process_token, run_page_process};
-pub use reader::{Later, NoAnswer, Reading, Reply};
+pub use reader::{Later, NoAnswer, Picture, Reading, Reply};
 pub use requests::Rules;
 pub use servo::{
     ContextMenu, ContextMenuAction, ContextMenuItem, EventLoopWaker, SelectElement,
     SelectElementOption, SelectElementOptionOrOptgroup, SimpleDialog,
 };
 use servo::{Servo, ServoBuilder, WebViewBuilder};
-pub use surface::{CopyPage, Picture, Surface, SurfaceError, WindowSurface};
+pub use surface::{CopyPage, Surface, SurfaceError, WindowSurface};
 
 /// The running web engine. There is one per browser.
 pub struct Engine {
@@ -84,18 +84,6 @@ impl Engine {
     pub fn forget_sites(&self) {
         hedgewren_gate::forget_sites();
         self.servo.network_manager().clear_cache();
-    }
-
-    /// Closes the person's own computer and home network to everyone, also to whoever uses the browser,
-    /// or opens them again. Meant for agents, because they open addresses that they found on websites.
-    pub fn close_home(&self, closes: bool) {
-        hedgewren_gate::close_home(closes);
-    }
-
-    /// Gives the pages a clipboard of their own instead of the person's. An agent that uses the
-    /// browser would otherwise hand what the person copied to a website, or replace it.
-    pub fn use_own_clipboard(&self) {
-        clipboard::use_own();
     }
 
     /// Opens `url` as a new page that draws on `surface`. It stays hidden until [`Page::show`].

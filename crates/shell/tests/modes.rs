@@ -73,6 +73,7 @@ fn check(mode: &str, files: &[&str], keeps_sites: bool) {
     site.wait_for(nothing);
     thread::sleep(MOMENT);
     close(first);
+    assert!(cfg!(not(windows)) || !folder.join("door").exists());
     assert_eq!(names(&folder), files, "{mode} after closing");
 
     let mut second = open();
@@ -89,10 +90,12 @@ fn check(mode: &str, files: &[&str], keeps_sites: bool) {
     close(third);
 }
 
-/// The files and folders of the browser, without the ones for updates.
+/// The files and folders of the browser, without the ones for updates. After a crash, there is also
+/// the place where agents would have found the window. It says nothing about the person.
 fn names(folder: &Path) -> Vec<String> {
     let files = fs::read_dir(folder).unwrap().map(|file| file.unwrap().file_name());
-    let mut names: Vec<_> = files.map(|name| name.into_string().unwrap()).collect();
+    let names = files.map(|name| name.into_string().unwrap());
+    let mut names: Vec<_> = names.filter(|name| name != "door").collect();
     names.sort_unstable();
     names
 }

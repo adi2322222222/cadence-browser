@@ -14,6 +14,7 @@ const VERSIONS_WITH_GREETING: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 const CAPABILITIES_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_KEY: &str = "io.modelcontextprotocol/serverInfo";
+const CLIENT_KEY: &str = "io.modelcontextprotocol/clientInfo";
 
 const NOT_JSON: i32 = -32700;
 const NOT_A_REQUEST: i32 = -32600;
@@ -135,6 +136,31 @@ pub fn read(line: &str) -> Incoming {
     }
 }
 
+/// The name of the program that wrote this line, if it says so, in words for the person.
+pub fn program(line: &str) -> Option<String> {
+    const MOST: usize = 40;
+    let message: Value = serde_json::from_str(line).ok()?;
+    let parameters = &message["params"];
+    let about = parameters["_meta"].get(CLIENT_KEY).or(parameters.get("clientInfo"))?;
+    let name = about["name"].as_str()?;
+    // Some use a name that is meant for other programs.
+    for (start, known) in [
+        ("claude-code", "Claude Code"),
+        ("claude", "Claude"),
+        ("cursor", "Cursor"),
+        ("codex", "Codex"),
+        ("visual studio code", "VS Code"),
+    ] {
+        if name.to_lowercase().starts_with(start) {
+            return Some(known.to_owned());
+        }
+    }
+    let name = about["title"].as_str().unwrap_or(name);
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name: String = name.chars().filter(|letter| !letter.is_control()).take(MOST).collect();
+    (!name.is_empty()).then_some(name)
+}
+
 /// The line that answers a call.
 pub fn answer(call: &Call, answer: Answer) -> String {
     let mut content = vec![json!({ "type": "text", "text": answer.text })];
@@ -229,6 +255,22 @@ mod tests {
         ] {
             assert_eq!(reply(line)["error"]["code"], code, "{line}");
         }
+    }
+
+    #[test]
+    fn programs_have_names_for_people() {
+        let greeting = |about: Value| {
+            let message = json!({ "method": "initialize", "params": { "clientInfo": about } });
+            program(&message.to_string())
+        };
+        assert_eq!(greeting(json!({ "name": "claude-ai" })).unwrap(), "Claude");
+        assert_eq!(greeting(json!({ "name": "claude-code" })).unwrap(), "Claude Code");
+        let other = greeting(json!({ "name": "my-tool", "title": "My\ntool" }));
+        assert_eq!(other.unwrap(), "My tool");
+        assert_eq!(greeting(json!({ "name": " " })), None);
+        let line = json!({ "method": "tools/list", "params": { "_meta": { CLIENT_KEY: { "name": "a" } } } });
+        assert_eq!(program(&line.to_string()).unwrap(), "a");
+        assert_eq!(program("{"), None);
     }
 
     #[test]

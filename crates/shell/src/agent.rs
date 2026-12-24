@@ -1,21 +1,15 @@
-//! Lets an AI agent use the browser.
+//! Works for an AI agent in the window.
 //!
-//! The program of the agent starts Hedgewren and talks to it through its input and output, so no
-//! website and no other program can join in. The agent gets a browser of its own: it never sees the
-//! bookmarks, cookies or clipboard of the person. Every protection for websites holds here too,
-//! because the pages go through the same engine and the same rules.
-//!
-//! The person decides in the settings what agents may do, and can watch them in a window. See
-//! `rights.rs` and `watcher.rs`.
+//! Each agent has a thread here that does what it asks for, step by step, waits until the page is
+//! ready, and words the answers. Everything that touches the window or a page goes through
+//! `guest.rs`. The protections for websites hold here too, because the agent uses the same pages as
+//! the person.
 
-use std::collections::hash_map::RandomState;
-use std::fs::File;
-use std::hash::BuildHasher;
-use std::io::{self, BufRead, Write};
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -26,23 +20,20 @@ use hedgewren_agent::{
     Action, Answer, Call, Direction, Incoming, Move, Order, Outline, Reference, Scroll, TabId,
     Tool, page_block,
 };
-use hedgewren_core::{Position, Search, Url, parse_address};
-use hedgewren_engine::{
-    Control, ControlId, Engine, EventLoopWaker, Failure, Later, NoAnswer, Page, PageEvent,
-    SimpleDialog, Surface, leads_home,
-};
-use winit::dpi::PhysicalSize;
-use winit::event::{ElementState, MouseButton};
+use hedgewren_core::{Url, parse_address};
+use hedgewren_engine::{Failure, Later, NoAnswer, Page, leads_home};
+use hedgewren_sandbox::Connection;
+use serde_json::Value;
 
+use crate::guest::{Entry, Gone, Handle, Look, NoPage, State};
+use crate::mode;
 use crate::rights::Rights;
-use crate::watcher::{Waker, Watcher};
-use crate::{mode, rules, window};
+use crate::window::Browser;
 
-const SIZE: PhysicalSize<u32> = PhysicalSize::new(1280, 800);
-const MOST_TABS: usize = 10;
-const MOST_NOTES: usize = 40;
-const MOST_FILES: usize = 10;
+/// No picture for an agent is larger than this.
+const PICTURE: (u32, u32) = (1280, 800);
 const MOST_TITLE: usize = 300;
+const MOST_NAME: usize = 40;
 
 /// How long a page may take to load. After that, the agent gets what is there.
 const LOADING: Duration = Duration::from_secs(30);
@@ -56,68 +47,60 @@ const REACTING: Duration = Duration::from_millis(300);
 const REST: Duration = Duration::from_millis(500);
 /// Some pages never come to rest.
 const RESTLESS: Duration = Duration::from_secs(4);
-/// After this long without a wish of the agent, the page stops moving.
-const IDLE: Duration = Duration::from_secs(30);
 const MOST_WAITING: f32 = 30.0;
+/// How long the person gets to decide whether an agent may start. Most programs wait a minute for an
+/// answer, and the page has to load in that time too.
+const DECIDING: Duration = Duration::from_secs(30);
+/// How long an agent waits for the person to be done with something else.
+const PATIENCE: Duration = Duration::from_secs(20);
 /// How often to look whether the person changed what agents may do, while one is at work.
 const LOOKING: Duration = Duration::from_millis(500);
-/// The same while there are only open tabs.
-const LOOKING_IDLY: Duration = Duration::from_secs(3);
-/// How often the person who watches gets a new picture.
-const SHOWING: Duration = Duration::from_millis(100);
+/// How often to look what the page does.
+const TICK: Duration = Duration::from_millis(16);
 
-/// Works for the agent until it closes the input. With `allow_local`, pages of this computer and the
-/// home network open even if the person didn't choose that in the settings.
-pub fn run(allow_local: bool, folder: &Path) -> Result<ExitCode, Box<dyn std::error::Error>> {
-    let (watcher, waker): (Watcher, Waker) = Watcher::new();
-    // This has to come before the first page process, which would get the output too.
-    let output = hedgewren_sandbox::take_output()?;
+/// Works for one AI program until that closes the line. `number` is one that no other has.
+pub fn serve(number: u64, connection: Connection, window: Handle) {
+    let mut input = BufReader::new(connection.input);
+    let mut hello = String::new();
+    if !matches!(input.read_line(&mut hello), Ok(1..)) {
+        return;
+    }
+    let hello: Value = serde_json::from_str(&hello).unwrap_or_default();
+    let program = hello["program"].as_str().unwrap_or("An AI program");
+    let program = clean(program).chars().take(MOST_NAME).collect();
     let line = Arc::new(Line {
-        output: Mutex::new(output),
+        output: Mutex::new(connection.output),
         waiting: Mutex::default(),
         ended: AtomicBool::new(false),
     });
     let (sender, calls) = channel();
     thread::spawn({
-        let (line, waker) = (line.clone(), waker.clone());
-        move || {
-            line.listen(&mut io::stdin().lock(), |call| {
-                let _ = sender.send(call);
-                waker.wake();
-            });
-            waker.wake();
-        }
+        let line = line.clone();
+        move || line.listen(&mut input, |call| drop(sender.send(call)))
     });
-
-    let surface = Surface::offscreen(SIZE)?;
-    let engine = Engine::start(Box::new(waker), folder, rules::rules());
-    engine.use_own_clipboard();
-    let mut browser = Browser {
-        tabs: Vec::new(),
-        front: None,
-        engine,
-        surface,
-        watcher,
+    let mut session = Session {
+        number,
+        program,
+        window,
         line,
         call: None,
+        tabs: HashMap::new(),
+        tab: TabId(0),
         next: 1,
-        allow_local,
+        has_worked: false,
         settings: mode::folder(),
         rights: Rights::default(),
         looked: Instant::now(),
-        is_unseen: false,
-        shown: Instant::now(),
-        stopped: false,
     };
-    browser.look_at_rights();
-    browser.work(&calls);
-    window::end_soon(folder.to_owned());
-    Ok(ExitCode::SUCCESS)
+    for call in calls {
+        session.serve(call);
+    }
+    session.window.ask(move |browser| browser.forget(number));
 }
 
-/// The connection to the agent.
+/// The connection to the program of the agent.
 struct Line {
-    output: Mutex<File>,
+    output: Mutex<Box<dyn Write + Send>>,
     /// The numbers of the calls that the agent still waits for.
     waiting: Mutex<Vec<String>>,
     ended: AtomicBool,
@@ -171,154 +154,50 @@ impl Line {
     }
 }
 
-/// Fields are dropped in this order: pages have to go before the engine.
-struct Browser {
-    tabs: Vec<Tab>,
-    /// The tab that a call uses. There is none while the browser has nothing to do.
-    front: Option<TabId>,
-    engine: Engine,
-    surface: Surface,
-    watcher: Watcher,
+struct Session {
+    number: u64,
+    program: String,
+    window: Handle,
     line: Arc<Line>,
-    /// The number of the call that the browser works on.
+    /// The number of the call that it works on.
     call: Option<String>,
+    /// What the agent knows about its tabs.
+    tabs: HashMap<TabId, Known>,
+    /// The tab that the call is about.
+    tab: TabId,
     /// The number of the next new element, in whatever page. So a reference to something in a page
     /// that is gone never means something else in the next page.
     next: u32,
-    allow_local: bool,
+    /// Whether the person ever let it in.
+    has_worked: bool,
     /// The folder where the person's choice is.
     settings: PathBuf,
     rights: Rights,
-    /// When the browser last looked at that choice.
+    /// When it last looked at that choice.
     looked: Instant,
-    /// Whether the page changed since the person who watches got the last picture.
-    is_unseen: bool,
-    /// When that was.
-    shown: Instant,
-    /// Whether the person stopped the agent, and it doesn't know that yet.
-    stopped: bool,
 }
 
-/// What the browser knows about a tab.
-struct Tab {
-    id: TabId,
-    page: Page,
-    /// The tab whose page opened this one.
-    opener: Option<TabId>,
-    /// When an agent last used it.
-    used: Instant,
-    is_loading: bool,
-    /// How often the tab began to load a page.
-    visits: usize,
-    /// When the page last did something that its text may depend on.
-    active: Instant,
-    /// Why there is no page, if the last one couldn't be loaded.
-    failure: Option<(Url, Failure)>,
-    has_crashed: bool,
-    /// A message box, which stops the page until someone answers it.
-    message: Option<SimpleDialog>,
-    message_id: Option<ControlId>,
-    /// The names of files that the website sent.
-    files: Vec<String>,
-    /// What else the agent should know.
-    notes: Vec<String>,
-    /// What the agent saw last, and in which visit.
+/// What an agent knows about a tab.
+#[derive(Default)]
+struct Known {
+    /// What it saw last, and in which visit.
     seen: Option<(usize, Outline)>,
-    /// The title that the agent saw last.
+    /// The title and the address that it saw last.
     title: String,
-    /// The address that the agent saw last.
     place: String,
+    /// The size of its last screenshot, and how many pixels of the page one pixel of that shows.
+    picture: Option<((u32, u32), f32)>,
+    /// Whether the page didn't answer. Such a page may not even leave for another one.
+    is_stuck: bool,
 }
 
-impl Tab {
-    fn new(id: TabId, page: Page, opener: Option<TabId>) -> Self {
-        Self {
-            id,
-            page,
-            opener,
-            used: Instant::now(),
-            is_loading: true,
-            visits: 0,
-            active: Instant::now(),
-            failure: None,
-            has_crashed: false,
-            message: None,
-            message_id: None,
-            files: Vec::new(),
-            notes: Vec::new(),
-            seen: None,
-            title: String::new(),
-            place: String::new(),
-        }
-    }
-
-    fn note(&mut self, note: impl Into<String>) {
-        let note = note.into();
-        // A page could do the same thing again and again while nobody looks.
-        if self.notes.len() < MOST_NOTES && !self.notes.contains(&note) {
-            self.notes.push(note);
-        }
-    }
-
-    fn take_in(&mut self, event: PageEvent) {
-        match event {
-            PageEvent::Leaving(_) => {
-                self.is_loading = true;
-                self.visits += 1;
-                self.failure = None;
-                self.has_crashed = false;
-            }
-            PageEvent::Loaded => self.is_loading = false,
-            PageEvent::Failed { address, why } => {
-                self.is_loading = false;
-                self.failure = Some((address, why));
-            }
-            PageEvent::Crashed(reason) => {
-                eprintln!("hedgewren: a page crashed: {reason}");
-                self.is_loading = false;
-                self.has_crashed = true;
-                self.message = None;
-            }
-            PageEvent::File { download, in_tab } => {
-                self.is_loading &= !in_tab;
-                // Dropping it stops and deletes it.
-                if self.files.len() < MOST_FILES {
-                    self.files.push(download.name.clone());
-                }
-            }
-            PageEvent::Control(control @ Control::SimpleDialog(_)) => {
-                self.message_id = Some(control.id());
-                if let Control::SimpleDialog(message) = control {
-                    self.message = Some(message);
-                }
-            }
-            PageEvent::Control(Control::SelectElement(_)) => {
-                self.note("This is a menu. Use choose_option.");
-            }
-            PageEvent::Control(Control::FilePicker(_)) => {
-                self.note("The page asked for a file. Hedgewren doesn't upload files for agents.");
-            }
-            PageEvent::Control(_) => return,
-            PageEvent::ControlGone(id) => {
-                if self.message_id == Some(id) {
-                    self.message = None;
-                }
-            }
-            PageEvent::Requested { blocked: false, .. } | PageEvent::Changed => {}
-            // The caller deals with new and closed pages.
-            _ => return,
-        }
-        self.active = Instant::now();
-    }
-}
-
-/// Why the browser stopped before it was done.
+/// Why a call stopped before it was done.
 enum Stop {
     /// The agent gets this text instead of an answer.
     Because(String),
     /// The page did something that comes first, such as showing a message box.
     Look,
-    /// The agent doesn't want an answer any more.
+    /// The agent doesn't want an answer any more, or the window is closed.
     Unwanted,
 }
 
@@ -334,149 +213,176 @@ impl From<&str> for Stop {
     }
 }
 
+impl From<Gone> for Stop {
+    fn from(gone: Gone) -> Self {
+        match gone {
+            Gone::Stopped => STOPPED.into(),
+            Gone::Closed => LOST.into(),
+        }
+    }
+}
+
 type Done<T = Answer> = Result<T, Stop>;
 
-impl Browser {
-    fn work(&mut self, calls: &Receiver<Call>) {
-        let mut last_call = Instant::now();
-        while !self.line.ended.load(Ordering::Relaxed) {
-            if let Ok(call) = calls.try_recv() {
-                self.serve(call);
-                last_call = Instant::now();
-                continue;
-            }
-            // Pages go on working, but nothing is drawn, so animations stand still.
-            self.take_events();
-            if self.looked.elapsed() >= LOOKING_IDLY {
-                self.look_at_rights();
-            }
-            self.obey_person();
-            // The window may have been minimized until now.
-            self.show_page();
-            if self.tabs.is_empty() {
-                self.watcher.show(false);
-                self.watcher.wait(None);
-            } else if self.front.is_none() {
-                self.watcher.wait(Some(LOOKING_IDLY));
-            } else if let Some(left) = IDLE.checked_sub(last_call.elapsed()) {
-                self.watcher.wait(Some(left.min(LOOKING_IDLY)));
-            } else {
-                self.bring_to_front(None);
-            }
-        }
-    }
-
-    /// Finds out what agents may do now.
-    fn look_at_rights(&mut self) {
-        self.looked = Instant::now();
-        self.rights = Rights::read(&self.settings);
-        let opens_home = self.opens_home();
-        self.engine.close_home(!opens_home);
-        let is_forbidden = |tab: &Tab| {
-            !opens_home && tab.page.address().is_some_and(|address| leads_home(&address))
-        };
-        for id in
-            self.tabs.iter().filter(|tab| is_forbidden(tab)).map(|tab| tab.id).collect::<Vec<_>>()
-        {
-            self.close_tab(id);
-        }
-    }
-
-    fn opens_home(&self) -> bool {
-        self.allow_local || self.rights.home
-    }
-
-    /// Closes everything if the person wants the agent to stop. Returns whether they do.
-    fn obey_person(&mut self) -> bool {
-        self.stopped |= self.watcher.has_stopped();
-        let stops = self.stopped || !self.rights.allowed;
-        if stops && !self.tabs.is_empty() {
-            self.front = None;
-            self.tabs.clear();
-            self.watcher.show(false);
-        }
-        stops
-    }
-
-    /// Why the agent can't go on, if the person stopped it. It hears of a closed window only once,
-    /// because the person may ask it to go on.
-    fn refuse(&mut self) -> Done<()> {
-        if !self.obey_person() {
-            Ok(())
-        } else if !self.rights.allowed {
-            Err(TURNED_OFF.into())
-        } else {
-            self.stopped = false;
-            Err(STOPPED.into())
-        }
-    }
-
-    /// Shows the page to the person who watches, but not more often than anyone can see.
-    fn show_page(&mut self) {
-        if !self.is_unseen || !self.watcher.is_open() {
-            return;
-        }
-        if let Some(page) = self.front_page()
-            && let Some(picture) = page.paint_and_copy()
-        {
-            let address = page.address().map(|address| shown(&address)).unwrap_or_default();
-            self.watcher.show_page(address, picture);
-        }
-        self.is_unseen = false;
-        self.shown = Instant::now();
-    }
-
+impl Session {
     fn serve(&mut self, call: Call) {
         let id = call.id.to_string();
         if !self.line.is_wanted(&id) {
             return;
         }
         self.call = Some(id.clone());
-        self.look_at_rights();
-        let result = match (self.refuse(), call.order.clone()) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(wrong)) => Err(wrong.into()),
-            (_, Ok(order)) => self.obey(order),
+        let result = match call.order.clone() {
+            Ok(order) => self.obey(order),
+            Err(wrong) => Err(wrong.into()),
         };
+        let result = match result {
+            Err(Stop::Look) => self.describe(None),
+            result => result,
+        };
+        let number = self.number;
+        self.window.ask(move |browser| browser.agent_ends(number));
         self.call = None;
-        // The last picture may be older than what the agent did.
-        self.is_unseen = true;
-        self.show_page();
-        self.watcher.say("Waiting for the agent");
         let answer = match result {
             Ok(answer) => answer,
             Err(Stop::Because(text)) => Answer { text, picture: None, failed: true },
-            Err(Stop::Look) => self.describe(None),
-            Err(Stop::Unwanted) => return,
+            Err(Stop::Look | Stop::Unwanted) => return,
         };
         if self.line.stop_waiting(&id) {
             self.line.send(&hedgewren_agent::answer(&call, answer));
         }
     }
 
+    /// Runs this in the window.
+    fn ask<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut Browser, u64) -> T + Send + 'static,
+    ) -> Done<T> {
+        let number = self.number;
+        self.window.ask(move |browser| job(browser, number)).ok_or(Stop::Unwanted)
+    }
+
+    /// Runs this with the page of the agent.
+    fn page<T: Send + 'static>(&self, job: impl FnOnce(&Page) -> T + Send + 'static) -> Done<T> {
+        Ok(self.ask(move |browser, number| browser.with_agent_page(number, job))??)
+    }
+
+    /// The same for what only works in front of the person: `pointer` goes there, if there is one.
+    fn hands<T: Send + 'static>(
+        &self,
+        pointer: Option<(f32, f32)>,
+        job: impl FnOnce(&Page) -> T + Send + 'static,
+    ) -> Done<T> {
+        let done = self.ask(move |browser, number| browser.with_agent_hands(number, pointer, job));
+        done??.ok_or_else(|| ELSEWHERE.into())
+    }
+
+    fn note(&self, note: impl Into<String>) -> Done<()> {
+        let note = note.into();
+        self.ask(move |browser, number| browser.agent_notes(number, note))
+    }
+
+    fn known(&mut self) -> &mut Known {
+        self.tabs.entry(self.tab).or_default()
+    }
+
+    /// Finds out what agents may do now, and stops this one if that is nothing.
+    fn look_at_rights(&mut self) -> Done<()> {
+        self.looked = Instant::now();
+        let before = std::mem::replace(&mut self.rights, Rights::read(&self.settings));
+        if !self.rights.allowed {
+            self.ask(|browser, number| browser.forget(number))?;
+            return Err(TURNED_OFF.into());
+        }
+        if before.home != self.rights.home {
+            let closes = !self.rights.home;
+            self.ask(move |browser, number| browser.close_home_to(number, closes))?;
+        }
+        Ok(())
+    }
+
+    /// Waits until the agent may start.
+    fn come_in(&mut self) -> Done<()> {
+        let start = Instant::now();
+        loop {
+            let (program, asks) = (self.program.clone(), self.rights.asks);
+            match self.ask(move |browser, number| browser.let_in(number, &program, asks))? {
+                Entry::Open => {
+                    self.has_worked = true;
+                    return Ok(());
+                }
+                Entry::Refused if self.has_worked => return Err(STOPPED.into()),
+                Entry::Refused => return Err(REFUSED.into()),
+                Entry::Taken(other) => {
+                    return Err(format!(
+                        "{other} is using the browser at the moment, and only one agent can do that \
+                         at a time. Try again in a minute."
+                    )
+                    .into());
+                }
+                Entry::Asking if start.elapsed() > DECIDING => return Err(UNDECIDED.into()),
+                Entry::Asking => {}
+            }
+            self.still_wanted()?;
+            thread::sleep(TICK * 6);
+            if self.looked.elapsed() >= LOOKING {
+                self.look_at_rights()?;
+            }
+        }
+    }
+
+    fn still_wanted(&self) -> Done<()> {
+        match &self.call {
+            Some(call) if !self.line.is_wanted(call) => Err(Stop::Unwanted),
+            _ => Ok(()),
+        }
+    }
+
     fn obey(&mut self, Order { tab, tool }: Order) -> Done {
+        self.look_at_rights()?;
         if tool.acts() && !self.rights.acts {
             return Err(ONLY_READS.into());
         }
-        // The window opens with the first page.
-        let opens = matches!(tool, Tool::OpenPage { .. }) || !self.tabs.is_empty();
-        self.watcher.show(self.rights.watched && opens);
-        self.watcher.say(tool.doing());
-        if let Some(tab) = tab {
-            self.use_tab(tab)?;
+        self.come_in()?;
+        self.tab = tab.unwrap_or(self.tab);
+        let step = self.step(&tool)?;
+        let opens_home = self.rights.home;
+        // Its own tab must not take the place of the page that this is about.
+        let shows = !matches!(tool, Tool::ReadOpenPage {});
+        let begins = move |browser: &mut Browser, number| {
+            browser.agent_begins(number, tab, opens_home, step, shows)
+        };
+        if self.ask(begins)?.is_err() {
+            return Err(format!(
+                "{} is not open for you. The person may have closed it, or went on there \
+                 themselves. Use open_page, or read_open_page for the page that they have open.",
+                self.tab
+            )
+            .into());
         }
         if let Tool::OpenPage { address } = tool {
-            return self.open(&address, tab);
+            return self.open(&address);
         }
-        if let (Tool::CloseTab {}, Some(tab)) = (&tool, tab) {
-            self.close_tab(tab);
-            return Ok(Answer { text: format!("{tab} is closed."), ..Answer::default() });
+        if let Tool::ReadOpenPage {} = tool {
+            return self.read_open_page();
+        }
+        if let Tool::CloseTab {} = tool {
+            let closes = self.ask(|browser, number| browser.agent_closes(number))?;
+            self.tabs.remove(&self.tab);
+            let what = if closes { "is closed" } else { "belongs to the person again" };
+            return Ok(Answer { text: format!("{} {what}.", self.tab), ..Answer::default() });
         }
         if let Tool::AnswerMessage { accept, text } = tool {
-            return self.answer_message(accept, text);
+            if !self.ask(move |browser, number| browser.agent_answers(number, accept, text))?? {
+                return Err("There is no message box.".into());
+            }
+            self.settle(REACTING)?;
+            return self.changes();
         }
-        if self.tab().message.is_some() {
+        if self.go_on()?.has_message {
             return Err(Stop::Look);
+        }
+        if tool.needs_sight() {
+            self.come_in_sight()?;
         }
         match tool {
             Tool::ReadPage { from_line, link_addresses } => {
@@ -485,32 +391,21 @@ impl Browser {
                 let outline = self.read(false)?;
                 let outline = if link_addresses { self.outline(true)? } else { outline };
                 let (text, note) = outline.portion(from);
-                self.tab().notes.extend(note);
-                Ok(self.describe(Some(&text)))
+                note.map(|note| self.note(note)).transpose()?;
+                self.describe(Some(&text))
             }
             Tool::FindInPage { text, from_line } => {
                 if text.trim().is_empty() {
                     return Err("There is nothing to look for.".into());
                 }
                 let (found, note) = self.read(false)?.find(&text, from_line.unwrap_or(1));
-                self.tab().note(note);
-                Ok(self.describe(Some(&found)))
+                self.note(note)?;
+                self.describe(Some(&found))
             }
             Tool::Click { reference, x, y, action } => {
                 let place = match (reference, x, y) {
                     (Some(reference), None, None) => self.locate(reference)?,
-                    (None, Some(x), Some(y)) => {
-                        let is_inside = (0.0..SIZE.width as f32).contains(&x)
-                            && (0.0..SIZE.height as f32).contains(&y);
-                        if !is_inside {
-                            return Err(format!(
-                                "A screenshot has {} by {} pixels, so this is outside.",
-                                SIZE.width, SIZE.height
-                            )
-                            .into());
-                        }
-                        (x, y)
-                    }
+                    (None, Some(x), Some(y)) => self.place_in_picture(x, y)?,
                     _ => return Err("Give either ref, or both x and y.".into()),
                 };
                 self.click(place, action)?;
@@ -518,10 +413,10 @@ impl Browser {
                 self.changes()
             }
             Tool::TypeText { reference, text, submit, append } => {
-                self.type_text(reference, &text, submit, append)
+                self.type_text(reference, text, submit, append)
             }
             Tool::ChooseOption { reference: Reference(number), options } => {
-                let later = self.page().choose(number, &options);
+                let later = self.page(move |page| page.choose(number, &options))?;
                 let reply = self.wait_for(&later, ANSWERING)?;
                 if reply.what != "ok" {
                     return Err(refusal(number, &reply.what, &reply.text).into());
@@ -530,7 +425,7 @@ impl Browser {
                 self.changes()
             }
             Tool::PressKey { key } => {
-                if !self.page().press(&key) {
+                if !self.hands(None, move |page| page.press(&key))? {
                     return Err("There is no such key. Names look like Enter, ArrowDown, a or \
                                 Control+a."
                         .into());
@@ -543,79 +438,122 @@ impl Browser {
             Tool::WaitFor { text, seconds } => self.wait(text.as_deref(), seconds),
             Tool::TakeScreenshot {} => {
                 self.settle(Duration::ZERO)?;
-                let later = self.page().picture();
+                let later = self.hands(None, |page| page.picture(PICTURE))?;
+                self.let_go()?;
                 let picture = self.wait_for(&later, PAINTING)?;
-                let mut answer = self.describe(None);
-                answer.picture = Some(BASE64_STANDARD.encode(picture));
+                self.known().picture = Some((picture.size, picture.scale));
+                let mut answer = self.describe(None)?;
+                answer.picture = Some(BASE64_STANDARD.encode(picture.file));
                 Ok(answer)
             }
-            Tool::OpenPage { .. } | Tool::CloseTab {} | Tool::AnswerMessage { .. } => {
-                unreachable!("these come first")
-            }
+            Tool::OpenPage { .. }
+            | Tool::ReadOpenPage {}
+            | Tool::CloseTab {}
+            | Tool::AnswerMessage { .. } => unreachable!("these come first"),
         }
     }
 
-    /// Opens a page in this tab, or in a new one.
-    fn open(&mut self, address: &str, tab: Option<TabId>) -> Done {
-        let url = parse_address(address, Search::default()).map_err(|error| error.to_string())?;
-        if !self.opens_home() && leads_home(&url) {
+    /// What the person reads while the agent does this.
+    fn step(&mut self, tool: &Tool) -> Done<String> {
+        if let Tool::OpenPage { address } = tool {
+            let search = self.ask(|browser, _| browser.chosen_search())?;
+            let url = parse_address(address, search).ok();
+            let site = url.as_ref().and_then(Url::host_str);
+            let site = site.map(|site| site.trim_start_matches("www."));
+            // Otherwise, these are words to search for.
+            return Ok(tool.doing(site.filter(|site| address.to_lowercase().contains(site))));
+        }
+        let seen = self.known().seen.as_ref();
+        let name = tool.reference().zip(seen).and_then(|(thing, (_, page))| page.name_of(thing));
+        Ok(tool.doing(name))
+    }
+
+    /// Waits until the person is done in another tab, so that the page can come to the front.
+    fn come_in_sight(&mut self) -> Done<()> {
+        let end = Instant::now() + PATIENCE;
+        while !self.ask(|browser, number| browser.agent_needs_sight(number))? {
+            if Instant::now() > end {
+                return Err(BUSY.into());
+            }
+            self.go_on()?;
+        }
+        Ok(())
+    }
+
+    fn open(&mut self, address: &str) -> Done {
+        let search = self.ask(|browser, _| browser.chosen_search())?;
+        let url = parse_address(address, search).map_err(|error| error.to_string())?;
+        if !self.rights.home && leads_home(&url) {
             return Err(AT_HOME.into());
         }
-        if tab.is_some() {
-            let without_fragment = |url: &Url| url[..Position::AfterQuery].to_owned();
-            let tab = self.tab();
-            // A message box would keep the page from leaving.
-            tab.message = None;
-            let now = tab.page.address();
-            let stays = url.fragment().is_some()
-                && now.is_some_and(|now| without_fragment(&now) == without_fragment(&url));
-            // What happened before has nothing to do with the new page.
-            drop(tab.page.take_events());
-            tab.page.load(url);
-            tab.is_loading = !stays;
-            tab.failure = None;
-        } else {
-            // Programs forget to close their tabs.
-            if self.tabs.len() >= MOST_TABS
-                && let Some(oldest) = self.tabs.iter().min_by_key(|tab| tab.used)
-            {
-                self.close_tab(oldest.id);
+        let is_stuck = std::mem::take(&mut self.known().is_stuck);
+        let end = Instant::now() + PATIENCE;
+        loop {
+            let url = url.clone();
+            let opens =
+                move |browser: &mut Browser, number| browser.agent_opens(number, &url, is_stuck);
+            if self.ask(opens)?.is_some() {
+                break;
             }
-            let page = self.engine.open(url, &self.surface, 1.0);
-            let id = self.add_tab(page, None);
-            self.bring_to_front(Some(id));
+            if Instant::now() > end {
+                return Err(BUSY.into());
+            }
+            self.still_wanted()?;
+            thread::sleep(TICK * 6);
         }
         self.settle(REACTING)?;
         self.whole_page()
     }
 
-    fn go_to(&mut self, place: Move) -> Done {
-        let page = self.page();
-        match place {
-            Move::Back if !page.can_go_back() => return Err("This is the first page.".into()),
-            Move::Forward if !page.can_go_forward() => return Err("This is the last page.".into()),
-            Move::Back => page.go_back(),
-            Move::Forward => page.go_forward(),
-            Move::Reload => page.reload(),
+    fn read_open_page(&mut self) -> Done {
+        match self.ask(|browser, number| browser.agent_takes_front(number))? {
+            Ok(()) => {}
+            Err(NoPage::AtHome) => return Err(AT_HOME.into()),
+            Err(NoPage::None) => {
+                return Err(
+                    "The person has no website in front, only a page of Hedgewren itself, \
+                            such as the start page or the settings."
+                        .into(),
+                );
+            }
         }
-        let tab = self.tab();
+        self.settle(Duration::ZERO)?;
+        self.whole_page()
+    }
+
+    fn go_to(&mut self, place: Move) -> Done {
+        let moves = move |page: &Page| {
+            let can_move = match place {
+                Move::Back => page.can_go_back(),
+                Move::Forward => page.can_go_forward(),
+                Move::Reload => true,
+            };
+            match place {
+                _ if !can_move => {}
+                Move::Back => page.go_back(),
+                Move::Forward => page.go_forward(),
+                Move::Reload => page.reload(),
+            }
+            can_move
+        };
+        if !self.ask(move |browser, number| browser.agent_moves(number, moves))?? {
+            let end = if place == Move::Back { "first" } else { "last" };
+            return Err(format!("This is the {end} page.").into());
+        }
         // The page may come back without loading, so there may be no other sign of it.
-        tab.seen = None;
-        tab.failure = None;
-        tab.has_crashed = false;
+        self.known().seen = None;
         self.settle(REACTING)?;
         self.whole_page()
     }
 
     fn scroll(&mut self, Scroll { direction, reference }: Scroll) -> Done {
-        let page = self.page();
-        let later = match (reference, direction) {
+        let later = self.page(move |page| match (reference, direction) {
             (Some(Reference(number)), _) => page.scroll_to(number),
             (None, Direction::Down) => page.scroll_by_page("down"),
             (None, Direction::Up) => page.scroll_by_page("up"),
             (None, Direction::Top) => page.scroll_by_page("top"),
             (None, Direction::Bottom) => page.scroll_by_page("bottom"),
-        };
+        })?;
         let reply = self.wait_for(&later, ANSWERING)?;
         if reply.what != "ok" {
             let number = reference.map_or(0, |reference| reference.0);
@@ -623,7 +561,7 @@ impl Browser {
         }
         if let [now, most] = reply.numbers[..] {
             let place = if most < 1.0 { 100.0 } else { (now / most * 100.0).clamp(0.0, 100.0) };
-            self.tab().note(format!("Scrolled to {place:.0}% of the page."));
+            self.note(format!("Scrolled to {place:.0}% of the page."))?;
         }
         self.settle(REACTING)?;
         self.changes()
@@ -642,7 +580,7 @@ impl Browser {
             }
             let now = Instant::now();
             if now >= end {
-                self.tab().note("The text didn't appear.");
+                self.note("The text didn't appear.")?;
                 let mut answer = self.changes()?;
                 answer.failed = true;
                 return Ok(answer);
@@ -651,9 +589,15 @@ impl Browser {
         }
     }
 
-    fn type_text(&mut self, reference: Reference, text: &str, submit: bool, appends: bool) -> Done {
-        let Reference(number) = reference;
-        let later = self.page().prepare_field(number, text, appends);
+    fn type_text(
+        &mut self,
+        Reference(number): Reference,
+        text: String,
+        submit: bool,
+        appends: bool,
+    ) -> Done {
+        let wanted = text.clone();
+        let later = self.hands(None, move |page| page.prepare_field(number, &wanted, appends))?;
         let reply = self.wait_for(&later, ANSWERING)?;
         let is_there = match reply.what.as_str() {
             "ready" => {
@@ -664,42 +608,45 @@ impl Browser {
                             .into(),
                     );
                 }
-                let page = self.page();
-                if text.is_empty() && !appends {
-                    page.press("Delete");
-                }
-                page.write(text);
-                self.check_field(number, text)?
+                let count = text.len();
+                self.hands(None, move |page| {
+                    if text.is_empty() && !appends {
+                        page.press("Delete");
+                    }
+                    page.write(&text);
+                })?;
+                self.check_field(number, count)?
             }
             "done" => true,
             what => return Err(refusal(number, what, &reply.text).into()),
         };
         if submit && is_there {
-            self.page().press("Enter");
+            self.hands(None, |page| page.press("Enter"))?;
         } else if submit {
             // It would send something that the agent didn't write.
-            self.tab().note("So Enter was not pressed.");
+            self.note("So Enter was not pressed.")?;
         }
         self.settle(REACTING)?;
         self.changes()
     }
 
-    /// Waits until a field has the text that was typed into it. Returns whether it does in the end.
-    fn check_field(&mut self, number: u32, text: &str) -> Done<bool> {
+    /// Waits until a field has the text of this length that was typed into it. Returns whether it
+    /// does in the end.
+    fn check_field(&mut self, number: u32, length: usize) -> Done<bool> {
         // The page reads the keys one after the other. But it could also change the field for ever.
-        let end = Instant::now() + ANSWERING + Duration::from_millis(5) * text.len() as u32;
+        let end = Instant::now() + ANSWERING + Duration::from_millis(5) * length as u32;
         loop {
-            let later = self.page().value(number);
+            let later = self.page(move |page| page.value(number))?;
             let state = self.wait_for(&later, ANSWERING)?.what;
             match state.as_str() {
                 "ok" => return Ok(true),
                 "changing" if Instant::now() < end => {}
                 "gone" => {
-                    self.tab().note("The field is gone now.");
+                    self.note("The field is gone now.")?;
                     return Ok(false);
                 }
                 _ => {
-                    self.tab().note("The field took the text differently. Look at it again.");
+                    self.note("The field took the text differently. Look at it again.")?;
                     return Ok(false);
                 }
             }
@@ -707,35 +654,16 @@ impl Browser {
         }
     }
 
-    fn answer_message(&mut self, accept: bool, text: Option<String>) -> Done {
-        let Some(mut message) = self.tab().message.take() else {
-            return Err("There is no message box.".into());
-        };
-        match (&mut message, text) {
-            (SimpleDialog::Prompt(prompt), Some(text)) => prompt.set_current_value(&text),
-            (_, Some(_)) => self.tab().note("This message box takes no text, so it was left out."),
-            _ => {}
-        }
-        match (message, accept) {
-            // Such a box has no other button.
-            (SimpleDialog::Alert(alert), _) => alert.confirm(),
-            (message, true) => message.confirm(),
-            (message, false) => message.dismiss(),
-        }
-        self.settle(REACTING)?;
-        self.changes()
-    }
-
     /// Finds out where an element is, after scrolling there.
     fn locate(&mut self, Reference(number): Reference) -> Done<(f32, f32)> {
-        let later = self.page().locate(number, true);
+        let later = self.page(move |page| page.locate(number, true))?;
         let reply = self.wait_for(&later, ANSWERING)?;
         if reply.what != "ok" {
             return Err(refusal(number, &reply.what, &reply.text).into());
         }
         // The page may move while the new place is drawn.
         self.rest_until(Instant::now() + Duration::from_millis(100))?;
-        let later = self.page().locate(number, false);
+        let later = self.page(move |page| page.locate(number, false))?;
         let reply = self.wait_for(&later, ANSWERING)?;
         match (reply.what.as_str(), &reply.numbers[..]) {
             ("ok", [x, y]) => Ok((*x as f32, *y as f32)),
@@ -743,143 +671,46 @@ impl Browser {
         }
     }
 
+    /// Where something in the last screenshot is in the page.
+    fn place_in_picture(&mut self, x: f32, y: f32) -> Done<(f32, f32)> {
+        let Some(((width, height), scale)) = self.known().picture else {
+            return Err("Take a screenshot first, or give a ref.".into());
+        };
+        if !(0.0..width as f32).contains(&x) || !(0.0..height as f32).contains(&y) {
+            return Err(format!(
+                "The screenshot has {width} by {height} pixels, so this is outside."
+            )
+            .into());
+        }
+        Ok((x * scale, y * scale))
+    }
+
     fn click(&mut self, place: (f32, f32), action: Action) -> Done<()> {
-        self.page().pointer_moved(place);
-        self.watcher.point(Some(place));
+        self.hands(Some(place), move |page| page.pointer_moved(place))?;
         // Menus can open under the pointer.
         self.rest_until(Instant::now() + Duration::from_millis(50))?;
-        let presses = match action {
-            Action::Hover => 0,
+        let times = match action {
+            Action::Hover => return Ok(()),
             Action::Click => 1,
             Action::DoubleClick => 2,
         };
-        let page = self.page();
-        for _ in 0..presses {
-            page.mouse_button(MouseButton::Left, ElementState::Pressed, place);
-            page.mouse_button(MouseButton::Left, ElementState::Released, place);
-        }
-        Ok(())
+        self.hands(Some(place), move |page| page.click(place, times))
     }
 
-    /// The tab that the agent uses at the moment. `go_on` stops the call if there is none any more.
-    fn tab(&mut self) -> &mut Tab {
-        let front = self.front;
-        self.tabs.iter_mut().find(|tab| Some(tab.id) == front).expect("a call has a tab")
+    fn let_go(&self) -> Done<()> {
+        self.ask(|browser, number| browser.agent_lets_go(number))
     }
 
-    fn page(&self) -> &Page {
-        self.front_page().expect("a call has a tab")
-    }
-
-    fn front_page(&self) -> Option<&Page> {
-        self.tabs.iter().find(|tab| Some(tab.id) == self.front).map(|tab| &tab.page)
-    }
-
-    /// Shows this tab in place of the one in front. Only a page in front is drawn.
-    fn bring_to_front(&mut self, tab: Option<TabId>) {
-        if self.front != tab {
-            self.front_page().inspect(|page| page.hide());
-            self.front = tab;
-            self.front_page().inspect(|page| page.show());
-            self.is_unseen = tab.is_some();
-            self.watcher.point(None);
-        }
-    }
-
-    /// Goes on with a tab that the agent named.
-    fn use_tab(&mut self, id: TabId) -> Done<()> {
-        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
-            return Err(format!(
-                "{id} is not open. Only {MOST_TABS} tabs stay open, and the one that nobody used \
-                 for the longest time closes first. Use open_page."
-            )
-            .into());
-        };
-        tab.used = Instant::now();
-        self.bring_to_front(Some(id));
-        Ok(())
-    }
-
-    fn add_tab(&mut self, page: Page, opener: Option<TabId>) -> TabId {
-        page.resize(SIZE);
-        page.hide();
-        // 40 bits are too many to guess, and still short enough for an agent.
-        let id = TabId(RandomState::new().hash_one(self.tabs.len()) >> 24);
-        self.tabs.push(Tab::new(id, page, opener));
-        id
-    }
-
-    fn close_tab(&mut self, id: TabId) {
-        if self.front == Some(id) {
-            self.front = None;
-        }
-        self.tabs.retain(|tab| tab.id != id);
-    }
-
-    /// Lets Servo work and takes in what happened. Returns whether there is something new to draw.
-    fn take_events(&mut self) -> bool {
-        self.engine.work();
-        let front = self.front;
-        let (mut opened, mut closed, mut new_frame) = (Vec::new(), Vec::new(), false);
-        for tab in &mut self.tabs {
-            for event in tab.page.take_events() {
-                match event {
-                    PageEvent::NewFrame => new_frame |= Some(tab.id) == front,
-                    PageEvent::Opened(page) => opened.push((tab.id, page)),
-                    PageEvent::Closed => closed.push((tab.id, tab.opener)),
-                    event => tab.take_in(event),
-                }
-            }
-        }
-        for (opener, page) in opened {
-            let is_full = self.tabs.len() >= MOST_TABS;
-            let new = (!is_full).then(|| self.add_tab(page, Some(opener)));
-            let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == opener) else { continue };
-            match new {
-                None => tab.note("The page wanted to open one more tab. Close some first."),
-                // The agent only sees another tab if that comes from what it does right now.
-                Some(new) if self.call.is_some() && front == Some(opener) => {
-                    self.bring_to_front(Some(new));
-                    self.tab().note(format!("This is a new tab. {opener} is still open."));
-                }
-                Some(new) => tab.note(format!("The page opened a new tab, {new}.")),
-            }
-        }
-        for (id, opener) in closed {
-            let was_in_front = self.front == Some(id);
-            self.close_tab(id);
-            let opener = opener.filter(|opener| self.tabs.iter().any(|tab| tab.id == *opener));
-            if was_in_front && opener.is_some() {
-                self.bring_to_front(opener);
-                self.tab().note(format!("{id} closed itself. It came from this tab."));
-            }
-        }
-        new_frame
-    }
-
-    /// Goes on for a moment.
-    fn go_on(&mut self) -> Done<()> {
+    /// Lets the page go on for a moment, and returns how it is then.
+    fn go_on(&mut self) -> Done<State> {
         if self.looked.elapsed() >= LOOKING {
-            self.look_at_rights();
+            self.look_at_rights()?;
         }
-        self.refuse()?;
-        let is_new = self.take_events();
-        self.is_unseen |= is_new;
-        if self.shown.elapsed() >= SHOWING {
-            self.show_page();
-        }
-        if is_new {
-            // This does nothing if the picture is already there.
-            self.front_page().inspect(|page| page.paint());
-        }
-        if self.front.is_none() {
-            return Err("The page closed its tab.".into());
-        }
-        if self.call.as_ref().is_some_and(|call| !self.line.is_wanted(call)) {
-            return Err(Stop::Unwanted);
-        }
-        self.watcher.wait(Some(Duration::from_millis(16)));
-        Ok(())
+        self.still_wanted()?;
+        thread::sleep(TICK);
+        let state = self.ask(|browser, number| browser.agent_state(number))??;
+        self.tab = state.tab;
+        Ok(state)
     }
 
     fn rest_until(&mut self, end: Instant) -> Done<()> {
@@ -891,25 +722,24 @@ impl Browser {
 
     /// Goes on for at least `shortest`, until the page is there and has come to rest.
     fn settle(&mut self, shortest: Duration) -> Done<()> {
+        self.let_go()?;
         let start = Instant::now();
         let mut loaded = None;
         loop {
-            self.go_on()?;
-            let tab = self.tab();
-            if tab.message.is_some() || tab.has_crashed {
+            let state = self.go_on()?;
+            if state.has_message || state.has_crashed {
                 return Ok(());
             }
-            if tab.is_loading {
+            if state.is_loading {
                 loaded = None;
                 if start.elapsed() > LOADING {
-                    tab.note("The page is still loading. This is what is there so far.");
-                    return Ok(());
+                    return self.note("The page is still loading. This is what is there so far.");
                 }
                 continue;
             }
             let loaded = loaded.get_or_insert_with(Instant::now);
             let rests =
-                tab.failure.is_some() || tab.active.elapsed() > REST || loaded.elapsed() > RESTLESS;
+                state.has_failed || state.active.elapsed() > REST || loaded.elapsed() > RESTLESS;
             if start.elapsed() > shortest && rests {
                 return Ok(());
             }
@@ -926,22 +756,22 @@ impl Browser {
                 }
                 None => {}
             }
-            if self.tab().message.is_some() || self.tab().has_crashed {
+            let state = self.go_on()?;
+            if state.has_message || state.has_crashed {
                 return Err(Stop::Look);
             }
-            self.go_on()?;
         }
-        Err("The page doesn't answer. It may be busy or stuck. Wait for it, or use open_page \
-             without a tab."
+        self.known().is_stuck = true;
+        Err("The page doesn't answer. It may be busy or stuck. Wait for it, or use open_page."
             .into())
     }
 
     fn outline(&mut self, with_addresses: bool) -> Done<Outline> {
-        let next = self.next;
-        if self.tab().failure.is_some() {
+        if self.go_on()?.has_failed {
             return Err(Stop::Look);
         }
-        let later = self.page().read(next, with_addresses);
+        let next = self.next;
+        let later = self.page(move |page| page.read(next, with_addresses))?;
         let reading = self.wait_for(&later, ANSWERING)?;
         self.next = reading.next;
         Ok(Outline::new(&reading.text))
@@ -950,103 +780,105 @@ impl Browser {
     /// Reads the page and remembers it as what the agent has seen.
     fn read(&mut self, with_addresses: bool) -> Done<Outline> {
         let outline = self.outline(with_addresses)?;
-        let tab = self.tab();
-        tab.seen = Some((tab.visits, outline.clone()));
+        let visits = self.go_on()?.visits;
+        self.known().seen = Some((visits, outline.clone()));
         Ok(outline)
     }
 
     fn whole_page(&mut self) -> Done {
         let outline = self.read(false)?;
         let (text, note) = outline.portion(1);
-        let tab = self.tab();
-        tab.notes.extend(note);
-        tab.title.clear();
-        tab.place.clear();
-        Ok(self.describe(Some(&text)))
+        note.map(|note| self.note(note)).transpose()?;
+        let known = self.known();
+        known.title.clear();
+        known.place.clear();
+        self.describe(Some(&text))
     }
 
     /// Tells the agent what is different from what it saw last.
     fn changes(&mut self) -> Done {
-        if self.tab().message.is_some() || self.tab().has_crashed {
+        let state = self.go_on()?;
+        if state.has_message || state.has_crashed {
             return Err(Stop::Look);
         }
-        let visits = self.tab().visits;
-        let Some((_, before)) = self.tab().seen.take().filter(|(visit, _)| *visit == visits) else {
+        let seen = self.known().seen.take();
+        let Some((_, before)) = seen.filter(|(visit, _)| *visit == state.visits) else {
             return self.whole_page();
         };
         let (text, note) = self.read(false)?.news(&before);
-        let tab = self.tab();
-        tab.note(if text.is_empty() && note.is_none() {
-            "The text of the page is the same as before.".to_owned()
+        self.note(if text.is_empty() && note.is_none() {
+            "The text of the page is the same as before."
         } else {
-            "Only the new lines are shown.".to_owned()
-        });
-        tab.notes.extend(note);
-        Ok(self.describe(Some(&text)))
+            "Only the new lines are shown."
+        })?;
+        note.map(|note| self.note(note)).transpose()?;
+        self.describe(Some(&text))
     }
 
     /// Words an answer. Everything that a website decides goes between the marks.
-    fn describe(&mut self, text: Option<&str>) -> Answer {
-        let tab = self.tab();
-        let mut notes = std::mem::take(&mut tab.notes);
+    fn describe(&mut self, text: Option<&str>) -> Done {
+        let look = self.ask(|browser, number| browser.agent_looks(number))??;
+        let Look { tab, address, title, has_crashed, failure, message, files, mut notes } = look;
+        self.tab = tab;
+        let known = self.known();
         let mut inside = Vec::new();
-        let mut failed = false;
         // A website chooses its address too, so it could hide words for the agent in there.
-        let place = match &tab.failure {
-            Some((address, _)) => Some(shown(address)),
-            None => tab.page.address().map(|address| shown(&address)),
-        };
-        if let Some(place) = place.filter(|place| tab.failure.is_some() || *place != tab.place) {
+        let place = failure.as_ref().map(|(address, _)| address).or(address.as_ref()).map(shown);
+        if let Some(place) = place.filter(|place| failure.is_some() || *place != known.place) {
             inside.push(format!("Address: {place}"));
-            tab.place = place;
+            known.place = place;
         }
-        let title = tab.page.title().unwrap_or_default();
         let title: String = title.chars().take(MOST_TITLE).collect();
-        if tab.failure.is_none() && text.is_some() && tab.title != title {
+        if failure.is_none() && text.is_some() && known.title != title {
             inside.push(format!("Title: {}", clean(&title)));
-            tab.title = title;
+            known.title = title;
         }
-        if let Some((address, why)) = &tab.failure {
-            failed = true;
+        let failed = failure.is_some() || has_crashed;
+        if let Some((address, why)) = &failure {
             notes.push(explain(address, *why));
-        } else if tab.has_crashed {
-            failed = true;
+        } else if has_crashed {
             notes.push("The page crashed. Use go_to with reload to try again.".to_owned());
         }
-        if let Some(message) = &tab.message {
-            let kind = match message {
-                SimpleDialog::Alert(_) => "message box",
-                SimpleDialog::Confirm(_) => "question with OK and Cancel",
-                SimpleDialog::Prompt(_) => "question that takes a text",
-            };
+        if let Some((kind, message)) = message {
             notes.push(format!("The page shows a {kind} and waits. Use answer_message."));
-            inside.push(format!("[{kind}: {}]", clean(message.message())));
+            inside.push(format!("[{kind}: {}]", clean(&message)));
         }
-        let files = std::mem::take(&mut tab.files);
         if !files.is_empty() {
-            notes.push("The website sent a file. Hedgewren doesn't save files for agents.".into());
+            notes.push(FILE.to_owned());
             inside.extend(files.iter().map(|name| format!("[file: {}]", clean(name))));
         }
         inside.extend(text.filter(|text| !text.is_empty()).map(str::to_owned));
 
-        let mut parts = vec![format!("Tab: {}", tab.id)];
+        let mut parts = vec![format!("Tab: {tab}")];
         if !inside.is_empty() {
             parts.push(page_block(&inside.join("\n")));
         }
         parts.extend(notes);
-        Answer { text: parts.join("\n"), picture: None, failed }
+        Ok(Answer { text: parts.join("\n"), picture: None, failed })
     }
 }
 
 const AT_HOME: &str = "This address belongs to the person's own computer or network, which stays \
                        closed to agents. The person can change that in the settings of Hedgewren, \
                        under Agent.";
-const TURNED_OFF: &str = "The person turned agents off in the settings of Hedgewren, under Agent, so \
-                          all tabs are closed. Don't try again unless they ask you to.";
-const STOPPED: &str = "The person stopped you and closed all tabs. Tell them how far you got, and \
-                       don't go on unless they ask you to.";
+const TURNED_OFF: &str = "The person turned agents off in the settings of Hedgewren, under Agent. \
+                          Don't try again unless they ask you to.";
+const STOPPED: &str = "The person stopped you. The page stays open for them. Tell them how far you \
+                       got, and don't go on unless they ask you to.";
+const REFUSED: &str = "The person didn't let you use the browser. Don't try again unless they ask \
+                       you to.";
+const UNDECIDED: &str = "Hedgewren asked the person whether you may use it, and they haven't \
+                         answered yet. Ask them to press Allow at the bottom of the window of \
+                         Hedgewren and to tell you when they did. Then try again.";
 const ONLY_READS: &str = "The person lets agents only read pages, not click, type or answer. They can \
                           change that in the settings of Hedgewren, under Agent.";
+const LOST: &str = "This tab is not open for you any more. The person may have closed it, or went on \
+                    there themselves. Ask them before you go on.";
+const BUSY: &str = "The person is using Hedgewren for something else at the moment, and this only \
+                    works with your page in front. Try again later, or ask them to go to your tab.";
+const ELSEWHERE: &str = "The person went to another tab, so this didn't happen. Look at your page \
+                         again before you go on.";
+const FILE: &str = "The website sent a file. Hedgewren asks the person whether to save it.";
 
 /// A text of a website without hidden letters, and not endless.
 fn clean(text: &str) -> String {

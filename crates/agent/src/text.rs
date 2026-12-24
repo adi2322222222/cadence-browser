@@ -4,6 +4,8 @@ use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, VecDeque};
 use std::hash::BuildHasher;
 
+use crate::tools::Reference;
+
 /// How many letters of a page an agent gets at once. That is about 3000 tokens.
 const PORTION: usize = 12_000;
 /// How many letters of news an agent gets after a click.
@@ -140,6 +142,17 @@ impl Outline {
 
     pub fn contains(&self, wanted: &str) -> bool {
         self.lines_with(wanted).next().is_some()
+    }
+
+    /// What the page calls an element. The person reads this while an agent uses it.
+    pub fn name_of(&self, Reference(number): Reference) -> Option<&str> {
+        let start = format!("[e{number} ");
+        let thing = self.0.iter().find_map(|line| Some(line.split_once(&start)?.1))?;
+        let name = thing.split(']').next()?.split_once(": ")?.1;
+        // What is in a field is nobody's name.
+        let end = [" = \"", "; options: ", ", disabled", ", invisible"].map(|end| name.find(end));
+        let name = &name[..end.into_iter().flatten().min().unwrap_or(name.len())];
+        Some(name.trim()).filter(|name| !name.is_empty())
     }
 
     fn lines_with(&self, wanted: &str) -> impl Iterator<Item = usize> {
@@ -296,5 +309,16 @@ mod tests {
         let (one, two) = (page_block("a"), page_block("a"));
         assert_ne!(one, two);
         assert!(one.starts_with("<page ") && one.ends_with('>'));
+    }
+
+    #[test]
+    fn elements_have_names() {
+        let page = Outline::new(
+            "Name [e1 text field: First name = \"Ada\"] [e2 menu: Drink = \"Tea\"; options: Tea / Coffee]\n\
+             [e12 button: Save, disabled] [e3 checkbox] [e4 link: A: B]",
+        );
+        let names = [1, 2, 12, 3, 4, 5].map(|number| page.name_of(Reference(number)));
+        let wanted = [Some("First name"), Some("Drink"), Some("Save"), None, Some("A: B"), None];
+        assert_eq!(names, wanted);
     }
 }
