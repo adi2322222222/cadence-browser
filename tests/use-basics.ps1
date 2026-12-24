@@ -66,15 +66,9 @@ function Select-File([string]$Title, [string]$File) {
     Press "^v"
     Press "{ENTER}"
 }
-# The file that Windows points at in a window with this folder. Closes the window.
-function Get-ShownFile([string]$Folder) {
-    $shown = (New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationName -eq $Folder }
-    $file = $shown.Document.SelectedItems() | ForEach-Object Path
-    if ($file) {
-        Show-Screen folder
-        $shown.Quit()
-    }
-    $file
+# The window from Windows that shows this folder.
+function Get-Folder([string]$Name) {
+    (New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationName -eq $Name -and $_.Document }
 }
 function Get-CopiedPicture {
     $picture = [Windows.Forms.Clipboard]::GetImage()
@@ -207,9 +201,17 @@ try {
     Press "^j"
     Start-Sleep 1
     Show-Screen downloads
+    # Explorer often forgets to select the file when it opens a folder for the first time.
     Click ($width - 122) 270
-    Wait-Until "Windows shows the file" { (Get-ShownFile chosen) -eq [IO.Path]::GetFullPath("$folder/chosen/mine.csv") }
-    "ok: 'Show in folder' shows it there"
+    Wait-Until "Windows opens the folder" { Get-Folder chosen }
+    Start-Sleep 2
+    (Get-Folder chosen).Quit()
+    Start-Sleep 1
+    Click ($width - 122) 270
+    Wait-Until "Windows shows the file there" { (Get-Folder chosen).Document.SelectedItems() | Where-Object Path -eq ([IO.Path]::GetFullPath("$folder/chosen/mine.csv")) }
+    Show-Screen folder
+    (Get-Folder chosen).Quit()
+    "ok: 'Show in folder' leads to the file"
     Click $x ($height - 80)
     Press "{ESC}"
 
