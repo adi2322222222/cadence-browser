@@ -421,6 +421,27 @@ fn an_agent_can_read_a_page_with_many_fields() {
 }
 
 #[test]
+fn an_agent_can_read_a_page_with_many_folded_boxes() {
+    let deep = |text: &str| format!("{}{text}{}", "<div>".repeat(25), "</div>".repeat(25));
+    let boxes: String = (0..60)
+        .map(|number| {
+            let files: String =
+                (0..12).map(|file| deep(&format!("<a href=/>File {number}-{file}</a>"))).collect();
+            format!("<details><summary>Files of {number}</summary>{files}</details>")
+        })
+        .collect();
+    let site = Site::new(format!("<title>Releases</title>{boxes}<p>The end"));
+    let mut agent = agent!(&json!({}), None);
+    let start = agent.open(&site.address());
+    assert!(start.text.contains("button: Files of 59, closed"), "{}", start.text);
+    assert!(start.text.contains("The end"), "{}", start.text);
+    assert!(!start.text.contains("File 7-3"), "{}", start.text);
+    let open = agent.call("click", json!({ "ref": start.reference("button: Files of 7,") }));
+    assert!(open.text.contains("link: File 7-3"), "{}", open.text);
+    assert!(!open.text.contains("File 8-3"), "{}", open.text);
+}
+
+#[test]
 fn an_agent_doesnt_read_endless_text() {
     let site = Site::new("<p id=out></p><script>out.textContent = 'word '.repeat(200000)</script>");
     let mut agent = agent!(&json!({}), None);
