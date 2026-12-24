@@ -5,7 +5,9 @@ param([Parameter(Mandatory)][string]$Program)
 $ErrorActionPreference = "Stop"
 
 $port = 8123
-$folder = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetTempPath()) "basics-$PID"))
+# Not in the folder for temporary files: that one can have a short name, like RUNNER~1, which
+# Explorer doesn't find again.
+$folder = [IO.Path]::GetFullPath("$HOME/basics-$PID")
 [void](New-Item -ItemType Directory $folder, "$folder/chosen")
 
 #region Windows
@@ -68,7 +70,10 @@ function Select-File([string]$Title, [string]$File) {
 function Get-ShownFile([string]$Folder) {
     $shown = (New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationName -eq $Folder }
     $file = $shown.Document.SelectedItems() | ForEach-Object Path
-    if ($file) { $shown.Quit() }
+    if ($file) {
+        Show-Screen folder
+        $shown.Quit()
+    }
     $file
 }
 function Get-CopiedPicture {
