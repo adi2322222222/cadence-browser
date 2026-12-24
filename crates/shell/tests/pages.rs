@@ -367,7 +367,7 @@ fn files_go_to_the_person_and_not_to_the_page() {
     assert_eq!(files("report"), ["r\u{e9}port.pdf, 5 bytes, Complete"]);
     assert_eq!(files("film.mp4"), ["film.mp4, 3000000 bytes, Complete"]);
     assert_eq!(files("unknown"), ["unknown, 3 bytes, Complete"]);
-    assert_eq!(files("page"), ["page, 41 bytes, Complete"]);
+    assert_eq!(files("page"), ["page.html, 41 bytes, Complete"]);
     assert_eq!(files("cut"), ["cut.zip, 9 bytes, Broken"]);
     for shown in ["text", "missing"] {
         assert_eq!(files(shown), Vec::<String>::new());
