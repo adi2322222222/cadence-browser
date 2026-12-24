@@ -23,8 +23,8 @@ pub enum Asker {
     /// A page from the person's own computer or home network that wants something there.
     Neighbor,
     /// A website that wants something from the person's own computer or home network. The programs
-    /// there often do whatever they are asked, because they don't expect anyone else. If the browser
-    /// works for an agent, this also stands for the agent.
+    /// there often do whatever they are asked, because they don't expect anyone else. In a tab that an
+    /// agent uses, this also stands for the agent.
     Stranger,
 }
 
@@ -42,7 +42,7 @@ impl Asker {
         // The person or a page at home only asked for the first address, and its owner chose this one.
         let is_led = is_led_from_outside(request)
             || request.url_list.iter().any(|before| !leads_home(&before.url()));
-        if to_home && (is_led || is_closed()) {
+        if to_home && (is_led || is_closed(request.target_webview_id)) {
             return Self::Stranger;
         }
 
@@ -103,9 +103,13 @@ pub fn headers_with_asker(request: &Request) -> HeaderMap {
 mod tests {
     use http::Method;
     use net_traits::blob_url_store::UrlWithBlobClaim;
+    use servo_base::id::{
+        BrowsingContextId, PipelineNamespaceId, TEST_BROWSING_CONTEXT_INDEX, TEST_WEBVIEW_ID,
+        WebViewId,
+    };
 
     use super::*;
-    use crate::home::{learn, unknown_name};
+    use crate::home::{close_home, learn, unknown_name};
     use crate::test_requests::{request, site, url};
 
     const NEWS: &str = "https://www.news.example/";
@@ -198,6 +202,27 @@ mod tests {
             assert_eq!(page(Some(NEWS)), Asker::Stranger);
             assert_eq!(page(Some(HOME)), Asker::Neighbor);
         }
+    }
+
+    #[test]
+    fn nothing_at_home_opens_in_a_tab_of_an_agent() {
+        let of_agent = WebViewId::mock_for_testing(BrowsingContextId {
+            namespace_id: PipelineNamespaceId(1),
+            index: TEST_BROWSING_CONTEXT_INDEX,
+        });
+        let ask = |address: &str, tab| {
+            let mut request = request(address, Destination::Document, HOME).build();
+            request.client.as_mut().unwrap().network_partition_key = None;
+            request.target_webview_id = Some(tab);
+            Asker::of(&request)
+        };
+        close_home(of_agent, true);
+        assert_eq!(ask(HOME, of_agent), Asker::Stranger);
+        assert_eq!(ask(NEWS, of_agent), Asker::Person);
+        // The other tabs belong to the person.
+        assert_eq!(ask(HOME, TEST_WEBVIEW_ID), Asker::Person);
+        close_home(of_agent, false);
+        assert_eq!(ask(HOME, of_agent), Asker::Person);
     }
 
     #[test]

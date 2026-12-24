@@ -96,6 +96,11 @@ impl Choice {
 /// Names another folder for all of this. Tests set it, so that they can't delete what someone has.
 const FOLDER: &str = "HEDGEWREN_FOLDER";
 
+/// Whether this is only a test.
+pub fn is_test() -> bool {
+    env::var_os(FOLDER).is_some()
+}
+
 /// The folder with everything that the browser remembers.
 pub fn folder() -> PathBuf {
     if let Some(folder) = env::var_os(FOLDER) {

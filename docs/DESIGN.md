@@ -101,6 +101,16 @@ The wren of the app icon sits on the row of the page in front. The start page is
 
 An icon looks the way its website drew it. If it can't be seen on the ground, such as a black one at night, it gets a tile in ink behind it. A website without an icon gets the first letter of its name.
 
+## An agent at work
+
+While an AI agent uses the browser, a card lies over the page, at the bottom in the middle. It is on the ground with a line in ink, like a menu, and always in the same place:
+
+- **Before it starts**, the card asks. The buttons wake up after a moment, so that nobody presses one by accident who was about to click in the page.
+- **While it works**, the card has the name of the program, its last three steps, and "Stop". The newest step is in ink, and older ones are faded. If the agent is in another tab, "Go there" is next to "Stop".
+- **A line in ink goes around its page**, an arrow of dots shows where it points, and its tab has a robot in the sidebar.
+
+The card goes away half a minute after the last step. The accent isn't in it, because nothing is blocked.
+
 ## Pictures
 
 The pictures show famous places and fish. They are drawn in [`tools/scenes`](../tools/scenes) as 3D scenes with light, shadow and water, and then printed in the 12 inks of a set, with 640 by 400 dots. A photo can be a model for one, but is never used itself. The upper middle stays calm, because the name and the address are there. The views in the sidebar are parts of the same pictures, with fewer dots, from `strips.py`.

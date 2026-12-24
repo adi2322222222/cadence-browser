@@ -5,20 +5,26 @@
 //! nothing but the pipes to the browser. See phase 4 in `docs/PLAN.md`.
 //!
 //! Linux is there for development and has no container yet.
+//!
+//! [`Door`] is here too, because it leans on the same kernel: it lets other programs of the person
+//! in, and page processes not.
 
 use std::io::Error;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process;
 
+mod door;
+pub use door::{Connection, Door, knock};
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{MachineCode, PageProcess, enter_page_process, take_output};
+pub use windows::{MachineCode, PageProcess, enter_page_process};
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{enter_page_process, take_output};
+pub use linux::enter_page_process;
 
 /// Ends the whole process after the work, also if that panics. Otherwise the other threads would
 /// keep it alive.

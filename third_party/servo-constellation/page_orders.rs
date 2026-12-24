@@ -14,6 +14,7 @@ use http::Method;
 use embedder_traits::{EmbedderMsg, EventLoopWaker, ScriptToEmbedderChan};
 use net_traits::request::Referrer;
 use paint_api::CrossProcessPaintApi;
+use paint_api::display_list::PaintDisplayListInfo;
 use script_traits::NewPipelineInfo;
 use servo_base::id::BroadcastChannelRouterId;
 use servo_url::MutableOrigin;
@@ -387,49 +388,78 @@ fn may_tell(gate: &Gate, message: &EmbedderMsg) -> bool {
 }
 
 /// Gives a page process a connection to the painter. It leads through a check.
+///
+/// The check runs on the thread that delivers the messages of all pages. So a picture reaches the
+/// painter before anything that the page tells the constellation afterwards, for example that it is
+/// ready for a screenshot. But that thread must never wait for the painter, or the whole browser
+/// would stand still.
 pub(crate) fn connect_to_painter(gate: Gate, painter: PaintProxy) -> CrossProcessPaintApi {
+    let (sender, infos) = crossbeam_channel::unbounded::<(GenericSender<_>, _)>();
+    std::thread::Builder::new()
+        .name("PictureInfo".into())
+        .spawn(move || {
+            for (to_painter, info) in infos {
+                let _ = to_painter.send(info);
+            }
+        })
+        .expect("Failed to start a thread");
     let check = GenericCallback::new(move |message| {
         let Ok(message) = message else {
             return warn!("A page sent the painter something unreadable");
         };
-        if let Some(message) = check_drawing(&gate, message) {
-            painter.send(message);
-        }
+        pass_on_drawing(&gate, &painter, message, |to_painter, info| {
+            let _ = sender.send((to_painter, info));
+        });
     });
     CrossProcessPaintApi::new(check.expect("Failed to create channel"))
 }
 
-/// Returns what may go on to the painter, or `None` if nothing may.
+/// Passes a message on to the painter if the page process may say it.
 ///
 /// All tabs share one painter, so without this a page could draw over another one.
-fn check_drawing(gate: &Gate, message: PaintMessage) -> Option<PaintMessage> {
+fn pass_on_drawing(
+    gate: &Gate,
+    painter: &PaintProxy,
+    message: PaintMessage,
+    send_later: impl FnOnce(GenericSender<PaintDisplayListInfo>, PaintDisplayListInfo),
+) {
+    let PaintMessage::SendDisplayList {
+        webview_id,
+        display_list_descriptor,
+        display_list_info_receiver,
+        display_list_data_receiver,
+    } = message
+    else {
+        if may_draw(gate, &message) {
+            painter.send(message);
+        } else {
+            warn!("Refused what a page told the painter: {message:?}");
+        }
+        return;
+    };
+    // The page that this is a picture of is named in the part that comes separately.
+    let Ok(info) = display_list_info_receiver.recv() else { return };
+    if !gate.has_tab(webview_id) || !gate.may_draw(info.pipeline_id.into()) {
+        return warn!("Refused a picture of a page that runs in another process");
+    }
+    let Some((sender, display_list_info_receiver)) = servo_base::generic_channel::channel() else {
+        return;
+    };
+    painter.send(PaintMessage::SendDisplayList {
+        webview_id,
+        display_list_descriptor,
+        display_list_info_receiver,
+        display_list_data_receiver,
+    });
+    // If this part is too big for a pipe, sending it takes until the painter reads it.
+    send_later(sender, info);
+}
+
+/// Whether a page process may say this to the painter. Pictures are checked above.
+fn may_draw(gate: &Gate, message: &PaintMessage) -> bool {
     use PaintMessage::*;
     let is_own = |tab: &WebViewId, page: PipelineId| gate.has_tab(*tab) && gate.may_draw(page);
-    let message = match message {
-        SendDisplayList {
-            webview_id,
-            display_list_descriptor,
-            display_list_info_receiver,
-            display_list_data_receiver,
-        } => {
-            // The page that this is a picture of is named in the part that comes separately.
-            let info = display_list_info_receiver.recv().ok()?;
-            if !is_own(&webview_id, info.pipeline_id.into()) {
-                warn!("Refused a picture of a page that runs in another process");
-                return None;
-            }
-            let (sender, display_list_info_receiver) = servo_base::generic_channel::channel()?;
-            sender.send(info).ok()?;
-            return Some(SendDisplayList {
-                webview_id,
-                display_list_descriptor,
-                display_list_info_receiver,
-                display_list_data_receiver,
-            });
-        },
-        other => other,
-    };
-    let allowed = match &message {
+    match message {
         SendInitialTransaction(tab, page) => is_own(tab, (*page).into()),
         ScrollNodeByDelta(tab, page, ..) => is_own(tab, (*page).into()),
         UpdateEpoch {
@@ -446,7 +476,7 @@ fn check_drawing(gate: &Gate, message: PaintMessage) -> Option<PaintMessage> {
         // These name no page. A page can still swap a single picture or font of another one.
         GenerateFrame(_) | UpdateImages(..) | AddFont(..) | AddFontInstance(..) |
         RemoveFonts(..) => true,
-        // Only the browser itself says these, and pictures were checked above.
+        // Only the browser itself says these, and pictures don't get here.
         SendDisplayList { .. } |
         ChangeRunningAnimationsState(..) |
         SetFrameTreeForWebView(..) |
@@ -456,11 +486,7 @@ fn check_drawing(gate: &Gate, message: PaintMessage) -> Option<PaintMessage> {
         AddSystemFont(..) |
         CollectMemoryReport(_) |
         ScreenshotReadinessReponse(..) => false,
-    };
-    if !allowed {
-        warn!("Refused what a page told the painter: {message:?}");
     }
-    allowed.then_some(message)
 }
 
 /// Makes sure that a page can only say of itself that it asked for another one.

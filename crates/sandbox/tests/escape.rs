@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
-use std::{env, fs};
+use std::{env, fs, thread};
 
-use hedgewren_sandbox::{MachineCode, PageProcess};
+use hedgewren_sandbox::{Door, MachineCode, PageProcess, knock};
 use ipc_channel::ipc::{self, IpcOneShotServer, IpcSender};
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
@@ -24,10 +24,10 @@ use windows_sys::Win32::System::Threading::{
 
 /// What the hostile process needs to know. It has no other way to find these things out.
 type Targets = (Target, IpcSender<(String, bool)>);
-type Target = (String, u16, u32);
+type Target = (String, u16, u32, String);
 
 /// Everything the hostile process tries, and whether it worked.
-fn attacks((folder, port, browser): &Target) -> Vec<(&'static str, bool)> {
+fn attacks((folder, port, browser, door): &Target) -> Vec<(&'static str, bool)> {
     // SAFETY: asking for a new region with no fixed address touches no existing memory.
     let new_code = unsafe {
         !VirtualAlloc(null(), 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE).is_null()
@@ -76,6 +76,7 @@ fn attacks((folder, port, browser): &Target) -> Vec<(&'static str, bool)> {
         ("look at the browser process", opens(PROCESS_QUERY_LIMITED_INFORMATION)),
         ("use the clipboard", clipboard),
         ("draw on the screen", screen),
+        ("knock at the door of the window", knock(door).is_ok()),
     ]
 }
 
@@ -103,7 +104,10 @@ fn a_hostile_page_process_gets_nowhere() {
     fs::write(folder.path().join("secret.txt"), "x").unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let target: Target = (folder.path().display().to_string(), port, std::process::id());
+    let mut door = Door::open(folder.path()).unwrap();
+    let target: Target =
+        (folder.path().display().to_string(), port, std::process::id(), door.place().to_owned());
+    thread::spawn(move || while door.accept().is_ok() {});
 
     // Without the container everything has to work. Otherwise this test would prove nothing.
     for (name, worked) in attacks(&target) {
@@ -136,6 +140,6 @@ fn what_works(target: &Target, code: MachineCode) -> Vec<String> {
         println!("in the container with {code:?}: {name}: {worked}");
     }
     assert_eq!(page.wait().unwrap(), 0);
-    assert_eq!(results.len(), 15);
+    assert_eq!(results.len(), 16);
     results.into_iter().filter(|(_, worked)| *worked).map(|(name, _)| name).collect()
 }

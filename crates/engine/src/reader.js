@@ -11,6 +11,8 @@
         + '[role=checkbox], [role=radio], [role=switch], [role=tab], [role=menuitem], '
         + '[role=menuitemcheckbox], [role=menuitemradio], [role=option], [role=combobox], '
         + '[role=textbox], [role=searchbox], [role=slider], [role=spinbutton], [role=treeitem]';
+    // What a label can belong to.
+    const LABELLED = 'button, input:not([type=hidden]), select, textarea';
     const ROLES = ['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'menuitem',
         'menuitemcheckbox', 'menuitemradio', 'option', 'combobox', 'textbox', 'searchbox',
         'slider', 'spinbutton', 'treeitem'];
@@ -26,7 +28,34 @@
 
     const plain = text => (text ?? '').slice(0, 20 * MOST_VALUE).replace(/\s+/g, ' ').trim();
     const short = (text, most) => text.length > most ? `${text.slice(0, most)}...` : text;
-    const styleOf = element => element.ownerDocument.defaultView.getComputedStyle(element);
+    // Every property of a style costs the engine a calculation, each time that someone asks. So this
+    // asks only once.
+    class Style {
+        constructor(all) { this.all = all; }
+    }
+    for (const name of ['cursor', 'display', 'opacity', 'overflow', 'position', 'visibility',
+        'whiteSpace']) {
+        Object.defineProperty(Style.prototype, name, {
+            get() {
+                const value = this.all[name];
+                Object.defineProperty(this, name, { value });
+                return value;
+            },
+        });
+    }
+    const styles = new Map();
+    const styleOf = element => {
+        if (!styles.has(element)) {
+            const { defaultView } = element.ownerDocument;
+            styles.set(element, new Style(defaultView.getComputedStyle(element)));
+        }
+        return styles.get(element);
+    };
+    // The parts of an element that can show. If a box is folded up, that is only its title, and the
+    // engine would work out the style of everything else in it.
+    const partsOf = element => element.localName === 'details' && !element.open
+        ? [...element.children].filter(child => child.localName === 'summary').slice(0, 1)
+        : (element.shadowRoot ?? element).childNodes;
     const isControl = element => element.matches(CONTROLS) && element.type !== 'hidden';
     const isField = element => ['select', 'textarea'].includes(element.localName)
         || element.localName === 'input' && !BUTTONS.includes(element.type);
@@ -45,12 +74,12 @@
     };
 
     // Whether an element is somewhere where nobody finds it, as text only for screen readers often is.
-    const isAway = (element, { position, overflow }) => {
-        if (!['absolute', 'fixed'].includes(position)) return false;
+    const isAway = (element, style) => {
+        if (!['absolute', 'fixed'].includes(style.position)) return false;
         const { left, top, right, bottom } = element.getBoundingClientRect();
         const { scrollX, scrollY } = element.ownerDocument.defaultView;
         const width = right - left, height = bottom - top;
-        return width <= 1 && height <= 1 && overflow !== 'visible'
+        return width <= 1 && height <= 1 && style.overflow !== 'visible'
             || width > 0 && height > 0 && (right + scrollX <= 0 || bottom + scrollY <= 0);
     };
 
@@ -68,12 +97,32 @@
             if (!forScreenReaders && node !== element && isAway(node, style)) return;
             const isApart = !['inline', 'contents'].includes(display) || node.localName === 'br';
             if (isApart) text += ' ';
-            for (const child of (node.shadowRoot ?? node).childNodes)
+            for (const child of partsOf(node))
                 look(child, opacity, style.visibility === 'visible');
             if (isApart) text += ' ';
         };
         look(element, 1, true);
         return text;
+    };
+
+    // The labels of all fields, looked up once. `element.labels` goes through the whole page for
+    // every label, every time, which takes minutes on a page with hundreds of them.
+    const labelled = new Map();
+    const labelsOf = element => {
+        const root = element.getRootNode();
+        if (!labelled.has(root)) {
+            const fields = new Map();
+            for (const label of root.querySelectorAll('label')) {
+                const field = label.hasAttribute('for')
+                    ? root.getElementById?.(label.htmlFor)
+                    : label.querySelector(LABELLED);
+                if (!field?.matches(LABELLED)) continue;
+                if (!fields.has(field)) fields.set(field, []);
+                fields.get(field).push(label);
+            }
+            labelled.set(root, fields);
+        }
+        return labelled.get(root).get(element) ?? [];
     };
 
     const nameOf = element => {
@@ -82,7 +131,7 @@
         // What a person sees comes first. A website could describe a button as something else.
         if (!isField(element) && localName !== 'input') names.push(textIn(element));
         if (localName === 'input' && !isField(element)) names.push(element.value);
-        for (const label of element.labels ?? [])
+        for (const label of labelsOf(element))
             if (opacityOf(label) >= FAINT) names.push(textIn(label));
         names.push(element.getAttribute('aria-label'));
         for (const id of (element.getAttribute('aria-labelledby') ?? '').split(/\s+/))
@@ -221,7 +270,7 @@
 
         const children = (node, cursor, around) => {
             const inner = node.localName === 'slot' ? node.assignedNodes() : [];
-            for (const child of inner.length ? inner : (node.shadowRoot ?? node).childNodes)
+            for (const child of inner.length ? inner : partsOf(node))
                 look(child, cursor, around);
         };
 
@@ -270,7 +319,7 @@
                 const hasInner = [...node.querySelectorAll(CONTROLS)].some(isControl)
                     && !['select', 'button'].includes(localName);
                 const name = hasInner || control || nameOf(node);
-                const labels = [...node.labels ?? []].filter(isShown);
+                const labels = labelsOf(node).filter(isShown);
                 const isSeen = style.visibility === 'visible' && (isShown(node) || labels.length);
                 if (name && isSeen) {
                     const text = describe(node, numberOf(node), withAddresses, hasInner);
@@ -348,7 +397,7 @@
         const element = find(number);
         if (!element) return ['gone'];
         if (isDisabled(element)) return ['disabled'];
-        const seen = [element, ...element.labels ?? []].find(other =>
+        const seen = [element, ...labelsOf(element)].find(other =>
             [...other.getClientRects()].some(({ width, height }) => width > 0 && height > 0));
         if (!seen || !isField(element) && opacityOf(element) < FAINT) return ['hidden'];
         if (scrolls) {
@@ -465,7 +514,7 @@
                 const { clientHeight, clientWidth, scrollHeight } = element;
                 const size = clientHeight * clientWidth;
                 if (scrollHeight > clientHeight + 1 && size > most
-                    && ['auto', 'scroll'].includes(styleOf(element).overflowY)) {
+                    && ['auto', 'scroll'].includes(styleOf(element).all.overflowY)) {
                     most = size;
                     part = element;
                 }

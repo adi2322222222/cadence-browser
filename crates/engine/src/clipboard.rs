@@ -17,15 +17,42 @@ pub struct PageClipboard {
     acted: Cell<Option<Instant>>,
     /// When the person last asked to paste.
     pasted: Cell<Option<Instant>>,
+    /// Whether the last of these was an agent and not the person.
+    is_of_agent: Cell<bool>,
 }
 
 impl PageClipboard {
     pub fn person_acted(&self) {
+        if self.is_of_agent.replace(false) {
+            // The agent asked to paste its own text, and not what the person has copied.
+            self.pasted.set(None);
+        }
         self.acted.set(Some(Instant::now()));
     }
 
     pub fn person_pasted(&self) {
         self.pasted.set(Some(Instant::now()));
+    }
+
+    /// The same for an agent. It has a clipboard of its own, or it would hand what the person copied
+    /// to a website, or replace it.
+    pub fn agent_acted(&self) {
+        if !self.is_of_agent.replace(true) {
+            self.pasted.set(None);
+        }
+        self.acted.set(Some(Instant::now()));
+    }
+
+    fn with_clipboard<T>(
+        &self,
+        work: impl FnOnce(&mut Board) -> Result<T, arboard::Error>,
+    ) -> Result<T, arboard::Error> {
+        let (board, open): (_, fn() -> Board) = if self.is_of_agent.get() {
+            (&OF_AGENTS, || Board::Own(String::new()))
+        } else {
+            (&CLIPBOARD, Board::open)
+        };
+        board.with_borrow_mut(|board| work(board.get_or_insert_with(open)))
     }
 
     fn may_read(&self) -> bool {
@@ -40,7 +67,7 @@ impl PageClipboard {
 impl ClipboardDelegate for PageClipboard {
     fn clear(&self, _: WebView) {
         if self.may_write() {
-            let _ = with_clipboard(Board::clear);
+            let _ = self.with_clipboard(Board::clear);
         }
     }
 
@@ -48,7 +75,7 @@ impl ClipboardDelegate for PageClipboard {
         if !self.may_read() {
             return request.failure("the person didn't paste".to_owned());
         }
-        match with_clipboard(Board::get_text) {
+        match self.with_clipboard(Board::get_text) {
             Ok(text) => request.success(text),
             Err(error) => request.failure(error.to_string()),
         }
@@ -56,7 +83,7 @@ impl ClipboardDelegate for PageClipboard {
 
     fn set_text(&self, _: WebView, text: String) {
         if self.may_write()
-            && let Err(error) = with_clipboard(|clipboard| clipboard.set_text(text))
+            && let Err(error) = self.with_clipboard(|clipboard| clipboard.set_text(text))
         {
             log::error!("can't copy: {error}");
         }
@@ -71,7 +98,7 @@ fn is_recent(time: &Cell<Option<Instant>>) -> bool {
 enum Board {
     /// The clipboard of the computer, which every program shares.
     Shared(Clipboard),
-    /// Only the pages of this browser share it.
+    /// Only what agents do uses it.
     Own(String),
     Missing,
 }
@@ -115,17 +142,7 @@ impl Board {
 thread_local! {
     /// On Linux, what was copied is gone once this is dropped.
     static CLIPBOARD: RefCell<Option<Board>> = const { RefCell::new(None) };
-}
-
-/// From now on, pages never see the clipboard of the computer.
-pub(crate) fn use_own() {
-    CLIPBOARD.set(Some(Board::Own(String::new())));
-}
-
-fn with_clipboard<T>(
-    work: impl FnOnce(&mut Board) -> Result<T, arboard::Error>,
-) -> Result<T, arboard::Error> {
-    CLIPBOARD.with_borrow_mut(|board| work(board.get_or_insert_with(Board::open)))
+    static OF_AGENTS: RefCell<Option<Board>> = const { RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -133,11 +150,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pages_can_have_a_clipboard_of_their_own() {
-        use_own();
-        with_clipboard(|board| board.set_text("copied".to_owned())).unwrap();
-        assert_eq!(with_clipboard(Board::get_text).unwrap(), "copied");
-        assert!(CLIPBOARD.with_borrow(|board| matches!(board, Some(Board::Own(_)))));
+    fn an_agent_never_uses_the_clipboard_of_the_person() {
+        CLIPBOARD.set(Some(Board::Own("of the person".to_owned())));
+        let page = PageClipboard::default();
+        page.person_acted();
+        page.person_pasted();
+        page.agent_acted();
+        assert!(!page.may_read());
+        page.with_clipboard(|board| board.set_text("of the agent".to_owned())).unwrap();
+        page.person_pasted();
+        assert_eq!(page.with_clipboard(Board::get_text).unwrap(), "of the agent");
+        page.person_acted();
+        assert!(!page.may_read());
+        assert_eq!(page.with_clipboard(Board::get_text).unwrap(), "of the person");
     }
 
     #[test]

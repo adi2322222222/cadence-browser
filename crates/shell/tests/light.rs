@@ -15,7 +15,9 @@ use std::sync::{PoisonError, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{Site, page};
+#[cfg(windows)]
+use common::powershell;
+use common::{Process, Site, end, page, processes};
 use tempfile::TempDir;
 
 /// How long the browser gets to start and to finish what it began.
@@ -47,14 +49,6 @@ struct Browser {
 #[derive(Debug)]
 struct Used {
     processes: Vec<Process>,
-}
-
-#[derive(Debug)]
-struct Process {
-    id: u32,
-    time: Duration,
-    /// The memory that no other process shares.
-    bytes: u64,
 }
 
 impl Browser {
@@ -111,67 +105,6 @@ impl Used {
     fn megabytes(&self) -> u64 {
         self.processes.iter().map(|process| process.bytes).sum::<u64>() / 1_000_000
     }
-}
-
-/// The browser with this number and its page processes.
-#[cfg(windows)]
-fn processes(browser: u32) -> Vec<Process> {
-    let answer = powershell(&format!(
-        "Get-CimInstance Win32_Process -Filter 'ProcessId={browser} OR ParentProcessId={browser}' |
-         ForEach-Object {{ '{{0}} {{1}} {{2}}' -f $_.ProcessId,
-             ($_.KernelModeTime + $_.UserModeTime), $_.PrivatePageCount }}"
-    ));
-    let read = |line: &str| {
-        let mut numbers = line.split_whitespace().map(|number| number.parse::<u64>().unwrap());
-        Some(Process {
-            id: numbers.next()? as u32,
-            // Windows counts in steps of 100 nanoseconds.
-            time: Duration::from_nanos(numbers.next()? * 100),
-            bytes: numbers.next()?,
-        })
-    };
-    answer.lines().filter_map(read).collect()
-}
-
-#[cfg(windows)]
-fn powershell(script: &str) -> String {
-    let output = Command::new("powershell").args(["-NoProfile", "-Command", script]).output();
-    let output = output.unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).unwrap()
-}
-
-#[cfg(windows)]
-fn end(process: u32) {
-    let _ = Command::new("taskkill").args(["/F", "/PID", &process.to_string()]).output();
-}
-
-#[cfg(not(windows))]
-fn processes(browser: u32) -> Vec<Process> {
-    let read = |id: u32| {
-        let state = std::fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
-        // The name of the program comes first and can contain spaces.
-        let numbers: Vec<_> = state.rsplit(')').next()?.split_whitespace().collect();
-        let number = |index: usize| numbers.get(index)?.parse::<u64>().ok();
-        if id != browser && number(1)? != u64::from(browser) {
-            return None;
-        }
-        let memory = std::fs::read_to_string(format!("/proc/{id}/smaps_rollup")).ok()?;
-        let private = memory.lines().find_map(|line| line.strip_prefix("Private_Dirty:"))?;
-        Some(Process {
-            id,
-            // Linux counts in hundredths of a second.
-            time: Duration::from_millis((number(11)? + number(12)?) * 10),
-            bytes: private.trim().strip_suffix(" kB")?.parse::<u64>().ok()? * 1024,
-        })
-    };
-    let folders = std::fs::read_dir("/proc").unwrap().map_while(Result::ok);
-    folders.filter_map(|folder| read(folder.file_name().to_str()?.parse().ok()?)).collect()
-}
-
-#[cfg(not(windows))]
-fn end(process: u32) {
-    let _ = Command::new("kill").args(["-9", &process.to_string()]).output();
 }
 
 /// How many pictures a moving page made per second in the time that it told us about since the last
