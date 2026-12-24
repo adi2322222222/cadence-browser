@@ -130,12 +130,17 @@ fn tell(
     }
     let program = &guest.program;
     letters.load_for(ui.ctx(), program);
-    let place = if is_here { "this tab" } else { "another tab" };
+    // An agent that just started waits for a moment in which the person doesn't use the tab in front.
+    let place = match guest.tab {
+        _ if is_here => "this tab",
+        Some(_) => "another tab",
+        None => hedgewren_core::NAME,
+    };
     title(ui, &format!("{program} is using {place}"), |ui| {
         if ui.button("Stop").on_hover_text("Stops the agent. The page stays open.").clicked() {
             actions.push(Action::AgentStop);
         }
-        if !is_here && ui.button("Go there").clicked() {
+        if !is_here && guest.tab.is_some() && ui.button("Go there").clicked() {
             actions.push(Action::GoToAgent);
         }
     });
