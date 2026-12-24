@@ -9,7 +9,7 @@
 //! has to ask before it starts, gets only the tab that is in front then, and why the person sees
 //! every step and can stop it.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::time::{Duration, Instant};
@@ -78,8 +78,9 @@ pub struct Guests {
     jobs: Receiver<Job>,
     /// Where the door of this window is, and the file that says so.
     door: Option<(String, PathBuf)>,
-    /// The agents that the person let in, by their number.
-    allowed: HashSet<u64>,
+    /// The agents that the person let in, by their number, and when that was. For one that had to make
+    /// way for another agent, it is when it did something last.
+    allowed: HashMap<u64, Instant>,
     /// The ones that the person refused or stopped, and when.
     refused: HashMap<u64, Instant>,
     question: Option<Question>,
@@ -112,6 +113,22 @@ pub struct Guest {
     opens_home: bool,
     /// When it last began or ended something.
     used: Instant,
+}
+
+impl Guest {
+    fn new(session: u64, program: &str) -> Self {
+        Self {
+            session,
+            program: program.to_owned(),
+            tab: None,
+            steps: VecDeque::new(),
+            is_at_work: false,
+            needs_front: false,
+            has_hands: false,
+            opens_home: false,
+            used: Instant::now(),
+        }
+    }
 }
 
 /// What the window shows of all this.
@@ -289,7 +306,7 @@ impl Guests {
         let guests = Self {
             jobs,
             door: door.ok(),
-            allowed: HashSet::new(),
+            allowed: HashMap::new(),
             refused: HashMap::new(),
             question: None,
             guest: None,
@@ -317,6 +334,18 @@ impl Guests {
     /// Notes that the person uses the window.
     pub fn person_acted(&mut self) {
         self.touched = Some(Instant::now());
+    }
+
+    /// The agent that uses the browser, if it did nothing for too long.
+    fn idle(&self, now: Instant) -> Option<u64> {
+        let is_idle = |guest: &&Guest| !guest.is_at_work && now - guest.used >= KEPT;
+        self.guest.as_ref().filter(is_idle).map(|guest| guest.session)
+    }
+
+    /// Whether the person said yes to this agent, and it still counts.
+    fn is_allowed(&self, session: u64, now: Instant) -> bool {
+        self.guest.as_ref().is_some_and(|guest| guest.session == session)
+            || self.allowed.get(&session).is_some_and(|&since| now - since < KEPT)
     }
 
     /// The agent of this program, if it is the one that uses the browser.
@@ -358,13 +387,12 @@ impl Drop for Guests {
 impl Browser {
     /// Does what the threads of agents asked for.
     pub fn serve_guests(&mut self) {
+        // This comes first, because the next job may be from the one that has to ask again.
+        if let Some(session) = self.guests.idle(Instant::now()) {
+            self.forget(session);
+        }
         while let Ok(job) = self.guests.jobs.try_recv() {
             job(self);
-        }
-        let is_old = |guest: &Guest| !guest.is_at_work && guest.used.elapsed() > KEPT;
-        if let Some(session) = self.guests.guest.as_ref().filter(|guest| is_old(guest)) {
-            let session = session.session;
-            self.forget(session);
         }
     }
 
@@ -416,7 +444,7 @@ impl Browser {
         if refused.is_some_and(|since| since.elapsed() < QUIET) {
             return Entry::Refused;
         }
-        if !guests.allowed.contains(&session) {
+        if !guests.is_allowed(session, Instant::now()) {
             // Whoever stopped an agent wants to know when it starts again.
             if asks || refused.is_some() {
                 match &guests.question {
@@ -432,24 +460,15 @@ impl Browser {
                 }
                 return Entry::Asking;
             }
-            guests.allowed.insert(session);
+            guests.allowed.insert(session, Instant::now());
         }
         guests.refused.remove(&session);
         if guests.guest(session).is_none() {
             if let Some(other) = guests.guest.take() {
+                guests.allowed.insert(other.session, other.used);
                 self.take_tabs(other.session);
             }
-            self.guests.guest = Some(Guest {
-                session,
-                program: program.to_owned(),
-                tab: None,
-                steps: VecDeque::new(),
-                is_at_work: false,
-                needs_front: false,
-                has_hands: false,
-                opens_home: false,
-                used: Instant::now(),
-            });
+            self.guests.guest = Some(Guest::new(session, program));
         }
         Entry::Open
     }
@@ -459,7 +478,7 @@ impl Browser {
         let Some(question) = self.guests.question.take() else { return };
         self.guests.refused.remove(&question.session);
         if allows {
-            self.guests.allowed.insert(question.session);
+            self.guests.allowed.insert(question.session, Instant::now());
         } else {
             self.guests.refused.insert(question.session, Instant::now());
         }
@@ -894,5 +913,35 @@ fn message(control: &Control) -> Option<&SimpleDialog> {
     match control {
         Control::SimpleDialog(message) => Some(message),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_yes_doesnt_count_forever() {
+        let mut guests = Guests {
+            jobs: channel().1,
+            door: None,
+            allowed: HashMap::new(),
+            refused: HashMap::new(),
+            question: None,
+            guest: None,
+            touched: None,
+        };
+        let now = Instant::now();
+        assert!(!guests.is_allowed(1, now));
+        guests.allowed.insert(1, now);
+        assert!(guests.is_allowed(1, now) && !guests.is_allowed(2, now));
+        assert!(!guests.is_allowed(1, now + KEPT));
+
+        let guest = Guest::new(1, "Claude");
+        let (soon, late) = (guest.used, guest.used + KEPT);
+        guests.guest = Some(guest);
+        assert_eq!((guests.idle(soon), guests.idle(late)), (None, Some(1)));
+        guests.guest.as_mut().unwrap().is_at_work = true;
+        assert_eq!(guests.idle(late), None);
     }
 }
