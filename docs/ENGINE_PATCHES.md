@@ -103,7 +103,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **What changed:**
   - Every page process has a channel of its own, so the browser knows who is speaking. It ignores what a process says about a page that runs in another one, and doesn't tell it which websites are open in other tabs.
   - What a page tells the window, such as a title or a message box, can only be about its own tab.
-  - A process can draw only its own pages. All tabs share one painter, so a hacked page could draw a false page over your bank's.
+  - A process can draw only its own pages. All tabs share one painter, so a hacked page could draw a false page over your bank's. This check has a thread of its own for each process, because passing on a big picture has to wait for the painter.
   - The gate knows which websites a process belongs to: those whose pages the browser opened in it. It gives cookies, stored data and saved history entries only to them.
   - When the browser runs a script in a page, for example to find text, only that page can answer. A made-up answer ended the browser.
   - A page can send messages to another page through a channel. Only the process that opened a channel can use it, and those that got one end of it in a message. Servo numbers the channels one after the other, so a hacked page, or a part of the same page from another website, could guess the numbers and hear what your bank's pages tell each other. One rare case doesn't work any more: if a page sends a channel on while a message with another channel waits in it, that other channel is lost.

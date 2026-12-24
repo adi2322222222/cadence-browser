@@ -22,8 +22,12 @@ use common::{
 };
 
 fn check(address: &str) -> Output {
+    check_all(&[address])
+}
+
+fn check_all(addresses: &[&str]) -> Output {
     let temporary = tempfile::tempdir().unwrap();
-    run(hedgewren(&[address], temporary.path()))
+    run(hedgewren(addresses, temporary.path()))
 }
 
 /// Opens a page with this script and returns the title that the script gave it.
@@ -41,6 +45,15 @@ fn each_site_gets_its_own_process() {
     let output = check(&site.address());
     assert!(output.status.success());
     assert_eq!(page_processes(&output).len(), 2);
+}
+
+/// The picture of such a page doesn't fit into a pipe. The browser once waited there for itself.
+#[test]
+fn a_page_with_thousands_of_boxes_doesnt_stop_the_browser() {
+    let site = Site::new("<p style=overflow:hidden>box</p>".repeat(12_000));
+    let next = Site::new("<p>the next page</p>");
+    let output = check_all(&[&site.address(), &next.address()]);
+    assert!(output.status.success(), "{}", stdout(&output));
 }
 
 #[test]

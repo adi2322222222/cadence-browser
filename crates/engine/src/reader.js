@@ -28,7 +28,34 @@
 
     const plain = text => (text ?? '').slice(0, 20 * MOST_VALUE).replace(/\s+/g, ' ').trim();
     const short = (text, most) => text.length > most ? `${text.slice(0, most)}...` : text;
-    const styleOf = element => element.ownerDocument.defaultView.getComputedStyle(element);
+    // Every property of a style costs the engine a calculation, each time that someone asks. So this
+    // asks only once.
+    class Style {
+        constructor(all) { this.all = all; }
+    }
+    for (const name of ['cursor', 'display', 'opacity', 'overflow', 'position', 'visibility',
+        'whiteSpace']) {
+        Object.defineProperty(Style.prototype, name, {
+            get() {
+                const value = this.all[name];
+                Object.defineProperty(this, name, { value });
+                return value;
+            },
+        });
+    }
+    const styles = new Map();
+    const styleOf = element => {
+        if (!styles.has(element)) {
+            const { defaultView } = element.ownerDocument;
+            styles.set(element, new Style(defaultView.getComputedStyle(element)));
+        }
+        return styles.get(element);
+    };
+    // The parts of an element that can show. If a box is folded up, that is only its title, and the
+    // engine would work out the style of everything else in it.
+    const partsOf = element => element.localName === 'details' && !element.open
+        ? [...element.children].filter(child => child.localName === 'summary').slice(0, 1)
+        : (element.shadowRoot ?? element).childNodes;
     const isControl = element => element.matches(CONTROLS) && element.type !== 'hidden';
     const isField = element => ['select', 'textarea'].includes(element.localName)
         || element.localName === 'input' && !BUTTONS.includes(element.type);
@@ -47,12 +74,12 @@
     };
 
     // Whether an element is somewhere where nobody finds it, as text only for screen readers often is.
-    const isAway = (element, { position, overflow }) => {
-        if (!['absolute', 'fixed'].includes(position)) return false;
+    const isAway = (element, style) => {
+        if (!['absolute', 'fixed'].includes(style.position)) return false;
         const { left, top, right, bottom } = element.getBoundingClientRect();
         const { scrollX, scrollY } = element.ownerDocument.defaultView;
         const width = right - left, height = bottom - top;
-        return width <= 1 && height <= 1 && overflow !== 'visible'
+        return width <= 1 && height <= 1 && style.overflow !== 'visible'
             || width > 0 && height > 0 && (right + scrollX <= 0 || bottom + scrollY <= 0);
     };
 
@@ -70,7 +97,7 @@
             if (!forScreenReaders && node !== element && isAway(node, style)) return;
             const isApart = !['inline', 'contents'].includes(display) || node.localName === 'br';
             if (isApart) text += ' ';
-            for (const child of (node.shadowRoot ?? node).childNodes)
+            for (const child of partsOf(node))
                 look(child, opacity, style.visibility === 'visible');
             if (isApart) text += ' ';
         };
@@ -243,7 +270,7 @@
 
         const children = (node, cursor, around) => {
             const inner = node.localName === 'slot' ? node.assignedNodes() : [];
-            for (const child of inner.length ? inner : (node.shadowRoot ?? node).childNodes)
+            for (const child of inner.length ? inner : partsOf(node))
                 look(child, cursor, around);
         };
 
@@ -487,7 +514,7 @@
                 const { clientHeight, clientWidth, scrollHeight } = element;
                 const size = clientHeight * clientWidth;
                 if (scrollHeight > clientHeight + 1 && size > most
-                    && ['auto', 'scroll'].includes(styleOf(element).overflowY)) {
+                    && ['auto', 'scroll'].includes(styleOf(element).all.overflowY)) {
                     most = size;
                     part = element;
                 }
