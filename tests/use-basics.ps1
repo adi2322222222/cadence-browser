@@ -238,10 +238,12 @@ try {
     "ok: 'Show in folder' leads to the file"
 } catch {
     Show-Screen failed
-    "The title of the window is '$(Get-Title)'."
+    "The title of the window is '$(Get-Title)'. Folders: $(Get-Folder chosen | ForEach-Object { "$($_.LocationURL) with $(@($_.Document.SelectedItems() | ForEach-Object Name)) selected" })"
     throw
 } finally {
     Get-Content "$folder/log" -Tail 20
     $browser | Stop-Process -ErrorAction SilentlyContinue
+    # A window that stays would cover what comes after this test.
+    Get-Folder chosen | ForEach-Object { $_.Quit() }
     [void](Invoke-WebRequest "http://127.0.0.1:$port/end" -SkipHttpErrorCheck -TimeoutSec 5)
 }
