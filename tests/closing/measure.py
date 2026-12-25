@@ -34,7 +34,9 @@ def show(step):
         for process in json.loads(ask('report'))['results']:
             if not process['isMainProcess']: continue
             for item in process['reports']:
-                name = '/'.join(item['path'][:2]); report[name] = report.get(name, 0) + item['size'] / MB
+                name = '/'.join(item['path'][:2])
+                if 'smaps' in name or name in ('vsize', 'resident') or name.startswith('system-heap'): continue
+                report[name] = report.get(name, 0) + item['size'] / MB
     except ValueError: report = {'no report': 0}
     resident = main.memory_info().rss / MB
     print(f'{step:28} browser {own(main)/MB:6.0f} MB (resident {resident:5.0f}) | {len(others)} pages {sum(map(own, others))/MB:6.0f} MB | ' + ' '.join(f'{k} {v/MB:.0f}' for k, v in heap.items()) + ' | ' + ' '.join(f'{k} {v:.0f}' for k, v in sorted(report.items(), key=lambda x: -x[1]) if v > 1), flush=True)
@@ -48,4 +50,5 @@ for step in PLAN.split(','):
         elif what == 'wait': time.sleep(float(rest))
         else: order(what); time.sleep(1)
     time.sleep(2); show(step)
+print([line.strip() for line in open(folder + '/errors') if line.startswith('trial')])
 order('close'); browser.kill()

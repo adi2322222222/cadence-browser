@@ -19,7 +19,11 @@ pub fn listen(waker: Box<dyn EventLoopWaker>) {
                 ("heap", file) => {
                     let _ = std::fs::write(file, heap());
                 }
-                ("trim", _) => trim(),
+                ("trim", _) => {
+                    let start = std::time::Instant::now();
+                    trim();
+                    eprintln!("trial: trim took {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+                }
                 _ => {
                     ORDERS.lock().unwrap().insert(0, line);
                     waker.wake();
