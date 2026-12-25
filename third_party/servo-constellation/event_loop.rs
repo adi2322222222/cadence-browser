@@ -8,6 +8,7 @@
 
 use std::marker::PhantomData;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use background_hang_monitor_api::{BackgroundHangMonitorControlMsg, HangAlert};
 #[cfg(feature = "multiprocess")]
@@ -28,7 +29,9 @@ use servo_constellation_traits::ServiceWorkerManagerFactory;
 use hedgewren_gate::Gate;
 
 use crate::Constellation;
-use crate::constellation::page_orders::{FromPages, connect_to_painter, connect_to_window};
+use crate::constellation::page_orders::{
+    Belongings, FromPages, connect_to_painter, connect_to_window,
+};
 
 /// <https://html.spec.whatwg.org/multipage/#event-loop>
 pub struct EventLoop {
@@ -40,6 +43,8 @@ pub struct EventLoop {
     background_hang_monitor_sender: Option<GenericSender<BackgroundHangMonitorControlMsg>>,
     /// Hedgewren patch 3: decides what these pages may ask the network and the storage for.
     gate: Gate,
+    /// Hedgewren patch 8: what these pages gave to the painter goes only after the last of them.
+    _belongings: Arc<Belongings>,
     dont_send_or_sync: PhantomData<Rc<()>>,
 }
 
@@ -90,6 +95,9 @@ impl EventLoop {
                 let _ = sender.send(order);
             });
 
+        // Hedgewren patch 8
+        let belongings = Arc::new(Belongings::new(constellation.paint_proxy.clone()));
+
         let initial_script_state = InitialScriptState {
             id: event_loop_id,
             script_to_constellation_sender,
@@ -111,6 +119,7 @@ impl EventLoop {
             cross_process_paint_api: connect_to_painter(
                 gate.clone(),
                 constellation.paint_proxy.clone(),
+                belongings.clone(),
             ),
             #[cfg(feature = "webgl")]
             webgl_chan: constellation
@@ -126,12 +135,12 @@ impl EventLoop {
 
         #[cfg(feature = "multiprocess")]
         let event_loop = if opts::get().multiprocess {
-            Self::spawn_in_process(constellation, initial_script_state, gate)?
+            Self::spawn_in_process(constellation, initial_script_state, gate, belongings)?
         } else {
-            Self::spawn_in_thread(constellation, initial_script_state, gate)
+            Self::spawn_in_thread(constellation, initial_script_state, gate, belongings)
         };
         #[cfg(not(feature = "multiprocess"))]
-        let event_loop = Self::spawn_in_thread(constellation, initial_script_state, gate);
+        let event_loop = Self::spawn_in_thread(constellation, initial_script_state, gate, belongings);
 
         let event_loop = Rc::new(event_loop);
         constellation.add_event_loop(&event_loop);
@@ -142,6 +151,7 @@ impl EventLoop {
         constellation: &mut Constellation<STF, SWF>,
         initial_script_state: InitialScriptState,
         gate: Gate,
+        belongings: Arc<Belongings>,
     ) -> Self {
         let script_chan = initial_script_state.constellation_to_script_sender.clone();
         let id = initial_script_state.id;
@@ -162,6 +172,7 @@ impl EventLoop {
             id,
             background_hang_monitor_sender: None,
             gate,
+            _belongings: belongings,
             dont_send_or_sync: PhantomData,
         }
     }
@@ -171,6 +182,7 @@ impl EventLoop {
         constellation: &mut Constellation<STF, SWF>,
         initial_script_state: InitialScriptState,
         gate: Gate,
+        belongings: Arc<Belongings>,
     ) -> Result<Self, SendError> {
         let script_chan = initial_script_state.constellation_to_script_sender.clone();
         let id = initial_script_state.id;
@@ -206,6 +218,7 @@ impl EventLoop {
             id,
             background_hang_monitor_sender: Some(background_hand_monitor_sender),
             gate,
+            _belongings: belongings,
             dont_send_or_sync: PhantomData,
         })
     }

@@ -49,6 +49,7 @@ mod sidebar;
 mod start;
 mod suggest;
 mod tab;
+mod tidy;
 mod updates;
 mod window;
 

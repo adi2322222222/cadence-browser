@@ -5,7 +5,7 @@
 //! A thread that takes a URL and streams back the binary data.
 
 use std::borrow::ToOwned;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
@@ -208,6 +208,17 @@ impl hedgewren_gate::CookieJar for Jar {
     }
 }
 
+/// Hedgewren patch 10: lets the browser forget the files of websites that no tab shows any more.
+struct Files(Weak<HttpState>, Weak<HttpState>);
+
+impl hedgewren_gate::FileCache for Files {
+    fn keep_only(&self, sites: &HashSet<hedgewren_gate::SiteName>) {
+        for state in [&self.0, &self.1].into_iter().filter_map(Weak::upgrade) {
+            state.http_cache.keep_only(sites);
+        }
+    }
+}
+
 struct ResourceChannelManager {
     resource_manager: CoreResourceManager,
     config_dir: Option<PathBuf>,
@@ -290,6 +301,11 @@ impl ResourceChannelManager {
         );
         // Hedgewren patch 2
         hedgewren_gate::use_jar(Arc::new(Jar(Arc::downgrade(&public_http_state))));
+        // Hedgewren patch 10
+        hedgewren_gate::use_cache(Arc::new(Files(
+            Arc::downgrade(&public_http_state),
+            Arc::downgrade(&private_http_state),
+        )));
 
         let mut rx_set = GenericReceiverSet::new();
         let private_id = rx_set.add(private_receiver);

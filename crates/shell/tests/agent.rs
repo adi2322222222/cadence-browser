@@ -691,3 +691,145 @@ fn agents_wait_for_each_other() {
     drop(two.stdin.take());
     two.wait().unwrap();
 }
+
+/// Websites that lead from one to the next, each with this many megabytes of pictures. An agent opens
+/// them here, because nobody else can open and close tabs in a test.
+const PICTURES: usize = 100;
+const SITES: u8 = 4;
+
+/// How much memory the browser itself has, in megabytes, without its page processes.
+fn megabytes(agent: &Agent) -> u64 {
+    let all = processes(agent.window.id());
+    all.iter().find(|process| process.id == agent.window.id()).unwrap().bytes / 1_000_000
+}
+
+/// Waits until the browser needs less than this many megabytes, or for 15 seconds, and returns what
+/// it needs then. It tidies up three seconds after a tab closed, and Direct3D takes three more to
+/// give the memory back.
+fn megabytes_after_tidying(agent: &Agent, limit: u64) -> u64 {
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        let needed = megabytes(agent);
+        if needed < limit || Instant::now() > end {
+            return needed;
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// The tabs with the galleries, and what the browser needed before they were open.
+struct Galleries {
+    before: u64,
+    tabs: Vec<Value>,
+    /// They have to answer until the test is over.
+    _sites: Vec<Site>,
+}
+
+/// Opens a small page, and from there a tab for each of the sites.
+fn open_galleries(agent: &mut Agent) -> Galleries {
+    let mut next = String::from("about:blank");
+    let mut sites = Vec::new();
+    for number in (1..=SITES).rev() {
+        // Every pixel needs four bytes.
+        let pictures = PICTURES * 1_000_000 / (1000 * 1000 * 4);
+        let pictures: String = (0..pictures)
+            .map(|number| format!("<img src=/{number}.svg width=1000 height=1000>"))
+            .collect();
+        let html = format!("<a href='{next}' target=_blank>Next</a><br>{pictures}");
+        let site = Site::at([127, 0, 0, number + 1], move |request| match path(request) {
+            "/" => page(&html),
+            name => {
+                let colour = name.trim_matches(|letter: char| !letter.is_ascii_digit());
+                let picture = format!(
+                    "<svg xmlns='http://www.w3.org/2000/svg' width='1000' height='1000'>
+                     <rect width='900' height='900' fill='hsl({colour}0 90% {number}0%)'/></svg>"
+                );
+                answer(&["Content-Type: image/svg+xml"], &picture)
+            }
+        });
+        next = site.address();
+        sites.push(site);
+    }
+    sites.push(Site::new(format!("<a href='{next}' target=_blank>Next</a>")));
+    let mut opened = agent.open(&sites[usize::from(SITES)].address());
+    thread::sleep(Duration::from_secs(5));
+    let before = megabytes(agent);
+    let mut tabs = Vec::new();
+    for _ in 0..SITES {
+        let next = json!({ "ref": opened.reference("Next"), "tab": opened.tab() });
+        opened = agent.call("click", next);
+        assert!(opened.text.contains("This is a new tab"), "{}", opened.text);
+        tabs.push(opened.tab());
+        thread::sleep(Duration::from_secs(3));
+    }
+    Galleries { before, tabs, _sites: sites }
+}
+
+/// Closes the tabs of the galleries, and returns the memory of the browser once it tidied up.
+fn close_galleries(agent: &mut Agent, galleries: &Galleries) -> u64 {
+    for tab in galleries.tabs.iter().rev() {
+        let closed = agent.call("close_tab", json!({ "tab": tab }));
+        assert!(!closed.failed, "{}", closed.text);
+    }
+    megabytes_after_tidying(agent, galleries.before + 50)
+}
+
+#[test]
+fn closed_tabs_give_their_memory_back() {
+    let mut agent = agent!(&json!({}), None);
+    let galleries = open_galleries(&mut agent);
+    let (before, open) = (galleries.before, megabytes(&agent));
+    let after = close_galleries(&mut agent, &galleries);
+    println!("{SITES} tabs: from {before} to {open} MB, and {after} MB once they were closed");
+    assert!(open > before + 100, "the pages need too little for this test");
+    assert!(after < before + 50);
+}
+
+/// Only the page process knows which pictures it gave to the browser, so nobody else took them back.
+#[test]
+fn crashed_pages_give_their_memory_back() {
+    let mut agent = agent!(&json!({}), None);
+    let galleries = open_galleries(&mut agent);
+    let (before, open) = (galleries.before, megabytes(&agent));
+    let browser = agent.window.id();
+    let pages = processes(browser).into_iter().filter(|process| process.id != browser);
+    pages.for_each(|page| end(page.id));
+    thread::sleep(Duration::from_secs(2));
+    let after = close_galleries(&mut agent, &galleries);
+    println!("{SITES} crashed tabs: from {before} to {open} MB, and then {after} MB");
+    assert!(after < before + 50);
+}
+
+/// The engine keeps small pictures, letters and shadows of all pages in big sheets. They stayed as
+/// big as they were for as long as any tab was open.
+#[test]
+fn picture_sheets_shrink_after_a_tab_closes() {
+    let html = "<style>div {
+            display: inline-block; width: 280px; height: 160px; margin: 3px; opacity: 0.8;
+            background: linear-gradient(red, blue); box-shadow: 0 0 40px 10px green;
+        }</style><script>
+        for (let number = 0; number < 40; number++) {
+            const box = document.createElement('div');
+            box.style.filter = `blur(${number / 3}px)`;
+            box.style.transform = `rotate(${number / 5}deg)`;
+            document.body.append(box);
+        }
+        </script>";
+    let gallery = Site::new(format!("<body>{html}"));
+    let start = Site::new(format!("<a href='{}' target=_blank>Next</a>", gallery.address()));
+    let mut agent = agent!(&json!({}), None);
+    let small = agent.open(&start.address());
+    thread::sleep(Duration::from_secs(3));
+    let before = megabytes(&agent);
+    let next = json!({ "ref": small.reference("Next"), "tab": small.tab() });
+    let opened = agent.call("click", next);
+    assert!(!opened.failed, "{}", opened.text);
+    thread::sleep(Duration::from_secs(5));
+    let open = megabytes(&agent);
+    let closed = agent.call("close_tab", json!({ "tab": opened.tab() }));
+    assert!(!closed.failed, "{}", closed.text);
+    let after = megabytes_after_tidying(&agent, before + 50);
+    println!("picture sheets: from {before} to {open} MB, and then {after} MB");
+    assert!(open > before + 80, "the page needs too little for this test");
+    assert!(after < before + 50);
+}

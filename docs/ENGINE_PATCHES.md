@@ -1,6 +1,6 @@
 # Changes we carry on top of Servo
 
-Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Delete an entry as soon as Servo ships the same fix.
+Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0, and number 11 is the one exception. Delete an entry as soon as Servo ships the same fix.
 
 The numbers are the ones in the plan. Servo doesn't accept AI-written code, so never send any of these upstream.
 
@@ -113,8 +113,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - Service workers are off, so the browser refuses what a page says about them. Before, a hacked page could still start one.
   - A page can read the clipboard only in the five seconds after the person pastes, and change it only after a click or a key. Servo hands it over whenever a page process asks. This part is in `crates/engine/src/clipboard.rs` and changes nothing in Servo.
   - A request that one website sends to another one inside the same tab brings no cookies, whatever its `SameSite` rule says. The answer would arrive in the process that asked.
+  - When a page process is gone, the browser takes back the pictures and fonts that the process gave to the painter. Servo leaves that to the process, and one that crashed never did it. The browser also didn't notice that it couldn't reach a crashed process any more, so its pages stayed in memory for as long as the browser was open. Pictures that a page draws with a `canvas` are not part of this.
 - **A hacked page can still** crash the browser, keep other pages from opening channels by taking their numbers first, send requests without cookies to any website, and read what its own website stored. It can also **swap a single picture or font in another tab**: all tabs share one store for them, and their numbers are easy to guess. An advertiser that has taken over its process can do the things above to the tab it is in, such as changing the title or reading what is pasted there.
-- **Tests:** `crates/engine/tests/hacked_page.rs` runs a false page process next to a tab with a bank. It fails if any of the guards is taken out: for messages about pages, for the network, for whose data it is, for which websites are open, for message channels, and for drawing. `crates/gate` has a test for each rule, and `crates/shell/tests/across_sites.rs` checks redirects.
+- **Tests:** `crates/engine/tests/hacked_page.rs` runs a false page process next to a tab with a bank. It fails if any of the guards is taken out: for messages about pages, for the network, for whose data it is, for which websites are open, for message channels, and for drawing. `crates/gate` has a test for each rule, `crates/shell/tests/across_sites.rs` checks redirects, and `crates/shell/tests/agent.rs` ends page processes and measures the memory of the browser.
 - **Delete it when:** Servo checks the same things.
 
 ## 9. The JIT is a setting of each page process
@@ -135,19 +136,29 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Where:** `http_cache.rs` and `disk_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
 - **Why:** a widget could give every visitor a slightly different file, and recognise them by the copy in the cache. Servo also counts the files in memory and not their size: 40 files of 10 MB took 430 MB, and kept 412 MB of them after the tab was closed.
 - **What changed:** the files may have 64 MB together. After that, the ones that nobody used for the longest time go, and files of more than 8 MB go first. A complete file also gives back the room that it doesn't need. The website in the tab is part of the key. The list of permitted cross-site requests has a place for the same note, so it is separate too. Servo's cache on disk ignores the note, so it is off. Servo switched it on by itself for browsers that keep nothing.
+  The files of a website also go when no tab has shown it for ten minutes. The window decides that in `crates/shell/src/tidy.rs`.
 - **Delete it when:** Servo keeps the cache separate and limits its size.
+
+## 11. The picture sheets shrink after a tab closes
+
+- **Where:** `third_party/servo-paint`, a copy of the published `servo-paint` 0.9.0: `renew_sheets` in `lib.rs` and `painter.rs`, and its call in `paint.rs`. Changed places are marked "Hedgewren patch 11". The window decides when, in `crates/shell/src/tidy.rs`.
+- **Why:** the engine keeps small pictures, letters and shadows of all tabs in big sheets. The sheets grow with every page and stay that big until the last tab closes. On Windows, the browser had 348 MB after five real websites were closed and a small page was left, and 252 MB with this patch. If a big page is left, it is only about 15 MB.
+- **What changed:** Servo has no way to tell WebRender that memory is short. Now the browser can. WebRender then empties the sheets, and the page in front draws itself again at once. The browser waits until WebRender has the new picture, usually a few milliseconds and about 50 on a page full of large text. Without that, a page that moves could go blank for a moment.
+- **Tests:** `crates/engine/tests/sheets.rs` looks for a blank picture, and fails without the waiting. `picture_sheets_shrink_after_a_tab_closes` in `crates/shell/tests/agent.rs` measures the memory of the browser.
+- **Delete it when:** Servo lets its host do this.
 
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
 - `crates/shell/tests/across_sites.rs` opens two websites that share a tracker, in the finished program.
 - `crates/shell/tests/light.rs` loads more files than the cache may keep, and measures the memory of the browser.
+- `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4, 8, 9 and 10 to a new Servo release
+### How to move patches 2, 3, 4, 8, 9, 10 and 11 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`.
-2. Replace both folders with the new published source, without the tests and dev-dependencies, and commit that alone.
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, the commit is "Copy servo-paint 0.9.0 into the project".
+2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 
 Look closely at new messages in `CoreResourceMsg`, `WebStorageThreadMsg` and `ScriptToConstellationMessage`. The gate refuses every network message that it doesn't know. `may_order` in `page_orders.rs` has to know every page, frame and website that a message names.

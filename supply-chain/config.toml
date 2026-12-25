@@ -40,6 +40,9 @@ audit-as-crates-io = true
 [policy.servo-net]
 audit-as-crates-io = true
 
+[policy.servo-paint]
+audit-as-crates-io = true
+
 [[exemptions.ab_glyph]]
 version = "0.2.33"
 criteria = "safe-to-deploy"
