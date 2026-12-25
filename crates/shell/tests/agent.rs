@@ -703,6 +703,20 @@ fn megabytes(agent: &Agent) -> u64 {
     all.iter().find(|process| process.id == agent.window.id()).unwrap().bytes / 1_000_000
 }
 
+/// Waits until the browser needs less than this many megabytes, or for 15 seconds, and returns what
+/// it needs then. It tidies up three seconds after a tab closed, and Direct3D takes three more to
+/// give the memory back.
+fn megabytes_after_tidying(agent: &Agent, limit: u64) -> u64 {
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        let needed = megabytes(agent);
+        if needed < limit || Instant::now() > end {
+            return needed;
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// The tabs with the galleries, and what the browser needed before they were open.
 struct Galleries {
     before: u64,
@@ -757,8 +771,7 @@ fn close_galleries(agent: &mut Agent, galleries: &Galleries) -> u64 {
         let closed = agent.call("close_tab", json!({ "tab": tab }));
         assert!(!closed.failed, "{}", closed.text);
     }
-    thread::sleep(Duration::from_secs(6));
-    megabytes(agent)
+    megabytes_after_tidying(agent, galleries.before + 50)
 }
 
 #[test]
@@ -769,7 +782,7 @@ fn closed_tabs_give_their_memory_back() {
     let after = close_galleries(&mut agent, &galleries);
     println!("{SITES} tabs: from {before} to {open} MB, and {after} MB once they were closed");
     assert!(open > before + 100, "the pages need too little for this test");
-    assert!(after < before + 100);
+    assert!(after < before + 50);
 }
 
 /// Only the page process knows which pictures it gave to the browser, so nobody else took them back.
@@ -784,7 +797,7 @@ fn crashed_pages_give_their_memory_back() {
     thread::sleep(Duration::from_secs(2));
     let after = close_galleries(&mut agent, &galleries);
     println!("{SITES} crashed tabs: from {before} to {open} MB, and then {after} MB");
-    assert!(after < before + 100);
+    assert!(after < before + 50);
 }
 
 /// The engine keeps small pictures, letters and shadows of all pages in big sheets. They stayed as
@@ -815,8 +828,7 @@ fn picture_sheets_shrink_after_a_tab_closes() {
     let open = megabytes(&agent);
     let closed = agent.call("close_tab", json!({ "tab": opened.tab() }));
     assert!(!closed.failed, "{}", closed.text);
-    thread::sleep(Duration::from_secs(6));
-    let after = megabytes(&agent);
+    let after = megabytes_after_tidying(&agent, before + 50);
     println!("picture sheets: from {before} to {open} MB, and then {after} MB");
     assert!(open > before + 80, "the page needs too little for this test");
     assert!(after < before + 50);
