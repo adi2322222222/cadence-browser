@@ -58,10 +58,8 @@ fn main() {
     let surface = Rc::new(SoftwareRenderingContext::new(SIZE).unwrap());
     surface.make_current().unwrap();
     let news = Rc::new(News::default());
-    let page = WebViewBuilder::new(&servo, surface.clone())
-        .url(serve())
-        .delegate(news.clone())
-        .build();
+    let page =
+        WebViewBuilder::new(&servo, surface.clone()).url(serve()).delegate(news.clone()).build();
     page.show();
 
     let corner = DeviceIntPoint::new(SIZE.width as i32 - 5, SIZE.height as i32 - 5);
