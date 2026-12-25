@@ -522,6 +522,19 @@ mod tests {
         keeper
     }
 
+    /// Waits until the keeper itself wrote a file of the history. That can take a second or more,
+    /// because a virus scanner may hold on to a file.
+    fn wait_for(name: &str, keeper: &Keeper, place: &Place) {
+        let history = SealedFolder::new(place.history.clone(), &place.key);
+        let end = Instant::now() + Duration::from_secs(30);
+        while history.read(name).is_none() {
+            assert!(Instant::now() < end, "nobody wrote {name}");
+            thread::sleep(WAIT / 5);
+        }
+        // It holds on to this until everything else is written too.
+        drop(lock(&keeper.shared.files));
+    }
+
     #[test]
     fn each_mode_saves_what_it_says() {
         for (mode, keeps_sites, keeps_history) in [
@@ -556,7 +569,7 @@ mod tests {
             keeper.store().changed(site);
         }
         keeper.visit(visit("one"));
-        thread::sleep(WAIT * 10);
+        wait_for(RECENT, &keeper, &place);
         // This one never finishes.
         let next = self::keeper(&place, Mode::Everyday);
         assert_eq!(next.store().load("one.example"), stored("one.example"));
@@ -577,7 +590,7 @@ mod tests {
             keeper.visit(visit(name));
         }
         keeper.count_day(&visit("two").address);
-        thread::sleep(WAIT * 10);
+        wait_for(FAMILIAR, &keeper, &place);
         assert!(knows_days(&self::keeper(&place, Mode::Everyday)));
         keeper.visit(visit("four"));
         keeper.forget_visit(&visit("two").address);
@@ -637,7 +650,7 @@ mod tests {
         let (_folder, place) = place();
         let mut keeper = keeper(&place, Mode::Everyday);
         keeper.visit(visit("one"));
-        thread::sleep(WAIT * 10);
+        wait_for(RECENT, &keeper, &place);
         // It comes after the page, and is all that is new.
         keeper.add_icon(&visit("one").address, &Icon::filled(1));
         keeper.finish();
@@ -656,7 +669,7 @@ mod tests {
         // The browser has no place for a mode that keeps nothing, but this one stays.
         assert!(!keeper.set(None, Mode::CleanSlate));
         assert!(!keeper.set(Some(place.clone()), Mode::Everyday));
-        thread::sleep(WAIT * 10);
+        wait_for(RECENT, &keeper, &place);
         assert!(place.sites.exists() && place.history.exists());
         // Someone who begins with a new file has a new key.
         let other = Place { key: FolderKey::random(), ..place.clone() };
