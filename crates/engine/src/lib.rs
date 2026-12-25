@@ -16,6 +16,7 @@ mod reader;
 mod requests;
 mod settings;
 mod surface;
+pub mod trial;
 
 use std::path::Path;
 use std::rc::Rc;
@@ -89,6 +90,21 @@ impl Engine {
     /// has to delete what it has by itself.
     pub fn forget_sites(&self) {
         hedgewren_gate::forget_sites();
+        self.servo.network_manager().clear_cache();
+    }
+
+    /// Trial.
+    pub fn try_report(&self, file: std::path::PathBuf) {
+        let callback = servo_base::generic_channel::GenericCallback::new(move |result| {
+            let Ok(result) = result else { return };
+            let result: profile_traits::mem::MemoryReportResult = result;
+            let _ = std::fs::write(&file, serde_json::to_string(&result).unwrap());
+        });
+        self.servo.create_memory_report(callback.unwrap());
+    }
+
+    /// Trial.
+    pub fn try_clear_cache(&self) {
         self.servo.network_manager().clear_cache();
     }
 

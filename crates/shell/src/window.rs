@@ -237,6 +237,7 @@ impl Browser {
             reports: reports.is_some(),
         };
         browser.engine.keep_sites(Some(browser.keeper.store()));
+        hedgewren_engine::trial::listen(Box::new(Waker(proxy.clone())));
         // The first page opens before the window is drawn.
         browser.apply_settings();
         Ok(browser)
@@ -1557,6 +1558,28 @@ impl Browser {
         true
     }
 
+    /// Trial: does what the script that measures asks for.
+    fn try_orders(&mut self) {
+        while let Some(order) = hedgewren_engine::trial::next_order() {
+            let (what, rest) = order.split_once(' ').unwrap_or((&order, ""));
+            match what {
+                "open" => {
+                    self.act(Action::NewTab);
+                    self.go_to(Url::parse(rest).unwrap());
+                }
+                "close" => self.act(Action::CloseTab(self.tabs.front_index())),
+                "report" => self.engine.try_report(rest.into()),
+                "cache" => self.engine.try_clear_cache(),
+                "pressure" => {
+                    hedgewren_engine::trial::pressure();
+                    self.engine.work();
+                }
+                _ => eprintln!("unknown order {order}"),
+            }
+            self.request_redraw();
+        }
+    }
+
     fn zoom(&self, zoom: Zoom) {
         self.with_page(|page| page.set_zoom(next_zoom(page.zoom(), zoom)));
         // The toolbar shows it.
@@ -1670,6 +1693,7 @@ impl ApplicationHandler<Signal> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let Some(browser) = &mut self.browser else { return };
         browser.draw_if_due();
+        browser.try_orders();
         browser.update();
         if browser.tabs.is_empty() && !browser.may_close() {
             // The question needs a tab to be in.
