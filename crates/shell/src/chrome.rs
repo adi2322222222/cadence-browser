@@ -171,6 +171,8 @@ pub struct Chrome {
     questions: Questions,
     /// Where the page goes, in egui's units.
     page_area: Rect,
+    /// Whether the page got a new picture that the window doesn't show yet.
+    pub is_page_new: bool,
     find: FindBar,
     agent: AgentCard,
 }
@@ -250,6 +252,7 @@ impl Default for Chrome {
             questions: Questions { files: Vec::new(), asked: Instant::now() },
             // Until the window is drawn, nobody knows the real place.
             page_area: Rect::from_min_size(Pos2::ZERO, ROUND_SIZE * 5.0),
+            is_page_new: false,
             find: FindBar {
                 is_open: false,
                 text: String::new(),
@@ -548,7 +551,7 @@ impl Chrome {
             root.painter().rect_filled(all, 0.0, ground());
         }
         page.resize(self.page_size(scale));
-        page.paint();
+        self.is_page_new |= page.paint();
         if let Some(copy) = (sources.copy_page)() {
             root.painter().add(egui::PaintCallback {
                 rect: self.page_area,

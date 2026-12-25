@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use std::{fs, process, thread};
 
@@ -15,9 +15,7 @@ use hedgewren_engine::{
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::error::EventLoopError;
-use winit::event::{
-    ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, StartCause, WindowEvent,
-};
+use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Theme, Window, WindowId};
@@ -48,6 +46,15 @@ const ZOOMS: [f32; 15] =
 const MOST_OFFERS: usize = 5;
 /// How long pages may take to end once the window is closed.
 const CLOSING_TIME: Duration = Duration::from_secs(5);
+
+/// How long the pointer rests before egui hears of moves that change nothing. Tips wait for that.
+const REST: Duration = Duration::from_millis(50);
+
+/// The time between two layouts, if no new picture makes the window wait for the screen.
+const PAUSE: Duration = Duration::from_micros(16_600);
+
+/// If this is set, the window writes a line for each layout and each picture. Tests count them.
+const REPORT_DRAWINGS: &str = "HEDGEWREN_REPORT_DRAWINGS";
 
 /// Shows the window until the person closes it. Without a `url` it opens the start page.
 pub fn run(
@@ -126,9 +133,18 @@ pub struct Browser {
     pointer_on_page: bool,
     /// The text field in the page that receives text from an input method.
     text_field: Option<ControlId>,
+    /// When egui wants to lay out the window again.
     next_drawing: Arc<Mutex<Option<Instant>>>,
-    /// Whether the window needs more than the next step of what moves.
+    /// When egui hears of the last moves of the pointer, if they changed nothing.
+    rests: Option<Instant>,
+    /// Not before this time, if the last layout changed nothing.
+    earliest: Option<Instant>,
+    /// Whether the window needs a new layout, and not only the next step of what moves or the next
+    /// picture of the page.
     has_news: Cell<bool>,
+    /// Whether the system was asked for a drawing that didn't come yet.
+    has_asked: Cell<bool>,
+    reports: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -177,6 +193,7 @@ impl Browser {
         let engine = Engine::start(Box::new(Waker(proxy.clone())), folder, rules::rules());
         window.set_visible(true);
         window.request_redraw();
+        let reports = std::env::var_os(REPORT_DRAWINGS).is_some();
         let mut browser = Self {
             tabs: Tabs::new(Tab::default()),
             engine,
@@ -213,7 +230,11 @@ impl Browser {
             pointer_on_page: false,
             text_field: None,
             next_drawing,
+            rests: None,
+            earliest: None,
             has_news: Cell::new(true),
+            has_asked: Cell::new(true),
+            reports,
         };
         browser.engine.keep_sites(Some(browser.keeper.store()));
         // The first page opens before the window is drawn.
@@ -386,8 +407,41 @@ impl Browser {
     pub fn request_redraw(&self) {
         if self.is_visible {
             self.has_news.set(true);
+            self.request_picture();
+        }
+    }
+
+    /// Shows the next step of what moves and the next picture of the page soon. Everything else
+    /// stays as it is, so nobody has to lay it out.
+    fn request_picture(&self) {
+        if self.is_visible {
+            self.has_asked.set(true);
             self.window.request_redraw();
         }
+    }
+
+    fn next_drawing(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.next_drawing.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// When the window is laid out again, if nothing else happens before.
+    fn next_layout(&self) -> Option<Instant> {
+        // If there is news, the window is drawn soon anyway.
+        if !self.is_visible || self.has_news.get() {
+            return None;
+        }
+        let next = self.next_drawing().into_iter().chain(self.rests).min()?;
+        Some(self.earliest.map_or(next, |earliest| next.max(earliest)))
+    }
+
+    /// Asks for the next step of what moves, if it is due. Otherwise, it returns when it is.
+    fn next_step(&self) -> Option<Instant> {
+        let step = self.ui.next_step().filter(|_| self.is_visible)?;
+        if step > Instant::now() {
+            return Some(step);
+        }
+        self.request_picture();
+        None
     }
 
     /// Lets the whole window turn into what it shows next. Call this before the page changes.
@@ -908,6 +962,7 @@ impl Browser {
         // The menus and pickers of a page are for the one who opened them.
         let works_in = self.guests.works_in();
         let mut redraw = false;
+        let mut has_picture = false;
         let mut has_left = false;
         let mut has_new_visit = false;
         let mut picker = None;
@@ -930,7 +985,7 @@ impl Browser {
                 let has_moved = matches!(event, PageEvent::Changed | PageEvent::Loaded);
                 match event {
                     PageEvent::NewFrame => {
-                        redraw |= index == front;
+                        has_picture |= index == front;
                         if index == front
                             && self.is_awake
                             && !self.is_visible
@@ -1075,6 +1130,8 @@ impl Browser {
         }
         if redraw {
             self.request_redraw();
+        } else if has_picture {
+            self.request_picture();
         }
     }
 
@@ -1084,15 +1141,41 @@ impl Browser {
         }
     }
 
+    /// Draws the window whatever it shows now, because the system may have lost some of that.
     fn draw(&mut self) {
-        if !self.has_news.replace(false) {
-            // Only the next step of what moves is due, or Windows lost the picture.
+        self.has_asked.set(false);
+        if !self.has_news.get() {
+            // Only the page or something that moves has a new picture.
+            self.with_page(|page| _ = page.paint());
             self.surface.prepare();
             self.ui.paint_again(&self.window);
-            self.surface.present();
+            self.present();
             return;
         }
-        *self.next_drawing.lock().unwrap_or_else(|error| error.into_inner()) = None;
+        self.ui.lose_picture();
+        self.lay_out();
+    }
+
+    /// Lays out the browser's own parts if that is due. It doesn't ask the system for a drawing,
+    /// because then nobody would know whether the system wants one too.
+    fn lay_out_if_due(&mut self) {
+        if self.next_layout().is_none_or(|time| time > Instant::now()) {
+            return;
+        }
+        if self.has_asked.get() {
+            // One drawing is enough for both.
+            self.has_news.set(true);
+        } else {
+            self.lay_out();
+        }
+    }
+
+    /// Lays out the browser's own parts, and draws the window if it looks different then.
+    fn lay_out(&mut self) {
+        let begins = Instant::now();
+        self.has_news.set(false);
+        self.rests = None;
+        *self.next_drawing() = None;
         let title = self.tabs.front().filter(|tab| tab.page.is_some()).map(Tab::label);
         let title = title.unwrap_or_else(|| hedgewren_core::NAME.to_owned());
         if self.title != title {
@@ -1118,15 +1201,29 @@ impl Browser {
         self.ui.run(&self.window, |root| {
             actions = self.chrome.show(root, &mut self.tabs, &mut self.memory, &sources);
         });
+        if self.reports {
+            eprintln!("hedgewren: layout");
+        }
         self.surface.prepare();
-        self.ui.paint(&self.window, self.page_place());
-        self.surface.present();
+        let is_page_new = std::mem::take(&mut self.chrome.is_page_new);
+        let is_new = self.ui.paint(&self.window, self.page_place(), is_page_new);
+        if is_new {
+            self.present();
+        }
+        self.earliest = (!is_new).then(|| begins + PAUSE);
         // The person may have changed a setting or opened the file with them.
         self.apply_settings();
         for action in actions {
             self.act(action);
         }
         self.update_cursor();
+    }
+
+    fn present(&self) {
+        self.surface.present();
+        if self.reports {
+            eprintln!("hedgewren: picture");
+        }
     }
 
     /// Gives the title bar, which belongs to Windows, the colours of the window. Windows 10 can't
@@ -1166,9 +1263,14 @@ impl Browser {
 
     /// Whether the pointer is over the page and nothing covers it there.
     fn is_over_page(&self) -> bool {
-        let position = self.pointer.to_logical::<f32>(self.window.scale_factor());
-        let position = egui::pos2(position.x, position.y);
+        let position = self.pointer_place();
         !wants_pointer(&self.ui.egui_ctx, &self.chrome, self.tabs.front(), position)
+    }
+
+    /// The pointer's place in the window, in egui's units.
+    fn pointer_place(&self) -> egui::Pos2 {
+        let place = self.pointer.to_logical::<f32>(self.window.scale_factor());
+        egui::pos2(place.x, place.y)
     }
 
     /// The pointer's place in the page, in pixels.
@@ -1237,6 +1339,16 @@ impl Browser {
                     // again for every movement it hears of. If the page changes, it says so.
                     return;
                 }
+                let stays =
+                    !was_on_page && !self.pointer_on_page && self.ui.stays(self.pointer_place());
+                self.ui.pointer_moved(&self.window, event);
+                if stays {
+                    self.rests = Some(Instant::now() + REST);
+                } else {
+                    // Several moves can arrive before the next layout.
+                    *self.next_drawing() = Some(Instant::now());
+                }
+                return;
             }
             WindowEvent::CursorLeft { .. } => {
                 self.pointer_left = true;
@@ -1524,18 +1636,6 @@ impl ApplicationHandler<Signal> for App {
         }
     }
 
-    fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
-        if let (StartCause::ResumeTimeReached { .. }, Some(browser)) = (cause, &self.browser) {
-            let next = *browser.next_drawing.lock().unwrap_or_else(|error| error.into_inner());
-            if next.is_some_and(|time| time <= Instant::now()) {
-                browser.request_redraw();
-            } else {
-                // Only something that moves is due.
-                browser.window.request_redraw();
-            }
-        }
-    }
-
     fn user_event(&mut self, _: &ActiveEventLoop, signal: Signal) {
         let Some(browser) = &mut self.browser else { return };
         if let Signal::ScreenReader(event) = signal {
@@ -1564,6 +1664,7 @@ impl ApplicationHandler<Signal> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let Some(browser) = &mut self.browser else { return };
+        browser.lay_out_if_due();
         browser.update();
         if browser.tabs.is_empty() && !browser.may_close() {
             // The question needs a tab to be in.
@@ -1573,16 +1674,7 @@ impl ApplicationHandler<Signal> for App {
             event_loop.exit();
             return;
         }
-        let next = *browser.next_drawing.lock().unwrap_or_else(|error| error.into_inner());
-        let step = browser.ui.next_step().filter(|_| browser.is_visible);
-        let now = Instant::now();
-        if next.is_some_and(|time| !browser.is_visible || time <= now) {
-            browser.request_redraw();
-        } else if step.is_some_and(|time| time <= now) {
-            browser.window.request_redraw();
-        }
-        let times = next.filter(|_| browser.is_visible).into_iter().chain(step);
-        let later = times.filter(|time| *time > now).min();
+        let later = browser.next_step().into_iter().chain(browser.next_layout()).min();
         event_loop.set_control_flow(later.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 

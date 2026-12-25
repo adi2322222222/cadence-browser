@@ -254,20 +254,21 @@ impl Page {
     }
 
     /// Draws the page, unless its last picture is still good. The window also draws itself when
-    /// only its own buttons change.
-    pub fn paint(&self) {
+    /// only its own buttons change. Returns whether there is a new picture now.
+    pub fn paint(&self) -> bool {
         let has_new_picture = self.listener.has_new_picture.replace(false);
         if !self.is_outdated.replace(false) && !has_new_picture {
-            return;
+            return false;
         }
         if let Err(error) = self.surface.make_current() {
             log::error!("can't draw the page: {error:?}");
             // It has to try again the next time.
             self.is_outdated.set(true);
-            return;
+            return false;
         }
         self.view.paint();
         self.surface.present();
+        true
     }
 
     pub fn size(&self) -> PhysicalSize<u32> {

@@ -37,6 +37,7 @@ mod mode;
 mod motion;
 mod news;
 mod parts;
+mod pointer;
 mod programs;
 mod recent;
 mod rights;

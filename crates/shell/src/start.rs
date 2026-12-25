@@ -147,7 +147,8 @@ impl StartPage {
                 }
             }
             None => {
-                self.put_away();
+                // The settings show the small ones.
+                self.scenery.put_large_away();
                 root.painter().rect_filled(area, 0.0, ground());
             }
         }

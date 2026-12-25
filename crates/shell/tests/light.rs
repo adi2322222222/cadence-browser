@@ -7,13 +7,13 @@
 
 mod common;
 
-use std::env;
+use std::fs::File;
 use std::io::Write;
 use std::net::TcpStream;
 use std::process::{Child, Command};
 use std::sync::{PoisonError, RwLock};
-use std::thread;
 use std::time::{Duration, Instant};
+use std::{env, fs, thread};
 
 #[cfg(windows)]
 use common::powershell;
@@ -42,7 +42,14 @@ const MOVING: &str = "<!DOCTYPE html><title>moving</title><p id=box>box</p><scri
 /// The browser with its window. Dropping it ends all its processes.
 struct Browser {
     program: Child,
-    _temporary: TempDir,
+    temporary: TempDir,
+}
+
+/// How often the window was laid out, and how often it was drawn.
+#[derive(Clone, Copy, Debug)]
+struct Drawings {
+    layouts: usize,
+    pictures: usize,
 }
 
 /// What a browser used since it started, in all its processes.
@@ -67,8 +74,24 @@ impl Browser {
             command.env(name, temporary.path());
         }
         command.env("HEDGEWREN_FOLDER", temporary.path().join("remembered"));
-        let program = command.spawn().unwrap();
-        Some(Self { program, _temporary: temporary })
+        let report = File::create(temporary.path().join("report")).unwrap();
+        let program = command.env("HEDGEWREN_REPORT_DRAWINGS", "1").stderr(report).spawn().unwrap();
+        Some(Self { program, temporary })
+    }
+
+    /// Everything that the window drew while `act` ran.
+    fn drawings(&self, act: impl FnOnce()) -> Drawings {
+        let count = || {
+            let report = fs::read(self.temporary.path().join("report")).unwrap();
+            let report = String::from_utf8_lossy(&report);
+            let count = |what| report.lines().filter(|line| line.trim() == what).count();
+            (count("hedgewren: layout"), count("hedgewren: picture"))
+        };
+        let before = count();
+        act();
+        let after = count();
+        assert!(before.1 > 0, "the window doesn't say what it draws");
+        Drawings { layouts: after.0 - before.0, pictures: after.1 - before.1 }
     }
 
     fn used(&self) -> Used {
@@ -159,11 +182,89 @@ fn a_moving_page_makes_only_pictures_that_someone_can_see() {
     let Some(browser) = Browser::open(Some(&site.address())) else { return };
     thread::sleep(START);
     site.paths();
-    let load = browser.load();
+    let mut load = 0.0;
+    let drawings = browser.drawings(|| load = browser.load());
     let pictures = pictures_per_second(&site);
     println!("moving page: {load:.1} % of a core, {pictures:.0} pictures per second");
     // Without a graphics card, there can be fewer.
     assert!((5.0..65.0).contains(&pictures));
+    println!("moving page: {drawings:?}");
+    // Only the number of its requests changes in the browser's own parts, once a second.
+    assert!(drawings.layouts < 40 && drawings.pictures > drawings.layouts);
+}
+
+/// The row of the first tab in the sidebar.
+const TAB: i32 = 185;
+
+/// egui lays out everything three times for each move that it hears of.
+#[test]
+fn the_window_rests_while_the_pointer_stays_on_one_tab() {
+    let _alone = SCREEN.write().unwrap_or_else(PoisonError::into_inner);
+    let site = Site::new("<!DOCTYPE html><title>moving</title><p>Only the pointer moves.</p>");
+    let Some(browser) = Browser::open(Some(&site.address())) else { return };
+    thread::sleep(START);
+    let Some(move_to) = pointer(browser.program.id()) else { return };
+    move_to(&[(700, 500)]);
+    thread::sleep(Duration::from_secs(1));
+    // After a moment, its tip appears.
+    let arrives = browser.drawings(|| {
+        move_to(&[(60, TAB)]);
+        thread::sleep(Duration::from_secs(2));
+    });
+    let along: Vec<_> = (0..60).map(|step| (60 + step * 2, TAB)).collect();
+    let stays = browser.drawings(|| {
+        move_to(&along);
+        thread::sleep(Duration::from_secs(1));
+    });
+    println!("onto the tab: {arrives:?}, then {} moves on it: {stays:?}", along.len());
+    assert!(arrives.pictures > 0 && arrives.layouts > 0, "the pointer didn't get there");
+    // On a slow computer, the pointer often rests between two moves, and egui hears of it then.
+    assert!(stays.layouts < along.len() && stays.pictures < 10);
+}
+
+/// Returns a function that moves the pointer to places in the window, one after the other.
+#[cfg(not(windows))]
+fn pointer(browser: u32) -> Option<impl Fn(&[(i32, i32)])> {
+    let search = ["search", "--onlyvisible", "--pid", &browser.to_string()];
+    let Ok(found) = Command::new("xdotool").args(search).output() else {
+        println!("not tested, because xdotool isn't there");
+        return None;
+    };
+    let window = String::from_utf8(found.stdout).unwrap().lines().next().unwrap().to_owned();
+    Some(move |places: &[(i32, i32)]| {
+        for (x, y) in places {
+            let place = [x.to_string(), y.to_string()];
+            let mut mover = Command::new("xdotool");
+            let moved = mover.args(["mousemove", "--window", &window]).args(place).status();
+            assert!(moved.unwrap().success());
+            thread::sleep(Duration::from_millis(10));
+        }
+    })
+}
+
+/// Returns a function that moves the pointer to places in the window, one after the other.
+#[cfg(windows)]
+fn pointer(browser: u32) -> Option<impl Fn(&[(i32, i32)])> {
+    let window = main_window(browser);
+    Some(move |places: &[(i32, i32)]| {
+        let places: Vec<_> = places.iter().map(|(x, y)| format!("@({x}, {y})")).collect();
+        powershell(&format!(
+            "Add-Type -Namespace Native -Name Pointer -MemberDefinition '
+                 public struct Place {{ public int X; public int Y; }}
+                 [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y);
+                 [DllImport(\"user32.dll\")]
+                 public static extern bool ClientToScreen(IntPtr window, ref Place place);'
+             $corner = New-Object Native.Pointer+Place
+             [void][Native.Pointer]::ClientToScreen([IntPtr]{window}, [ref]$corner)
+             foreach ($to in @({}, $null)) {{
+                 if ($null -eq $to) {{ continue }}
+                 $moved = [Native.Pointer]::SetCursorPos($corner.X + $to[0], $corner.Y + $to[1])
+                 if (-not $moved) {{ throw 'no pointer' }}
+                 [Threading.Thread]::Sleep(10)
+             }}",
+            places.join(", ")
+        ));
+    })
 }
 
 #[cfg(windows)]

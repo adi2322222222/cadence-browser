@@ -1,13 +1,16 @@
 //! Draws the browser's own parts, and lets them move when they answer someone.
 //!
 //! This is what `egui_glow::EguiGlow` does, but it still knows its last picture. So a movement needs
-//! no memory while nothing moves, and its steps need no new layout.
+//! no memory while nothing moves, and its steps need no new layout. And if everything still looks the
+//! same after a layout, the window stays as it is.
 
 use std::sync::Arc;
 use std::time::Instant;
 
+use egui::epaint::Primitive;
 use egui::{
-    ClippedPrimitive, Context, FullOutput, Rect, TexturesDelta, Ui, ViewportId, ViewportInfo,
+    ClippedPrimitive, Context, Event, FullOutput, Pos2, Rect, TexturesDelta, Ui, ViewportId,
+    ViewportInfo,
 };
 use egui_glow::{Painter, glow};
 use winit::event::WindowEvent;
@@ -16,6 +19,7 @@ use winit::window::Window;
 
 use crate::dissolve::Dissolve;
 use crate::motion::Motion;
+use crate::pointer::Pointer;
 
 pub struct Canvas {
     pub egui_ctx: Context,
@@ -27,6 +31,9 @@ pub struct Canvas {
     /// What is in the window now, without what moves over it.
     picture: Vec<ClippedPrimitive>,
     scale: f32,
+    /// Whether the window shows exactly that. It doesn't if something moves over it.
+    is_shown: bool,
+    pointer: Pointer,
     /// What the next picture is made of.
     output: Option<(Vec<egui::epaint::ClippedShape>, f32)>,
     textures: TexturesDelta,
@@ -59,6 +66,8 @@ impl Canvas {
             dissolve: Dissolve::new(gl),
             picture: Vec::new(),
             scale: 1.0,
+            is_shown: false,
+            pointer: Pointer::default(),
             output: None,
             textures: TexturesDelta::default(),
             caret: None,
@@ -75,10 +84,20 @@ impl Canvas {
         self.egui_winit.on_window_event(window, event)
     }
 
+    /// Tells egui about a move of the pointer. It hears only of the last one in a row, because
+    /// some mice send a thousand each second.
+    pub fn pointer_moved(&mut self, window: &Window, event: &WindowEvent) {
+        let _ = self.on_window_event(window, event);
+        let events = &mut self.egui_winit.egui_input_mut().events;
+        if let [.., Event::PointerMoved(_), Event::PointerMoved(_)] = events[..] {
+            events.swap_remove(events.len() - 2);
+        }
+    }
+
     /// Lays everything out. [`Self::paint`] shows it.
     pub fn run(&mut self, window: &Window, show: impl FnMut(&mut Ui)) {
         let input = self.egui_winit.take_egui_input(window);
-        let output = self.egui_ctx.run_ui(input, show);
+        let output = self.pointer.run(&self.egui_ctx, input, show);
         let FullOutput {
             platform_output,
             textures_delta,
@@ -103,28 +122,48 @@ impl Canvas {
         self.textures.append(textures_delta);
     }
 
-    /// Draws what [`Self::run`] laid out. `page` is where the page is, if there is one.
-    pub fn paint(&mut self, window: &Window, page: Option<Rect>) {
+    /// Whether the window looks the same if the pointer goes to `pos`, so that nobody has to lay it
+    /// out for that.
+    pub fn stays(&self, pos: Pos2) -> bool {
+        self.pointer.stays(&self.egui_ctx, pos)
+    }
+
+    /// The window lost its picture, or has another size.
+    pub fn lose_picture(&mut self) {
+        self.is_shown = false;
+    }
+
+    /// Draws what [`Self::run`] laid out, unless it is what the window shows already. Returns whether
+    /// it drew something. `page` is where the page is, if there is one, and `is_page_new` says
+    /// whether it looks different.
+    pub fn paint(&mut self, window: &Window, page: Option<Rect>, is_page_new: bool) -> bool {
         if self.motion.watch(&self.egui_ctx, self.caret, page) {
             self.keep(window);
         }
+        self.is_shown &= !is_page_new && self.textures.set.is_empty();
         for (id, changes) in self.textures.set.drain() {
             for change in changes {
                 self.painter.set_texture(id, &change);
             }
         }
         if let Some((shapes, scale)) = self.output.take() {
-            self.picture = self.egui_ctx.tessellate(shapes, scale);
+            let before =
+                std::mem::replace(&mut self.picture, self.egui_ctx.tessellate(shapes, scale));
+            self.is_shown &= self.scale == scale && looks_same(&before, &self.picture);
             self.scale = scale;
         }
-        self.draw(window, true);
+        let draws = !self.is_shown || self.motion.is_moving();
+        if draws {
+            self.draw(window, true);
+        }
         for id in self.textures.free.drain() {
             self.painter.free_texture(id);
         }
         self.is_kept = false;
+        draws
     }
 
-    /// Draws the same once more, with the next step of what moves.
+    /// Draws the same once more, with the next step of what moves and the next picture of the page.
     pub fn paint_again(&mut self, window: &Window) {
         self.draw(window, true);
     }
@@ -135,6 +174,7 @@ impl Canvas {
         self.painter.paint_primitives(size, self.scale, &self.picture);
         self.last_step = Instant::now();
         let steps = self.motion.steps(self.last_step, begins);
+        self.is_shown = steps.is_empty() || self.dissolve.is_none();
         let Some(dissolve) = &mut self.dissolve else { return self.motion.stop() };
         if steps.is_empty() {
             dissolve.forget();
@@ -150,6 +190,7 @@ impl Canvas {
             return;
         }
         self.draw(window, false);
+        self.lose_picture();
         if let Some(dissolve) = &mut self.dissolve {
             dissolve.keep(window.inner_size().into());
         }
@@ -167,4 +208,19 @@ impl Canvas {
         }
         self.painter.destroy();
     }
+}
+
+/// Whether two pictures of the window look the same, apart from the page in them.
+pub fn looks_same(one: &[ClippedPrimitive], other: &[ClippedPrimitive]) -> bool {
+    one.len() == other.len()
+        && one.iter().zip(other).all(|(one, other)| {
+            one.clip_rect == other.clip_rect
+                && match (&one.primitive, &other.primitive) {
+                    (Primitive::Mesh(one), Primitive::Mesh(other)) => one == other,
+                    (Primitive::Callback(one), Primitive::Callback(other)) => {
+                        one.rect == other.rect
+                    }
+                    _ => false,
+                }
+        })
 }
