@@ -5,8 +5,8 @@
 //! they sit still and need nothing.
 
 use egui::{
-    Color32, ColorImage, Context, Id, Painter, Pos2, Rect, Response, Sense, TextureHandle,
-    TextureOptions, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    Color32, ColorImage, Context, Id, Painter, Pos2, Rect, RectAlign, Response, Sense,
+    TextureHandle, TextureOptions, Tooltip, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use crate::dots;
@@ -53,6 +53,9 @@ const SLOW: usize = 2;
 
 /// The part of the left bird at rest that answers the pointer, seen from where it stands, in units.
 const BODY: Rect = Rect::from_min_max(pos2(-74.0, -98.0), pos2(46.0, 4.0));
+/// The names of the bluebird and the blue tit.
+pub const NAMES: [&str; 2] = ["Rusty", "Dot"];
+const KINDS: [&str; 2] = ["bluebird", "blue tit"];
 /// How far from the end of the address a bird stands.
 pub const EDGE: f32 = 16.0;
 /// How much room it needs between the end of the address and the name, above the address, and to
@@ -178,10 +181,15 @@ impl Bird {
 
     fn show(&mut self, ui: &Ui, stage: &Stage, number: usize, ticks: usize) -> Response {
         let place = stage.places[number];
-        let name = ["Bluebird", "Blue tit"][number];
+        let (name, kind) = (NAMES[number], KINDS[number]);
         // It isn't one of the stops of the Tab key, because nobody needs it.
         let response = ui.interact(body(place, number), Id::new(name), Sense::CLICK);
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Image, true, name));
+        let about = format!("{name} the {kind}");
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Image, true, &about));
+        // Above the bird, because the address is below it.
+        let mut tip = Tooltip::for_enabled(&response);
+        tip.popup = tip.popup.align(RectAlign::TOP);
+        tip.show(|ui| ui.label(&about));
         let wish = wish(stage, &response);
         if stage.is_still {
             (self.act, self.pose, self.level) = (Act::Rests, wish, wish.most());

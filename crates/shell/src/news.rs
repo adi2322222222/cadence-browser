@@ -29,7 +29,7 @@ pub const VERSIONS: &[Version] = &[
         number: "0.0.7",
         changes: &[Change {
             icon: dots::NOTE,
-            what: "A bluebird and a blue tit",
+            what: "Rusty the bluebird and Dot the blue tit",
             how: "They fly in when you open the start page, and look at what you type. Click on \
                   one, and it sings. Click again for a trick.",
             offers_look: true,

@@ -149,7 +149,7 @@ The app icon is a wren in a hedge, from [`tools/icon`](../tools/icon). It has th
 
 ## The birds
 
-A bluebird and a blue tit live on the start page. They stand on the two ends of the address and look at the name between them. If the search bar is in the sidebar, they stand on the lower edge of the page.
+Rusty the bluebird and Dot the blue tit live on the start page. They stand on the two ends of the address and look at the name between them. If the search bar is in the sidebar, they stand on the lower edge of the page.
 
 They have natural colours, which are the same in every set of inks, because someone should know them again. Each family of feathers has five inks from dark to light, and a line in the darkest ink goes around the whole bird, so that it stands out on every picture. Their dots are 2 units wide, like all others.
 
@@ -159,9 +159,9 @@ Like everything else, they only answer someone, and then they sit still:
 | --- | --- |
 | Opens the start page | They fly in from both sides and land, within a good second. |
 | Types an address | They look down at it, and with each letter one of them tilts its head. |
-| Points at one | It crouches with its tail up. |
+| Points at one | It crouches with its tail up. A tip above it says its name. |
 | Clicks on one | It sings, and notes rise from its beak. |
-| Clicks on it again | The bluebird spins around in the air, and the blue tit turns a somersault. |
+| Clicks on it again | Rusty spins around in the air, and Dot turns a somersault. |
 
 Nobody has to wait for them, and they never cover the name or something to press. If there is no room beside the name, they stay away. Someone can keep only one of them or none, in Customise and in Settings, under Look. If nothing may move, they sit there from the beginning.
 
