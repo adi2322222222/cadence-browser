@@ -605,6 +605,21 @@ impl Chrome {
 }
 
 impl AddressField {
+    /// How many letters someone typed so far.
+    pub fn letters(&self) -> usize {
+        self.text.chars().count()
+    }
+
+    /// Lets someone go on typing after they clicked on something else. Call it in the same drawing.
+    pub fn keep_keyboard(&self, ui: &Ui) {
+        let id = Id::new("address");
+        ui.memory_mut(|memory| {
+            if memory.had_focus_last_frame(id) {
+                memory.request_focus(id);
+            }
+        });
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,

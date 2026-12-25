@@ -6,7 +6,11 @@ use std::path::Path;
 
 /// What nobody may write, and the files that decide it.
 const RULES: &[(&str, &[&str], &str)] = &[
-    ("Color32::from_", &["inks.rs", "icon.rs", "scenery.rs"], "take a colour from `look.rs`"),
+    (
+        "Color32::from_",
+        &["birds.rs", "inks.rs", "icon.rs", "scenery.rs"],
+        "take a colour from `look.rs`",
+    ),
     ("Color32::BLACK", &["inks.rs"], "take a colour from `look.rs`"),
     ("Color32::GRAY", &[], "take a colour from `look.rs`"),
     ("Color32::RED", &[], "take a colour from `look.rs`"),

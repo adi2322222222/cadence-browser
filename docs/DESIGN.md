@@ -8,8 +8,8 @@ If you add something, put it together from [`parts.rs`](../crates/shell/src/part
 
 1. **The picture and the window share their inks.** When the picture changes, the window goes with it.
 2. **Everything is made of dots that are 2 units wide.** Icons, corners, lines and the big letters all use the same dot, on every screen.
-3. **The accent means "blocked".** It is the only warm colour in the window, so use it for nothing else, not even for a mistake or a warning.
-4. **Only the picture is loud.** Everything else is flat and calm. There are no shadows, gradients or see-through layers.
+3. **The accent means "blocked".** It is the only warm colour in the window, apart from the [birds](#the-birds), so use it for nothing else, not even for a mistake or a warning.
+4. **Only the picture is loud**, and the birds that sit in it. Everything else is flat and calm. There are no shadows, gradients or see-through layers.
 5. **Nothing moves by itself.** That would take processor time, and it draws the eye away from the page. What moves is an answer to a person, it is made of dots, and it is over in a moment. See [Movement](#movement).
 
 ## Colours
@@ -102,7 +102,7 @@ From top to bottom, and each thing is in only one of these places:
 5. **What someone keeps**, on sheets of paper with a folded corner: one for the bookmarks, and one for each folio. They are at the bottom and grow upwards. A closed folio shows the icons of its first four pages, and has the edges of more sheets below it if there are more pages. While a bookmark is open, its row is also the row of its tab.
 6. **New tab**, the downloads, the history and the settings.
 
-The wren of the app icon sits on the row of the page in front. The start page is no tab, so there it sits on "New tab". It is the only one in the window, and it never moves by itself.
+The wren of the app icon sits on the row of the page in front. The start page is no tab, so there it sits on "New tab". It is the only wren in the window, and it never moves by itself.
 
 An icon looks the way its website drew it. If it can't be seen on the ground, such as a black one at night, it gets a tile in ink behind it. A website without an icon gets the first letter of its name.
 
@@ -118,7 +118,7 @@ The card goes away half a minute after the last step. The accent isn't in it, be
 
 ## Movement
 
-Whatever someone does, the window answers in dots: the old picture turns into the new one, dot by dot, beginning at the pointer. The dots are 2 units wide and turn over in the order that the pictures are printed in. This is the only movement there is. Nothing slides, grows, bounces or fades.
+Whatever someone does, the window answers in dots: the old picture turns into the new one, dot by dot, beginning at the pointer. The dots are 2 units wide and turn over in the order that the pictures are printed in. This is the only movement there is, apart from the [birds](#the-birds). Nothing slides, grows, bounces or fades.
 
 | What someone does | What turns over | How long |
 | --- | --- | --- |
@@ -146,6 +146,26 @@ Only the parts of the window that look different are drawn again, because withou
 The pictures show famous places and fish. They are drawn in [`tools/scenes`](../tools/scenes) as 3D scenes with light, shadow and water, and then printed in the 12 inks of a set, with 640 by 400 dots. A photo can be a model for one, but is never used itself. The upper middle stays calm, because the name and the address are there. The views in the sidebar are parts of the same pictures, with fewer dots, from `strips.py`.
 
 The app icon is a wren in a hedge, from [`tools/icon`](../tools/icon). It has the same dots and inks.
+
+## The birds
+
+A bluebird and a blue tit live on the start page. They stand on the two ends of the address and look at the name between them. If the search bar is in the sidebar, they stand on the lower edge of the page.
+
+They have natural colours, which are the same in every set of inks, because someone should know them again. Each family of feathers has five inks from dark to light, and a line in the darkest ink goes around the whole bird, so that it stands out on every picture. Their dots are 2 units wide, like all others.
+
+Like everything else, they only answer someone, and then they sit still:
+
+| What someone does | What the birds do |
+| --- | --- |
+| Opens the start page | They fly in from both sides and land, within a good second. |
+| Types an address | They look down at it, and with each letter one of them tilts its head. |
+| Points at one | It crouches with its tail up. |
+| Clicks on one | It sings, and notes rise from its beak. |
+| Clicks on it again | The bluebird spins around in the air, and the blue tit turns a somersault. |
+
+Nobody has to wait for them, and they never cover the name or something to press. If there is no room beside the name, they stay away. Someone can keep only one of them or none, in Customise and in Settings, under Look. If nothing may move, they sit there from the beginning.
+
+[`birds.rs`](../crates/shell/src/birds.rs) decides what they do. Their pictures come from [`tools/birds`](../tools/birds), where both are one 3D model with different feathers. A new movement is a new row of poses in `poses.rs` there.
 
 ## Words
 

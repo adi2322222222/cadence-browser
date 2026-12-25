@@ -93,6 +93,7 @@ pub struct Look {
     pub inks: Option<Inks>,
     pub light: Light,
     pub title: Title,
+    pub birds: Flock,
     pub bar: Bar,
     pub side: Side,
     /// Whether the sidebar leaves out its picture.
@@ -130,6 +131,28 @@ pub enum Title {
     Name,
     Time,
     Nothing,
+}
+
+/// Which birds sit on the start page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Flock {
+    #[default]
+    Both,
+    Bluebird,
+    BlueTit,
+    Nobody,
+}
+
+impl Flock {
+    /// Whether the bluebird is there, which is the first one, or the blue tit.
+    pub fn has(self, number: usize) -> bool {
+        match self {
+            Self::Both => true,
+            Self::Bluebird => number == 0,
+            Self::BlueTit => number == 1,
+            Self::Nobody => false,
+        }
+    }
 }
 
 /// Where the address of a page is, which is also where someone searches.

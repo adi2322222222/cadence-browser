@@ -94,6 +94,9 @@ pub const WREN: Icon = &[
     ".......#", "..##..##", ".#.#..##", "####.###", ".#######", ".######.", "..####..", "..#..#..",
 ];
 
+/// What a bird sings.
+pub const NOTE: Icon = &["..##..", "..#.#.", "..#..#", "..#...", "###...", "###..."];
+
 /// The size of a dot in pixels. All dots have the same size on every screen.
 pub fn dot(scale: f32) -> f32 {
     (DOT * scale).round().max(1.0)
@@ -361,6 +364,7 @@ mod tests {
             DISSOLVE,
             ROBOT,
             WREN,
+            NOTE,
         ] {
             assert!(icon.iter().all(|row| row.len() == icon[0].len()), "{icon:?}");
         }

@@ -26,6 +26,16 @@ struct Change {
 /// nobody can forget to say what is new.
 pub const VERSIONS: &[Version] = &[
     Version {
+        number: "0.0.7",
+        changes: &[Change {
+            icon: dots::NOTE,
+            what: "A bluebird and a blue tit",
+            how: "They fly in when you open the start page, and look at what you type. Click on \
+                  one, and it sings. Click again for a trick.",
+            offers_look: true,
+        }],
+    },
+    Version {
         number: "0.0.6",
         changes: &[Change {
             icon: dots::DISSOLVE,

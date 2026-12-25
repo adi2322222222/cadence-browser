@@ -932,8 +932,7 @@ impl Browser {
 
     /// Lets nothing move if the person wants that, here or in Windows.
     fn set_still(&mut self) {
-        let is_still = self.memory.contents().look.is_still || motion::is_unwanted();
-        self.ui.motion.set_still(is_still);
+        self.ui.motion.set_still(motion::is_still(&self.memory.contents().look));
     }
 
     /// Goes back, forward or reloads, whether the tab shows a page or a message about it.

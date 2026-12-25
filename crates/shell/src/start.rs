@@ -5,12 +5,13 @@ use std::time::Duration;
 
 use egui::layers::ShapeIdx;
 use egui::{
-    Align, CentralPanel, Context, Frame, Id, Layout, Margin, Painter, Panel, Rect, RichText,
-    ScrollArea, Ui, vec2,
+    Align, CentralPanel, Context, Frame, Id, Layout, Margin, Painter, Panel, Pos2, Rect, RichText,
+    ScrollArea, TextStyle, TextWrapMode, Ui, WidgetText, pos2, vec2,
 };
 use hedgewren_vault::Error;
 use zeroize::Zeroizing;
 
+use crate::birds::{self, Birds, Stage};
 use crate::chrome::{Action, AddressField, Sources, Spot};
 use crate::customise;
 use crate::dots;
@@ -18,7 +19,8 @@ use crate::downloads_page;
 use crate::history_page::HistoryPage;
 use crate::keeper::Keeper;
 use crate::look::{self, LARGE, ground, ink};
-use crate::memory::{Light, Look, Memory, Title};
+use crate::memory::{Flock, Light, Look, Memory, Title};
+use crate::motion;
 use crate::news::{self, Version};
 use crate::parts::{chip, forget_typing, note, secret, side_panel};
 use crate::scenery::{SCENES, Scenery};
@@ -39,6 +41,12 @@ pub struct StartPage {
     /// Whether the lower edge has two rows, because the window is narrow.
     has_two_rows: bool,
     scenery: Scenery,
+    birds: Birds,
+    /// Where the birds stand if the address isn't here: the left end and the right end of the
+    /// lower edge.
+    ledge: Option<[Pos2; 2]>,
+    /// Everything that the picture is behind, apart from the sidebar.
+    area: Option<Rect>,
     passphrase: Zeroizing<String>,
     is_wrong: bool,
     /// Whether the passphrase had the keyboard already.
@@ -99,6 +107,7 @@ impl StartPage {
     /// Called when the window shows something else.
     pub fn put_away(&mut self) {
         self.scenery.put_away();
+        self.birds.put_away();
     }
 
     pub fn has_scene(&self) -> bool {
@@ -121,6 +130,7 @@ impl StartPage {
     /// is the top of the sidebar. `back` is the place for it below what is already drawn.
     pub fn show_scene(&mut self, root: &Ui, back: ShapeIdx, strip: Option<Rect>, memory: &Memory) {
         let area = root.available_rect_before_wrap();
+        self.area = Some(area);
         match self.scene(memory).filter(|_| self.is_start(memory)) {
             Some(scene) => {
                 let all = strip.map_or(area, |strip| area.union(strip));
@@ -230,6 +240,9 @@ impl StartPage {
         letters: &mut look::MoreLetters,
         actions: &mut Vec<Action>,
     ) {
+        if !self.is_start(memory) || !memory.is_open() {
+            self.birds.put_away();
+        }
         match &mut self.front {
             Front::Downloads => {
                 if downloads_page::show(root, sources.downloads, letters, actions) {
@@ -266,7 +279,7 @@ impl StartPage {
         });
     }
 
-    /// The name, the address, and at most one line about what was blocked.
+    /// The name with the birds beside it, the address, and at most one line about what was blocked.
     fn start(
         &mut self,
         ui: &mut Ui,
@@ -278,24 +291,42 @@ impl StartPage {
     ) {
         // The upper part of every scene is calm.
         ui.add_space((ui.available_height() * 0.03).max(4.0));
-        let width = FIELD_WIDTH.min(ui.available_width() - 48.0);
+        let look = &memory.contents().look;
+        let has_birds = memory.is_open() && look.birds != Flock::Nobody;
+        let title = match look.title {
+            Title::Name => Some(hedgewren_core::NAME.to_owned()),
+            Title::Time => Some(time(ui)),
+            Title::Nothing => None,
+        };
+        let title = title.map(|title| look::title(title, 2.0));
+        let mut width = FIELD_WIDTH;
+        if let Some(title) = title.clone().filter(|_| has_birds) {
+            // The name of the test version is so long that the birds would stand on it.
+            let title = WidgetText::from(title).into_galley(
+                ui,
+                Some(TextWrapMode::Extend),
+                f32::INFINITY,
+                TextStyle::Body,
+            );
+            width = width.max(title.size().x + 2.0 * birds::REACH);
+        }
+        let width = width.min(ui.available_width() - 48.0);
         let side = (ui.available_width() - width) / 2.0;
+        let (mut name, mut field) = (None, None);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(side);
             ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
-                let title = match memory.contents().look.title {
-                    Title::Name => Some(hedgewren_core::NAME.to_owned()),
-                    Title::Time => Some(time(ui)),
-                    Title::Nothing => None,
-                };
                 if let Some(title) = title {
                     let color = self.scenery.title().unwrap_or(ink());
-                    ui.label(look::title(title, 2.0).color(color));
+                    name = Some(ui.label(title.color(color)).rect);
                     ui.add_space(4.0);
+                } else if has_birds && !address.is_in_sidebar {
+                    ui.add_space(birds::HEIGHT);
                 }
                 if !address.is_in_sidebar {
+                    field = Some(ui.available_rect_before_wrap());
                     address.show(ui, Spot::StartPage, memory, sources, letters, actions);
                 }
                 if let Some(blocked) = blocked(sources.session) {
@@ -322,6 +353,32 @@ impl StartPage {
                 }
             });
         });
+        // They stand on the address, unless they would cover the name.
+        let places = field.map_or(self.ledge, |field| {
+            // The name can be a little off its place, because it starts at a whole pixel.
+            let reach = birds::REACH - 2.0;
+            let has_room = name.is_none_or(|name| name.left() - field.left() >= reach);
+            let ends = [field.left() + birds::EDGE, field.right() - birds::EDGE];
+            has_room.then(|| ends.map(|x| pos2(x, field.top())))
+        });
+        match places.zip(self.area).filter(|_| has_birds) {
+            Some((places, area)) => {
+                let look = &memory.contents().look;
+                let stage = Stage {
+                    // They come from beside the part that scrolls.
+                    painter: &Painter::new(ui.ctx().clone(), ui.layer_id(), area),
+                    places,
+                    flock: look.birds,
+                    letters: address.letters(),
+                    ink: self.scenery.title().unwrap_or(ink()),
+                    is_still: motion::is_still(look),
+                };
+                if self.birds.show(ui, &stage) {
+                    address.keep_keyboard(ui);
+                }
+            }
+            None => self.birds.put_away(),
+        }
     }
 
     /// A warning that stays until someone outside has checked the browser, and what can be changed.
@@ -336,19 +393,24 @@ impl StartPage {
                 // The panel only knows how high it has to be after it was drawn once.
                 ui.ctx().request_discard("the lower edge has another height");
             }
-            if has_two_rows {
-                ui.vertical_centered(|ui| note(ui, |ui| ui.label(warning)));
+            let row = if has_two_rows {
+                let row = ui.vertical_centered(|ui| note(ui, |ui| ui.label(warning)));
                 ui.horizontal(|ui| {
                     let layout = Layout::right_to_left(Align::Center);
                     ui.with_layout(layout, |ui| self.choices(ui, memory));
                 });
+                row.response.rect
             } else {
-                ui.horizontal(|ui| {
+                let row = ui.horizontal(|ui| {
                     note(ui, |ui| ui.label(warning));
                     let layout = Layout::right_to_left(Align::Center);
                     ui.with_layout(layout, |ui| self.choices(ui, memory));
                 });
-            }
+                row.response.rect
+            };
+            let ends = [row.left() + birds::HALF, row.right() - birds::HALF];
+            let has_room = ends[1] - ends[0] > 2.0 * birds::HALF;
+            self.ledge = has_room.then(|| ends.map(|x| pos2(x, row.top())));
         });
     }
 

@@ -11,6 +11,7 @@
 mod agent;
 mod agent_card;
 mod agent_page;
+mod birds;
 mod bridge;
 mod canvas;
 mod changes;
