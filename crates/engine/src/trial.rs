@@ -34,7 +34,7 @@ pub fn next_order() -> Option<String> {
 }
 
 pub fn pressure() {
-    servo_paint::TRY_PRESSURE.store(true, std::sync::atomic::Ordering::Relaxed);
+    paint::TRY_PRESSURE.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// What the allocator holds, in bytes.
