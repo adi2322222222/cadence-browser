@@ -1,6 +1,6 @@
 # Changes we carry on top of Servo
 
-Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Delete an entry as soon as Servo ships the same fix.
+Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0, and number 11 is the one exception. Delete an entry as soon as Servo ships the same fix.
 
 The numbers are the ones in the plan. Servo doesn't accept AI-written code, so never send any of these upstream.
 
@@ -139,6 +139,14 @@ If Servo no longer compiles against the new source, the engine's interface chang
   The files of a website also go when no tab has shown it for ten minutes. The window decides that in `crates/shell/src/tidy.rs`.
 - **Delete it when:** Servo keeps the cache separate and limits its size.
 
+## 11. The picture sheets shrink after a tab closes
+
+- **Where:** `third_party/servo-paint`, a copy of the published `servo-paint` 0.9.0: `renew_sheets` in `lib.rs` and `painter.rs`, and its call in `paint.rs`. Changed places are marked "Hedgewren patch 11". The window decides when, in `crates/shell/src/tidy.rs`.
+- **Why:** the engine keeps small pictures, letters and shadows of all tabs in big sheets. The sheets grow with every page and stay that big until the last tab closes. On Windows, the browser had 348 MB after five real websites were closed and a small page was left, and 252 MB with this patch. If a big page is left, it is only about 15 MB.
+- **What changed:** Servo has no way to tell WebRender that memory is short. Now the browser can. WebRender then empties the sheets, and the page in front draws itself again at once. The browser waits until WebRender has the new picture, usually a few milliseconds and about 50 on a page full of large text. Without that, a page that moves could go blank for a moment.
+- **Tests:** `crates/engine/tests/sheets.rs` looks for a blank picture, and fails without the waiting. `picture_sheets_shrink_after_a_tab_closes` in `crates/shell/tests/agent.rs` measures the memory of the browser.
+- **Delete it when:** Servo lets its host do this.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
@@ -147,10 +155,10 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4, 8, 9 and 10 to a new Servo release
+### How to move patches 2, 3, 4, 8, 9, 10 and 11 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`.
-2. Replace both folders with the new published source, without the tests and dev-dependencies, and commit that alone.
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, the commit is "Copy servo-paint 0.9.0 into the project".
+2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 
 Look closely at new messages in `CoreResourceMsg`, `WebStorageThreadMsg` and `ScriptToConstellationMessage`. The gate refuses every network message that it doesn't know. `may_order` in `page_orders.rs` has to know every page, frame and website that a message names.

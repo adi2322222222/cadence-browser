@@ -84,5 +84,9 @@ harness = false
 name = "files"
 harness = false
 
+[[test]]
+name = "sheets"
+harness = false
+
 [lints]
 workspace = true

@@ -786,3 +786,38 @@ fn crashed_pages_give_their_memory_back() {
     println!("{SITES} crashed tabs: from {before} to {open} MB, and then {after} MB");
     assert!(after < before + 100);
 }
+
+/// The engine keeps small pictures, letters and shadows of all pages in big sheets. They stayed as
+/// big as they were for as long as any tab was open.
+#[test]
+fn picture_sheets_shrink_after_a_tab_closes() {
+    let html = "<style>div {
+            display: inline-block; width: 280px; height: 160px; margin: 3px; opacity: 0.8;
+            background: linear-gradient(red, blue); box-shadow: 0 0 40px 10px green;
+        }</style><script>
+        for (let number = 0; number < 40; number++) {
+            const box = document.createElement('div');
+            box.style.filter = `blur(${number / 3}px)`;
+            box.style.transform = `rotate(${number / 5}deg)`;
+            document.body.append(box);
+        }
+        </script>";
+    let gallery = Site::new(format!("<body>{html}"));
+    let start = Site::new(format!("<a href='{}' target=_blank>Next</a>", gallery.address()));
+    let mut agent = agent!(&json!({}), None);
+    let small = agent.open(&start.address());
+    thread::sleep(Duration::from_secs(3));
+    let before = megabytes(&agent);
+    let next = json!({ "ref": small.reference("Next"), "tab": small.tab() });
+    let opened = agent.call("click", next);
+    assert!(!opened.failed, "{}", opened.text);
+    thread::sleep(Duration::from_secs(5));
+    let open = megabytes(&agent);
+    let closed = agent.call("close_tab", json!({ "tab": opened.tab() }));
+    assert!(!closed.failed, "{}", closed.text);
+    thread::sleep(Duration::from_secs(6));
+    let after = megabytes(&agent);
+    println!("picture sheets: from {before} to {open} MB, and then {after} MB");
+    assert!(open > before + 80, "the page needs too little for this test");
+    assert!(after < before + 50);
+}
