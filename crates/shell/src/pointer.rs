@@ -76,7 +76,7 @@ mod tests {
     use hedgewren_engine::EventLoopWaker;
 
     use super::*;
-    use crate::canvas::looks_same;
+    use crate::changes::looks_same;
     use crate::chrome::{Chrome, Sources};
     use crate::downloads::Downloads;
     use crate::guest::Sight;
@@ -143,13 +143,18 @@ mod tests {
                 for _ in 0..if step % 25 == 5 { 60 } else { 3 } {
                     self.draw(Vec::new());
                 }
-                let before = self.draw(Vec::new());
+                let mut before = self.draw(Vec::new());
                 let says = self.pointer.stays(&self.ctx, place);
                 stays += usize::from(says);
                 let moved = vec![Event::PointerMoved(place)];
                 for after in [self.draw(moved), self.draw(Vec::new()), self.draw(Vec::new())] {
                     let is_same = looks_same(&before.0, &after.0) && before.1 == after.1;
                     assert!(is_same || !says, "from {from} to {place}, the window changes");
+                    if !is_same {
+                        // Only a part of the window is drawn then.
+                        crate::changes::tests::check(&before.0, &after.0, WINDOW, 3);
+                        before = after;
+                    }
                 }
             }
             stays as f64 / STEPS as f64

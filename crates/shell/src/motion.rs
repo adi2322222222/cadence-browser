@@ -38,6 +38,27 @@ pub struct Step {
     pub part: f32,
 }
 
+impl Step {
+    /// Everything that it can draw on.
+    pub fn parts(&self) -> [Rect; 4] {
+        around(self.area, self.spared)
+    }
+}
+
+/// What is left of an area above, below, left and right of the part that stays out of it.
+fn around(area: Rect, spared: Option<Rect>) -> [Rect; 4] {
+    let Some(spared) = spared.map(|spared| spared.intersect(area)).filter(Rect::is_positive) else {
+        return [area, Rect::NOTHING, Rect::NOTHING, Rect::NOTHING];
+    };
+    let middle = area.with_min_y(spared.top()).with_max_y(spared.bottom());
+    [
+        area.with_max_y(spared.top()),
+        area.with_min_y(spared.bottom()),
+        middle.with_max_x(spared.left()),
+        middle.with_min_x(spared.right()),
+    ]
+}
+
 #[derive(Debug)]
 struct Move {
     area: Rect,
@@ -108,6 +129,11 @@ impl Motion {
 
     pub fn is_moving(&self) -> bool {
         !self.moves.is_empty()
+    }
+
+    /// Every part of the window that something moves in.
+    pub fn parts(&self) -> impl Iterator<Item = Rect> {
+        self.moves.iter().flat_map(|part| around(part.area, part.spared))
     }
 
     /// When the next picture is due.

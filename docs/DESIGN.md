@@ -139,6 +139,8 @@ New parts don't have to do anything for this. [`motion.rs`](../crates/shell/src/
 
 While the pointer stays on the same button, or where there is none, the window isn't laid out again. [`pointer.rs`](../crates/shell/src/pointer.rs) decides that from the widgets under the pointer. So nothing may look different because of the exact place of the pointer, unless someone holds a mouse button down.
 
+Only the parts of the window that look different are drawn again, because without a graphics card the processor has to paint every pixel. [`changes.rs`](../crates/shell/src/changes.rs) compares what the window is made of before and after. So everything has to lie on a ground that nobody can see through, or what was there before would stay.
+
 ## Pictures
 
 The pictures show famous places and fish. They are drawn in [`tools/scenes`](../tools/scenes) as 3D scenes with light, shadow and water, and then printed in the 12 inks of a set, with 640 by 400 dots. A photo can be a model for one, but is never used itself. The upper middle stays calm, because the name and the address are there. The views in the sidebar are parts of the same pictures, with fewer dots, from `strips.py`.

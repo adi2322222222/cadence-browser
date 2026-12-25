@@ -8,6 +8,7 @@ mod find;
 mod helper;
 mod icon;
 mod keys;
+mod last_picture;
 mod pace;
 mod page;
 mod page_process;
