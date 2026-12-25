@@ -396,7 +396,8 @@ fn native(call: &str) {
     ));
 }
 
-/// What the screen shows of the inside of a window, with four bytes for each pixel.
+/// What the screen shows of the inside of a window, with four bytes for each pixel. It leaves out
+/// what is behind the taskbar, because the clock there changes every minute.
 #[cfg(windows)]
 fn screenshot(window: u64, folder: &std::path::Path) -> Vec<u8> {
     let file = folder.join("screenshot");
@@ -412,8 +413,8 @@ fn screenshot(window: u64, folder: &std::path::Path) -> Vec<u8> {
          [void][Native.Inside]::GetClientRect([IntPtr]{window}, [ref]$area)
          [void][Native.Inside]::MapWindowPoints([IntPtr]{window}, [IntPtr]0, [ref]$area, 2)
          $inside = [Drawing.Rectangle]::FromLTRB($area.Left, $area.Top, $area.X, $area.Y)
-         $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-         $inside = [Drawing.Rectangle]::Intersect($inside, $screen)
+         $free = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+         $inside = [Drawing.Rectangle]::Intersect($inside, $free)
          $picture = New-Object Drawing.Bitmap $inside.Width, $inside.Height
          $graphics = [Drawing.Graphics]::FromImage($picture)
          $graphics.CopyFromScreen($inside.Location, [Drawing.Point]::Empty, $inside.Size)
