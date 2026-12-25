@@ -1,13 +1,14 @@
 //! The choices for the look of the window, next to the start page, where they show at once.
 
 use egui::{
-    Align2, Color32, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
-    WidgetType, pos2, vec2,
+    Align2, Color32, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
+    WidgetInfo, WidgetType, pos2, vec2,
 };
 
+use crate::birds;
 use crate::inks::{Inks, TONES};
 use crate::look::{self, CONTROL, LINE, faded, ink, shade};
-use crate::memory::{Bar, Light, Look, Memory, Picture, Side, Title};
+use crate::memory::{Bar, Flock, Light, Look, Memory, Picture, Side, Title};
 use crate::parts::{GAP, check, segments, side_panel};
 use crate::scenery::{SCENES, SMALL, Scenery};
 
@@ -117,6 +118,19 @@ pub fn choices(ui: &mut Ui, look: &mut Look, scenery: &mut Scenery) {
     ui.label(look::heading("On the start page"));
     let title = [(Title::Name, "Name"), (Title::Time, "Time"), (Title::Nothing, "Nothing")];
     segments(ui, &mut look.title, &title);
+
+    ui.add_space(8.0);
+    ui.label(look::heading("Birds on the start page"));
+    let flock = [
+        (Flock::Both, "Both"),
+        (Flock::Bluebird, birds::NAMES[0]),
+        (Flock::BlueTit, birds::NAMES[1]),
+        (Flock::Nobody, "None"),
+    ];
+    segments(ui, &mut look.birds, &flock);
+    let who =
+        format!("{} is the bluebird, and {} is the blue tit.", birds::NAMES[0], birds::NAMES[1]);
+    ui.label(RichText::new(who).small().color(faded()));
 
     if *look != Look::default() {
         ui.add_space(8.0);

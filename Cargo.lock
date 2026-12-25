@@ -2717,7 +2717,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hedgewren"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -2748,7 +2748,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-agent"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "serde",
  "serde_json",
@@ -2756,7 +2756,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-blocker"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "adblock",
  "hedgewren-core",
@@ -2764,7 +2764,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-core"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "percent-encoding",
  "psl",
@@ -2775,7 +2775,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-engine"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "arboard",
  "content-security-policy",
@@ -2812,7 +2812,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-gate"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "cookie 0.18.4",
  "crossbeam-channel",
@@ -2835,7 +2835,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-sandbox"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "dwrote",
  "ipc-channel",
@@ -2847,7 +2847,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-typeface"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "dwrote",
  "skrifa 0.49.0",
@@ -2855,7 +2855,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-updater"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "aws-lc-rs",
  "minisign",
@@ -2869,7 +2869,7 @@ dependencies = [
 
 [[package]]
 name = "hedgewren-vault"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "argon2",
  "aws-lc-rs",

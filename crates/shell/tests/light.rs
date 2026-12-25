@@ -175,7 +175,8 @@ fn pictures_per_second(site: &Site) -> f64 {
 
 #[test]
 fn a_start_page_rests() {
-    let _shared = SCREEN.read().unwrap_or_else(PoisonError::into_inner);
+    // The birds land first, and they wait with that while something covers the window.
+    let _alone = SCREEN.write().unwrap_or_else(PoisonError::into_inner);
     let Some(browser) = Browser::open(None) else { return };
     thread::sleep(START);
     let load = browser.load();

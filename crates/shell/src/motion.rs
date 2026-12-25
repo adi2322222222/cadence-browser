@@ -11,6 +11,7 @@ use egui::{Context, Event, Id, Key, Pos2, Rect};
 
 use crate::inks::Colours;
 use crate::look;
+use crate::memory::Look;
 
 /// How long the dots take. Nobody should have to wait for them.
 const LETTER: Duration = Duration::from_millis(90);
@@ -313,6 +314,14 @@ fn things(ctx: &Context) -> Vec<Thing> {
             }
         }
     }
+    // If someone clicked on something else, egui takes the keyboard from whatever we look at.
+    if let Some(focused) = focused {
+        ctx.memory_mut(|memory| {
+            if !memory.has_focus(focused) {
+                memory.request_focus(focused);
+            }
+        });
+    }
     ctx.memory(|memory| {
         for layer in memory.areas().visible_layer_ids() {
             if let Some(area) = memory.area_rect(layer.id) {
@@ -327,10 +336,15 @@ fn things(ctx: &Context) -> Vec<Thing> {
     things
 }
 
+/// Whether nothing may move, because the person wants that, here or in Windows.
+pub fn is_still(look: &Look) -> bool {
+    look.is_still || is_unwanted()
+}
+
 /// Whether the person told Windows that they don't want programs to move things.
 #[cfg(windows)]
 #[expect(unsafe_code, reason = "Windows has no other way to ask")]
-pub fn is_unwanted() -> bool {
+fn is_unwanted() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
     };
@@ -342,7 +356,7 @@ pub fn is_unwanted() -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn is_unwanted() -> bool {
+fn is_unwanted() -> bool {
     false
 }
 
@@ -445,6 +459,20 @@ mod tests {
         // The place of the button again, and where the pointer went.
         let moves = window.draw(vec![Event::PointerMoved(NOWHERE)]);
         assert!(moves.len() == 1 && moves[0].area.contains(BUTTON));
+    }
+
+    #[test]
+    fn looking_at_the_field_leaves_it_the_keyboard() {
+        let mut window = Window::new();
+        window.click(BUTTON);
+        // Something that someone clicks on can give the keyboard back, and the birds do.
+        let field = Id::new("field");
+        window.ctx.memory_mut(|memory| memory.request_focus(field));
+        window.click(NOWHERE);
+        assert!(!window.ctx.memory(|memory| memory.has_focus(field)));
+        window.ctx.memory_mut(|memory| memory.request_focus(field));
+        things(&window.ctx);
+        assert!(window.ctx.memory(|memory| memory.has_focus(field)));
     }
 
     #[test]

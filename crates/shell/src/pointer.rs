@@ -71,7 +71,11 @@ fn under(ctx: &Context, pos: Pos2) -> Option<HashSet<Id>> {
 
 #[cfg(test)]
 mod tests {
-    use egui::{Area, Button, ClippedPrimitive, CursorIcon, Rect, ScrollArea, Sense, pos2, vec2};
+    use std::time::Duration;
+
+    use egui::{
+        Area, Button, ClippedPrimitive, CursorIcon, Rect, ScrollArea, Sense, ViewportId, pos2, vec2,
+    };
     use hedgewren_core::{Tabs, Url};
     use hedgewren_engine::EventLoopWaker;
 
@@ -95,6 +99,8 @@ mod tests {
         ctx: Context,
         pointer: Pointer,
         time: f64,
+        /// How long the window can wait until it has to be drawn again.
+        pause: Duration,
         show: F,
     }
 
@@ -102,7 +108,7 @@ mod tests {
         fn new(show: F) -> Self {
             let ctx = Context::default();
             crate::look::apply(&ctx);
-            Self { ctx, pointer: Pointer::default(), time: 0.0, show }
+            Self { ctx, pointer: Pointer::default(), time: 0.0, pause: Duration::ZERO, show }
         }
 
         fn draw(&mut self, events: Vec<Event>) -> (Vec<ClippedPrimitive>, CursorIcon) {
@@ -114,10 +120,22 @@ mod tests {
                 ..RawInput::default()
             };
             let mut output = self.pointer.run(&self.ctx, input, &mut self.show);
+            self.pause = output.viewport_output[&ViewportId::ROOT].repaint_delay;
             // Nobody draws it, and egui checks that.
             output.textures_delta.clear();
             let picture = self.ctx.tessellate(output.shapes, output.pixels_per_point);
             (picture, output.platform_output.cursor_icon)
+        }
+
+        /// Draws until nothing moves by itself any more. The text cursor doesn't count.
+        fn rest(&mut self) {
+            for _ in 0..200 {
+                self.draw(Vec::new());
+                if self.pause > Duration::from_millis(100) {
+                    return;
+                }
+            }
+            panic!("something moves without an end");
         }
 
         /// Lets the pointer wander through `area`, and compares the pictures for every move that
@@ -143,6 +161,7 @@ mod tests {
                 for _ in 0..if step % 25 == 5 { 60 } else { 3 } {
                     self.draw(Vec::new());
                 }
+                self.rest();
                 let mut before = self.draw(Vec::new());
                 let says = self.pointer.stays(&self.ctx, place);
                 stays += usize::from(says);

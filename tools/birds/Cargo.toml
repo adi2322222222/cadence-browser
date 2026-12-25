@@ -1,0 +1,12 @@
+[package]
+name = "hedgewren-birds"
+description = "Draws the birds of Hedgewren. Only for people who change them; no browser needs it."
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[dependencies]
+png = "0.18"
+
+[workspace]
