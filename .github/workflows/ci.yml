@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [local, rounds, real, parts]
+        what: [graphics, each, again]
     runs-on: windows-2022
     timeout-minutes: 20
     env:

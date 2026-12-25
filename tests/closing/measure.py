@@ -28,7 +28,9 @@ main = psutil.Process(browser.pid)
 def pages(): return [p for p in main.children(recursive=True) if p.is_running() and p.status() != 'zombie']
 def show(step):
     others = pages()
-    heap = dict((line.split()[0], int(line.split()[1])) for line in ask('heap').splitlines() if not line.startswith('heap'))
+    text = ask('heap')
+    heap = dict((line.split()[0], int(line.split()[1])) for line in text.splitlines() if not line.startswith('heap'))
+    if step.startswith(('start', 'close', 'gpu', 'trim', 'pressure')): print(''.join('      ' + line[:700] + '\n' for line in text.splitlines() if line.startswith('heap-others')), end='')
     report = {}
     try:
         for process in json.loads(ask('report'))['results']:

@@ -1574,6 +1574,10 @@ impl Browser {
                     hedgewren_engine::trial::pressure();
                     self.engine.work();
                 }
+                "gpu" => {
+                    self.surface.activate();
+                    hedgewren_engine::trial::gpu();
+                }
                 _ => eprintln!("unknown order {order}"),
             }
             self.request_redraw();
