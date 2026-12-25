@@ -1,24 +1,25 @@
 //! Draws the browser's own parts, and lets them move when they answer someone.
 //!
 //! This is what `egui_glow::EguiGlow` does, but it still knows its last picture. So a movement needs
-//! no memory while nothing moves, and its steps need no new layout. And if everything still looks the
-//! same after a layout, the window stays as it is.
+//! no memory while nothing moves, and its steps need no new layout. And only the parts of the window
+//! that look different after a layout are drawn again. Without a graphics card, the processor has to
+//! paint every pixel, so that is most of the work.
 
 use std::sync::Arc;
 use std::time::Instant;
 
-use egui::epaint::Primitive;
 use egui::{
-    ClippedPrimitive, Context, Event, FullOutput, Pos2, Rect, TexturesDelta, Ui, ViewportId,
-    ViewportInfo,
+    ClippedPrimitive, Context, Event, FullOutput, Pos2, Rect, TextureId, TexturesDelta, Ui,
+    ViewportId, ViewportInfo, pos2, vec2,
 };
 use egui_glow::{Painter, glow};
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
-use crate::dissolve::Dissolve;
-use crate::motion::Motion;
+use crate::changes::{self, Parts};
+use crate::dissolve::{self, Dissolve};
+use crate::motion::{Motion, Step};
 use crate::pointer::Pointer;
 
 pub struct Canvas {
@@ -31,8 +32,16 @@ pub struct Canvas {
     /// What is in the window now, without what moves over it.
     picture: Vec<ClippedPrimitive>,
     scale: f32,
-    /// Whether the window shows exactly that. It doesn't if something moves over it.
-    is_shown: bool,
+    /// What doesn't look like that yet.
+    old: Parts,
+    /// Where something moved over it in the last picture.
+    moved: Parts,
+    /// What was drawn since the window showed a picture the last time.
+    drawn: Parts,
+    /// Whether everything that was drawn before is still there. Otherwise, a part isn't enough.
+    is_whole: bool,
+    /// Whether to compare every part with a picture that is drawn from the beginning.
+    pub checks: bool,
     pointer: Pointer,
     /// What the next picture is made of.
     output: Option<(Vec<egui::epaint::ClippedShape>, f32)>,
@@ -66,7 +75,11 @@ impl Canvas {
             dissolve: Dissolve::new(gl),
             picture: Vec::new(),
             scale: 1.0,
-            is_shown: false,
+            old: Parts::everything(),
+            moved: Parts::default(),
+            drawn: Parts::default(),
+            is_whole: false,
+            checks: false,
             pointer: Pointer::default(),
             output: None,
             textures: TexturesDelta::default(),
@@ -128,34 +141,47 @@ impl Canvas {
         self.pointer.stays(&self.egui_ctx, pos)
     }
 
-    /// The window lost its picture, or has another size.
+    /// The window may have lost its picture, or has another size.
     pub fn lose_picture(&mut self) {
-        self.is_shown = false;
+        self.old = Parts::everything();
     }
 
-    /// Draws what [`Self::run`] laid out, unless it is what the window shows already. Returns whether
-    /// it drew something. `page` is where the page is, if there is one, and `is_page_new` says
-    /// whether it looks different.
+    /// Call this before drawing. `is_there` says whether the last picture is still in the window
+    /// that is drawn now.
+    pub fn begin(&mut self, is_there: bool) {
+        self.is_whole &= is_there;
+    }
+
+    /// Draws what [`Self::run`] laid out, as far as the window doesn't show it already. Returns
+    /// whether it drew something. `page` is where the page is, if there is one, and `is_page_new`
+    /// says whether it looks different.
     pub fn paint(&mut self, window: &Window, page: Option<Rect>, is_page_new: bool) -> bool {
         if self.motion.watch(&self.egui_ctx, self.caret, page) {
-            self.keep(window);
+            let mut parts = Parts::default();
+            self.motion.parts().for_each(|part| parts.add(part * self.scale));
+            self.keep_parts(window, &parts);
         }
-        self.is_shown &= !is_page_new && self.textures.set.is_empty();
+        if let Some((shapes, scale)) = self.output.take() {
+            let picture = self.egui_ctx.tessellate(shapes, scale);
+            if self.scale == scale {
+                changes::find(&mut self.old, &self.picture, &picture, scale);
+            } else {
+                self.lose_picture();
+            }
+            (self.picture, self.scale) = (picture, scale);
+        }
         for (id, changes) in self.textures.set.drain() {
+            // New letters go beside the others, which stay as they are.
+            let is_more = id == TextureId::default() && changes.iter().all(|new| new.pos.is_some());
+            if !is_more {
+                let parts = changes::made_of(&self.picture, id);
+                parts.for_each(|part| self.old.add(part * self.scale));
+            }
             for change in changes {
                 self.painter.set_texture(id, &change);
             }
         }
-        if let Some((shapes, scale)) = self.output.take() {
-            let before =
-                std::mem::replace(&mut self.picture, self.egui_ctx.tessellate(shapes, scale));
-            self.is_shown &= self.scale == scale && looks_same(&before, &self.picture);
-            self.scale = scale;
-        }
-        let draws = !self.is_shown || self.motion.is_moving();
-        if draws {
-            self.draw(window, true);
-        }
+        let draws = self.paint_again(window, is_page_new);
         for id in self.textures.free.drain() {
             self.painter.free_texture(id);
         }
@@ -163,36 +189,101 @@ impl Canvas {
         draws
     }
 
-    /// Draws the same once more, with the next step of what moves and the next picture of the page.
-    pub fn paint_again(&mut self, window: &Window) {
-        self.draw(window, true);
+    /// Draws the next step of what moves and the next picture of the page. Everything else stays
+    /// as it is. Returns whether it drew something.
+    pub fn paint_again(&mut self, window: &Window, is_page_new: bool) -> bool {
+        if is_page_new {
+            changes::page(&self.picture).for_each(|part| self.old.add(part * self.scale));
+        }
+        let draws = !self.old.is_empty() || !self.moved.is_empty() || self.motion.is_moving();
+        if draws {
+            self.draw(window, true);
+        }
+        draws
     }
 
-    /// `begins` says whether what is new begins to move with this picture.
+    /// Draws every part that looks different. `begins` says whether what is new begins to move with
+    /// this picture.
     fn draw(&mut self, window: &Window, begins: bool) {
         let size: [u32; 2] = window.inner_size().into();
-        self.painter.paint_primitives(size, self.scale, &self.picture);
         self.last_step = Instant::now();
-        let steps = self.motion.steps(self.last_step, begins);
-        self.is_shown = steps.is_empty() || self.dissolve.is_none();
-        let Some(dissolve) = &mut self.dissolve else { return self.motion.stop() };
-        if steps.is_empty() {
-            dissolve.forget();
-        } else {
-            dissolve.show(size, self.scale, &steps);
+        if self.dissolve.is_none() {
+            self.motion.stop();
         }
+        let steps = self.motion.steps(self.last_step, begins);
+        // What moved needs its next step, or to be without one.
+        self.old.add_all(&std::mem::take(&mut self.moved));
+        let parts = steps.iter().flat_map(Step::parts);
+        parts.for_each(|part| self.moved.add(part * self.scale));
+        self.old.add_all(&self.moved);
+        if !std::mem::replace(&mut self.is_whole, true) {
+            self.lose_picture();
+        }
+        let old = std::mem::take(&mut self.old);
+        self.draw_parts(size, &old, &steps);
+        if self.checks && old != Parts::everything() {
+            let drawn = dissolve::pixels(self.painter.gl(), size);
+            self.draw_parts(size, &Parts::everything(), &steps);
+            check(&drawn, &dissolve::pixels(self.painter.gl(), size), size);
+        }
+        self.drawn.add_all(&old);
+        if let Some(dissolve) = self.dissolve.as_mut().filter(|_| steps.is_empty()) {
+            dissolve.forget();
+        }
+    }
+
+    fn draw_parts(&mut self, size: [u32; 2], parts: &Parts, steps: &[Step]) {
+        let everything = everything(size);
+        for part in parts.within(everything) {
+            if part == everything {
+                self.painter.paint_primitives(size, self.scale, &self.picture);
+                continue;
+            }
+            let part = part / self.scale;
+            for shape in &mut self.picture {
+                if !changes::bounds(shape).intersect(part).is_positive() {
+                    continue;
+                }
+                let clip = shape.clip_rect;
+                shape.clip_rect = clip.intersect(part);
+                self.painter.paint_primitives(size, self.scale, std::slice::from_ref(shape));
+                shape.clip_rect = clip;
+            }
+        }
+        if let Some(dissolve) = self.dissolve.as_ref().filter(|_| !steps.is_empty()) {
+            dissolve.show(size, self.scale, steps);
+        }
+    }
+
+    /// The part of the window that was drawn since the last call, as the numbers that
+    /// [`WindowSurface::present`](hedgewren_engine::WindowSurface::present) takes. It is nothing if
+    /// that is everything.
+    pub fn take_drawn(&mut self, window: &Window) -> Option<[i32; 4]> {
+        let size: [u32; 2] = window.inner_size().into();
+        let everything = everything(size);
+        let parts = std::mem::take(&mut self.drawn).within(everything);
+        let part = parts.into_iter().reduce(Rect::union)?;
+        let bottom = everything.bottom() - part.bottom();
+        (part != everything)
+            .then(|| [part.left(), bottom, part.width(), part.height()].map(|length| length as i32))
     }
 
     /// Keeps the picture that is in the window, before something changes that moves then. The window
     /// has to be drawn again after this.
     pub fn keep(&mut self, window: &Window) {
+        self.keep_parts(window, &Parts::everything());
+    }
+
+    fn keep_parts(&mut self, window: &Window, parts: &Parts) {
         if self.dissolve.is_none() || std::mem::replace(&mut self.is_kept, true) {
             return;
         }
-        self.draw(window, false);
-        self.lose_picture();
+        if !self.is_whole || !self.old.is_empty() {
+            self.draw(window, false);
+        }
         if let Some(dissolve) = &mut self.dissolve {
-            dissolve.keep(window.inner_size().into());
+            let size = window.inner_size().into();
+            dissolve.keep(size, &parts.within(everything(size)));
         }
     }
 
@@ -210,17 +301,20 @@ impl Canvas {
     }
 }
 
-/// Whether two pictures of the window look the same, apart from the page in them.
-pub fn looks_same(one: &[ClippedPrimitive], other: &[ClippedPrimitive]) -> bool {
-    one.len() == other.len()
-        && one.iter().zip(other).all(|(one, other)| {
-            one.clip_rect == other.clip_rect
-                && match (&one.primitive, &other.primitive) {
-                    (Primitive::Mesh(one), Primitive::Mesh(other)) => one == other,
-                    (Primitive::Callback(one), Primitive::Callback(other)) => {
-                        one.rect == other.rect
-                    }
-                    _ => false,
-                }
-        })
+fn everything(size: [u32; 2]) -> Rect {
+    Rect::from_min_size(Pos2::ZERO, vec2(size[0] as f32, size[1] as f32))
+}
+
+/// Says where two pictures of the window are different. Tests look for that.
+fn check(drawn: &[[u8; 4]], right: &[[u8; 4]], size: [u32; 2]) {
+    let mut wrong = Rect::NOTHING;
+    let width = size[0] as usize;
+    for (index, _) in drawn.iter().zip(right).enumerate().filter(|(_, (one, other))| one != other) {
+        // The lowest row comes first.
+        let row = size[1] as usize - 1 - index / width;
+        wrong.extend_with(pos2((index % width) as f32, row as f32));
+    }
+    if wrong != Rect::NOTHING {
+        eprintln!("hedgewren: old picture at {wrong:?}");
+    }
 }

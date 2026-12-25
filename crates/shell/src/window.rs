@@ -142,8 +142,8 @@ pub struct Browser {
     /// Whether the window needs a new layout, and not only the next step of what moves or the next
     /// picture of the page.
     has_news: Cell<bool>,
-    /// Whether the system was asked for a drawing that didn't come yet.
-    has_asked: Cell<bool>,
+    /// Whether the page or something that moves has its next picture.
+    has_picture: Cell<bool>,
     reports: bool,
 }
 
@@ -176,6 +176,8 @@ impl Browser {
         let window = event_loop.create_window(attributes)?;
         let surface = WindowSurface::new(&window, window.inner_size())?;
         let mut ui = Canvas::new(event_loop, surface.gl())?;
+        let reports = std::env::var_os(REPORT_DRAWINGS);
+        ui.checks = reports.as_ref().is_some_and(|reports| reports == "check");
         ui.egui_winit.init_accesskit(event_loop, &window, proxy.clone());
         look::apply(&ui.egui_ctx);
 
@@ -192,8 +194,6 @@ impl Browser {
 
         let engine = Engine::start(Box::new(Waker(proxy.clone())), folder, rules::rules());
         window.set_visible(true);
-        window.request_redraw();
-        let reports = std::env::var_os(REPORT_DRAWINGS).is_some();
         let mut browser = Self {
             tabs: Tabs::new(Tab::default()),
             engine,
@@ -233,8 +233,8 @@ impl Browser {
             rests: None,
             earliest: None,
             has_news: Cell::new(true),
-            has_asked: Cell::new(true),
-            reports,
+            has_picture: Cell::new(false),
+            reports: reports.is_some(),
         };
         browser.engine.keep_sites(Some(browser.keeper.store()));
         // The first page opens before the window is drawn.
@@ -399,24 +399,18 @@ impl Browser {
     fn set_visible(&mut self, visible: bool) {
         if std::mem::replace(&mut self.is_visible, visible) != visible {
             self.rouse();
+            self.ui.lose_picture();
             self.request_redraw();
         }
     }
 
-    /// Draws the window soon, if someone can see it.
+    /// Lays out the window soon, if someone can see it, and draws what looks different then.
+    ///
+    /// The system isn't asked for a drawing. If it wants one, it may have lost some of the window,
+    /// and X11 doesn't say which of the two it was.
     pub fn request_redraw(&self) {
         if self.is_visible {
             self.has_news.set(true);
-            self.request_picture();
-        }
-    }
-
-    /// Shows the next step of what moves and the next picture of the page soon. Everything else
-    /// stays as it is, so nobody has to lay it out.
-    fn request_picture(&self) {
-        if self.is_visible {
-            self.has_asked.set(true);
-            self.window.request_redraw();
         }
     }
 
@@ -424,30 +418,33 @@ impl Browser {
         self.next_drawing.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    /// When the window is laid out again, if nothing else happens before.
+    /// When the window is laid out again.
     fn next_layout(&self) -> Option<Instant> {
-        // If there is news, the window is drawn soon anyway.
-        if !self.is_visible || self.has_news.get() {
-            return None;
+        if self.has_news.get() {
+            return Some(Instant::now());
         }
         let next = self.next_drawing().into_iter().chain(self.rests).min()?;
         Some(self.earliest.map_or(next, |earliest| next.max(earliest)))
     }
 
-    /// Asks for the next step of what moves, if it is due. Otherwise, it returns when it is.
-    fn next_step(&self) -> Option<Instant> {
-        let step = self.ui.next_step().filter(|_| self.is_visible)?;
-        if step > Instant::now() {
-            return Some(step);
+    /// When the page or something that moves shows its next picture. Everything else stays as it is
+    /// then, so nobody has to lay it out.
+    fn next_picture(&self) -> Option<Instant> {
+        if self.has_picture.get() {
+            return Some(Instant::now());
         }
-        self.request_picture();
-        None
+        self.ui.next_step()
+    }
+
+    /// When there is something to draw.
+    fn next(&self) -> Option<Instant> {
+        self.next_layout().into_iter().chain(self.next_picture()).min().filter(|_| self.is_visible)
     }
 
     /// Lets the whole window turn into what it shows next. Call this before the page changes.
     fn turn_page(&mut self) {
         if self.is_visible && self.ui.motion.turn_window(&self.ui.egui_ctx, None) {
-            self.surface.prepare();
+            self.prepare();
             self.ui.keep(&self.window);
             self.request_redraw();
         }
@@ -462,7 +459,7 @@ impl Browser {
         // Some of these come from the keyboard, and egui doesn't hear of that.
         let page = self.page_place();
         if self.is_visible && self.ui.motion.turn_window(&self.ui.egui_ctx, page) {
-            self.surface.prepare();
+            self.prepare();
             self.ui.keep(&self.window);
         }
         match action {
@@ -1131,7 +1128,7 @@ impl Browser {
         if redraw {
             self.request_redraw();
         } else if has_picture {
-            self.request_picture();
+            self.has_picture.set(true);
         }
     }
 
@@ -1143,37 +1140,38 @@ impl Browser {
 
     /// Draws the window whatever it shows now, because the system may have lost some of that.
     fn draw(&mut self) {
-        self.has_asked.set(false);
-        if !self.has_news.get() {
-            // Only the page or something that moves has a new picture.
-            self.with_page(|page| _ = page.paint());
-            self.surface.prepare();
-            self.ui.paint_again(&self.window);
-            self.present();
-            return;
-        }
         self.ui.lose_picture();
         self.lay_out();
     }
 
-    /// Lays out the browser's own parts if that is due. It doesn't ask the system for a drawing,
-    /// because then nobody would know whether the system wants one too.
-    fn lay_out_if_due(&mut self) {
-        if self.next_layout().is_none_or(|time| time > Instant::now()) {
+    /// Draws what is different in the window, if that is due.
+    fn draw_if_due(&mut self) {
+        let is_due = |time: Option<Instant>| time.is_some_and(|time| time <= Instant::now());
+        if !self.is_visible {
             return;
         }
-        if self.has_asked.get() {
-            // One drawing is enough for both.
-            self.has_news.set(true);
-        } else {
+        if is_due(self.next_layout()) {
             self.lay_out();
+        } else if is_due(self.next_picture()) {
+            self.has_picture.set(false);
+            let is_page_new = self.page().is_some_and(Page::paint);
+            self.prepare();
+            if self.ui.paint_again(&self.window, is_page_new) {
+                self.present();
+            }
         }
     }
 
-    /// Lays out the browser's own parts, and draws the window if it looks different then.
+    fn prepare(&mut self) {
+        let is_there = self.surface.prepare();
+        self.ui.begin(is_there);
+    }
+
+    /// Lays out the browser's own parts, and draws what looks different then.
     fn lay_out(&mut self) {
         let begins = Instant::now();
         self.has_news.set(false);
+        self.has_picture.set(false);
         self.rests = None;
         *self.next_drawing() = None;
         let title = self.tabs.front().filter(|tab| tab.page.is_some()).map(Tab::label);
@@ -1204,7 +1202,7 @@ impl Browser {
         if self.reports {
             eprintln!("hedgewren: layout");
         }
-        self.surface.prepare();
+        self.prepare();
         let is_page_new = std::mem::take(&mut self.chrome.is_page_new);
         let is_new = self.ui.paint(&self.window, self.page_place(), is_page_new);
         if is_new {
@@ -1219,10 +1217,16 @@ impl Browser {
         self.update_cursor();
     }
 
-    fn present(&self) {
-        self.surface.present();
+    fn present(&mut self) {
+        let part = self.ui.take_drawn(&self.window);
+        self.surface.present(part);
         if self.reports {
             eprintln!("hedgewren: picture");
+            let size = self.window.inner_size();
+            let share = part.map_or(1.0, |[_, _, width, height]| {
+                f64::from(width) * f64::from(height) / f64::from(size.width * size.height)
+            });
+            eprintln!("hedgewren: {:.1} % of the window", share * 100.0);
         }
     }
 
@@ -1316,7 +1320,8 @@ impl Browser {
                 self.surface.resize(*size);
                 self.ui.motion.stop();
                 self.set_visible(true);
-                self.request_redraw();
+                // While someone drags an edge of the window, Windows lets nothing else through.
+                self.window.request_redraw();
             }
             WindowEvent::Occluded(covered) => self.set_visible(!covered),
             WindowEvent::Focused(true) => {
@@ -1664,7 +1669,7 @@ impl ApplicationHandler<Signal> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let Some(browser) = &mut self.browser else { return };
-        browser.lay_out_if_due();
+        browser.draw_if_due();
         browser.update();
         if browser.tabs.is_empty() && !browser.may_close() {
             // The question needs a tab to be in.
@@ -1674,8 +1679,8 @@ impl ApplicationHandler<Signal> for App {
             event_loop.exit();
             return;
         }
-        let later = browser.next_step().into_iter().chain(browser.next_layout()).min();
-        event_loop.set_control_flow(later.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+        let next = browser.next();
+        event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {

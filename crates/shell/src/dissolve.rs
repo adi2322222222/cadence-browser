@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use egui::Rect;
 use egui_glow::ShaderVersion;
-use egui_glow::glow::{self, HasContext, PixelUnpackData};
+use egui_glow::glow::{self, HasContext, PixelPackData, PixelUnpackData};
 
 use crate::dots;
 use crate::motion::Step;
@@ -78,8 +78,8 @@ impl Dissolve {
         self.before.is_some_and(|(_, before)| before == size)
     }
 
-    /// Keeps what was just drawn.
-    pub fn keep(&mut self, size: [u32; 2]) {
+    /// Keeps these parts of what was just drawn, in pixels from the top left corner.
+    pub fn keep(&mut self, size: [u32; 2], parts: &[Rect]) {
         let gl = &self.gl;
         let [width, height] = size.map(|length| length as i32);
         // SAFETY: the context is current on this thread, and the texture belongs to it.
@@ -120,7 +120,20 @@ impl Dissolve {
                     nothing,
                 );
             }
-            gl.copy_tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+            for part in parts {
+                let (left, bottom) = (part.left() as i32, height - part.bottom() as i32);
+                let (wide, high) = (part.width() as i32, part.height() as i32);
+                gl.copy_tex_sub_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    left,
+                    bottom,
+                    left,
+                    bottom,
+                    wide,
+                    high,
+                );
+            }
             gl.bind_texture(glow::TEXTURE_2D, None);
             self.before = Some((texture, size));
         }
@@ -200,6 +213,20 @@ impl Dissolve {
             self.gl.delete_vertex_array(self.vertices);
         }
     }
+}
+
+/// Every pixel of the window that is drawn now. This takes long, so it is only for tests.
+pub fn pixels(gl: &glow::Context, size: [u32; 2]) -> Vec<[u8; 4]> {
+    let mut pixels = vec![[0; 4]; (size[0] * size[1]) as usize];
+    let [width, height] = size.map(|length| length as i32);
+    let into = PixelPackData::Slice(Some(pixels.as_flattened_mut()));
+    // SAFETY: the context is current on this thread, and there is room for all pixels.
+    unsafe {
+        let window = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
+        gl.bind_framebuffer(glow::READ_FRAMEBUFFER, window);
+        gl.read_pixels(0, 0, width, height, glow::RGBA, glow::UNSIGNED_BYTE, into);
+    }
+    pixels
 }
 
 /// # Safety

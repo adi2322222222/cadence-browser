@@ -13,6 +13,7 @@ mod agent_card;
 mod agent_page;
 mod bridge;
 mod canvas;
+mod changes;
 mod check;
 mod chrome;
 mod controls;

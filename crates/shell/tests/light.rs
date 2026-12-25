@@ -45,11 +45,14 @@ struct Browser {
     temporary: TempDir,
 }
 
-/// How often the window was laid out, and how often it was drawn.
-#[derive(Clone, Copy, Debug)]
+/// What the window says that it drew.
+#[derive(Debug)]
 struct Drawings {
     layouts: usize,
-    pictures: usize,
+    /// How much of the window each picture drew again, in percent.
+    pictures: Vec<f64>,
+    /// Places that didn't look the way they should.
+    wrong: Vec<String>,
 }
 
 /// What a browser used since it started, in all its processes.
@@ -61,6 +64,12 @@ struct Used {
 impl Browser {
     /// Opens `address`, or the start page. Returns nothing if there is no screen.
     fn open(address: Option<&str>) -> Option<Self> {
+        Self::open_with(address, "1")
+    }
+
+    /// With "check" for `report`, the browser compares every picture that it drew only a part of
+    /// with one that it draws from the beginning.
+    fn open_with(address: Option<&str>, report: &str) -> Option<Self> {
         let has_screen =
             ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|name| env::var_os(name).is_some());
         if cfg!(not(windows)) && !has_screen {
@@ -74,24 +83,34 @@ impl Browser {
             command.env(name, temporary.path());
         }
         command.env("HEDGEWREN_FOLDER", temporary.path().join("remembered"));
+        command.env("HEDGEWREN_REPORT_DRAWINGS", report);
         let report = File::create(temporary.path().join("report")).unwrap();
-        let program = command.env("HEDGEWREN_REPORT_DRAWINGS", "1").stderr(report).spawn().unwrap();
+        let program = command.stderr(report).spawn().unwrap();
         Some(Self { program, temporary })
     }
 
     /// Everything that the window drew while `act` ran.
     fn drawings(&self, act: impl FnOnce()) -> Drawings {
-        let count = || {
+        let report = || {
             let report = fs::read(self.temporary.path().join("report")).unwrap();
-            let report = String::from_utf8_lossy(&report);
-            let count = |what| report.lines().filter(|line| line.trim() == what).count();
-            (count("hedgewren: layout"), count("hedgewren: picture"))
+            String::from_utf8_lossy(&report).into_owned()
         };
-        let before = count();
+        let before = report();
+        assert!(before.contains("hedgewren: picture"), "the window doesn't say what it draws");
         act();
-        let after = count();
-        assert!(before.1 > 0, "the window doesn't say what it draws");
-        Drawings { layouts: after.0 - before.0, pictures: after.1 - before.1 }
+        let after = report();
+        let mut drawings = Drawings { layouts: 0, pictures: Vec::new(), wrong: Vec::new() };
+        let lines = after.strip_prefix(&before).unwrap().lines();
+        for line in lines.filter_map(|line| line.trim().strip_prefix("hedgewren: ")) {
+            if line == "layout" {
+                drawings.layouts += 1;
+            } else if let Some(share) = line.strip_suffix(" % of the window") {
+                drawings.pictures.push(share.parse().unwrap());
+            } else if line.starts_with("old picture") {
+                drawings.wrong.push(line.to_owned());
+            }
+        }
+        drawings
     }
 
     fn used(&self) -> Used {
@@ -188,9 +207,13 @@ fn a_moving_page_makes_only_pictures_that_someone_can_see() {
     println!("moving page: {load:.1} % of a core, {pictures:.0} pictures per second");
     // Without a graphics card, there can be fewer.
     assert!((5.0..65.0).contains(&pictures));
-    println!("moving page: {drawings:?}");
+    let whole = drawings.pictures.iter().filter(|share| **share > 90.0).count();
+    let (layouts, pictures) = (drawings.layouts, drawings.pictures.len());
+    println!("moving page: {layouts} layouts, {pictures} pictures, {whole} of the whole window");
     // Only the number of its requests changes in the browser's own parts, once a second.
-    assert!(drawings.layouts < 40 && drawings.pictures > drawings.layouts);
+    assert!(layouts < 40 && pictures > layouts);
+    // Everything around the page stays as it is.
+    assert!(whole < 10);
 }
 
 /// The row of the first tab in the sidebar.
@@ -217,9 +240,77 @@ fn the_window_rests_while_the_pointer_stays_on_one_tab() {
         thread::sleep(Duration::from_secs(1));
     });
     println!("onto the tab: {arrives:?}, then {} moves on it: {stays:?}", along.len());
-    assert!(arrives.pictures > 0 && arrives.layouts > 0, "the pointer didn't get there");
+    assert!(!arrives.pictures.is_empty() && arrives.layouts > 0, "the pointer didn't get there");
+    // Only the tab and its tip are drawn again.
+    assert!(arrives.pictures.iter().all(|share| *share < 25.0));
     // On a slow computer, the pointer often rests between two moves, and egui hears of it then.
-    assert!(stays.layouts < along.len() && stays.pictures < 10);
+    assert!(stays.layouts < along.len() && stays.pictures.len() < 10);
+}
+
+#[test]
+fn nothing_old_stays_in_the_window_when_only_a_part_is_drawn() {
+    let _alone = SCREEN.write().unwrap_or_else(PoisonError::into_inner);
+    let site = Site::new(MOVING);
+    let Some(browser) = Browser::open_with(Some(&site.address()), "check") else { return };
+    thread::sleep(START);
+    let Some(move_to) = pointer(browser.program.id()) else { return };
+    let drawings = browser.drawings(|| {
+        // Over some tabs and buttons, over the page and back. Tips and dots come and go.
+        for place in [(60, TAB), (120, TAB + 80), (300, 25), (600, 25), (900, 25), (700, 500)] {
+            move_to(&[place, (place.0 + 3, place.1)]);
+            thread::sleep(Duration::from_millis(900));
+        }
+        move_to(&(0..60).map(|step| (30 + step * 10, 700 - step * 11)).collect::<Vec<_>>());
+        thread::sleep(Duration::from_secs(1));
+    });
+    let parts = drawings.pictures.iter().filter(|share| **share < 90.0).count();
+    println!("{} pictures, {parts} of only a part", drawings.pictures.len());
+    assert!(parts > 5);
+    assert!(drawings.wrong.is_empty(), "{:?}", drawings.wrong);
+}
+
+/// Windows shows only the part that was drawn. So the screen has to look the same after the window
+/// drew and showed everything.
+#[cfg(windows)]
+#[test]
+fn the_screen_shows_every_part_that_was_drawn() {
+    let _alone = SCREEN.write().unwrap_or_else(PoisonError::into_inner);
+    let site = Site::new("<!DOCTYPE html><title>moving</title><p>Only the pointer moves.</p>");
+    let Some(browser) = Browser::open(Some(&site.address())) else { return };
+    thread::sleep(START);
+    let window = main_window(browser.program.id());
+    let Some(move_to) = pointer(browser.program.id()) else { return };
+    let picture = || screenshot(window, browser.temporary.path());
+    for size in [None, Some((900, 600)), Some((1010, 700))] {
+        if let Some((width, height)) = size {
+            native(&format!(
+                "SetWindowPos([IntPtr]{window}, [IntPtr]0, 0, 0, {width}, {height}, 6)"
+            ));
+            thread::sleep(Duration::from_secs(2));
+        }
+        let resized = picture();
+        let drawings = browser.drawings(|| {
+            for place in [(60, TAB), (120, TAB + 80), (300, 25), (600, 25), (500, 400)] {
+                move_to(&[place, (place.0 + 3, place.1)]);
+                thread::sleep(Duration::from_millis(900));
+            }
+        });
+        assert!(drawings.pictures.iter().any(|share| *share < 25.0), "{:?}", drawings.pictures);
+        let parts = picture();
+        let drawings = browser.drawings(|| {
+            // Windows says that all of it is lost.
+            native(&format!("RedrawWindow([IntPtr]{window}, [IntPtr]0, [IntPtr]0, 1)"));
+            thread::sleep(Duration::from_secs(1));
+        });
+        assert!(drawings.pictures.contains(&100.0), "{:?}", drawings.pictures);
+        let whole = picture();
+        for (name, picture) in [("after the size changed", resized), ("in parts", parts)] {
+            let pixels = picture.chunks_exact(4).zip(whole.chunks_exact(4));
+            let wrong = pixels.filter(|(one, other)| one[..3] != other[..3]).count();
+            println!("{size:?}, {name}: {wrong} of {} pixels are different", whole.len() / 4);
+            assert!(picture.len() == whole.len() && wrong == 0);
+        }
+    }
 }
 
 /// Returns a function that moves the pointer to places in the window, one after the other.
@@ -290,6 +381,50 @@ fn a_moving_page_rests_while_the_window_is_minimized() {
     let pictures = pictures_per_second(&site);
     println!("open again: {pictures:.0} pictures per second");
     assert!(pictures > 5.0);
+}
+
+/// Calls a function of Windows.
+#[cfg(windows)]
+fn native(call: &str) {
+    powershell(&format!(
+        "Add-Type -Namespace Native -Name Window -MemberDefinition '
+             [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(
+                 IntPtr window, IntPtr after, int x, int y, int width, int height, uint how);
+             [DllImport(\"user32.dll\")] public static extern bool RedrawWindow(
+                 IntPtr window, IntPtr area, IntPtr region, uint how);'
+         if (-not [Native.Window]::{call}) {{ throw 'Windows refused' }}"
+    ));
+}
+
+/// What the screen shows of the inside of a window, with four bytes for each pixel.
+#[cfg(windows)]
+fn screenshot(window: u64, folder: &std::path::Path) -> Vec<u8> {
+    let file = folder.join("screenshot");
+    powershell(&format!(
+        "Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+         Add-Type -Namespace Native -Name Inside -MemberDefinition '
+             public struct Area {{ public int Left; public int Top; public int X; public int Y; }}
+             [DllImport(\"user32.dll\")]
+             public static extern bool GetClientRect(IntPtr window, ref Area area);
+             [DllImport(\"user32.dll\")]
+             public static extern int MapWindowPoints(IntPtr one, IntPtr other, ref Area area, int n);'
+         $area = New-Object Native.Inside+Area
+         [void][Native.Inside]::GetClientRect([IntPtr]{window}, [ref]$area)
+         [void][Native.Inside]::MapWindowPoints([IntPtr]{window}, [IntPtr]0, [ref]$area, 2)
+         $inside = [Drawing.Rectangle]::FromLTRB($area.Left, $area.Top, $area.X, $area.Y)
+         $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+         $inside = [Drawing.Rectangle]::Intersect($inside, $screen)
+         $picture = New-Object Drawing.Bitmap $inside.Width, $inside.Height
+         $graphics = [Drawing.Graphics]::FromImage($picture)
+         $graphics.CopyFromScreen($inside.Location, [Drawing.Point]::Empty, $inside.Size)
+         $all = New-Object Drawing.Rectangle 0, 0, $inside.Width, $inside.Height
+         $data = $picture.LockBits($all, 'ReadOnly', 'Format32bppArgb')
+         $bytes = New-Object byte[] ($data.Stride * $data.Height)
+         [Runtime.InteropServices.Marshal]::Copy($data.Scan0, $bytes, 0, $bytes.Length)
+         [IO.File]::WriteAllBytes('{}', $bytes)",
+        file.display()
+    ));
+    fs::read(file).unwrap()
 }
 
 /// The window of the browser. Ask before it is minimized, because Windows then puts it behind an

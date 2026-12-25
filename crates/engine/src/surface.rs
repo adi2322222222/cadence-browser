@@ -1,15 +1,17 @@
 //! Places to draw on.
+#![expect(unsafe_code, reason = "all graphics commands are unsafe in glow")]
 
 use std::rc::Rc;
 use std::sync::Arc;
 
-use euclid::{Point2D, Rect, Size2D};
+use glow::HasContext;
 use servo::{
     OffscreenRenderingContext, RenderingContext, SoftwareRenderingContext, WindowRenderingContext,
 };
 use winit::dpi::PhysicalSize;
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
+use crate::last_picture::LastPicture;
 use crate::pace::Pace;
 
 /// Something that went wrong while setting up a place to draw.
@@ -29,8 +31,9 @@ impl Surface {
     }
 }
 
-/// Copies the picture of the page into the window. The four numbers are the left, bottom, width
-/// and height of the place for it, in pixels from the bottom left corner of the window.
+/// Copies the picture of the page into the window, as far as the scissor lets it. The four numbers
+/// are the left, bottom, width and height of the place for it, in pixels from the bottom left corner
+/// of the window.
 pub type CopyPage = Box<dyn Fn(&glow::Context, [i32; 4]) + Send + Sync>;
 
 /// A window with a picture of the current page in it.
@@ -39,6 +42,7 @@ pub type CopyPage = Box<dyn Fn(&glow::Context, [i32; 4]) + Send + Sync>;
 pub struct WindowSurface {
     window: Rc<WindowRenderingContext>,
     pages: Rc<OffscreenRenderingContext>,
+    last_picture: Option<LastPicture>,
 }
 
 impl WindowSurface {
@@ -55,8 +59,12 @@ impl WindowSurface {
         .map_err(|error| format!("can't draw on this window: {error:?}"))?;
         let window = Rc::new(context);
         let pages = Rc::new(window.offscreen_context(size));
-        let surface = Self { window, pages };
+        let mut surface = Self { window, pages, last_picture: None };
         surface.activate();
+        surface.last_picture = {
+            let (device, context) = surface.window.surfman_details();
+            LastPicture::new(|name| device.get_proc_address(&context, name))
+        };
         Ok(surface)
     }
 
@@ -72,6 +80,15 @@ impl WindowSurface {
     /// Changes the size of the window. Pages keep theirs until [`crate::Page::resize`].
     pub fn resize(&self, size: PhysicalSize<u32>) {
         self.window.resize(size);
+        self.activate();
+        if let Some(last_picture) = &self.last_picture {
+            last_picture.follow(self.size());
+        }
+    }
+
+    fn size(&self) -> [i32; 2] {
+        let size = self.window.size();
+        [size.width as i32, size.height as i32]
     }
 
     /// Makes graphics commands from this thread go to this window.
@@ -81,22 +98,49 @@ impl WindowSurface {
         }
     }
 
-    /// Call this before drawing the window.
-    pub fn prepare(&self) {
+    /// Call this before drawing the window. Returns whether the last picture is still in it, so that
+    /// only what changed has to be drawn.
+    pub fn prepare(&self) -> bool {
         self.activate();
         self.window.prepare_for_rendering();
+        self.last_picture.as_ref().is_some_and(|last| last.is_there(self.size()))
     }
 
-    /// Shows what was drawn.
-    pub fn present(&self) {
-        self.window.present();
+    /// Shows what was drawn. If that was only a part of the window, `part` is its left, bottom,
+    /// width and height, in pixels from the bottom left corner.
+    pub fn present(&self, part: Option<[i32; 4]>) {
+        let shows = |part| self.last_picture.as_ref().is_some_and(|last| last.show(part));
+        if !part.is_some_and(shows) {
+            self.window.present();
+        }
     }
 
     /// Returns a function that copies the last picture of the page into the window.
     pub fn copy_page(&self) -> Option<CopyPage> {
-        let copy = self.pages.render_to_parent_callback()?;
+        self.pages.prepare_for_rendering();
+        let size = self.pages.size();
+        // SAFETY: the context is current on this thread, and this only asks it something.
+        let page = unsafe { self.gl().get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING) }?;
         Some(Box::new(move |gl, [left, bottom, width, height]| {
-            copy(gl, Rect::new(Point2D::new(left, bottom), Size2D::new(width, height)));
+            // SAFETY: the window that this belongs to is current, and the page has its picture in
+            // the same context until it gets another size, which gives it another function here.
+            unsafe {
+                let window = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(page));
+                gl.blit_framebuffer(
+                    0,
+                    0,
+                    size.width as i32,
+                    size.height as i32,
+                    left,
+                    bottom,
+                    left + width,
+                    bottom + height,
+                    glow::COLOR_BUFFER_BIT,
+                    glow::NEAREST,
+                );
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, window);
+            }
         }))
     }
 }
