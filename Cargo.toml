@@ -46,6 +46,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Pinned exactly: every monthly Servo release has breaking changes.
+servo-paint = "=0.9.0"
 servo = { version = "=0.9.0", default-features = false, features = [
     "aws-lc-rs",
     "bundled",
@@ -82,3 +83,4 @@ servo-constellation = { path = "third_party/servo-constellation" }
 servo-fonts = { path = "third_party/servo-fonts" }
 servo-fonts-traits = { path = "third_party/servo-fonts-traits" }
 servo-net = { path = "third_party/servo-net" }
+servo-paint = { path = "third_party/servo-paint" }

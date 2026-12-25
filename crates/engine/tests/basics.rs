@@ -63,6 +63,7 @@ const PAGE: &str = "<!DOCTYPE html><title>start</title><style>
             const post = { method: 'POST', body: file };
             const request = new XMLHttpRequest();
             request.open('POST', '/echo');
+            const answered = new Promise(done => { request.onload = done; });
             request.send(file);
             navigator.sendBeacon('/echo', file);
             const form = new FormData();
@@ -74,6 +75,7 @@ const PAGE: &str = "<!DOCTYPE html><title>start</title><style>
                 fetch('/echo', { method: 'POST', body: form }),
             ];
             const texts = await Promise.all(answers.map(async answer => (await answer).text()));
+            await answered;
             say(`${texts.slice(0, 3)},${texts[3].includes('12345')},${request.responseText}`);
         };
         target.oninput = () => say(`pasted ${target.value}`);

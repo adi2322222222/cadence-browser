@@ -13,6 +13,7 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::last_picture::LastPicture;
 use crate::pace::Pace;
+use crate::tidy;
 
 /// Something that went wrong while setting up a place to draw.
 pub type SurfaceError = Box<dyn std::error::Error>;
@@ -43,6 +44,8 @@ pub struct WindowSurface {
     window: Rc<WindowRenderingContext>,
     pages: Rc<OffscreenRenderingContext>,
     last_picture: Option<LastPicture>,
+    #[cfg(windows)]
+    direct3d: Option<tidy::Direct3d>,
 }
 
 impl WindowSurface {
@@ -59,12 +62,25 @@ impl WindowSurface {
         .map_err(|error| format!("can't draw on this window: {error:?}"))?;
         let window = Rc::new(context);
         let pages = Rc::new(window.offscreen_context(size));
-        let mut surface = Self { window, pages, last_picture: None };
+        let mut surface = Self {
+            window,
+            pages,
+            last_picture: None,
+            #[cfg(windows)]
+            direct3d: None,
+        };
         surface.activate();
         surface.last_picture = {
             let (device, context) = surface.window.surfman_details();
             LastPicture::new(|name| device.get_proc_address(&context, name))
         };
+        #[cfg(windows)]
+        {
+            surface.direct3d = {
+                let (device, context) = surface.window.surfman_details();
+                tidy::Direct3d::new(|name| device.get_proc_address(&context, name))
+            };
+        }
         Ok(surface)
     }
 
@@ -96,6 +112,17 @@ impl WindowSurface {
         if let Err(error) = self.window.make_current() {
             log::error!("can't draw on the window: {error:?}");
         }
+    }
+
+    /// Gives memory back to the system that closed tabs needed. This takes a few milliseconds.
+    pub fn tidy_up(&self) {
+        #[cfg(windows)]
+        if let Some(direct3d) = &self.direct3d {
+            self.activate();
+            direct3d.tidy();
+        }
+        // Direct3D has some of its things there.
+        tidy::tidy_heap();
     }
 
     /// Call this before drawing the window. Returns whether the last picture is still in it, so that

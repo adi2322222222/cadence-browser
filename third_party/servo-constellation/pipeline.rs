@@ -179,7 +179,9 @@ impl Pipeline {
                 discard_bc,
             ))
             .inspect_err(|error| warn!("Sending script exit message failed ({error})."));
-        !matches!(result, Err(SendError::Disconnected))
+        // Hedgewren patch 8: a process that is gone arrives here as a `SerializationError` too. Its
+        // pages then stayed for ever, with everything that the painter has for them.
+        result.is_ok()
     }
 
     /// Notify this pipeline of its activity.

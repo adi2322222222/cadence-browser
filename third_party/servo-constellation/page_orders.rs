@@ -5,6 +5,9 @@
 //! goes to the network and the storage; this checks what goes to the constellation, the window and the
 //! painter.
 
+use std::mem::take;
+use std::sync::{Mutex, PoisonError};
+
 use hedgewren_gate::{Gate, Load, Move, Way};
 use http::header::{
     AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION,
@@ -13,11 +16,12 @@ use http::header::{
 use http::Method;
 use embedder_traits::{EmbedderMsg, EventLoopWaker, ScriptToEmbedderChan};
 use net_traits::request::Referrer;
-use paint_api::CrossProcessPaintApi;
+use paint_api::{CrossProcessPaintApi, ImageUpdate};
 use paint_api::display_list::PaintDisplayListInfo;
 use script_traits::NewPipelineInfo;
-use servo_base::id::BroadcastChannelRouterId;
+use servo_base::id::{BroadcastChannelRouterId, PainterId};
 use servo_url::MutableOrigin;
+use webrender_api::{FontInstanceKey, FontKey, ImageKey};
 
 use super::*;
 
@@ -387,13 +391,101 @@ fn may_tell(gate: &Gate, message: &EmbedderMsg) -> bool {
     tab.is_none_or(|tab| gate.has_tab(*tab))
 }
 
+/// The pictures and fonts that a page process gave to the painter and didn't take back.
+///
+/// Servo leaves it to the process to take them back. After a crash, nobody did, so they stayed for
+/// as long as any tab was open.
+///
+/// The event loop and the connection to the painter share this, and it deletes everything once both
+/// are gone. Then the painter knows that no page is left that could show something of it, and nothing
+/// new can come. On Windows, a picture with a font that is gone would end the browser.
+pub(crate) struct Belongings {
+    painter: Mutex<PaintProxy>,
+    held: Mutex<Held>,
+}
+
+#[derive(Default)]
+struct Held {
+    pictures: HashSet<ImageKey>,
+    fonts: HashSet<FontKey>,
+    font_sizes: HashSet<FontInstanceKey>,
+}
+
+impl Belongings {
+    pub(crate) fn new(painter: PaintProxy) -> Self {
+        Self {
+            painter: Mutex::new(painter),
+            held: Mutex::default(),
+        }
+    }
+
+    /// Takes in what a page process tells the painter.
+    fn note(&self, message: &PaintMessage) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        match message {
+            PaintMessage::UpdateImages(_, updates) => {
+                for update in updates {
+                    match update {
+                        ImageUpdate::AddImage(picture, ..) => _ = held.pictures.insert(*picture),
+                        ImageUpdate::DeleteImage(picture) => _ = held.pictures.remove(picture),
+                        ImageUpdate::UpdateImage(..) | ImageUpdate::UpdateImageForAnimation(..) => {
+                        },
+                    }
+                }
+            },
+            PaintMessage::AddFont(_, font, ..) => _ = held.fonts.insert(*font),
+            PaintMessage::AddFontInstance(_, font, ..) => _ = held.font_sizes.insert(*font),
+            PaintMessage::RemoveFonts(_, fonts, font_sizes) => {
+                held.fonts.retain(|font| !fonts.contains(font));
+                held.font_sizes.retain(|font| !font_sizes.contains(font));
+            },
+            _ => {},
+        }
+    }
+}
+
+impl Drop for Belongings {
+    fn drop(&mut self) {
+        let held = take(self.held.get_mut().unwrap_or_else(PoisonError::into_inner));
+        let mut painters: HashMap<PainterId, Held> = HashMap::new();
+        for picture in held.pictures {
+            let painter = painters.entry(picture.into()).or_default();
+            painter.pictures.insert(picture);
+        }
+        for font in held.fonts {
+            painters.entry(font.into()).or_default().fonts.insert(font);
+        }
+        for font in held.font_sizes {
+            let painter = painters.entry(font.into()).or_default();
+            painter.font_sizes.insert(font);
+        }
+        let to_painter = self
+            .painter
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (painter, held) in painters {
+            let pictures = held.pictures.into_iter().map(ImageUpdate::DeleteImage);
+            to_painter.send(PaintMessage::UpdateImages(painter, pictures.collect()));
+            to_painter.send(PaintMessage::RemoveFonts(
+                painter,
+                held.fonts.into_iter().collect(),
+                held.font_sizes.into_iter().collect(),
+            ));
+        }
+    }
+}
+
 /// Gives a page process a connection to the painter. It leads through a check.
 ///
 /// The check runs on the thread that delivers the messages of all pages. So a picture reaches the
 /// painter before anything that the page tells the constellation afterwards, for example that it is
 /// ready for a screenshot. But that thread must never wait for the painter, or the whole browser
 /// would stand still.
-pub(crate) fn connect_to_painter(gate: Gate, painter: PaintProxy) -> CrossProcessPaintApi {
+pub(crate) fn connect_to_painter(
+    gate: Gate,
+    painter: PaintProxy,
+    belongings: Arc<Belongings>,
+) -> CrossProcessPaintApi {
     let (sender, infos) = crossbeam_channel::unbounded::<(GenericSender<_>, _)>();
     std::thread::Builder::new()
         .name("PictureInfo".into())
@@ -407,6 +499,7 @@ pub(crate) fn connect_to_painter(gate: Gate, painter: PaintProxy) -> CrossProces
         let Ok(message) = message else {
             return warn!("A page sent the painter something unreadable");
         };
+        belongings.note(&message);
         pass_on_drawing(&gate, &painter, message, |to_painter, info| {
             let _ = sender.send((to_painter, info));
         });
