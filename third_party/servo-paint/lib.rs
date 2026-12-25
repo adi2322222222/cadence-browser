@@ -8,6 +8,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossbeam_channel::Sender;
 use embedder_traits::{EventLoopWaker, ShutdownState};
@@ -33,6 +34,15 @@ mod web_content_animation;
 #[cfg(feature = "webgl")]
 mod webrender_external_images;
 mod webview_renderer;
+
+/// Hedgewren patch 11: whether the painter shall give its picture sheets back.
+static SHALL_RENEW_SHEETS: AtomicBool = AtomicBool::new(false);
+
+/// Hedgewren patch 11: lets the painter give its picture sheets back and make new ones that are only
+/// as big as they have to be. It happens the next time that Servo works, and needs a new picture.
+pub fn renew_sheets() {
+    SHALL_RENEW_SHEETS.store(true, Ordering::Relaxed);
+}
 
 /// Data used to initialize the `Paint` subsystem.
 pub struct InitialPaintState {

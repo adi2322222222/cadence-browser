@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::env;
 use std::fs::create_dir_all;
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 #[cfg(feature = "webgl")]
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -806,6 +807,13 @@ impl Paint {
         // Run the WebXR main thread
         #[cfg(feature = "webxr")]
         self.webxr_main_thread.borrow_mut().run_one_frame();
+
+        // Hedgewren patch 11
+        if crate::SHALL_RENEW_SHEETS.swap(false, Ordering::Relaxed) {
+            for painter in &self.painters {
+                painter.borrow().renew_sheets();
+            }
+        }
 
         for painter in &self.painters {
             painter.borrow_mut().perform_updates();

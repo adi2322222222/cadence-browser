@@ -307,10 +307,16 @@ impl Browser {
         if self.next_tidying().is_none_or(|time| now < time) {
             return;
         }
-        if let Some(sites) = self.tidy.begin(now) {
+        let due = self.tidy.begin(now);
+        if let Some(sites) = due.files {
             self.engine.forget_files_except(&sites);
         }
-        self.surface.tidy_up();
+        if due.sheets {
+            self.engine.renew_sheets();
+        }
+        if due.memory {
+            self.surface.tidy_up();
+        }
         if self.reports {
             eprintln!("hedgewren: tidied up in {:.1} ms", now.elapsed().as_secs_f64() * 1000.0);
         }

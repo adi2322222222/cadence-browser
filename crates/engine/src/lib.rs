@@ -108,6 +108,14 @@ impl Engine {
         hedgewren_gate::forget_files_except(sites);
     }
 
+    /// Gives the big pictures back in which the engine collects parts of all pages, and makes new
+    /// ones that fit. The page in front draws itself again. Afterwards, call
+    /// [`WindowSurface::tidy_up`].
+    pub fn renew_sheets(&self) {
+        paint::renew_sheets();
+        self.work();
+    }
+
     /// Opens `url` as a new page that draws on `surface`. It stays hidden until [`Page::show`].
     pub fn open(&self, url: Url, surface: &Surface, scale: f32) -> Page {
         let builder = WebViewBuilder::new(&self.servo, surface.0.clone())

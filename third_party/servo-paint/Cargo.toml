@@ -173,9 +173,6 @@ package = "servo-webxr-api"
 [dependencies.wr_malloc_size_of]
 version = "0.2.2"
 
-[dev-dependencies.surfman]
-version = "0.14.0"
-
 [lints.clippy]
 manual_string_new = "warn"
 

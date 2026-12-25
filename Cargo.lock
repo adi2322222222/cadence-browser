@@ -2798,6 +2798,7 @@ dependencies = [
  "servo-constellation-traits",
  "servo-embedder-traits",
  "servo-net-traits",
+ "servo-paint",
  "servo-paint-api",
  "servo-script-traits",
  "servo-storage-traits",

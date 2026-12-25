@@ -311,6 +311,21 @@ impl Painter {
         PropertyBindingKey::<T>::new(value)
     }
 
+    /// Hedgewren patch 11: gives the picture sheets back that WebRender made for all pages together.
+    ///
+    /// They only grow, and shrink again once no page is left. WebRender can empty them, but frees
+    /// them only with the next picture, and makes none by itself while the page stands still.
+    pub(crate) fn renew_sheets(&self) {
+        self.webrender_api.notify_memory_pressure();
+        self.webrender_api
+            .send_debug_cmd(webrender::DebugCommand::GenerateFrame);
+        // The old picture has lost its parts. If the page was drawn before the new one is there, it
+        // would be empty for a moment. WebRender answers this only after it made the new one.
+        self.webrender_api
+            .request_hit_tester(self.webrender_document)
+            .resolve();
+    }
+
     pub(crate) fn perform_updates(&mut self) {
         let mut need_zoom = false;
         let scroll_offset_updates: Vec<_> = self

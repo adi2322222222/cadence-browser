@@ -10,14 +10,29 @@ use hedgewren_engine::SiteName;
 const PAUSE: Duration = Duration::from_secs(3);
 /// How long it may take at most, if one tab after the other closes.
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
+/// How long the page in front has to draw itself again, before what it no longer needs can go.
+const DRAWING: Duration = Duration::from_millis(500);
 /// How long the files of a website stay after its last tab. A tab that someone opens again in this
 /// time is as fast as before.
 const FILES_STAY: Duration = Duration::from_secs(10 * 60);
+
+/// What to do now.
+#[derive(Debug, Default, PartialEq)]
+pub struct Due {
+    /// The files of all websites except these go.
+    pub files: Option<HashSet<SiteName>>,
+    /// The engine gives its picture sheets back.
+    pub sheets: bool,
+    /// The system gets back what is free.
+    pub memory: bool,
+}
 
 #[derive(Default)]
 pub struct Tidy {
     /// When the first and the last tab closed that nobody tidied up after.
     closed: Option<(Instant, Instant)>,
+    /// When the system can get back what is free.
+    free: Option<Instant>,
     /// The websites that are in a tab, and since when no tab shows the others.
     sites: HashMap<SiteName, Option<Instant>>,
 }
@@ -42,18 +57,27 @@ impl Tidy {
 
     /// When there is something to do the next time.
     pub fn next(&self) -> Option<Instant> {
-        let memory = self.closed.map(|(first, last)| (last + PAUSE).min(first + LONGEST_PAUSE));
+        let sheets = self.closed.map(|(first, last)| (last + PAUSE).min(first + LONGEST_PAUSE));
         let files = self.sites.values().flatten().min().map(|left| *left + FILES_STAY);
-        memory.into_iter().chain(files).min()
+        sheets.into_iter().chain(self.free).chain(files).min()
     }
 
-    /// Call this once [`Tidy::next`] has come, and then give the memory back. If it is time to
-    /// forget files, this returns the websites whose files stay.
-    pub fn begin(&mut self, now: Instant) -> Option<HashSet<SiteName>> {
-        self.closed = None;
+    /// Returns what is due.
+    pub fn begin(&mut self, now: Instant) -> Due {
         let before = self.sites.len();
         self.sites.retain(|_, left| left.is_none_or(|left| now < left + FILES_STAY));
-        (self.sites.len() < before).then(|| self.sites.keys().cloned().collect())
+        let files = (self.sites.len() < before).then(|| self.sites.keys().cloned().collect());
+
+        let is_due =
+            |(first, last): (Instant, Instant)| now >= (last + PAUSE).min(first + LONGEST_PAUSE);
+        let sheets = self.closed.take_if(|closed| is_due(*closed)).is_some();
+        let memory = self.free.take_if(|free| now >= *free).is_some();
+        if sheets {
+            self.free = Some(now + DRAWING);
+        } else if files.is_some() && !memory {
+            self.free.get_or_insert(now);
+        }
+        Due { files, sheets, memory }
     }
 }
 
@@ -84,7 +108,10 @@ mod tests {
             tidy.page_ended(after(second));
         }
         assert_eq!(tidy.next(), Some(after(10)));
-        assert_eq!(tidy.begin(after(10)), None);
+        assert_eq!(tidy.begin(after(10)), Due { sheets: true, ..Due::default() });
+        // First the page in front draws itself again.
+        assert_eq!(tidy.next(), Some(after(10) + DRAWING));
+        assert_eq!(tidy.begin(after(11)), Due { memory: true, ..Due::default() });
         assert_eq!(tidy.next(), None);
     }
 
@@ -101,9 +128,14 @@ mod tests {
         assert_eq!(tidy.next(), Some(after(11)));
         // Tidying up after a tab leaves the files where they are.
         tidy.page_ended(after(5));
-        assert_eq!(tidy.begin(after(6)), None);
+        assert_eq!(tidy.begin(after(6)), Due { sheets: true, ..Due::default() });
+        assert_eq!(tidy.begin(after(7)), Due { memory: true, ..Due::default() });
         assert_eq!(tidy.next(), Some(after(11)));
-        assert_eq!(tidy.begin(after(11)), Some(sites(&["two.example"])));
+        let files = Some(sites(&["two.example"]));
+        assert_eq!(tidy.begin(after(11)), Due { files, ..Due::default() });
+        // Their memory is free right away.
+        assert_eq!(tidy.next(), Some(after(11)));
+        assert_eq!(tidy.begin(after(11)), Due { memory: true, ..Due::default() });
         assert_eq!(tidy.next(), None);
     }
 
@@ -118,6 +150,6 @@ mod tests {
         assert_eq!(tidy.next(), None);
         tidy.look_at([], after(20));
         assert_eq!(tidy.next(), Some(after(30)));
-        assert_eq!(tidy.begin(after(30)), Some(HashSet::new()));
+        assert_eq!(tidy.begin(after(30)).files, Some(HashSet::new()));
     }
 }
