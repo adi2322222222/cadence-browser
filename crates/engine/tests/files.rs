@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, channel, sync_channel};
 use std::time::{Duration, Instant};
 use std::{env, thread};
@@ -21,7 +21,8 @@ fn main() {
     }
     let folder = tempfile::tempdir().unwrap();
     let (sender, wakeups) = sync_channel(1);
-    let engine = Engine::start(Box::new(Waker(sender)), folder.path(), Rc::new(|_| Verdict::Allow));
+    let engine =
+        Engine::start(Box::new(Waker(sender)), folder.path(), Arc::new(|_| Verdict::Allow));
     let surface = Surface::offscreen(SIZE).unwrap();
     let [one, two] = [serve([127, 0, 0, 1]), serve([127, 0, 0, 2])];
 

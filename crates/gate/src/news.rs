@@ -1,4 +1,5 @@
-//! Tells the browser about answers that no page can deal with: files, and pages that never came.
+//! Tells the browser about answers that no page can deal with, such as files and pages that never
+//! came, and about the requests of pages.
 //!
 //! The network runs in the browser process, so a page process that was taken over can't make
 //! any of this up.
@@ -7,20 +8,23 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
+use hedgewren_core::Url;
 use net_traits::NetworkError;
 use net_traits::request::{Destination, Request};
 use net_traits::response::Response;
 use servo_base::id::WebViewId;
 use servo_url::ServoUrl;
 
-use crate::Download;
 use crate::home::close_home;
+use crate::{Download, Rules};
 
 pub enum News {
     /// The page at this address couldn't be loaded. Servo shows an error page in its place.
     Failed { address: ServoUrl, why: Failure },
     /// A website sent a file.
     File { download: Download, in_tab: bool },
+    /// A part of the page asked for something from the internet.
+    Requested { url: Url, blocked: bool },
 }
 
 /// Why a page couldn't be loaded.
@@ -41,53 +45,84 @@ struct Browser {
     /// Where files stay until the person decides about them.
     folder: PathBuf,
     wake: Box<dyn Fn() + Send + Sync>,
-    /// What each open tab hasn't read yet.
-    unread: Mutex<HashMap<WebViewId, Vec<News>>>,
+    rules: Rules,
+    tabs: Mutex<HashMap<WebViewId, Tab>>,
+}
+
+/// What the network needs to know about an open tab.
+#[derive(Default)]
+struct Tab {
+    /// What the tab hasn't read yet.
+    unread: Vec<News>,
+    /// The page that it shows.
+    shown: Option<Url>,
+    /// The page that it is at or on its way to.
+    page: Page,
+}
+
+/// The page that a tab is at or on its way to.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Page {
+    pub address: Option<Url>,
+    /// Whether an empty page is in place of the one that was asked for.
+    pub is_empty: bool,
 }
 
 static BROWSER: OnceLock<Browser> = OnceLock::new();
 
 /// Starts to collect news. `wake` runs whenever there is some, on any thread. Files that arrive
-/// go to `folder`, which has to exist.
-pub fn listen(folder: &Path, wake: impl Fn() + Send + Sync + 'static) {
-    let browser =
-        Browser { folder: folder.to_owned(), wake: Box::new(wake), unread: Mutex::default() };
+/// go to `folder`, which has to exist. `rules` decide about everything that pages ask for.
+pub fn listen(folder: &Path, rules: Rules, wake: impl Fn() + Send + Sync + 'static) {
+    let folder = folder.to_owned();
+    let browser = Browser { folder, wake: Box::new(wake), rules, tabs: Mutex::default() };
     // There is only one browser in a process, so nobody else is listening yet.
     let _ = BROWSER.set(browser);
 }
 
 impl Browser {
-    fn unread(&self) -> MutexGuard<'_, HashMap<WebViewId, Vec<News>>> {
-        self.unread.lock().unwrap_or_else(PoisonError::into_inner)
+    fn tabs(&self) -> MutexGuard<'_, HashMap<WebViewId, Tab>> {
+        self.tabs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// Receives the news about one tab. There is no news about tabs without one.
+/// Receives the news about one tab, and tells the network about it. There is no news about tabs
+/// without one.
 pub struct Mailbox(WebViewId);
 
 impl Mailbox {
     pub fn new(tab: WebViewId) -> Self {
         if let Some(browser) = BROWSER.get() {
-            browser.unread().insert(tab, Vec::new());
+            browser.tabs().insert(tab, Tab::default());
         }
         Self(tab)
     }
 
     pub fn take(&self) -> Vec<News> {
-        let mut unread = BROWSER.get().map(Browser::unread);
-        unread
-            .as_mut()
-            .and_then(|unread| unread.get_mut(&self.0))
-            .map(std::mem::take)
-            .unwrap_or_default()
+        self.change(|tab| std::mem::take(&mut tab.unread)).unwrap_or_default()
+    }
+
+    /// The tab goes to this page. The network has to know before it hears that it may load it,
+    /// because it decides about the parts of the page by itself. `is_empty` is whether an empty page
+    /// takes its place.
+    pub fn goes_to(&self, address: Url, is_empty: bool) {
+        self.change(|tab| tab.page = Page { address: Some(address), is_empty });
+    }
+
+    /// The tab shows this page now.
+    pub fn shows(&self, address: Url) {
+        self.change(|tab| tab.shown = Some(address));
+    }
+
+    fn change<T>(&self, change: impl FnOnce(&mut Tab) -> T) -> Option<T> {
+        BROWSER.get()?.tabs().get_mut(&self.0).map(change)
     }
 }
 
 impl Drop for Mailbox {
     fn drop(&mut self) {
         // Files nobody was asked about are deleted, which is better done without the lock.
-        let unread = BROWSER.get().and_then(|browser| browser.unread().remove(&self.0));
-        drop(unread);
+        let tab = BROWSER.get().and_then(|browser| browser.tabs().remove(&self.0));
+        drop(tab);
         close_home(self.0, false);
     }
 }
@@ -95,6 +130,15 @@ impl Drop for Mailbox {
 /// The folder for files that arrive.
 pub(crate) fn folder() -> Option<&'static Path> {
     BROWSER.get().map(|browser| browser.folder.as_path())
+}
+
+pub(crate) fn rules() -> Option<&'static Rules> {
+    BROWSER.get().map(|browser| &browser.rules)
+}
+
+/// The page in a tab, or `None` if the tab is closed.
+pub(crate) fn page_in(tab: WebViewId) -> Option<Page> {
+    BROWSER.get()?.tabs().get(&tab).map(|tab| tab.page.clone())
 }
 
 pub(crate) fn wake() {
@@ -105,15 +149,19 @@ pub(crate) fn wake() {
 
 pub(crate) fn tell(tab: WebViewId, news: News) {
     let Some(browser) = BROWSER.get() else { return };
-    let mut unread = browser.unread();
-    let unwanted = match unread.get_mut(&tab) {
-        Some(unread) => {
-            unread.push(news);
+    let mut tabs = browser.tabs();
+    let unwanted = match tabs.get_mut(&tab) {
+        Some(tab) => {
+            if let News::File { in_tab: true, .. } = news {
+                // The tab stays where it was.
+                tab.page.address = tab.shown.clone();
+            }
+            tab.unread.push(news);
             None
         }
         None => Some(news),
     };
-    drop(unread);
+    drop(tabs);
     drop(unwanted);
     wake();
 }

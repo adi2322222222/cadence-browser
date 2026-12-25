@@ -11,13 +11,14 @@ use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::{Sender, SyncSender, channel, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use embedder_traits::{EmbedderMsg, JSValue, JavaScriptEvaluationId};
-use hedgewren_core::Url;
+use hedgewren_core::{Url, Verdict};
 use http::HeaderMap;
 use ipc_channel::ipc::{self, IpcSender};
 use net_traits::blob_url_store::UrlWithBlobClaim;
@@ -135,6 +136,8 @@ fn run_browser() {
     let bank = format!("http://127.0.0.1:{port}/");
 
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let folder = tempfile::tempdir().unwrap();
+    hedgewren_gate::listen(folder.path(), Arc::new(|_| Verdict::Allow), || {});
     let (sender, wakeups) = sync_channel(1);
     let servo = ServoBuilder::default()
         .opts(settings::options())

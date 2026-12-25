@@ -2,9 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use hedgewren_gate::Asker;
+use hedgewren_gate::{Asker, Reply};
 use content_security_policy::Destination;
 use embedder_traits::{GenericEmbedderProxy, WebResourceRequest, WebResourceResponseMsg};
+use http::HeaderValue;
+use http::header::CONTENT_TYPE;
 use log::error;
 use net_traits::http_status::HttpStatus;
 use net_traits::request::Request;
@@ -31,6 +33,14 @@ impl RequestInterceptor {
         response: &mut Option<Response>,
         timing_info: &ResourceFetchTimingContainer,
     ) -> bool {
+        // Hedgewren patch 4: the window can be busy, and a page has many parts, so only pages wait
+        // for it.
+        if let Some(reply) = hedgewren_gate::check_part(request) {
+            *response = answer(reply, request, timing_info);
+            // Whoever goes on is no stranger. Where the name leads can still change that, so this must
+            // not look again: another request may have looked it up just now.
+            return false;
+        }
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         let is_for_main_frame = matches!(request.destination, Destination::Document);
         let web_resource_request = WebResourceRequest {
@@ -90,5 +100,22 @@ impl RequestInterceptor {
             }
         }
         is_stranger
+    }
+}
+
+/// Hedgewren patch 4: what takes the place of an answer from the internet, if anything does.
+fn answer(
+    reply: Reply,
+    request: &Request,
+    timing_info: &ResourceFetchTimingContainer,
+) -> Option<Response> {
+    match reply {
+        Reply::GoOn => None,
+        Reply::Cancel => Some(Response::network_error(NetworkError::LoadCancelled)),
+        Reply::EmptyPage => {
+            let mut page = Response::new(request.current_url(), timing_info.inner().clone());
+            page.headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/html"));
+            Some(page)
+        },
     }
 }

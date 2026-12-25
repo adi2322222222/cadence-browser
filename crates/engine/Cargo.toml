@@ -81,6 +81,10 @@ name = "icons"
 harness = false
 
 [[test]]
+name = "parts"
+harness = false
+
+[[test]]
 name = "files"
 harness = false
 

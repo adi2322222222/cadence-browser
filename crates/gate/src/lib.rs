@@ -16,6 +16,7 @@ mod gate;
 mod home;
 mod kept;
 mod news;
+mod rules;
 #[cfg(test)]
 mod test_requests;
 
@@ -32,6 +33,7 @@ pub use gate::{Gate, Load, Move, Next, Tab, Way, after, allow_fast_scripts};
 pub use home::{close_home, leads_home, learn, outdated_name, unknown_name};
 pub use kept::{CookieJar, SiteStore, cookies_changed, forget_sites, gather, keep_sites, use_jar};
 pub use news::{Failure, Mailbox, News, listen, report_failure};
+pub use rules::{Decision, Reply, Rules, check_part, decide, kind};
 
 /// The part of an origin that belongs to one owner: `example.co.uk` for
 /// `https://shop.example.co.uk`. Pages without an address, such as `data:` pages, have none.

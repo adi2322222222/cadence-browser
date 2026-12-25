@@ -353,6 +353,7 @@ pub fn show_text(request: &Request, response: &mut Response) {
 
 #[cfg(test)]
 mod tests {
+    use hedgewren_core::Verdict;
     use net_traits::{ResourceFetchTiming, ResourceTimingType};
     use servo_base::id::TEST_WEBVIEW_ID;
 
@@ -389,7 +390,7 @@ mod tests {
     fn files_wait_for_the_person() {
         let folder = tempfile::tempdir().unwrap();
         let files = || fs::read_dir(folder.path()).unwrap().count();
-        listen(folder.path(), || {});
+        listen(folder.path(), Arc::new(|_| Verdict::Allow), || {});
         let page = request(ADDRESS, Destination::Document, ADDRESS).build();
         let pdf = answer("application/pdf", "inline");
 

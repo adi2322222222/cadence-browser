@@ -42,7 +42,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 4. Files go to the person, and the browser hears what happens
 
-- **Where:** `third_party/servo-net`, one call in `third_party/servo-constellation`, and `download.rs`, `news.rs`, `asker.rs` and `home.rs` in `crates/gate`. Changed places are marked "Hedgewren patch 4".
+- **Where:** `third_party/servo-net`, one call in `third_party/servo-constellation`, and `download.rs`, `news.rs`, `asker.rs`, `home.rs` and `rules.rs` in `crates/gate`. Changed places are marked "Hedgewren patch 4".
 - **Why:** Servo has no downloads. It showed a file as text or as a broken page. It also gave us no way to know that a page failed to load, except by the title of its own error page, and that page has a button to go on in spite of a wrong certificate. When one address led to another, Servo asked the browser about the first one again, so a tracker behind a redirect wasn't blocked. It also doesn't say whether the person or a page wants to open something.
 - **What changed:**
   - An answer that is a file goes to a temporary folder instead of the page. The page can't read it, stop it or learn what happens to it. It is deleted unless the person saves it.
@@ -51,13 +51,14 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - A broken connection now counts as an error. Servo took the part that had arrived for the whole file. The part of a page that is here stays in the tab, as in other browsers, and if there is none, a message says that the site didn't answer.
   - If Servo refuses to follow a redirect, for example the 21st in a row, the page hears about it. It waited forever.
   - The browser hears the address that a redirect leads to, and who asked: the person, a page, or a website that wants something from the person's own computer or network. It blocks the last kind, and it lets only the person open the page of a tracker. If an address on the internet leads to the person's own network, its owner asked and not the person.
+  - Servo asks the window about every request. The window also draws, so each part of a page waited until it had time: about 12 ms on a page that moves, on the Linux build computer without a graphics card. Now the window decides only about the page in the tab and about files that the person asks for. For all else, such as pictures, scripts and data, the network asks the same rules itself (`rules.rs`), and the window hears about it afterwards. A frame still waits, because Servo also asks the window whether it may go there. Before the window allows a page, it writes down which page the tab shows, because the rules need it. If anything is missing, the request ends.
   - A device at home can have a name on the internet, as many storage boxes do. If the rules allow a request to a name that the browser has not seen before, it looks up the name and asks again if it leads home. A name that ever led to the internet leads nowhere else until the browser restarts, because its owner could lead it to a device after the check. If nobody finds the name, the request ends there. After 50,000 names, every new one counts as being on the internet, so that no page can fill the memory with names.
   - Servo asks for `/favicon.ico` if a page names no icon. The browser cancels that for the empty page in place of a blocked one, because the site would learn from it that someone wanted to go there.
   - An icon can be an SVG. Servo waits for the drawing of one, but nothing tells it when it is done, so a website such as GitHub had no icon. `image_cache.rs` now draws a picture of that size at once.
   - The gate refuses a request in the name of a tab that the page process has no part in. Otherwise a hacked page could show a file or an error in another tab.
 - **Files that someone asks for:** "Save link", "Save image" and a link with the `download` attribute need no patch. The browser sends the request itself, in the name of the tab, and remembers its number. The gate then turns the answer into a file, also if a tab could show it. This is `errand.rs` in `crates/gate`. A script that runs before the ones of the page, `crates/engine/src/helper.js`, tells the browser about links with that attribute.
 - **Not there yet:** going on after a broken connection.
-- **Tests:** `crates/gate`, `crates/core/src/files.rs`, the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`, and `crates/engine/tests/icons.rs`.
+- **Tests:** `crates/gate`, `crates/core/src/files.rs`, the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`, `crates/engine/tests/icons.rs`, and `crates/engine/tests/parts.rs`, in which the window does nothing while the parts of a page load.
 - **Delete it when:** Servo tells its host about downloads, failed pages, redirects and who asked, and uses icons that are an SVG.
 
 ## 5. Page processes start in a container
