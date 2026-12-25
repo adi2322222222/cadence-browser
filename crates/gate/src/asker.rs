@@ -29,7 +29,7 @@ pub enum Asker {
 }
 
 impl Asker {
-    fn of(request: &Request) -> Self {
+    pub(crate) fn of(request: &Request) -> Self {
         let client = request.client.as_ref();
         let page = client.and_then(|client| match &client.origin {
             Origin::Origin(origin) => Some(origin),

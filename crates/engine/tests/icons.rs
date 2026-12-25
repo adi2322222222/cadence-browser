@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::{Duration, Instant};
 use std::{env, thread};
@@ -28,7 +28,7 @@ fn main() {
     let temporary = tempfile::tempdir().unwrap();
     let (sender, wakeups) = sync_channel(1);
     let engine =
-        Engine::start(Box::new(Waker(sender)), temporary.path(), Rc::new(|_| Verdict::Allow));
+        Engine::start(Box::new(Waker(sender)), temporary.path(), Arc::new(|_| Verdict::Allow));
     let surface = Surface::offscreen(SIZE).unwrap();
     let open = |path: &str| {
         let page = engine.open(Url::parse(&format!("{address}{path}")).unwrap(), &surface, 1.0);

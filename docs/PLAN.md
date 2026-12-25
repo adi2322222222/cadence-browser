@@ -174,7 +174,7 @@ Measure on one fixed Windows PC, with recorded pages, against Edge on the same d
 | Memory, 10 tabs | Measure, then publish | 5% worse |
 | Start-up | Measure, then publish | 5% worse |
 
-The blocker starts outside the engine, so every request waits for its answer. Move it into Servo only if tests show that delay matters, because it would cost an eleventh patch.
+The blocker is our own crate and not a part of Servo. The network asks it about the parts of a page, so they don't wait for the window. That belongs to patch 4, so it costs no patch of its own.
 
 Try the cheap experiments first. Servo's release build is [tuned for small size, not speed](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/Cargo.toml), so test the speed setting. Leave developer tools out, which made [promise-heavy scripts 2 to 3 times faster](https://github.com/servo/servo/releases/tag/v0.9.0). Keep only 3 to 5 old pages per tab instead of [up to 20 each way](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/constellation/constellation.rs). Don't turn on incremental garbage collection to hide pauses, because Servo's code says [the safety part isn't correct yet](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/script/runtime/script_runtime.rs#L800).
 

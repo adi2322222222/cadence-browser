@@ -24,12 +24,13 @@ use std::sync::Arc;
 pub use clipboard::{CopiedPicture, copied_text};
 pub use find::Found;
 use hedgewren_core::Url;
-pub use hedgewren_gate::{Download, Errand, Failure, Progress, SiteStore, gather, leads_home};
+pub use hedgewren_gate::{
+    Download, Errand, Failure, Progress, Rules, SiteStore, gather, leads_home,
+};
 pub use icon::ICON_SIZE;
 pub use page::{Control, ControlId, Page, PageEvent};
 pub use page_process::{page_process_token, run_page_process};
 pub use reader::{Later, NoAnswer, Picture, Reading, Reply};
-pub use requests::Rules;
 pub use servo::{
     ColorPicker, ContextMenu, ContextMenuAction, ContextMenuItem, EventLoopWaker, FilePicker,
     RgbColor, SelectElement, SelectElementOption, SelectElementOptionOrOptgroup, SimpleDialog,
@@ -49,10 +50,11 @@ impl Engine {
     /// Starts Servo.
     ///
     /// `waker` has to make the event loop call [`Engine::work`] soon. Everything the engine
-    /// writes to disk goes to `temporary_folder`, and `rules` decides about every request.
+    /// writes to disk goes to `temporary_folder`, and `rules` decides about every request, on
+    /// any thread.
     pub fn start(waker: Box<dyn EventLoopWaker>, temporary_folder: &Path, rules: Rules) -> Self {
         let wake = waker.clone_box();
-        hedgewren_gate::listen(temporary_folder, move || wake.wake());
+        hedgewren_gate::listen(temporary_folder, rules.clone(), move || wake.wake());
         // This fails only if a provider is already set, and we never set another one.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         page_process::report_panics();
@@ -63,7 +65,7 @@ impl Engine {
             .event_loop_waker(waker)
             .build();
         servo.setup_logging();
-        servo.set_delegate(Rc::new(requests::Workers(rules.clone())));
+        servo.set_delegate(Rc::new(requests::Closed(rules.clone())));
         let additions = helper::additions(&servo);
         Self { servo, rules, additions }
     }

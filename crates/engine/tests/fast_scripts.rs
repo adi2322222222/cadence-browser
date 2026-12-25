@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -62,7 +62,8 @@ fn main() {
 
     let folder = tempfile::tempdir().unwrap();
     let (sender, wakeups) = sync_channel(1);
-    let engine = Engine::start(Box::new(Waker(sender)), folder.path(), Rc::new(|_| Verdict::Allow));
+    let engine =
+        Engine::start(Box::new(Waker(sender)), folder.path(), Arc::new(|_| Verdict::Allow));
     let surface = Surface::offscreen(SIZE).unwrap();
     let open = |address: &str| {
         let url = Url::parse(&format!("http://{address}")).unwrap();

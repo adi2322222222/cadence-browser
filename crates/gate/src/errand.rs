@@ -93,9 +93,14 @@ pub(crate) fn take(request: &Request) -> Option<Arriving> {
 pub(crate) fn note(request: &Request, headers: &mut HeaderMap) {
     // Replaces what a page may have written there.
     headers.remove(&NOTE);
-    if lock(&ERRANDS).contains_key(&request.id) {
+    if is_known(request) {
         headers.insert(NOTE, HeaderValue::from_static("yes"));
     }
+}
+
+/// Whether the browser itself sent this request.
+pub(crate) fn is_known(request: &Request) -> bool {
+    lock(&ERRANDS).contains_key(&request.id)
 }
 
 /// Whether the browser itself sent a request with these headers, to [`fetch`] a file.

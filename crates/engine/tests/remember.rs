@@ -5,7 +5,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::rc::Rc;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -75,7 +74,7 @@ fn browse(folder: &Path, address: &str, titles: &[String]) {
     let temporary = tempfile::tempdir().unwrap();
     let (sender, wakeups) = sync_channel(1);
     let engine =
-        Engine::start(Box::new(Waker(sender)), temporary.path(), Rc::new(|_| Verdict::Allow));
+        Engine::start(Box::new(Waker(sender)), temporary.path(), Arc::new(|_| Verdict::Allow));
     let store = Arc::new(Store { folder: folder.to_owned(), changes: Mutex::default() });
     engine.keep_sites(Some(store.clone()));
     let surface = Surface::offscreen(SIZE).unwrap();

@@ -11,10 +11,11 @@ mod settings;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::{Duration, Instant};
 
-use hedgewren_core::Url;
+use hedgewren_core::{Url, Verdict};
 use servo::{
     ConsoleLogLevel, CreateNewWebViewRequest, EventLoopWaker, Opts, Preferences, RenderingContext,
     ServoBuilder, SoftwareRenderingContext, WebView, WebViewBuilder, WebViewDelegate,
@@ -33,6 +34,9 @@ fn main() {
     let mut arguments = std::env::args().skip(1);
     let certificate = arguments.next().expect("give the path of the certificate first");
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    // Without rules, no part of a page loads.
+    let folder = tempfile::tempdir().unwrap();
+    hedgewren_gate::listen(folder.path(), Arc::new(|_| Verdict::Allow), || {});
     let (sender, wakeups) = sync_channel(1);
     let servo = ServoBuilder::default()
         .opts(Opts { certificate_path: Some(certificate), ..settings::options() })

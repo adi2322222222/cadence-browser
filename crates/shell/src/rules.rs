@@ -1,6 +1,6 @@
 //! What the browser does with every request.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use hedgewren_blocker::Blocker;
 use hedgewren_core::{Request, RequestKind, Verdict, without_tracking_codes};
@@ -8,7 +8,7 @@ use hedgewren_engine::Rules;
 
 pub fn rules() -> Rules {
     let blocker = Blocker::default();
-    Rc::new(move |request| decide(&blocker, request))
+    Arc::new(move |request| decide(&blocker, request))
 }
 
 fn decide(blocker: &Blocker, request: &Request) -> Verdict {

@@ -4,15 +4,14 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use hedgewren_core::{RequestKind, Url};
-use hedgewren_gate::{Asker, Download, Errand, Failure, Mailbox, News, is_errand};
+use hedgewren_core::Url;
+use hedgewren_gate::{Asker, Decision, Download, Errand, Failure, Mailbox, News, Rules, is_errand};
 use servo::{
     CompositionEvent, CompositionState, ConsoleLogLevel, ContextMenuAction,
     CreateNewWebViewRequest, Cursor, DeviceIntPoint, DeviceIntRect, DevicePoint, EmbedderControl,
     EmbedderControlId, ImeEvent, InputEvent, LoadStatus, MouseButtonAction, MouseButtonEvent,
     MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest, RenderingContext, ScreenGeometry,
-    WebResourceLoad, WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate, WheelDelta,
-    WheelEvent, WheelMode,
+    WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate, WheelDelta, WheelEvent, WheelMode,
 };
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton};
@@ -25,7 +24,7 @@ use crate::find::{Finder, Found};
 use crate::helper::file_in;
 use crate::icon::shrink;
 use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
-use crate::requests::{Outcome, Rules, answer, is_unnamed_icon, kind, without_codes};
+use crate::requests::{carry_out, judge, without_codes};
 
 /// How long after a click or key press a page may open another tab. Without a limit, any page
 /// could open one at any time. The web's own rules use the same five seconds.
@@ -104,10 +103,8 @@ impl Page {
             has_new_picture: Cell::default(),
             news: OnceCell::new(),
             shown: RefCell::default(),
-            address: RefCell::default(),
             allowed: RefCell::default(),
             moving_on: Cell::default(),
-            is_empty: Cell::default(),
             stayed: Cell::default(),
             last_input: Cell::default(),
             clipboard: Rc::default(),
@@ -450,15 +447,11 @@ struct Listener {
     news: OnceCell<Mailbox>,
     /// The address of the page in the tab.
     shown: RefCell<Option<Url>>,
-    /// The address the tab is at or on its way to.
-    address: RefCell<Option<Url>>,
     /// The page that opens next, and who asked for it. If that was the person, it opens even if the
     /// rules are against it.
     allowed: RefCell<Option<(Url, Asker)>>,
     /// Whether the tab holds only the tiny page that leads to an address without tracking codes.
     moving_on: Cell<bool>,
-    /// Whether an empty page is in place of the one that was asked for.
-    is_empty: Cell<bool>,
     /// Whether a file came in place of the page that the tab was on its way to.
     stayed: Cell<bool>,
     /// When the person last clicked or typed in this page.
@@ -501,9 +494,11 @@ impl Listener {
                 News::File { download, in_tab } => {
                     if in_tab {
                         self.stayed.set(true);
-                        self.address.replace(self.shown.borrow().clone());
                     }
                     PageEvent::File { download, in_tab }
+                }
+                News::Requested { url, blocked } => {
+                    PageEvent::Requested { url, blocked, is_page: false }
                 }
             };
             self.events.borrow_mut().push(event);
@@ -538,6 +533,9 @@ impl WebViewDelegate for Listener {
     }
 
     fn notify_url_changed(&self, _: WebView, url: Url) {
+        if let Some(mailbox) = self.news.get() {
+            mailbox.shows(url.clone());
+        }
         self.shown.replace(Some(url));
         self.push(PageEvent::Changed);
     }
@@ -608,54 +606,49 @@ impl WebViewDelegate for Listener {
         }
     }
 
+    /// Decides about the page in the tab and about files that the person asked for. The network
+    /// decides about everything else and tells the [`Mailbox`].
     fn load_web_resource(&self, _: WebView, load: WebResourceLoad) {
-        if is_errand(&load.request().headers) {
+        let request = load.request();
+        let asker = Asker::read(&request.headers);
+        if is_errand(&request.headers) {
             // The page in the tab has nothing to do with it.
             let page = self.shown.borrow().clone();
-            answer(&self.rules, load, page, None);
+            let decision = judge(&self.rules, request, page, asker);
+            carry_out(load, &decision);
             return;
         }
-        let is_page = kind(load.request()) == RequestKind::Page;
-        if is_page {
-            let address = load.request().url.clone().into_url();
-            if !load.request().is_redirect {
-                self.push(PageEvent::Leaving(address.clone()));
+        let url = request.url.clone().into_url();
+        if !request.is_redirect {
+            self.push(PageEvent::Leaving(url.clone()));
+        }
+        self.stayed.set(false);
+        let allowed = self.allowed.take().filter(|(allowed, _)| *allowed == url);
+        let asker = allowed.map_or(asker, |(_, asker)| asker);
+        let decision = judge(&self.rules, request, Some(url.clone()), asker);
+        self.moving_on.set(matches!(decision, Decision::OpenInstead(_)));
+        if let Some(mailbox) = self.news.get() {
+            mailbox.goes_to(url.clone(), decision != Decision::Send);
+        }
+        match &decision {
+            Decision::Send => {
+                self.push(PageEvent::Requested { url, blocked: false, is_page: true });
             }
-            self.stayed.set(false);
-            *self.address.borrow_mut() = Some(address);
-        }
-        let page = self.address.borrow().clone();
-        let url = load.request().url.clone().into_url();
-        // Servo asks for this icon if a page names none. The site must not hear that from a page
-        // that was blocked.
-        if self.is_empty.get() && is_unnamed_icon(load.request()) {
-            load.intercept(WebResourceResponse::new(url)).cancel();
-            return;
-        }
-        let allowed = if is_page { self.allowed.take() } else { None };
-        let asker = allowed.filter(|(allowed, _)| *allowed == url).map(|(_, asker)| asker);
-        let outcome = answer(&self.rules, load, page, asker);
-        if is_page {
-            self.moving_on.set(matches!(outcome, Outcome::Replaced { .. }));
-            self.is_empty.set(!matches!(outcome, Outcome::Sent));
-        }
-        match outcome {
-            Outcome::Sent => self.push(PageEvent::Requested { url, blocked: false, is_page }),
-            Outcome::Blocked => {
-                if is_page {
-                    let why = Failure::Blocked;
-                    self.push(PageEvent::Failed { address: url.clone(), why });
-                }
-                self.push(PageEvent::Requested { url, blocked: true, is_page });
+            Decision::Block => {
+                let why = Failure::Blocked;
+                self.push(PageEvent::Failed { address: url.clone(), why });
+                self.push(PageEvent::Requested { url, blocked: true, is_page: true });
             }
-            Outcome::Replaced { by, asker } => {
+            Decision::OpenInstead(address) => {
                 // The tiny page belongs to no site, so it would look like a stranger.
                 if matches!(asker, Asker::Person | Asker::Neighbor) {
-                    self.allowed.replace(Some((by, asker)));
+                    self.allowed.replace(Some((address.clone(), asker)));
                 }
             }
-            Outcome::Internal => {}
+            Decision::Internal | Decision::Skip => {}
         }
+        // Last, because the parts of the page don't wait for this thread.
+        carry_out(load, &decision);
     }
 
     fn show_embedder_control(&self, _: WebView, control: EmbedderControl) {
