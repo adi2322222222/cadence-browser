@@ -143,7 +143,7 @@ fn main() {
         engine.work();
         for event in page.take_events() {
             match event {
-                PageEvent::NewFrame => page.paint(),
+                PageEvent::NewFrame => _ = page.paint(),
                 PageEvent::Changed | PageEvent::Leaving(_) => {}
                 PageEvent::Requested { .. } | PageEvent::Icon { .. } => {}
                 event => events.borrow_mut().push(event),

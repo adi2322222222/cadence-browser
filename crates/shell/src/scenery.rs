@@ -126,8 +126,12 @@ impl Scenery {
 
     /// Frees the memory while something else is in the window.
     pub fn put_away(&mut self) {
-        self.shown = None;
+        self.put_large_away();
         self.put_small_away();
+    }
+
+    pub fn put_large_away(&mut self) {
+        self.shown = None;
     }
 
     pub fn put_small_away(&mut self) {
