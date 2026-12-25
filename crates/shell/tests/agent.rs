@@ -457,7 +457,10 @@ fn an_agent_doesnt_send_something_else() {
         match path(request) {
         "/" => page(
             "<form action=/sent><input type=password title=Secret name=secret value=old-one>
-                <input title=Small name=small maxlength=3><button>Go</button></form>
+                <input title=Small name=small maxlength=3>
+                <input title=Late oninput='let looks = 0; Object.defineProperty(
+                    this, `value`, { get: () => looks++ ? `other` : `a` })'>
+                <button>Go</button></form>
             <input title=Restless><script>
                 setInterval(() => document.querySelector('[title=Restless]').value = Math.random(), 50);
             </script><script>document.querySelector('input').onkeydown = event => event.preventDefault();
@@ -471,9 +474,13 @@ fn an_agent_doesnt_send_something_else() {
     });
     let mut agent = agent!(&json!({}), None);
     let start = agent.open(&site.address());
-    for (title, text) in
-        [("Secret", "new-one"), ("Secret", "new"), ("Small", "abcdef"), ("Restless", "a")]
-    {
+    for (title, text) in [
+        ("Secret", "new-one"),
+        ("Secret", "new"),
+        ("Small", "abcdef"),
+        ("Late", "a"),
+        ("Restless", "a"),
+    ] {
         let typed = json!({ "ref": start.reference(title), "text": text, "submit": true });
         let typed = agent.call("type_text", typed);
         assert!(typed.text.contains("Enter was not pressed"), "{}", typed.text);

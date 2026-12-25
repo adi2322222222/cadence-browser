@@ -615,7 +615,7 @@ impl Session {
                     }
                     page.write(&text);
                 })?;
-                self.check_field(number, count)?
+                self.check_field(number, count, submit)?
             }
             "done" => true,
             what => return Err(refusal(number, what, &reply.text).into()),
@@ -631,16 +631,19 @@ impl Session {
     }
 
     /// Waits until a field has the text of this length that was typed into it. Returns whether it
-    /// does in the end.
-    fn check_field(&mut self, number: u32, length: usize) -> Done<bool> {
+    /// does in the end. A text that `is_sent` next also has to be there a moment later, because a
+    /// page can change it right after the last key.
+    fn check_field(&mut self, number: u32, length: usize, is_sent: bool) -> Done<bool> {
         // The page reads the keys one after the other. But it could also change the field for ever.
         let end = Instant::now() + ANSWERING + Duration::from_millis(5) * length as u32;
+        let mut stays = !is_sent;
         loop {
             let later = self.page(move |page| page.value(number))?;
             let state = self.wait_for(&later, ANSWERING)?.what;
             match state.as_str() {
-                "ok" => return Ok(true),
-                "changing" if Instant::now() < end => {}
+                "ok" if stays => return Ok(true),
+                "ok" => stays = true,
+                "changing" if Instant::now() < end => stays = !is_sent,
                 "gone" => {
                     self.note("The field is gone now.")?;
                     return Ok(false);
