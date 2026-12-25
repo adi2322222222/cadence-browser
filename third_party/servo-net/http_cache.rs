@@ -7,6 +7,7 @@
 //! A memory cache implementing the logic specified in <http://tools.ietf.org/html/rfc7234>
 //! and <http://tools.ietf.org/html/rfc7232>.
 
+use std::collections::HashSet;
 use std::ops::Bound;
 use std::sync::Arc as StdArc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -1066,6 +1067,15 @@ fn resolve_location_url(
         .and_then(|location| request.current_url().join(location).ok())
 }
 
+/// Hedgewren patch 10: whether nobody needs this right now. While only the cache knows the entry,
+/// nobody can add something to it.
+fn is_unused(entry: &CacheEntry) -> bool {
+    StdArc::strong_count(entry) == 1 &&
+        entry
+            .try_read()
+            .is_ok_and(|resources| resources.iter().all(CachedResource::is_done))
+}
+
 impl HttpCache {
     /// Wake-up consumers of cached resources
     /// whose response body was still receiving data when the resource was constructed,
@@ -1116,16 +1126,23 @@ impl HttpCache {
             if total <= MOST_BYTES {
                 break;
             }
-            // While only the cache knows the entry, nobody can add something to it.
-            let is_unused = |entry: &CacheEntry| {
-                StdArc::strong_count(entry) == 1 &&
-                    entry
-                        .try_read()
-                        .is_ok_and(|resources| resources.iter().all(CachedResource::is_done))
-            };
             if self.entries.remove_if(&key, is_unused).is_some() {
                 total -= size;
             }
+        }
+    }
+
+    /// Hedgewren patch 10: forgets all files except those that came for a tab with one of `sites`.
+    pub(crate) fn keep_only(&self, sites: &HashSet<Host>) {
+        let stays = |key: &CacheKey| key.tab.as_ref().is_some_and(|tab| sites.contains(tab));
+        let keys: Vec<_> = self
+            .entries
+            .iter()
+            .map(|(key, _)| key)
+            .filter(|key| !stays(key))
+            .collect();
+        for key in keys {
+            self.entries.remove_if(&key, is_unused);
         }
     }
 

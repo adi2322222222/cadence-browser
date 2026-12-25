@@ -16,7 +16,9 @@ mod reader;
 mod requests;
 mod settings;
 mod surface;
+mod tidy;
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,7 +26,9 @@ use std::sync::Arc;
 pub use clipboard::{CopiedPicture, copied_text};
 pub use find::Found;
 use hedgewren_core::Url;
-pub use hedgewren_gate::{Download, Errand, Failure, Progress, SiteStore, gather, leads_home};
+pub use hedgewren_gate::{
+    Download, Errand, Failure, Progress, SiteName, SiteStore, gather, leads_home,
+};
 pub use icon::ICON_SIZE;
 pub use page::{Control, ControlId, Page, PageEvent};
 pub use page_process::{page_process_token, run_page_process};
@@ -36,6 +40,12 @@ pub use servo::{
 };
 use servo::{Servo, ServoBuilder, UserContentManager, WebViewBuilder};
 pub use surface::{CopyPage, Surface, SurfaceError, WindowSurface};
+
+/// The site of a page in a tab, by which the network keeps its files apart. Pages without an address
+/// have none.
+pub fn site_name(address: &Url) -> Option<SiteName> {
+    hedgewren_gate::site_name(&address.clone().into())
+}
 
 /// The running web engine. There is one per browser.
 pub struct Engine {
@@ -90,6 +100,12 @@ impl Engine {
     pub fn forget_sites(&self) {
         hedgewren_gate::forget_sites();
         self.servo.network_manager().clear_cache();
+    }
+
+    /// Forgets the files that the network keeps for the next time, except those that came for a tab
+    /// with one of these sites.
+    pub fn forget_files_except(&self, sites: &HashSet<SiteName>) {
+        hedgewren_gate::forget_files_except(sites);
     }
 
     /// Opens `url` as a new page that draws on `surface`. It stays hidden until [`Page::show`].

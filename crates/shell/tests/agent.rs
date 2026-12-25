@@ -691,3 +691,83 @@ fn agents_wait_for_each_other() {
     drop(two.stdin.take());
     two.wait().unwrap();
 }
+
+/// Websites that lead from one to the next, each with this many megabytes of pictures. An agent opens
+/// them here, because nobody else can open and close tabs in a test.
+const PICTURES: usize = 100;
+const SITES: u8 = 4;
+
+/// How much memory the browser itself has, in megabytes, without its page processes.
+fn megabytes(agent: &Agent) -> u64 {
+    let all = processes(agent.window.id());
+    all.iter().find(|process| process.id == agent.window.id()).unwrap().bytes / 1_000_000
+}
+
+/// The tabs with the galleries, and what the browser needed before they were open.
+struct Galleries {
+    before: u64,
+    tabs: Vec<Value>,
+    /// They have to answer until the test is over.
+    _sites: Vec<Site>,
+}
+
+/// Opens a small page, and from there a tab for each of the sites.
+fn open_galleries(agent: &mut Agent) -> Galleries {
+    let mut next = String::from("about:blank");
+    let mut sites = Vec::new();
+    for number in (1..=SITES).rev() {
+        // Every pixel needs four bytes.
+        let pictures = PICTURES * 1_000_000 / (1000 * 1000 * 4);
+        let pictures: String = (0..pictures)
+            .map(|number| format!("<img src=/{number}.svg width=1000 height=1000>"))
+            .collect();
+        let html = format!("<a href='{next}' target=_blank>Next</a><br>{pictures}");
+        let site = Site::at([127, 0, 0, number + 1], move |request| match path(request) {
+            "/" => page(&html),
+            name => {
+                let colour = name.trim_matches(|letter: char| !letter.is_ascii_digit());
+                let picture = format!(
+                    "<svg xmlns='http://www.w3.org/2000/svg' width='1000' height='1000'>
+                     <rect width='900' height='900' fill='hsl({colour}0 90% {number}0%)'/></svg>"
+                );
+                answer(&["Content-Type: image/svg+xml"], &picture)
+            }
+        });
+        next = site.address();
+        sites.push(site);
+    }
+    sites.push(Site::new(format!("<a href='{next}' target=_blank>Next</a>")));
+    let mut opened = agent.open(&sites[usize::from(SITES)].address());
+    thread::sleep(Duration::from_secs(5));
+    let before = megabytes(agent);
+    let mut tabs = Vec::new();
+    for _ in 0..SITES {
+        let next = json!({ "ref": opened.reference("Next"), "tab": opened.tab() });
+        opened = agent.call("click", next);
+        assert!(opened.text.contains("This is a new tab"), "{}", opened.text);
+        tabs.push(opened.tab());
+        thread::sleep(Duration::from_secs(3));
+    }
+    Galleries { before, tabs, _sites: sites }
+}
+
+/// Closes the tabs of the galleries, and returns the memory of the browser once it tidied up.
+fn close_galleries(agent: &mut Agent, galleries: &Galleries) -> u64 {
+    for tab in galleries.tabs.iter().rev() {
+        let closed = agent.call("close_tab", json!({ "tab": tab }));
+        assert!(!closed.failed, "{}", closed.text);
+    }
+    thread::sleep(Duration::from_secs(6));
+    megabytes(agent)
+}
+
+#[test]
+fn closed_tabs_give_their_memory_back() {
+    let mut agent = agent!(&json!({}), None);
+    let galleries = open_galleries(&mut agent);
+    let (before, open) = (galleries.before, megabytes(&agent));
+    let after = close_galleries(&mut agent, &galleries);
+    println!("{SITES} tabs: from {before} to {open} MB, and {after} MB once they were closed");
+    assert!(open > before + 100, "the pages need too little for this test");
+    assert!(after < before + 100);
+}

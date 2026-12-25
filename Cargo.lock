@@ -2787,6 +2787,7 @@ dependencies = [
  "http",
  "image",
  "ipc-channel",
+ "libc",
  "log",
  "rustls",
  "serde_json",
@@ -2804,6 +2805,7 @@ dependencies = [
  "tempfile",
  "uuid",
  "webrender_api",
+ "windows",
  "winit",
 ]
 

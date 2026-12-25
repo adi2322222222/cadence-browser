@@ -10,7 +10,7 @@ use egui_winit::accesskit_winit;
 use hedgewren_core::{Tabs, Url, site};
 use hedgewren_engine::{
     Control, ControlId, Download, Engine, Errand, EventLoopWaker, Page, PageEvent, SurfaceError,
-    WindowSurface,
+    WindowSurface, site_name,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -33,6 +33,7 @@ use crate::memory::{Light, Memory};
 use crate::recent::is_same;
 use crate::start::Front;
 use crate::tab::{Counted, RequestLog, Tab};
+use crate::tidy::Tidy;
 use crate::updates::Updates;
 use crate::{controls, look, motion, rules, sidebar};
 
@@ -109,6 +110,7 @@ pub struct Browser {
     pub memory: Memory,
     keeper: Keeper,
     updates: Updates,
+    tidy: Tidy,
     pub guests: Guests,
     /// Whether the window closes as soon as possible.
     closes: bool,
@@ -215,6 +217,7 @@ impl Browser {
             memory,
             keeper: Keeper::new(),
             updates: Updates::new(Box::new(Waker(proxy.clone()))),
+            tidy: Tidy::default(),
             guests: Guests::new(proxy.clone(), folder),
             closes: false,
             starts_again: false,
@@ -285,6 +288,34 @@ impl Browser {
         self.request_redraw();
     }
 
+    /// Notes which websites are in a tab, because the files of the others go after a while.
+    fn note_sites(&mut self) {
+        let pages = self.tabs.iter().filter(|tab| tab.page.is_some());
+        let sites = pages.filter_map(|tab| site_name(&tab.address()?));
+        self.tidy.look_at(sites, Instant::now());
+    }
+
+    /// When there is memory to give back. While something moves in the window, that has to wait.
+    fn next_tidying(&self) -> Option<Instant> {
+        let is_moving = self.is_visible && self.ui.next_step().is_some();
+        self.tidy.next().filter(|_| !is_moving)
+    }
+
+    /// Gives memory back that closed tabs needed, if that is due.
+    fn tidy_if_due(&mut self) {
+        let now = Instant::now();
+        if self.next_tidying().is_none_or(|time| now < time) {
+            return;
+        }
+        if let Some(sites) = self.tidy.begin(now) {
+            self.engine.forget_files_except(&sites);
+        }
+        self.surface.tidy_up();
+        if self.reports {
+            eprintln!("hedgewren: tidied up in {:.1} ms", now.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+
     /// Gives the keyboard to the page that was just opened in front.
     pub fn show_new_page(&mut self) {
         self.page_has_keyboard = true;
@@ -338,6 +369,8 @@ impl Browser {
             self.keeper.add_closed(left);
         }
         self.select_tab(|tabs| drop(tabs.close(index)));
+        self.tidy.page_ended(Instant::now());
+        self.note_sites();
     }
 
     fn leave_front_tab(&mut self) {
@@ -962,6 +995,7 @@ impl Browser {
         let mut has_picture = false;
         let mut has_left = false;
         let mut has_new_visit = false;
+        let mut has_new_address = false;
         let mut picker = None;
         let mut fills_screen = None;
         let front_has_page = self.page().is_some();
@@ -1029,6 +1063,7 @@ impl Browser {
                     PageEvent::Crashed(reason) => {
                         eprintln!("hedgewren: a page crashed: {reason}");
                         tab.crashed = true;
+                        self.tidy.page_ended(Instant::now());
                         tab.controls.clear();
                     }
                     PageEvent::Opened(page) => tab.opened.push(page),
@@ -1078,6 +1113,7 @@ impl Browser {
                         }
                     }
                 }
+                has_new_address |= has_moved;
                 if has_moved && let Some(visit) = tab.new_visit() {
                     self.keeper.visit(visit);
                     has_new_visit = true;
@@ -1097,6 +1133,9 @@ impl Browser {
                 let text = format!("{} fills the screen. Press Esc to leave.", name(address));
                 self.chrome.tell(text);
             }
+        }
+        if has_new_address {
+            self.note_sites();
         }
         if has_new_visit {
             self.keep_tabs();
@@ -1671,6 +1710,7 @@ impl ApplicationHandler<Signal> for App {
         let Some(browser) = &mut self.browser else { return };
         browser.draw_if_due();
         browser.update();
+        browser.tidy_if_due();
         if browser.tabs.is_empty() && !browser.may_close() {
             // The question needs a tab to be in.
             browser.select_tab(|tabs| tabs.open_last(Tab::default()));
@@ -1679,7 +1719,7 @@ impl ApplicationHandler<Signal> for App {
             event_loop.exit();
             return;
         }
-        let next = browser.next();
+        let next = browser.next().into_iter().chain(browser.next_tidying()).min();
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 

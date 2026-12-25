@@ -114,7 +114,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - A page can read the clipboard only in the five seconds after the person pastes, and change it only after a click or a key. Servo hands it over whenever a page process asks. This part is in `crates/engine/src/clipboard.rs` and changes nothing in Servo.
   - A request that one website sends to another one inside the same tab brings no cookies, whatever its `SameSite` rule says. The answer would arrive in the process that asked.
 - **A hacked page can still** crash the browser, keep other pages from opening channels by taking their numbers first, send requests without cookies to any website, and read what its own website stored. It can also **swap a single picture or font in another tab**: all tabs share one store for them, and their numbers are easy to guess. An advertiser that has taken over its process can do the things above to the tab it is in, such as changing the title or reading what is pasted there.
-- **Tests:** `crates/engine/tests/hacked_page.rs` runs a false page process next to a tab with a bank. It fails if any of the guards is taken out: for messages about pages, for the network, for whose data it is, for which websites are open, for message channels, and for drawing. `crates/gate` has a test for each rule, and `crates/shell/tests/across_sites.rs` checks redirects.
+- **Tests:** `crates/engine/tests/hacked_page.rs` runs a false page process next to a tab with a bank. It fails if any of the guards is taken out: for messages about pages, for the network, for whose data it is, for which websites are open, for message channels, and for drawing. `crates/gate` has a test for each rule, `crates/shell/tests/across_sites.rs` checks redirects.
 - **Delete it when:** Servo checks the same things.
 
 ## 9. The JIT is a setting of each page process
@@ -135,6 +135,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Where:** `http_cache.rs` and `disk_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
 - **Why:** a widget could give every visitor a slightly different file, and recognise them by the copy in the cache. Servo also counts the files in memory and not their size: 40 files of 10 MB took 430 MB, and kept 412 MB of them after the tab was closed.
 - **What changed:** the files may have 64 MB together. After that, the ones that nobody used for the longest time go, and files of more than 8 MB go first. A complete file also gives back the room that it doesn't need. The website in the tab is part of the key. The list of permitted cross-site requests has a place for the same note, so it is separate too. Servo's cache on disk ignores the note, so it is off. Servo switched it on by itself for browsers that keep nothing.
+  The files of a website also go when no tab has shown it for ten minutes. The window decides that in `crates/shell/src/tidy.rs`.
 - **Delete it when:** Servo keeps the cache separate and limits its size.
 
 ### How patches 2, 3 and 10 were tested
@@ -142,6 +143,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/gate` has a test for each rule.
 - `crates/shell/tests/across_sites.rs` opens two websites that share a tracker, in the finished program.
 - `crates/shell/tests/light.rs` loads more files than the cache may keep, and measures the memory of the browser.
+- `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
 ### How to move patches 2, 3, 4, 8, 9 and 10 to a new Servo release
