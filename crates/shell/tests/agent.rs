@@ -771,3 +771,18 @@ fn closed_tabs_give_their_memory_back() {
     assert!(open > before + 100, "the pages need too little for this test");
     assert!(after < before + 100);
 }
+
+/// Only the page process knows which pictures it gave to the browser, so nobody else took them back.
+#[test]
+fn crashed_pages_give_their_memory_back() {
+    let mut agent = agent!(&json!({}), None);
+    let galleries = open_galleries(&mut agent);
+    let (before, open) = (galleries.before, megabytes(&agent));
+    let browser = agent.window.id();
+    let pages = processes(browser).into_iter().filter(|process| process.id != browser);
+    pages.for_each(|page| end(page.id));
+    thread::sleep(Duration::from_secs(2));
+    let after = close_galleries(&mut agent, &galleries);
+    println!("{SITES} crashed tabs: from {before} to {open} MB, and then {after} MB");
+    assert!(after < before + 100);
+}

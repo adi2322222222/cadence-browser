@@ -6716,6 +6716,7 @@ dependencies = [
  "servo-url",
  "servo-webxr-api",
  "stylo",
+ "webrender_api",
 ]
 
 [[package]]
