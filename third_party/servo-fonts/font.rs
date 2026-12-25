@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::Deref;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::{iter, str};
 
@@ -229,6 +230,24 @@ impl malloc_size_of::MallocSizeOf for CachedShapeData {
     }
 }
 
+/// Hedgewren patch 7: glyphs and widths of the letters that almost all text is made of, without a
+/// lock. Threads that look for the same one at the same time write the same value.
+struct CommonGlyphs {
+    /// By character: 0 is unknown, 1 is a character without a glyph, and all others are glyph + 2.
+    glyphs: [AtomicU32; 0x250],
+    /// By glyph: the bits of the width, or [`UNKNOWN_WIDTH`].
+    widths: [AtomicU64; 0x400],
+}
+const UNKNOWN_WIDTH: u64 = u64::MAX;
+impl Default for CommonGlyphs {
+    fn default() -> Self {
+        Self {
+            glyphs: [const { AtomicU32::new(0) }; 0x250],
+            widths: [const { AtomicU64::new(UNKNOWN_WIDTH) }; 0x400],
+        }
+    }
+}
+
 pub struct Font {
     pub(crate) handle: PlatformFont,
     pub(crate) template: FontTemplateRef,
@@ -249,6 +268,8 @@ pub struct Font {
 
     shaper: OnceLock<Shaper>,
     cached_shape_data: RwLock<CachedShapeData>,
+    /// Hedgewren patch 7
+    common: CommonGlyphs,
     font_instance_key: RwLock<FxHashMap<PainterId, FontInstanceKey>>,
 
     /// If this is a synthesized small caps font, then this font reference is for
@@ -363,6 +384,7 @@ impl Font {
             _original_skrifa_font: original_skrifa_font,
             shaper: OnceLock::new(),
             cached_shape_data: Default::default(),
+            common: Default::default(),
             font_instance_key: Default::default(),
             synthesized_small_caps,
             has_color_bitmap_or_colr_table: OnceLock::new(),
@@ -564,6 +586,22 @@ impl Font {
 
     #[inline]
     pub fn glyph_index(&self, codepoint: char) -> Option<GlyphId> {
+        // Hedgewren patch 7
+        let Some(place) = self.common.glyphs.get(codepoint as usize) else {
+            return self.look_up_glyph_index(codepoint);
+        };
+        match place.load(Ordering::Relaxed) {
+            0 => {
+                let glyph = self.look_up_glyph_index(codepoint);
+                place.store(glyph.map_or(1, |glyph| glyph + 2), Ordering::Relaxed);
+                glyph
+            },
+            1 => None,
+            glyph => Some(glyph - 2),
+        }
+    }
+
+    fn look_up_glyph_index(&self, codepoint: char) -> Option<GlyphId> {
         {
             let cache = self.cached_shape_data.read();
             if let Some(glyph) = cache.glyph_indices.get(&codepoint) {
@@ -593,6 +631,21 @@ impl Font {
     }
 
     pub fn glyph_h_advance(&self, glyph_id: GlyphId) -> FractionalPixel {
+        // Hedgewren patch 7
+        let Some(place) = self.common.widths.get(glyph_id as usize) else {
+            return self.look_up_glyph_h_advance(glyph_id);
+        };
+        match place.load(Ordering::Relaxed) {
+            UNKNOWN_WIDTH => {
+                let width = self.look_up_glyph_h_advance(glyph_id);
+                place.store(width.to_bits(), Ordering::Relaxed);
+                width
+            },
+            width => f64::from_bits(width),
+        }
+    }
+
+    fn look_up_glyph_h_advance(&self, glyph_id: GlyphId) -> FractionalPixel {
         {
             let cache = self.cached_shape_data.read();
             if let Some(width) = cache.glyph_advances.get(&glyph_id) {
@@ -836,8 +889,10 @@ impl FontGroup {
             font.has_glyph_for(options.character)
         };
 
+        // Hedgewren patch 7: this runs for every letter, so nothing here copies a font or a template
+        // unless it is the right one.
         let char_in_template =
-            |template: FontTemplateRef| template.char_in_unicode_range(options.character);
+            |template: &FontTemplateRef| template.char_in_unicode_range(options.character);
 
         if let Some(font) = self.find(
             font_context,
@@ -849,7 +904,7 @@ impl FontGroup {
 
         let fallback_key = FallbackKey::new(&options);
         if let Some(fallback) = self.fallbacks.read().get(&fallback_key) &&
-            char_in_template(fallback.template.clone()) &&
+            char_in_template(&fallback.template) &&
             font_has_glyph_and_presentation(fallback)
         {
             return font_or_synthesized_small_caps(fallback.clone());
@@ -894,7 +949,7 @@ impl FontGroup {
         // > font families in the font-family list (or a user agent’s default font if none are
         // > available).
         // > Note: it does not matter whether that font actually has a glyph for the space character.
-        let space_in_template = |template: FontTemplateRef| template.char_in_unicode_range(' ');
+        let space_in_template = |template: &FontTemplateRef| template.char_in_unicode_range(' ');
         let font_predicate = |_: &FontRef| true;
         self.find(font_context, &space_in_template, &font_predicate)
             .or_else(|| {
@@ -913,7 +968,7 @@ impl FontGroup {
     fn find(
         &self,
         font_context: &FontContext,
-        template_predicate: &impl Fn(FontTemplateRef) -> bool,
+        template_predicate: &impl Fn(&FontTemplateRef) -> bool,
         font_predicate: &impl Fn(&FontRef) -> bool,
     ) -> Option<FontRef> {
         self.families
@@ -938,7 +993,7 @@ impl FontGroup {
         &self,
         font_context: &FontContext,
         options: FallbackFontSelectionOptions,
-        template_predicate: &impl Fn(FontTemplateRef) -> bool,
+        template_predicate: &impl Fn(&FontTemplateRef) -> bool,
         font_predicate: &impl Fn(&FontRef) -> bool,
     ) -> Option<FontRef> {
         iter::once(FontFamilyDescriptor::default())
@@ -996,24 +1051,25 @@ impl FontGroupFamilyTemplate {
         &self,
         font_context: &FontContext,
         font_descriptor: &FontDescriptor,
-    ) -> Option<FontRef> {
+    ) -> Option<&FontRef> {
         self.font
             .get_or_init(|| font_context.font(self.template.clone(), font_descriptor))
-            .clone()
+            .as_ref()
     }
 
     fn font_if_matches(
         &self,
         font_context: &FontContext,
         font_descriptor: &FontDescriptor,
-        template_predicate: &impl Fn(FontTemplateRef) -> bool,
+        template_predicate: &impl Fn(&FontTemplateRef) -> bool,
         font_predicate: &impl Fn(&FontRef) -> bool,
     ) -> Option<FontRef> {
-        if !template_predicate(self.template.clone()) {
+        if !template_predicate(&self.template) {
             return None;
         }
         self.font(font_context, font_descriptor)
-            .filter(font_predicate)
+            .filter(|font| font_predicate(font))
+            .cloned()
     }
 }
 

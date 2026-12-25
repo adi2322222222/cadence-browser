@@ -70,6 +70,10 @@ impl FallbackFontSelectionOptions {
             Some(next_character) if emoji::is_text_presentation_selector(next_character) => {
                 EmojiPresentationPreference::Text
             },
+            // Hedgewren patch 7: none of these is an emoji, so there is no need to look it up.
+            _ if character.is_ascii() && !matches!(character, '0'..='9' | '#' | '*') => {
+                EmojiPresentationPreference::None
+            },
             // We don't want to select emoji prsentation for any possible character that might be an emoji, because
             // that includes characters such as '0' that are also used outside of emoji clusters. Instead, only
             // select the emoji font for characters that explicitly have an emoji presentation (in the absence

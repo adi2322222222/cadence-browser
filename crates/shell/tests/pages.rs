@@ -56,6 +56,63 @@ fn a_page_with_thousands_of_boxes_doesnt_stop_the_browser() {
     assert!(output.status.success(), "{}", stdout(&output));
 }
 
+/// The engine remembers the glyphs and widths of common letters. A wrong one would show another
+/// letter, or put it in the wrong place.
+#[test]
+fn letters_come_from_the_right_font() {
+    let font: String = include_bytes!("../fonts/Redaction35-Bold.ttf")
+        .iter()
+        .map(|byte| format!("%{byte:02x}"))
+        .collect();
+    // The font `few` is the same one, but only for three letters.
+    let face = |name, letters| {
+        format!("@font-face {{ font-family: {name}; src: url(data:font/ttf,{font}); {letters} }}")
+    };
+    let html = format!(
+        "<meta charset=utf-8>
+         <style>{}{} span {{ font-size: 50px; white-space: pre }}</style>
+         <img src='/until-done'>
+         <span id=text></span>
+         <script>
+           const width = (text, font) => {{
+             const span = document.getElementById('text');
+             span.style.fontFamily = font;
+             span.textContent = text;
+             return span.getBoundingClientRect().width;
+           }};
+           const same = (a, b) => Math.abs(a - b) < 0.1;
+           const loads = setInterval(() => {{
+             const fonts = ['all, monospace', 'few, monospace'];
+             if (fonts.some(font => same(width('a', font), width('a', 'monospace')))) return;
+             clearInterval(loads);
+             // Letters with a place in the table, without one, and without a glyph in the font.
+             const letters = [...'abcdefghijklmnopqrstuvwxyzABCWM 0189#*.,-', ...'éßøāŁǅΩж€中'];
+             const wrong = new Set();
+             // The second time, everything is in the table.
+             for (const time of [1, 2]) {{
+               for (const letter of letters) {{
+                 const own = width(letter, 'all, monospace');
+                 const other = width(letter, 'monospace');
+                 const expected = 'abc'.includes(letter) ? own : other;
+                 if (!same(width(letter, 'few, monospace'), expected)) wrong.add(letter);
+                 // Other text around it, so that the engine measures the letter again.
+                 const around = `${{letter}}|${{letter.repeat(time + 1)}}|`;
+                 const bars = 2 * width('|', 'monospace');
+                 const all = width(around, 'monospace');
+                 if (!same(all, bars + (time + 2) * other)) wrong.add(letter + time);
+               }}
+             }}
+             document.title = `wrong: ${{[...wrong].join(' ')}}.`;
+             new Image().src = '/done';
+           }}, 10);
+         </script>",
+        face("all", ""),
+        face("few", "unicode-range: U+61-63"),
+    );
+    let output = check(&Site::new(html).address());
+    assert!(stdout(&output).contains("wrong: ."), "{}", stdout(&output));
+}
+
 #[test]
 fn an_unreachable_page_counts_as_a_failure() {
     // Nothing listens on this port once the listener is dropped.

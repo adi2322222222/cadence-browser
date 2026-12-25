@@ -86,15 +86,16 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 7. Fonts from inside the container
 
-- **Where:** `font_identifier.rs` in `third_party/servo-fonts-traits`, two files in `platform/windows` in `third_party/servo-fonts` (copies of the published 0.9.0), and `crates/typeface`. Changed places are marked "Hedgewren patch 7".
+- **Where:** `font_identifier.rs` in `third_party/servo-fonts-traits`, `font.rs`, `lib.rs` and two files in `platform/windows` in `third_party/servo-fonts` (copies of the published 0.9.0), and `crates/typeface`. Changed places are marked "Hedgewren patch 7".
 - **Why:** Servo's page processes ask Windows for a font by its name. In the container, Windows answers that there are no fonts, so pages had no text. Its font library is slow there too: up to 0.7 seconds for each new font on the build server.
 - **What changed:**
   - The browser looks up the file of each font, and the page process opens that file itself. It can only read the shared fonts folder. Fonts that a person installed only for themselves are left out: the container can't read them, and websites could recognise the person by them.
   - Page processes measure fonts with `skrifa`, a library written in Rust that Servo already uses. `crates/typeface` follows the rules of Windows, so pages look the same.
   - The answer with a new font waits until the painter has it. Otherwise a picture of the page could overtake the font, and that ended the whole browser. It happened in about one of a hundred short sessions on a busy computer.
+  - Servo looks for the right font again for every letter. It copied the font and its description each time, and took two locks to find the glyph and its width. Now a table in each font, about 10 KB large, answers for the common letters without a lock, and only the right font is copied. On the Linux build computer, a page with 3,000 pieces of text loads in 393 instead of 479 ms, with 20% less processor time. Other pages gain less.
 - **A hacked page** can put another file name in its answer. The browser then opens a different font from the shared folder and nothing else.
-- **Tests:** `crates/sandbox/tests/fonts.rs`, and `crates/typeface/tests/like_windows.rs`, which compares every font that comes with Windows.
-- **Delete it when:** Servo looks up fonts in the browser process on Windows.
+- **Tests:** `crates/sandbox/tests/fonts.rs`, and `crates/typeface/tests/like_windows.rs`, which compares every font that comes with Windows. `letters_come_from_the_right_font` in `crates/shell/tests/pages.rs` is about the table.
+- **Delete it when:** Servo looks up fonts in the browser process on Windows, and finds the font of a letter without copies and locks.
 
 ## 8. A page process speaks only for its own pages
 
