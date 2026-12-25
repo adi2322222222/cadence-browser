@@ -152,7 +152,7 @@ mod tests {
                     assert!(is_same || !says, "from {from} to {place}, the window changes");
                     if !is_same {
                         // Only a part of the window is drawn then.
-                        crate::changes::tests::check(&before.0, &after.0, WINDOW, 3);
+                        crate::changes::painted::check(&before.0, &after.0, WINDOW, 3);
                         before = after;
                     }
                 }

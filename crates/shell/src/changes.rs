@@ -190,11 +190,11 @@ pub fn looks_same(one: &[ClippedPrimitive], other: &[ClippedPrimitive]) -> bool 
 }
 
 #[cfg(test)]
-pub mod tests {
+pub mod painted {
     use std::hash::{DefaultHasher, Hash, Hasher};
 
     use egui::epaint::Vertex;
-    use egui::{Color32, Pos2, pos2, vec2};
+    use egui::{Pos2, pos2};
 
     use super::*;
 
@@ -270,6 +270,14 @@ pub mod tests {
         let sides = [side(a, b), side(b, c), side(c, a)];
         sides.iter().all(|side| *side >= 0.0) || sides.iter().all(|side| *side <= 0.0)
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Color32, Pos2, pos2, vec2};
+
+    use super::painted::check;
+    use super::*;
 
     const WINDOW: Rect = Rect { min: Pos2::ZERO, max: pos2(400.0, 300.0) };
 
