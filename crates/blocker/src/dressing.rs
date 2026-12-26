@@ -1,9 +1,10 @@
 //! What a page gets before its own parts: a style sheet that hides the places of ads, and scripts that
 //! disarm ad walls.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, OnceLock};
 
 use adblock::cosmetic_filter_cache::UrlSpecificResources;
 use hedgewren_core::{Dressing, Preset};
@@ -36,22 +37,26 @@ const ONLY_FOR_SCRIPTS: [&str; 14] = [
     ":others(",
 ];
 
-/// The style sheets for pages that are no exception, which are nearly all.
+/// What every website has to hide, and the style sheets for pages that are no exception, which are
+/// nearly all.
 pub(crate) struct Wardrobe {
-    standard: LazyLock<Arc<str>>,
-    strict: LazyLock<Arc<str>>,
+    hidden: Cow<'static, str>,
+    strict_hidden: Cow<'static, str>,
+    standard: OnceLock<Arc<str>>,
+    strict: OnceLock<Arc<str>>,
 }
 
 impl Default for Wardrobe {
     fn default() -> Self {
-        Self {
-            standard: LazyLock::new(|| sheet(Preset::Standard, &HashSet::new()).into()),
-            strict: LazyLock::new(|| sheet(Preset::Strict, &HashSet::new()).into()),
-        }
+        Self::new(HIDDEN.into(), STRICT_HIDDEN.into())
     }
 }
 
 impl Wardrobe {
+    pub(crate) fn new(hidden: Cow<'static, str>, strict_hidden: Cow<'static, str>) -> Self {
+        Self { hidden, strict_hidden, standard: OnceLock::new(), strict: OnceLock::new() }
+    }
+
     /// Puts together what all lists say about a page.
     pub(crate) fn dress(
         &self,
@@ -94,9 +99,9 @@ impl Wardrobe {
 
         let general = match preset {
             _ if all.generichide => "".into(),
-            _ if !all.exceptions.is_empty() => sheet(preset, &all.exceptions).into(),
-            Preset::Standard => LazyLock::force(&self.standard).clone(),
-            Preset::Strict => LazyLock::force(&self.strict).clone(),
+            _ if !all.exceptions.is_empty() => self.sheet(preset, &all.exceptions).into(),
+            Preset::Standard => self.usual(&self.standard, preset),
+            Preset::Strict => self.usual(&self.strict, preset),
         };
         let style = if own.is_empty() { general } else { format!("{general}{own}").into() };
         let mut script = String::new();
@@ -108,6 +113,22 @@ impl Wardrobe {
                 .expect("as above");
         }
         Dressing { style, script: script.into() }
+    }
+
+    fn usual(&self, sheet: &OnceLock<Arc<str>>, preset: Preset) -> Arc<str> {
+        sheet.get_or_init(|| self.sheet(preset, &HashSet::new()).into()).clone()
+    }
+
+    /// The style sheet for a page with exceptions.
+    fn sheet(&self, preset: Preset, exceptions: &HashSet<String>) -> String {
+        let lists = match preset {
+            Preset::Standard => [&*self.hidden, ""],
+            Preset::Strict => [&*self.hidden, &*self.strict_hidden],
+        };
+        let mut sheet = String::with_capacity(lists.iter().map(|list| list.len() * 2).sum());
+        let selectors = lists.into_iter().flat_map(str::lines);
+        add_rules(&mut sheet, selectors.filter(|selector| !exceptions.contains(*selector)));
+        sheet
     }
 }
 
@@ -138,18 +159,6 @@ fn rule_with(selector: &str, action: &str, arg: &str) -> Value {
 
 fn is_plain(selector: &str) -> bool {
     !ONLY_FOR_SCRIPTS.iter().any(|name| selector.contains(name))
-}
-
-/// The style sheet for a page with exceptions.
-fn sheet(preset: Preset, exceptions: &HashSet<String>) -> String {
-    let lists = match preset {
-        Preset::Standard => [HIDDEN, ""],
-        Preset::Strict => [HIDDEN, STRICT_HIDDEN],
-    };
-    let mut sheet = String::with_capacity(lists.iter().map(|list| list.len() * 2).sum());
-    let selectors = lists.into_iter().flat_map(str::lines);
-    add_rules(&mut sheet, selectors.filter(|selector| !exceptions.contains(*selector)));
-    sheet
 }
 
 /// Adds rules that hide what these selectors find.
