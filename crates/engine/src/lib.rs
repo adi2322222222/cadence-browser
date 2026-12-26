@@ -34,7 +34,7 @@ pub use hedgewren_gate::{
 pub use icon::ICON_SIZE;
 pub use page::{Control, ControlId, Page, PageEvent, Pulse};
 pub use page_process::{page_process_token, run_page_process};
-pub use reader::{Later, NoAnswer, Picture, Reading, Reply};
+pub use reader::{Later, NoAnswer, Reading, Reply};
 pub use script::{Console, Form, Line, Mistake, Outcome, Script, Start};
 pub use servo::{
     ColorPicker, ContextMenu, ContextMenuAction, ContextMenuItem, EventLoopWaker, FilePicker,

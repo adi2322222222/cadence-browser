@@ -10,6 +10,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
+use image::{ImageFormat, RgbaImage};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -35,7 +38,7 @@ pub struct Agent {
 pub struct Reply {
     pub text: String,
     pub failed: bool,
-    pub has_picture: bool,
+    pub picture: Option<RgbaImage>,
 }
 
 impl Reply {
@@ -128,7 +131,7 @@ impl Agent {
         let reply = Reply {
             text: result["content"][0]["text"].as_str().unwrap().to_owned(),
             failed: result["isError"].as_bool().unwrap(),
-            has_picture: result["content"][1]["type"] == "image",
+            picture: picture(&result["content"][1]),
         };
         (call as u32, reply)
     }
@@ -183,6 +186,13 @@ impl Agent {
         }
         time
     }
+}
+
+/// Opens the picture in an answer. It has to be the kind of file that the answer says.
+fn picture(part: &Value) -> Option<RgbaImage> {
+    let file = BASE64_STANDARD.decode(part["data"].as_str()?).unwrap();
+    let kind = ImageFormat::from_mime_type(part["mimeType"].as_str().unwrap()).unwrap();
+    Some(image::load_from_memory_with_format(&file, kind).unwrap().into_rgba8())
 }
 
 /// The browser with a place of its own for everything.
