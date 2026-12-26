@@ -16,6 +16,7 @@ arboard = { version = "3.7", default-features = false, features = ["image-data",
 # Without its feature `single-thread`, because the network asks from several threads.
 adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 base64 = "0.22"
+cssparser = "0.38"
 hedgewren-agent = { path = "crates/agent" }
 hedgewren-blocker = { path = "crates/blocker" }
 hedgewren-core = { path = "crates/core" }

@@ -21,7 +21,7 @@ Don't use Hedgewren for banking or important accounts for now.
 
 ## Ads that can still show up
 
-Fresh lists aren't signed with the key on the maker's computer, which only signs new versions, because that can't happen every day. So someone who got into Hedgewren's GitHub could block websites you need, hide parts of pages or use the built-in scripts against you, but couldn't run a program or a script of their own ([LISTS.md](LISTS.md)).
+Fresh lists aren't signed with the key on the maker's computer, which only signs new versions, because that can't happen every day. So someone who got into Hedgewren's GitHub could block websites you need, hide or move parts of pages, or stop them from working. They couldn't run a program or a script of their own, write something on a page, or learn what is on it ([LISTS.md](LISTS.md)). New rules that need more than that work only from the next version of Hedgewren on.
 
 Hedgewren has the lists of uBlock Origin, but not everything that uBlock Origin does with them:
 

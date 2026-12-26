@@ -26,5 +26,6 @@ To update them, replace the files with the copies from a newer commit, change th
 - `$denyallow=a` becomes `$to=~a`, which means the same.
 - A rule with `$badfilter` cancels rules in all lists.
 - What a rule hides on every website goes into one style sheet. Rules that only a script can find are left out there, and count only on the websites that they name.
+- A rule can't load a file or write words into a page ([why](../../../docs/LISTS.md#what-it-cant-protect-against)). Today, that leaves out five warnings on websites that pretend to belong to uBlock Origin.
 
 Our library ([adblock-rust](https://github.com/brave/adblock-rust)) leaves out rules with options that it doesn't know, such as `$urlskip`, `$replace` and `$header`. Rules with `$csp` have no effect yet.

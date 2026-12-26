@@ -2,8 +2,9 @@
 //
 // The lists of uBlock Origin call them by name, with a few words of what to look for. The names and
 // what they mean come from uBlock Origin's documentation; everything below is written for Hedgewren.
-// A list can never bring its own code: what it says is only compared with, or put into a page as
-// plain data.
+// What a list says is only compared with, or put into a page as plain data. A script whose first name
+// starts with "trusted-" takes any text, and with that, a list could change what the page's own scripts
+// do. So only rules that came with the browser can name it.
 //
 // Each part starts with "/// " and the names of the script, or "/// tool" and the name of a helper.
 // After a colon, it says which helpers it needs. `scripts.rs` cuts the file at these lines.
@@ -507,7 +508,7 @@ function removeNodeText(kind, needle, ...options) {
     });
 }
 
-/// replace-node-text.js rpnt.js trusted-replace-node-text.js trusted-rpnt.js
+/// trusted-replace-node-text.js trusted-rpnt.js replace-node-text.js rpnt.js
 /// : eachNode finder
 function replaceNodeText(kind, needle, replacement = '', ...options) {
     // A list may put a word or a number into a script of the page, but no code of its own.
@@ -556,7 +557,7 @@ function removeClass(names, selector = '', behaviour = '') {
     removeFromElements(names, selector, behaviour, 'class');
 }
 
-/// set-attr.js trusted-set-attr.js
+/// trusted-set-attr.js set-attr.js
 /// : keepLooking
 function setAttr(selector, name, value = '') {
     if (/^on|^(src|href|srcdoc|action|formaction)$/i.test(name) && value !== '') return;

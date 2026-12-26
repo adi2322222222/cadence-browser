@@ -18,4 +18,11 @@ It asks only while new versions are allowed (Settings, Updates), never through a
 
 ## What it can't protect against
 
-New versions of Hedgewren are signed with a key that is on the maker's computer, not on GitHub ([RELEASING.md](RELEASING.md)). The lists can't be, because nobody is there every day to sign them. Whoever controls the repository on GitHub could hand out lists that block what you need, hide parts of pages or change what a page does with the [scripts built into the blocker](../crates/blocker/src/scripts.js). Lists can't bring code of their own, and can't get out of the page they are used on.
+New versions of Hedgewren are signed with a key that is on the maker's computer, not on GitHub ([RELEASING.md](RELEASING.md)). The lists can't be, because nobody is there every day to sign them. Whoever controls the repository on GitHub could hand out lists that block what you need, hide or move parts of pages, or stop them from working with the [scripts built into the blocker](../crates/blocker/src/scripts.js).
+
+More than that isn't possible, because the browser leaves out every rule that could do it. [Tests](../crates/blocker/src/lib.rs) give it lists with such rules:
+
+- **No code:** some built-in scripts can put any text into a page, which is as good as code of their own. New rules for them don't count, only the ones that came with the browser, and those are signed. So a new rule of this kind from uBlock Origin works from the next version on.
+- **Nothing gets out:** a rule for the look of a page can't load a picture or another file. With that, it could tell someone what is on the page, letter by letter.
+- **No words:** a rule for the look of a page can't write something on it, such as "Your account is locked, call this number".
+- **Only this page:** a list can't get out of the page it is used on, or reach files and programs.

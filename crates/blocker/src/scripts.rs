@@ -27,13 +27,16 @@ fn cut(part: &str) -> Resource {
         "tool" => (MimeType::FnJavascript, names.next().expect("every tool has a name")),
         _ => (MimeType::ApplicationJavascript, first),
     };
+    // Such a script can put any text into a page. `pack.rs` says which rules may do that.
+    let is_powerful = name.starts_with("trusted-");
+    let permission = PermissionMask::from_bits(u8::from(is_powerful));
     Resource {
         name,
         aliases: names.collect(),
         kind: ResourceType::Mime(kind),
         content: BASE64_STANDARD.encode(body.trim_end()),
         dependencies: needs.split_whitespace().map(str::to_owned).collect(),
-        permission: PermissionMask::default(),
+        permission,
     }
 }
 
@@ -42,6 +45,18 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    #[test]
+    fn scripts_that_take_any_text_need_a_permission() {
+        // These two do nothing more under their trusted names.
+        let usual = ["no-fetch-if.js", "no-xhr-if.js"];
+        for script in all() {
+            let mut names = script.aliases.iter().chain([&script.name]);
+            let is_trusted = names.any(|name| name.starts_with("trusted-"));
+            let is_powerful = is_trusted && !usual.contains(&script.name.as_str());
+            assert_eq!(script.permission.to_bits() != 0, is_powerful, "{}", script.name);
+        }
+    }
 
     #[test]
     fn every_script_has_what_it_needs() {

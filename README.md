@@ -55,17 +55,16 @@ These are goals. The list below is what works today, and each line has a test.
 - You choose what Hedgewren remembers. **Everyday** works like other browsers. **Short memory** deletes your history every time, and you stay signed in. **Clean slate** deletes everything every time, also bookmarks, sign-ins and settings. [A test](crates/shell/tests/modes.rs) opens and closes the browser in each of them, lets it crash, and looks at what is left on the disk.
 - Everything that stays is in encrypted files that only your Windows account can open: spaces, bookmarks, settings, history, and what websites stored. You can add a passphrase. If the file with your bookmarks is damaged, Hedgewren says so and doesn't use it.
 - Hedgewren never writes down your history or what websites store while your choice doesn't keep it. If you kept it before, it is deleted when you close the browser, or at the next start if the browser was killed.
-- The browser sends nothing by itself, with one exception: an installed copy asks GitHub for a newer version at every start and once a day, unless you use a proxy. [The question](crates/updater/src/lib.rs) has no ID and no version in it, and you can turn it off. There are no statistics. What the search bar suggests while you type comes from your own bookmarks and history.
+- The browser sends nothing by itself, with one exception: an installed copy asks GitHub for a newer version and for newer block lists at every start and once a day, unless you use a proxy. The questions about [versions](crates/updater/src/lib.rs) and [lists](crates/lists/src/web.rs) have no ID and no version in them, and you can turn them off. There are no statistics. What the search bar suggests while you type comes from your own bookmarks and history.
 - It rests when there is nothing to do: a page in a minimized window or another tab stops drawing, the window draws only the parts that changed, and only the last three pages behind the Back button stay in memory. [A test](crates/shell/tests/light.rs) opens the window, measures the processor time and counts the processes on every change.
 - AI agents such as Claude can use the browser: [connect them in the settings](docs/AGENTS.md). They ask first, work in the tab that you have open, and a card shows every step, with a button that stops them. Websites know them as you. They can't see your other tabs, bookmarks, history and clipboard, and can't open anything on your computer or home network. [Tests](crates/shell/tests/agent.rs) play an agent, and a page that tries to fool it.
-- Updates install themselves when you close the window, and a short note then says what is new. [A test](tests/update.ps1) offers an installed copy an older version, a changed one and a genuine one, and it takes only the last. New lists of ads and trackers come with them.
+- Updates install themselves when you close the window, and a short note then says what is new. [A test](tests/update.ps1) offers an installed copy an older version, a changed one and a genuine one, and it takes only the last. [Fresh lists of ads and trackers](docs/LISTS.md) come every day in between. They can block and hide, but can't bring code or send anything away.
 
 ## What is missing
 
 - An independent check. The sandbox and the rules around it have only our own tests.
 - Signed updates. They are built and tested, but the first test version comes without them. It says so on its start page.
 - Complete protection against websites that recognise your device. They still see details such as fonts, screen scaling and time zone.
-- New block lists between two versions. For now, they come only with updates.
 - Video and sound, printing, PDF files, and screen reader support for page content.
 
 [What Hedgewren can't do](docs/LIMITS.md) has the full list, including what a hacked page could still do.
