@@ -6,6 +6,8 @@ A private, lightweight web browser for Windows, written in Rust on the [Servo](h
 
 ## Install it
 
+**There is no public version yet**, so the download link below doesn't work so far. To hear about the first one, press **Watch** at the top of this page, then **Custom**, **Releases**. The steps are how it will go then.
+
 You need a 64-bit PC with Windows 10 (version 1809 or newer) or Windows 11.
 
 1. [Download Hedgewren](https://github.com/adi2322222222/cadence-browser/releases/latest/download/hedgewren-setup.exe) and open the file.
