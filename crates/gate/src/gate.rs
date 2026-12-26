@@ -166,6 +166,13 @@ impl Gate {
         self.pages().tab_names.contains(&name)
     }
 
+    /// Whether these pages fill the tab that they are in. What a page of another website inside
+    /// the tab says would look as if the website in the tab said it.
+    pub fn fills_tab(&self) -> bool {
+        let pages = self.pages();
+        pages.name() == pages.tab.site
+    }
+
     /// Announces that a page runs in this process.
     pub fn add_page(&self, page: PipelineId) {
         lock(&PAGES).insert(page, self.clone());
@@ -724,6 +731,17 @@ mod tests {
             status_code: 302,
         };
         Response::from_init(answer, ResourceTimingType::Navigation)
+    }
+
+    #[test]
+    fn only_the_website_in_the_tab_fills_it() {
+        assert!(Process::in_tab(NEWS).gate.fills_tab());
+        assert!(Process::inside("https://news.example/", NEWS).gate.fills_tab());
+        assert!(!Process::inside(WIDGET, NEWS).gate.fills_tab());
+        // A page without an address may be alone in a tab, or part of a page.
+        assert!(Process::in_tab("data:text/html,hi").gate.fills_tab());
+        assert!(!Process::inside("data:text/html,hi", NEWS).gate.fills_tab());
+        assert!(!Process::inside("data:text/html,hi", "data:text/html,there").gate.fills_tab());
     }
 
     #[test]

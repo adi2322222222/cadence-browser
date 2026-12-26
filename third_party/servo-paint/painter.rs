@@ -15,6 +15,7 @@ use embedder_traits::{
 };
 use euclid::{Point2D, Rect, Scale, Size2D};
 use gleam::gl::RENDERER;
+use hedgewren_gate::drawing::{Drawing, Kind, new_number, share_font, share_size};
 use image::RgbaImage;
 use log::{debug, error, info, warn};
 use media::WindowGLContext;
@@ -51,7 +52,7 @@ use webrender_api::{
     self, BuiltDisplayList, BuiltDisplayListDescriptor, ColorF, DirtyRect, DisplayListPayload,
     DocumentId, DynamicProperties, Epoch as WebRenderEpoch, ExternalScrollId, FontInstanceFlags,
     FontInstanceKey, FontInstanceOptions, FontInstancePlatformOptions, FontKey, FontVariation,
-    ImageData, ImageKey, NativeFontHandle, PipelineId as WebRenderPipelineId, PropertyBinding,
+    IdNamespace, ImageData, ImageKey, NativeFontHandle, PipelineId as WebRenderPipelineId, PropertyBinding,
     PropertyBindingKey, PropertyValue, ReferenceFrameKind, RenderReasons, SampledScrollOffset,
     SpaceAndClipInfo, SpatialId, TransformStyle,
 };
@@ -66,6 +67,15 @@ use crate::web_content_animation::WebContentAnimator;
 #[cfg(feature = "webgl")]
 use crate::webrender_external_images::WebGLExternalImages;
 use crate::webview_renderer::{PinchZoomResult, ScrollResult, UnknownWebView, WebViewRenderer};
+
+/// Hedgewren patch 8
+fn font(FontKey(painter, number): FontKey) -> Drawing {
+    Drawing {
+        kind: Kind::Font,
+        painter: painter.0,
+        number,
+    }
+}
 
 /// A [`Painter`] is responsible for all of the painting to a particular [`RenderingContext`].
 /// This holds all of the WebRender specific data structures and state necessary for painting
@@ -309,6 +319,25 @@ impl Painter {
         self.property_binding_key_counter
             .update(|counter| counter + 1);
         PropertyBindingKey::<T>::new(value)
+    }
+
+    /// Hedgewren patch 8: names something new for the painter. WebRender counts these names up, so a
+    /// hacked page could guess those of other pages.
+    fn new_key<T>(&self, kind: Kind, key: impl Fn(IdNamespace, u32) -> T) -> T {
+        let painter = self.webrender_api.get_namespace_id();
+        key(painter, new_number(kind, painter.0))
+    }
+
+    pub(crate) fn new_image_key(&self) -> ImageKey {
+        self.new_key(Kind::Picture, ImageKey::new)
+    }
+
+    pub(crate) fn new_font_key(&self) -> FontKey {
+        self.new_key(Kind::Font, FontKey::new)
+    }
+
+    pub(crate) fn new_font_instance_key(&self) -> FontInstanceKey {
+        self.new_key(Kind::FontSize, FontInstanceKey::new)
     }
 
     /// Hedgewren patch 11: gives the picture sheets back that WebRender made for all pages together.
@@ -1255,6 +1284,8 @@ impl Painter {
     }
 
     pub(crate) fn add_system_font(&mut self, font_key: FontKey, native_handle: NativeFontHandle) {
+        // Hedgewren patch 8: all pages use this font, so none may change it.
+        share_font(font(font_key));
         let mut transaction = Transaction::new();
         transaction.add_native_font(font_key, native_handle);
         self.send_transaction(transaction);
@@ -1269,6 +1300,15 @@ impl Painter {
         platform_options: FontInstancePlatformOptions,
         variations: Vec<FontVariation>,
     ) {
+        // Hedgewren patch 8
+        let FontInstanceKey(painter, number) = instance_key;
+        let size_key = Drawing {
+            kind: Kind::FontSize,
+            painter: painter.0,
+            number,
+        };
+        share_size(size_key, font(font_key));
+
         let variations = if pref!(layout_css_font_variations_enabled) {
             variations
         } else {

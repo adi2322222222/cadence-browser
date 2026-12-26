@@ -11,6 +11,7 @@ mod asker;
 mod cookies;
 pub mod dns;
 mod download;
+pub mod drawing;
 mod errand;
 mod files;
 mod gate;

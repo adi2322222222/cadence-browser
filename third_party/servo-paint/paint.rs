@@ -934,7 +934,7 @@ impl Paint {
         let painter_id = webview_id.into();
         let image_key = self.maybe_painter(painter_id).map_or_else(
             || ImageKey::new(painter_id.into(), 0),
-            |painter| painter.webrender_api.generate_image_key(),
+            |painter| painter.new_image_key(),
         );
         let _ = result_sender.send(image_key);
     }
@@ -954,7 +954,7 @@ impl Paint {
             .map(|_| {
                 painter.as_ref().map_or_else(
                     || ImageKey::new(painter_id.into(), 0),
-                    |painter| painter.webrender_api.generate_image_key(),
+                    |painter| painter.new_image_key(),
                 )
             })
             .collect();
@@ -980,7 +980,7 @@ impl Paint {
             .map(|_| {
                 painter.as_ref().map_or_else(
                     || FontKey::new(painter_id.into(), 0),
-                    |painter| painter.webrender_api.generate_font_key(),
+                    |painter| painter.new_font_key(),
                 )
             })
             .collect();
@@ -988,7 +988,7 @@ impl Paint {
             .map(|_| {
                 painter.as_ref().map_or_else(
                     || FontInstanceKey::new(painter_id.into(), 0),
-                    |painter| painter.webrender_api.generate_font_instance_key(),
+                    |painter| painter.new_font_instance_key(),
                 )
             })
             .collect();

@@ -47,8 +47,10 @@ embedder_traits = { package = "servo-embedder-traits", version = "=0.9.0" }
 ipc-channel = "0.23.2"
 net_traits = { package = "servo-net-traits", version = "=0.9.0" }
 paint_api = { package = "servo-paint-api", version = "=0.9.0" }
+profile_traits = { package = "servo-profile-traits", version = "=0.9.0" }
 script_traits = { package = "servo-script-traits", version = "=0.9.0" }
 servo-base = "=0.9.0"
+servo-canvas-traits = "=0.9.0"
 servo-config = "=0.9.0"
 servo-constellation = "=0.9.0"
 servo-constellation-traits = "=0.9.0"
@@ -62,6 +64,10 @@ harness = false
 
 [[test]]
 name = "fast_scripts"
+harness = false
+
+[[test]]
+name = "frames"
 harness = false
 
 [[test]]

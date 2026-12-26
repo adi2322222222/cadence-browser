@@ -5,9 +5,9 @@
 //! goes to the network and the storage; this checks what goes to the constellation, the window and the
 //! painter.
 
-use std::mem::take;
 use std::sync::{Mutex, PoisonError};
 
+use hedgewren_gate::drawing::{Drawing, Drawings, Kind};
 use hedgewren_gate::{Gate, Load, Move, Way};
 use http::header::{
     AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION,
@@ -21,7 +21,7 @@ use paint_api::display_list::PaintDisplayListInfo;
 use script_traits::NewPipelineInfo;
 use servo_base::id::{BroadcastChannelRouterId, PainterId};
 use servo_url::MutableOrigin;
-use webrender_api::{FontInstanceKey, FontKey, ImageKey};
+use webrender_api::{FontInstanceKey, FontKey, IdNamespace, ImageKey};
 
 use super::*;
 
@@ -179,11 +179,19 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
                 request.opener_webview_id == *tab && is_own(&request.opener_pipeline_id)
             },
             RemoveIFrame(frame, _) => is_in_own(frame),
+            IFrameSizes(sizes) => sizes.iter().all(|size| is_in_own(&size.browsing_context_id)),
             PostMessage {
+                target,
                 source,
                 source_origin,
                 ..
-            } => is_own(source) && gate.owns(source_origin),
+            } => {
+                // A page can reach only the pages that it has something to do with.
+                let target = self.browsing_contexts.get(target);
+                is_own(source) &&
+                    gate.owns(source_origin) &&
+                    target.is_none_or(|target| is_near(target.webview_id))
+            },
             // The address bar and other pages believe these addresses.
             SetFinalUrl(address) |
             NavigatedToFragment(address, _) |
@@ -195,6 +203,13 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
                 .browsing_contexts
                 .get(frame)
                 .is_none_or(|frame| is_near(frame.webview_id)),
+            // The keys that scroll a frame to its end go on to the page around it.
+            ForwardKeyboardScroll(page, _) => {
+                let page = self.pipelines.get(page);
+                page.is_none_or(|page| page.webview_id == *tab)
+            },
+            // A process can only say of itself that it crashed.
+            LogEntry(process, ..) => process.is_none_or(|process| process == event_loop),
             // Without a question, the answer would end the browser or be taken for another tab's.
             FinishJavaScriptEvaluation(id, _) => self.evaluations.get(id) == Some(page),
             // This would name the addresses in all tabs.
@@ -358,22 +373,25 @@ impl EventLoopWaker for WindowCheck {
 fn may_tell(gate: &Gate, message: &EmbedderMsg) -> bool {
     use EmbedderMsg::*;
     let tab = match message {
-        Status(tab, _) |
+        // The window shows these as if they came from the website in the tab. So a page of another
+        // one inside it may not say them. The standard forbids it to ask the person anything too:
+        // https://html.spec.whatwg.org/multipage/#cannot-show-simple-dialogs
         ChangePageTitle(tab, _) |
         MoveTo(tab, _) |
         ResizeTo(tab, _) |
         ShowSimpleDialog(tab, _) |
+        SetFavicon(tab, _) |
+        NotifyLoadStatusChanged(tab, _) => return gate.has_tab(*tab) && gate.fills_tab(),
+        Status(tab, _) |
         AllowProtocolHandlerRequest(tab, ..) |
         AllowUnload(tab, _) |
         ClearClipboard(tab) |
         GetClipboardText(tab, _) |
         SetClipboardText(tab, _) |
         SetCursor(tab, _) |
-        SetFavicon(tab, _) |
         GetWindowRect(tab, _) |
         GetScreenMetrics(tab, _) |
         NotifyFullscreenStateChanged(tab, _) |
-        NotifyLoadStatusChanged(tab, _) |
         GetSelectedBluetoothDevice(tab, ..) |
         PromptPermission(tab, ..) |
         RequestPermission(tab, ..) |
@@ -401,76 +419,93 @@ fn may_tell(gate: &Gate, message: &EmbedderMsg) -> bool {
 /// new can come. On Windows, a picture with a font that is gone would end the browser.
 pub(crate) struct Belongings {
     painter: Mutex<PaintProxy>,
-    held: Mutex<Held>,
-}
-
-#[derive(Default)]
-struct Held {
-    pictures: HashSet<ImageKey>,
-    fonts: HashSet<FontKey>,
-    font_sizes: HashSet<FontInstanceKey>,
+    drawings: Drawings,
 }
 
 impl Belongings {
     pub(crate) fn new(painter: PaintProxy) -> Self {
         Self {
             painter: Mutex::new(painter),
-            held: Mutex::default(),
+            drawings: Drawings::new(),
         }
     }
 
-    /// Takes in what a page process tells the painter.
-    fn note(&self, message: &PaintMessage) {
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+    /// Whether the page process may do this with a picture.
+    fn may_change(&self, update: &ImageUpdate) -> bool {
+        match update {
+            ImageUpdate::AddImage(key, ..) => self.drawings.add(picture(*key)),
+            ImageUpdate::DeleteImage(key) => self.drawings.remove(picture(*key)),
+            ImageUpdate::UpdateImage(key, ..) | ImageUpdate::UpdateImageForAnimation(key, _) => {
+                self.drawings.has(picture(*key))
+            },
+        }
+    }
+
+    /// Takes out of a message what the page process may not do with pictures and fonts. Returns
+    /// whether the rest may go to the painter.
+    fn check(&self, message: &mut PaintMessage) -> bool {
         match message {
             PaintMessage::UpdateImages(_, updates) => {
-                for update in updates {
-                    match update {
-                        ImageUpdate::AddImage(picture, ..) => _ = held.pictures.insert(*picture),
-                        ImageUpdate::DeleteImage(picture) => _ = held.pictures.remove(picture),
-                        ImageUpdate::UpdateImage(..) | ImageUpdate::UpdateImageForAnimation(..) => {
-                        },
+                updates.retain(|update| {
+                    let is_allowed = self.may_change(update);
+                    if !is_allowed {
+                        warn!("Refused what a page wanted to do with a picture: {update:?}");
                     }
-                }
+                    is_allowed
+                });
+                !updates.is_empty()
             },
-            PaintMessage::AddFont(_, font, ..) => _ = held.fonts.insert(*font),
-            PaintMessage::AddFontInstance(_, font, ..) => _ = held.font_sizes.insert(*font),
-            PaintMessage::RemoveFonts(_, fonts, font_sizes) => {
-                held.fonts.retain(|font| !fonts.contains(font));
-                held.font_sizes.retain(|font| !font_sizes.contains(font));
+            PaintMessage::AddFont(_, key, ..) => self.drawings.add(font(*key)),
+            PaintMessage::AddFontInstance(_, key, of, ..) => {
+                self.drawings.has(font(*of)) && self.drawings.add(font_size(*key))
             },
-            _ => {},
+            PaintMessage::RemoveFonts(_, fonts, sizes) => {
+                fonts.retain(|key| self.drawings.remove(font(*key)));
+                sizes.retain(|key| self.drawings.remove(font_size(*key)));
+                !(fonts.is_empty() && sizes.is_empty())
+            },
+            _ => true,
         }
     }
 }
 
+fn picture(ImageKey(IdNamespace(painter), number): ImageKey) -> Drawing {
+    let kind = Kind::Picture;
+    Drawing { kind, painter, number }
+}
+
+fn font(FontKey(IdNamespace(painter), number): FontKey) -> Drawing {
+    let kind = Kind::Font;
+    Drawing { kind, painter, number }
+}
+
+fn font_size(FontInstanceKey(IdNamespace(painter), number): FontInstanceKey) -> Drawing {
+    let kind = Kind::FontSize;
+    Drawing { kind, painter, number }
+}
+
 impl Drop for Belongings {
     fn drop(&mut self) {
-        let held = take(self.held.get_mut().unwrap_or_else(PoisonError::into_inner));
-        let mut painters: HashMap<PainterId, Held> = HashMap::new();
-        for picture in held.pictures {
-            let painter = painters.entry(picture.into()).or_default();
-            painter.pictures.insert(picture);
-        }
-        for font in held.fonts {
-            painters.entry(font.into()).or_default().fonts.insert(font);
-        }
-        for font in held.font_sizes {
-            let painter = painters.entry(font.into()).or_default();
-            painter.font_sizes.insert(font);
+        type Left = (Vec<ImageKey>, Vec<FontKey>, Vec<FontInstanceKey>);
+        let mut painters: HashMap<PainterId, Left> = HashMap::new();
+        for Drawing { kind, painter, number } in self.drawings.take() {
+            let name = IdNamespace(painter);
+            let picture = ImageKey(name, number);
+            let (pictures, fonts, sizes) = painters.entry(picture.into()).or_default();
+            match kind {
+                Kind::Picture => pictures.push(picture),
+                Kind::Font => fonts.push(FontKey(name, number)),
+                Kind::FontSize => sizes.push(FontInstanceKey(name, number)),
+            }
         }
         let to_painter = self
             .painter
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner);
-        for (painter, held) in painters {
-            let pictures = held.pictures.into_iter().map(ImageUpdate::DeleteImage);
+        for (painter, (pictures, fonts, sizes)) in painters {
+            let pictures = pictures.into_iter().map(ImageUpdate::DeleteImage);
             to_painter.send(PaintMessage::UpdateImages(painter, pictures.collect()));
-            to_painter.send(PaintMessage::RemoveFonts(
-                painter,
-                held.fonts.into_iter().collect(),
-                held.font_sizes.into_iter().collect(),
-            ));
+            to_painter.send(PaintMessage::RemoveFonts(painter, fonts, sizes));
         }
     }
 }
@@ -496,10 +531,12 @@ pub(crate) fn connect_to_painter(
         })
         .expect("Failed to start a thread");
     let check = GenericCallback::new(move |message| {
-        let Ok(message) = message else {
+        let Ok(mut message) = message else {
             return warn!("A page sent the painter something unreadable");
         };
-        belongings.note(&message);
+        if !belongings.check(&mut message) {
+            return warn!("Refused what a page told the painter: {message:?}");
+        }
         pass_on_drawing(&gate, &painter, message, |to_painter, info| {
             let _ = sender.send((to_painter, info));
         });
@@ -566,7 +603,7 @@ fn may_draw(gate: &Gate, message: &PaintMessage) -> bool {
         ScrollViewportByDelta(tab, _) | GenerateImageKey(tab, _) | Viewport(tab, _) => {
             gate.has_tab(*tab)
         },
-        // These name no page. A page can still swap a single picture or font of another one.
+        // These name no page. `Belongings` has looked at the pictures and fonts.
         GenerateFrame(_) | UpdateImages(..) | AddFont(..) | AddFontInstance(..) |
         RemoveFonts(..) => true,
         // Only the browser itself says these, and pictures don't get here.

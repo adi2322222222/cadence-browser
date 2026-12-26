@@ -6,13 +6,14 @@
 //! view of a script thread. When an `EventLoop` is dropped, an `ExitScriptThread`
 //! message is sent to the script thread, asking it to shut down.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use background_hang_monitor_api::{BackgroundHangMonitorControlMsg, HangAlert};
+use crossbeam_channel::Sender;
 #[cfg(feature = "multiprocess")]
 use embedder_traits::resources::ResourceBytes;
 use embedder_traits::user_contents::{
@@ -21,10 +22,15 @@ use embedder_traits::user_contents::{
 use layout_api::ScriptThreadFactory;
 use log::error;
 use media::WindowGLContext;
+use paint_api::CrossProcessPaintApi;
+use profile_traits::mem::ProfilerChan;
 use script_traits::{InitialScriptState, ScriptThreadMessage};
 use serde::{Deserialize, Serialize};
 use servo_base::generic_channel::{GenericReceiver, GenericSender, SendError};
 use servo_base::id::ScriptEventLoopId;
+use servo_canvas::canvas_paint_thread::CanvasPaintThread;
+use servo_canvas_traits::ConstellationCanvasMsg;
+use servo_canvas_traits::canvas::CanvasMsg;
 #[cfg(feature = "multiprocess")]
 use servo_config::opts::{self, Opts};
 #[cfg(feature = "multiprocess")]
@@ -43,6 +49,16 @@ use crate::constellation::page_orders::{
 /// picture.
 const DRESSINGS: usize = 8;
 
+/// How to make a `canvas`, and how to draw on it.
+type Canvas = (Sender<ConstellationCanvasMsg>, GenericSender<CanvasMsg>);
+
+/// Hedgewren patch 8: a memory profiler that nobody hears. The real one tells whoever asks how much
+/// every open page takes, together with its address. We don't use it for pages at all.
+fn deaf_profiler() -> ProfilerChan {
+    let (sender, _) = servo_base::generic_channel::channel().expect("Memory profiler chan");
+    ProfilerChan(sender)
+}
+
 /// <https://html.spec.whatwg.org/multipage/#event-loop>
 pub struct EventLoop {
     script_chan: GenericSender<ScriptThreadMessage>,
@@ -55,6 +71,10 @@ pub struct EventLoop {
     gate: Gate,
     /// Hedgewren patch 8: what these pages gave to the painter goes only after the last of them.
     _belongings: Arc<Belongings>,
+    /// Hedgewren patch 8: the connection of these pages to the painter, for their `canvas`es.
+    painter: CrossProcessPaintApi,
+    /// Hedgewren patch 8: draws the `canvas`es of these pages, once there is one.
+    canvas: OnceCell<Canvas>,
     /// Hedgewren patch 12: what its latest pages got from the browser, and under which name.
     dressings: RefCell<VecDeque<(Dressing, UserContentManagerId)>>,
     dont_send_or_sync: PhantomData<Rc<()>>,
@@ -109,6 +129,11 @@ impl EventLoop {
 
         // Hedgewren patch 8
         let belongings = Arc::new(Belongings::new(constellation.paint_proxy.clone()));
+        let painter = connect_to_painter(
+            gate.clone(),
+            constellation.paint_proxy.clone(),
+            belongings.clone(),
+        );
 
         let initial_script_state = InitialScriptState {
             id: event_loop_id,
@@ -123,16 +148,13 @@ impl EventLoop {
             resource_threads,
             storage_threads,
             time_profiler_sender: constellation.time_profiler_chan.clone(),
-            memory_profiler_sender: constellation.mem_profiler_chan.clone(),
+            // Hedgewren patch 8
+            memory_profiler_sender: deaf_profiler(),
             constellation_to_script_sender: script_chan,
             constellation_to_script_receiver: script_port,
             pipeline_namespace_id: constellation.next_pipeline_namespace_id(),
             // Hedgewren patch 8
-            cross_process_paint_api: connect_to_painter(
-                gate.clone(),
-                constellation.paint_proxy.clone(),
-                belongings.clone(),
-            ),
+            cross_process_paint_api: painter,
             #[cfg(feature = "webgl")]
             webgl_chan: constellation
                 .webgl_threads
@@ -167,6 +189,7 @@ impl EventLoop {
     ) -> Self {
         let script_chan = initial_script_state.constellation_to_script_sender.clone();
         let id = initial_script_state.id;
+        let painter = initial_script_state.cross_process_paint_api.clone();
         let background_hang_monitor_register = constellation
             .background_monitor_register
             .clone()
@@ -185,6 +208,8 @@ impl EventLoop {
             background_hang_monitor_sender: None,
             gate,
             _belongings: belongings,
+            painter,
+            canvas: OnceCell::new(),
             dressings: RefCell::default(),
             dont_send_or_sync: PhantomData,
         }
@@ -199,6 +224,7 @@ impl EventLoop {
     ) -> Result<Self, SendError> {
         let script_chan = initial_script_state.constellation_to_script_sender.clone();
         let id = initial_script_state.id;
+        let painter = initial_script_state.cross_process_paint_api.clone();
 
         let (background_hand_monitor_sender, backgrond_hand_monitor_receiver) =
             servo_base::generic_channel::channel().expect("Sampler chan");
@@ -232,6 +258,8 @@ impl EventLoop {
             background_hang_monitor_sender: Some(background_hand_monitor_sender),
             gate,
             _belongings: belongings,
+            painter,
+            canvas: OnceCell::new(),
             dressings: RefCell::default(),
             dont_send_or_sync: PhantomData,
         })
@@ -244,6 +272,14 @@ impl EventLoop {
     /// Hedgewren patch 3
     pub(crate) fn gate(&self) -> &Gate {
         &self.gate
+    }
+
+    /// Hedgewren patch 8: every page process has a thread of its own for its `canvas`es. In Servo,
+    /// all share one, which tells them apart by a number that is easy to guess. So a hacked page
+    /// could read, change and delete those of other websites. The thread ends with the process.
+    pub(crate) fn canvas(&self) -> &Canvas {
+        self.canvas
+            .get_or_init(|| CanvasPaintThread::start(self.painter.clone(), deaf_profiler()))
     }
 
     /// Hedgewren patch 12: gives this to the next page, in addition to `base`. Returns the name that

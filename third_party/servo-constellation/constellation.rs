@@ -88,7 +88,9 @@
 pub(crate) mod page_orders;
 
 use std::borrow::ToOwned;
-use std::cell::{Cell, OnceCell, RefCell};
+#[cfg(feature = "devtools")]
+use std::cell::OnceCell;
+use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::marker::PhantomData;
@@ -162,7 +164,6 @@ use servo_base::id::{
 use servo_base::threadboost::{BoostAffinity, ThreadPriority};
 #[cfg(feature = "bluetooth")]
 use servo_bluetooth_traits::BluetoothRequest;
-use servo_canvas::canvas_paint_thread::CanvasPaintThread;
 use servo_canvas_traits::ConstellationCanvasMsg;
 use servo_canvas_traits::canvas::{CanvasId, CanvasMsg};
 use servo_config::{opts, pref};
@@ -508,9 +509,6 @@ pub struct Constellation<STF, SWF> {
     /// The XR device registry
     pub(crate) webxr_registry: Option<webxr_api::Registry>,
 
-    /// Lazily initialized channels for canvas paint thread.
-    canvas: OnceCell<(Sender<ConstellationCanvasMsg>, GenericSender<CanvasMsg>)>,
-
     /// Navigation requests from script awaiting approval from the embedder.
     pending_approval_navigations: PendingApprovalNavigations,
 
@@ -770,7 +768,6 @@ where
                     #[cfg(feature = "webgl")]
                     webgl_threads: state.webgl_threads,
                     webxr_registry: state.webxr_registry,
-                    canvas: OnceCell::new(),
                     pending_approval_navigations: Default::default(),
                     pressed_mouse_buttons: MouseButtons::empty(),
                     active_keyboard_modifiers: Modifiers::empty(),
@@ -781,7 +778,7 @@ where
                     #[cfg(feature = "multiprocess")]
                     broken_image_icon_data: broken_image_icon_data.clone(),
                     #[cfg(feature = "multiprocess")]
-                    process_manager: crate::process_manager::ProcessManager::new(state.mem_profiler_chan),
+                    process_manager: crate::process_manager::ProcessManager::new(),
                     async_runtime: state.async_runtime,
                     event_loop_join_handles: Default::default(),
                     privileged_urls: state.privileged_urls,
@@ -1975,7 +1972,11 @@ where
                 }
             },
             ScriptToConstellationMessage::CreateCanvasPaintThread(size, response_sender) => {
-                self.handle_create_canvas_paint_thread_msg(size, response_sender)
+                self.handle_create_canvas_paint_thread_msg(
+                    source_pipeline_id,
+                    size,
+                    response_sender,
+                )
             },
             ScriptToConstellationMessage::LogEntry(event_loop_id, thread_name, entry) => {
                 self.handle_log_entry(event_loop_id, thread_name, entry);
@@ -3087,17 +3088,6 @@ where
             }
         }
 
-        let canvas_exit_receiver = if let Some((canvas_sender, _)) = self.canvas.get() {
-            debug!("Exiting Canvas Paint thread.");
-            let (canvas_exit_sender, canvas_exit_receiver) = unbounded();
-            if let Err(e) = canvas_sender.send(ConstellationCanvasMsg::Exit(canvas_exit_sender)) {
-                warn!("Exit Canvas Paint thread failed ({})", e);
-            }
-            Some(canvas_exit_receiver)
-        } else {
-            None
-        };
-
         debug!("Exiting WebGPU threads.");
         #[cfg(feature = "webgpu")]
         {
@@ -3126,12 +3116,6 @@ where
 
         debug!("Exiting GLPlayer thread.");
         WindowGLContext::get().exit();
-
-        // Wait for the canvas thread to exit before shutting down the font service, as
-        // canvas might still be using the system font service before shutting down.
-        if let Some(canvas_exit_receiver) = canvas_exit_receiver {
-            let _ = canvas_exit_receiver.recv();
-        }
 
         debug!("Exiting the system font service thread.");
         self.system_font_service.exit();
@@ -4364,6 +4348,16 @@ where
             },
         };
 
+        // Hedgewren patch 8: a page can't turn the tab into one without an address, which could look
+        // like anything. The person can't see whose it is. Other browsers don't allow it either.
+        let is_in_tab = self
+            .pipelines
+            .get(&source_id)
+            .is_some_and(|page| page.browsing_context_id == BrowsingContextId::from(webview_id));
+        if load_data.url.scheme() == "data" && is_in_tab {
+            return self.handle_allow_navigation_response(source_id, false);
+        }
+
         if load_data.is_initial_about_blank {
             assert_eq!(load_data.url.as_str(), "about:blank");
             // The initial about:blank is not a navigation; the embedder only
@@ -5551,13 +5545,17 @@ where
     #[servo_tracing::instrument(skip_all)]
     fn handle_create_canvas_paint_thread_msg(
         &mut self,
+        source_id: PipelineId,
         size: UntypedSize2D<u64>,
         response_sender: GenericSender<Option<(GenericSender<CanvasMsg>, CanvasId)>>,
     ) {
+        // Hedgewren patch 8
+        let Some(source) = self.pipelines.get(&source_id) else {
+            let _ = response_sender.send(None);
+            return warn!("{source_id}: Asked for a canvas after closure");
+        };
+        let (canvas_sender, canvas_ipc_sender) = source.event_loop.canvas();
         let (canvas_data_sender, canvas_data_receiver) = unbounded();
-        let (canvas_sender, canvas_ipc_sender) = self
-            .canvas
-            .get_or_init(|| self.create_canvas_paint_thread());
 
         let response = if let Err(e) = canvas_sender.send(ConstellationCanvasMsg::Create {
             sender: canvas_data_sender,
@@ -6653,15 +6651,6 @@ where
         {
             warn!("Could not send paint metric event to pipeline: {pipeline_id:?}: {error:?}");
         }
-    }
-
-    fn create_canvas_paint_thread(
-        &self,
-    ) -> (Sender<ConstellationCanvasMsg>, GenericSender<CanvasMsg>) {
-        CanvasPaintThread::start(
-            self.paint_proxy.cross_process_paint_api.clone(),
-            self.mem_profiler_chan.clone(),
-        )
     }
 
     fn handle_embedder_control_response(

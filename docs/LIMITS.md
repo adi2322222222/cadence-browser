@@ -49,8 +49,7 @@ A page that has taken over its own process is locked in, but it can:
 - crash the whole browser,
 - send requests to any website, without your cookies there,
 - see and change everything on its own website, and in tabs of it that it opened or that opened it,
-- swap a single picture or font in another tab,
-- if it is an advertisement inside another page: change the title and the icon of that tab, and read what you paste there within five seconds.
+- if it is an advertisement inside another page: read what you paste there within five seconds.
 
 The browser process draws the pages and reads the fonts they bring along. A mistake there could let a hacked page out of the sandbox. Bigger browsers do this work in one more locked-down process.
 
