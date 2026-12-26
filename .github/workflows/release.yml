@@ -39,6 +39,8 @@ jobs:
           $package = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq hedgewren
           $version = $package.version
           $address = "https://github.com/$env:GITHUB_REPOSITORY/releases"
+          # Fresh block lists need no key. .github/workflows/lists.yml puts them there.
+          "HEDGEWREN_LISTS_ADDRESS=$address/download/lists" >> $env:GITHUB_ENV
           if ($env:NAME -eq "Hedgewren Dev") {
             # Many builds of Hedgewren Dev have the same number in Cargo.toml.
             $version += "-dev.$env:GITHUB_RUN_NUMBER"

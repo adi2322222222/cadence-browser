@@ -43,6 +43,13 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: false,
             },
             Change {
+                icon: dots::ARRIVE,
+                what: "Block lists stay fresh",
+                how: "New ads and trackers are stopped without a new version. Hedgewren gets the \
+                      lists from GitHub every day. You can turn that off under Updates.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::GLOBE,
                 what: "Choose who finds websites",
                 how: "Under Connection, an encrypted service can do it in place of your internet \

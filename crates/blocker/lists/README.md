@@ -18,7 +18,7 @@ These lists decide what Hedgewren blocks and hides. They are the ones that [uBlo
 - The URLhaus list of harmful websites. Most of them were broken into and are repaired within days, so an old copy would warn about websites that are fine again. It can come once the lists refresh by themselves.
 - The list against AI suggestions and the ones for phones.
 
-To update them, replace the files with the copies from a newer commit, change the version above, and run `cargo test -p hedgewren-blocker`.
+To update them, replace the files with the copies from a newer commit, change the version above and the time in `MADE` (seconds since 1970), and run `cargo test -p hedgewren-blocker`. Browsers get newer copies every day without that ([LISTS.md](../../../docs/LISTS.md)); the ones here are what a new browser starts with.
 
 ## What the build script does
 

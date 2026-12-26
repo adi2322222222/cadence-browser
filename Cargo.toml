@@ -21,6 +21,7 @@ hedgewren-blocker = { path = "crates/blocker" }
 hedgewren-core = { path = "crates/core" }
 hedgewren-engine = { path = "crates/engine" }
 hedgewren-gate = { path = "crates/gate" }
+hedgewren-lists = { path = "crates/lists" }
 hedgewren-sandbox = { path = "crates/sandbox" }
 hedgewren-updater = { path = "crates/updater" }
 hedgewren-vault = { path = "crates/vault" }

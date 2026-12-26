@@ -1,254 +1,31 @@
-//! Turns the block lists into the form the blocker loads, so that the browser starts faster.
-//!
-//! The lists are written for uBlock Origin, and each one mixes several kinds of things. Here they go
-//! on shelves by kind, so that the browser can say what it stopped.
+//! Packs the block lists that come with the browser, so that it starts faster.
 
-use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::{env, fs};
 
-use adblock::Engine;
-use adblock::lists::{FilterSet, ParseOptions, ParsedLine, parse_filter};
-use adblock::resources::PermissionMask;
-
-/// The name of the shelf on which the rules of a list go. `src/lib.rs` has the same names.
-const LISTS: [(&str, &str); 27] = [
-    ("ads", "easylist/easylist"),
-    ("ads", "ublock/filters"),
-    ("ads", "ublock/filters-general"),
-    ("ads", "ublock/filters-2020"),
-    ("ads", "ublock/filters-2021"),
-    ("ads", "ublock/filters-2022"),
-    ("ads", "ublock/filters-2023"),
-    ("ads", "ublock/filters-2024"),
-    ("ads", "ublock/filters-2025"),
-    ("ads", "ublock/filters-2026"),
-    ("ads", "ublock/ubo-link-shorteners"),
-    ("ads", "ublock/quick-fixes"),
-    ("trackers", "easylist/easyprivacy"),
-    ("trackers", "ublock/privacy"),
-    ("trackers", "ublock/privacy-removeparam"),
-    ("trackers", "ublock/unbreak"),
-    ("miners", "ublock/resource-abuse"),
-    ("harmful", "ublock/badware"),
-    // Its rules name their shelf themselves.
-    ("trackers", "hedgewren"),
-    ("strict-social", "easylist/easylist-social"),
-    ("strict-nuisances", "easylist/easylist-cookies"),
-    ("strict-nuisances", "easylist/easylist-annoyances"),
-    ("strict-nuisances", "easylist/easylist-chat"),
-    ("strict-nuisances", "easylist/easylist-newsletters"),
-    ("strict-nuisances", "easylist/easylist-notifications"),
-    ("strict-nuisances", "ublock/annoyances-cookies"),
-    ("strict-nuisances", "ublock/annoyances-others"),
-];
-
-/// Everything on these shelves counts only with the preset "Strict".
-const STRICT: &str = "strict-";
-
-/// Rules against trackers with one of these words are about recognising a computer.
-const FINGERPRINTERS: [&str; 12] = [
-    "fingerprint",
-    "fpjs",
-    "openfpcdn",
-    "fpcdn.io",
-    "fpapi.io",
-    "iovation",
-    "iesnare",
-    "online-metrix",
-    "siftscience",
-    "||sift.com",
-    "bluecava",
-    "simility",
-];
+#[path = "src/pack.rs"]
+mod pack;
 
 fn main() {
     let folder = env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR");
     let folder = Path::new(&folder);
-    let mut shelves = BTreeMap::<String, Vec<String>>::new();
-    // What to hide on every page, first with both presets and then only with "Strict".
-    let mut hidden = [Vec::new(), Vec::new()];
-    let mut shown = HashSet::new();
-    let mut cancelled = Vec::new();
-    for (shelf, list) in LISTS {
+    println!("cargo::rerun-if-changed=src/pack.rs");
+    let packed = pack::pack(|list| {
         let path = format!("lists/{list}.txt");
         println!("cargo::rerun-if-changed={path}");
-        let text = fs::read_to_string(&path).expect("the block list should be readable");
-        let is_strict = shelf.starts_with(STRICT);
-        let mut sorter = Sorter::new(shelf);
-        for line in lines_that_count(&text) {
-            let shelf = sorter.shelf(line);
-            let Some(line) = translate(line) else { continue };
-            if let Some(selector) = line.strip_prefix("#@#") {
-                shown.insert(selector.to_owned());
-            } else if let Some((websites, selector)) = about_all_websites(&line) {
-                if is_easy_to_find(selector) {
-                    hidden[usize::from(is_strict)].push(selector.to_owned());
-                    let exceptions = websites.split(',').filter_map(|name| name.strip_prefix('~'));
-                    let exceptions = exceptions.map(|name| format!("{name}#@#{selector}"));
-                    shelves.entry(shelf.to_owned()).or_default().extend(exceptions);
-                }
-            } else {
-                if is_network_rule(&line) && line.contains("badfilter") {
-                    cancelled.push((is_strict, line.clone()));
-                }
-                shelves.entry(shelf.to_owned()).or_default().push(line);
-            }
-        }
-    }
-
-    for (shelf, mut rules) in shelves {
-        // A list can cancel a rule of another one.
-        let is_strict = shelf.starts_with(STRICT);
-        let counts = |(other, _): &&(bool, String)| is_strict || !*other;
-        rules.extend(cancelled.iter().filter(counts).map(|(_, rule)| rule.clone()));
-        let mut set = FilterSet::new(false);
-        set.add_filter_list(rules.join("\n"), options());
-        let engine = Engine::new_with_filter_set(set);
-        fs::write(folder.join(format!("{shelf}.rules")), engine.serialize())
+        fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))
+    })
+    .expect("the block lists should be readable");
+    for (shelf, rules) in &packed.shelves {
+        fs::write(folder.join(format!("{shelf}.rules")), rules)
             .expect("the finished rules should be writable");
     }
-    let mut seen = shown;
-    for (name, selectors) in ["hidden", "strict-hidden"].into_iter().zip(hidden) {
-        let selectors: Vec<_> =
-            selectors.into_iter().filter(|selector| seen.insert(selector.clone())).collect();
-        fs::write(folder.join(name), selectors.join("\n"))
-            .expect("the finished selectors should be writable");
+    for (name, selectors) in [("hidden", &packed.hidden), ("strict-hidden", &packed.strict_hidden)]
+    {
+        fs::write(folder.join(name), selectors).expect("the finished selectors should be writable");
     }
-}
-
-/// The rules may name every script of `src/scriptlets.js`, which has none that runs code of a list.
-fn options() -> ParseOptions {
-    ParseOptions { permissions: PermissionMask::from_bits(u8::MAX), ..Default::default() }
-}
-
-/// The lists have parts for other browsers. `!#if` says which.
-fn lines_that_count(text: &str) -> impl Iterator<Item = &str> {
-    let mut open: Vec<bool> = Vec::new();
-    text.lines().map(str::trim).filter(move |line| {
-        if let Some(condition) = line.strip_prefix("!#if") {
-            open.push(holds(condition));
-        } else if line.starts_with("!#else") {
-            if let Some(last) = open.last_mut() {
-                *last = !*last;
-            }
-        } else if line.starts_with("!#endif") {
-            open.pop();
-        } else {
-            return open.iter().all(|holds| *holds);
-        }
-        false
-    })
-}
-
-/// Hedgewren can do what uBlock Origin does in Chromium. It can't change a page before it arrives
-/// (`cap_html_filtering`).
-fn holds(condition: &str) -> bool {
-    condition.split("||").any(|all| {
-        all.split("&&").all(|word| {
-            let word = word.trim().trim_matches(['(', ')']);
-            let (is_not, word) = match word.strip_prefix('!') {
-                Some(word) => (true, word),
-                None => (false, word),
-            };
-            is_not != matches!(word, "ext_ublock" | "env_chromium" | "cap_user_stylesheet" | "true")
-        })
-    })
-}
-
-/// Finds the shelf for each line of a list, in their order.
-struct Sorter {
-    usual: &'static str,
-    shelf: &'static str,
-    is_about_fingerprints: bool,
-}
-
-impl Sorter {
-    fn new(usual: &'static str) -> Self {
-        Self { usual, shelf: usual, is_about_fingerprints: false }
-    }
-
-    fn shelf(&mut self, line: &str) -> &'static str {
-        if let Some(part) = line.strip_prefix("! *** easylist:easyprivacy/easyprivacy_") {
-            self.shelf = match part {
-                _ if part.contains("mining") => "miners",
-                _ if part.contains("perimeterx") => "fingerprinters",
-                _ => self.usual,
-            };
-        } else if let Some(name) = line.strip_prefix("! shelf: ") {
-            self.shelf = match name {
-                "social" => "social",
-                "miners" => "miners",
-                "fingerprinters" => "fingerprinters",
-                "strict-social" => "strict-social",
-                _ => panic!("there is no shelf {name}"),
-            };
-        }
-        if line.starts_with("! ") {
-            self.is_about_fingerprints = line.to_ascii_lowercase().contains("fingerprint");
-        }
-        let names_it = || {
-            let line = line.to_ascii_lowercase();
-            FINGERPRINTERS.iter().any(|word| line.contains(word))
-        };
-        if self.shelf == "trackers" && (self.is_about_fingerprints || names_it()) {
-            return "fingerprinters";
-        }
-        self.shelf
-    }
-}
-
-fn is_network_rule(line: &str) -> bool {
-    !["##", "#@#", "#?#", "#@?#", "#$#"].iter().any(|mark| line.contains(mark))
-}
-
-/// Puts a line into words that our library knows, or drops it if there are none.
-fn translate(line: &str) -> Option<String> {
-    if line.is_empty() || line.starts_with('!') || line.starts_with('[') {
-        return None;
-    }
-    if !is_network_rule(line) {
-        return Some(line.strip_prefix("*##").map_or(line.to_owned(), |rest| format!("##{rest}")));
-    }
-    let Some((start, options)) = line.rsplit_once('$') else { return Some(line.to_owned()) };
-    if !options.contains("denyallow=") {
-        return Some(line.to_owned());
-    }
-    // All websites but these.
-    let options: Vec<_> = options
-        .split(',')
-        .map(|option| match option.strip_prefix("denyallow=") {
-            Some(names) => {
-                let names: Vec<_> = names.split('|').map(|name| format!("~{name}")).collect();
-                format!("to={}", names.join("|"))
-            }
-            None => option.to_owned(),
-        })
-        .collect();
-    let is_double = options.iter().filter(|option| option.starts_with("to=")).count() > 1;
-    (!is_double).then(|| format!("{start}${}", options.join(",")))
-}
-
-/// The websites that are an exception from a rule that hides something everywhere, and its selector.
-fn about_all_websites(line: &str) -> Option<(&str, &str)> {
-    // In the parts of a network rule, two of them don't follow each other.
-    let (websites, selector) = line.split_once("##")?;
-    let is_exception = |website: &str| website.is_empty() || website.starts_with('~');
-    websites.split(',').all(is_exception).then_some((websites, selector))
-}
-
-/// Whether a style sheet can find this in every page without slowing it down.
-fn is_easy_to_find(selector: &str) -> bool {
-    let is_rule = matches!(
-        parse_filter(&format!("##{selector}"), false, options()),
-        Ok(ParsedLine::Cosmetic(rule)) if rule.action.is_none()
-    );
-    // Servo's style sheets don't know the first ones, and a script that looks for them in every page
-    // would cost too much for a handful of rules. For a star at the end, Servo has to look at all
-    // neighbours of all elements.
-    let is_hard = ["+js(", ":has(", ":has-text(", ":upward(", ":matches-", ":xpath(", ":others("]
-        .iter()
-        .any(|word| selector.contains(word))
-        || selector.ends_with(['*', '{', '}', ',']);
-    is_rule && !is_hard
+    // When these copies of the lists were made. Fresh ones have to be newer.
+    println!("cargo::rerun-if-changed=lists/MADE");
+    let made = fs::read_to_string("lists/MADE").expect("lists/MADE says when the lists were made");
+    println!("cargo::rustc-env=HEDGEWREN_LISTS_MADE={}", made.trim());
 }
