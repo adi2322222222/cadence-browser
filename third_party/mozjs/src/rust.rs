@@ -16,7 +16,8 @@ use std::ptr::{self, NonNull};
 use std::slice;
 use std::str;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use self::wrappers2::{
     BuildStackString, CaptureCurrentStack, CreateRootedIdVector, CreateRootedObjectVector,
@@ -43,6 +44,7 @@ use crate::jsapi::shadow::BaseShape;
 use crate::jsapi::HandleObjectVector as RawHandleObjectVector;
 use crate::jsapi::InstantiateOptions;
 use crate::jsapi::JS_AddExtraGCRootsTracer;
+use crate::jsapi::JS_AddInterruptCallback;
 use crate::jsapi::MutableHandleIdVector as RawMutableHandleIdVector;
 use crate::jsapi::StackFormat;
 use crate::jsapi::{already_AddRefed, jsid};
@@ -386,12 +388,20 @@ impl Runtime {
 
         SetWarningReporter(js_context.as_ptr(), Some(report_warning));
 
+        let thread_safe_handle = Arc::new(RwLock::new(Some(js_context)));
+        // Hedgewren patch 16: this one runs the scripts of pages. Workers have a parent.
+        if parent.is_none() {
+            JS_AddInterruptCallback(js_context.as_ptr(), Some(may_go_on));
+            let pages = ThreadSafeJSContext(thread_safe_handle.clone());
+            *PAGES.lock().unwrap_or_else(PoisonError::into_inner) = Some(pages);
+        }
+
         Runtime {
             engine,
             _parent_child_count: parent.map(|p| p.children_of_parent),
             cx: crate::context::JSContext::from_ptr(js_context),
             outstanding_children: Arc::new(()),
-            thread_safe_handle: Arc::new(RwLock::new(Some(js_context))),
+            thread_safe_handle,
         }
     }
 
@@ -489,6 +499,28 @@ impl ThreadSafeJSContext {
             }
         }
     }
+}
+
+/// Hedgewren patch 16: what runs the scripts of the pages in this process.
+static PAGES: Mutex<Option<ThreadSafeJSContext>> = Mutex::new(None);
+
+/// Hedgewren patch 16: when the browser wanted the script that is running to stop.
+static STOP: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Hedgewren patch 16: ends the script that a page is running, but not the page. This works from any
+/// thread.
+pub fn stop_script() {
+    let pages = PAGES.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if let Some(pages) = pages {
+        *STOP.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        pages.request_interrupt_callback();
+    }
+}
+
+/// Hedgewren patch 16: a script that began long after the browser asked is another one.
+unsafe extern "C" fn may_go_on(_: *mut JSContext) -> bool {
+    let asked = STOP.lock().unwrap_or_else(PoisonError::into_inner).take();
+    !asked.is_some_and(|since| since.elapsed() < Duration::from_secs(1))
 }
 
 const ChunkShift: usize = 20;

@@ -295,10 +295,15 @@ pub async fn fetch(request: Request, target: Target<'_>, context: &FetchContext)
     let request_id = request.id;
 
     // Hedgewren patch 4: the browser wants to know when a page has everything it asked for.
-    let _underway = hedgewren_gate::underway(&fetch_params.request);
+    let underway = hedgewren_gate::underway(&fetch_params.request);
 
     // Step 17: Run main fetch given fetchParams.
     let response = main_fetch(&mut fetch_params, false, target, &mut None, context).await;
+
+    // Hedgewren patch 16: and what came, for an agent that wants to know what the page loaded.
+    if let Some(underway) = underway {
+        underway.done(&fetch_params.request, &response);
+    }
 
     if transfers_request_body_stream_to_later_manual_redirect(&fetch_params.request, &response) {
         request_body_stream_closer.disarm();

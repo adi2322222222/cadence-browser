@@ -1,14 +1,26 @@
 //! Requests for the unit tests.
 
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::pub_domains::Site;
 use net_traits::request::{Destination, Origin, Referrer, RequestBuilder};
-use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
+use servo_base::id::{PipelineNamespace, PipelineNamespaceId, TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
 // Brings along the list of domain endings.
 use servo_default_resources as _;
 use servo_url::{ImmutableOrigin, ServoUrl};
 
 use crate::gate::client;
+
+/// Lets this test make up names that no other test uses.
+pub(crate) fn allow_names() {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
+    if !DONE.replace(true) {
+        PipelineNamespace::install(PipelineNamespaceId(NEXT.fetch_add(1, Ordering::Relaxed)));
+    }
+}
 
 pub(crate) fn url(address: &str) -> ServoUrl {
     ServoUrl::parse(address).unwrap()

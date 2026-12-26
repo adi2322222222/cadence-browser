@@ -105,6 +105,7 @@ use accesskit::{ActionRequest, TreeId};
 use background_hang_monitor_api::{
     BackgroundHangMonitorControlMsg, BackgroundHangMonitorRegister, HangAlert,
 };
+use hedgewren_gate::fence::{self, Start};
 use hedgewren_gate::{Dressing, Gate, Tab, Way};
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use crossbeam_channel::{Receiver, Select, Sender, unbounded};
@@ -1150,6 +1151,18 @@ where
         // Hedgewren patch 4
         event_loop.gate().add_tab(webview_id);
         let load = self.load_of(&new_pipeline_info, way);
+        // Hedgewren patch 16: before the page can ask for anything.
+        fence::begins(
+            &Start {
+                page: new_pipeline_id,
+                tab: webview_id,
+                around: new_pipeline_info.parent_info,
+                opener: None,
+                is_led: !load.asked_by_person,
+                address: &load.address,
+            },
+            event_loop.gate(),
+        );
         event_loop.gate().open(new_pipeline_id, load);
 
         let start = (new_pipeline_info.clone(), is_private);
@@ -1158,7 +1171,11 @@ where
         let mut pipeline =
             match Pipeline::spawn(new_pipeline_info, event_loop, self, webview_hidden) {
                 Ok(pipeline) => pipeline,
-                Err(error) => return self.handle_send_error(new_pipeline_id, error),
+                Err(error) => {
+                    // Hedgewren patch 16
+                    fence::ends(new_pipeline_id);
+                    return self.handle_send_error(new_pipeline_id, error);
+                },
             };
         pipeline.start = Some(start);
 
@@ -1780,6 +1797,15 @@ where
             return;
         };
 
+        // Hedgewren patch 16: once an agent runs a script here, this page keeps to the websites that it
+        // already used.
+        if !fence::may_run(&script, pipeline.id, &pipeline.url) {
+            self.handle_finish_javascript_evaluation(
+                evaluation_id,
+                Err(JavaScriptEvaluationError::InternalError),
+            );
+            return;
+        }
         self.evaluations.insert(evaluation_id, pipeline.id);
         if pipeline
             .event_loop
@@ -3266,6 +3292,8 @@ where
         let Some(pipeline) = self.pipelines.remove(&pipeline_id) else {
             return;
         };
+        // Hedgewren patch 16
+        fence::ends(pipeline_id);
 
         self.stop_waiting_for_pending_service_worker_state_update(&pipeline_id);
 
@@ -3957,6 +3985,18 @@ where
             .get(&webview_id)
             .is_none_or(|webview| webview.hidden());
         let is_private = is_private || is_parent_private;
+        // Hedgewren patch 16
+        fence::begins(
+            &Start {
+                page: new_pipeline_id,
+                tab: webview_id,
+                around: Some(parent_pipeline_id),
+                opener: None,
+                is_led: true,
+                address: &load_info.load_data.url,
+            },
+            script_sender.gate(),
+        );
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,
             browsing_context_id,
@@ -4053,6 +4093,18 @@ where
         // Hedgewren patch 4
         script_sender.gate().add_tab(new_webview_id);
         let new_pipeline_id = PipelineId::new();
+        // Hedgewren patch 16
+        fence::begins(
+            &Start {
+                page: new_pipeline_id,
+                tab: new_webview_id,
+                around: None,
+                opener: Some(opener_pipeline_id),
+                is_led: true,
+                address: &load_data.url,
+            },
+            script_sender.gate(),
+        );
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,
             new_browsing_context_id,
@@ -4434,6 +4486,13 @@ where
             .get(&source_id)
             .is_some_and(|page| page.browsing_context_id == BrowsingContextId::from(webview_id));
         if load_data.url.scheme() == "data" && is_in_tab {
+            return self.handle_allow_navigation_response(source_id, false);
+        }
+        // Hedgewren patch 16
+        let is_written = load_data.js_eval_result.is_some();
+        if !load_data.is_initial_about_blank &&
+            !fence::may_leave(source_id, &load_data.url, is_written)
+        {
             return self.handle_allow_navigation_response(source_id, false);
         }
 
@@ -5384,6 +5443,10 @@ where
         };
         if origin.as_ref().is_some_and(|origin| !target.event_loop.gate().owns(origin)) {
             return warn!("{pipeline_id}: PostMessage to a page of another website");
+        }
+        // Hedgewren patch 16
+        if !fence::may_tell(source_pipeline, pipeline_id) {
+            return warn!("{pipeline_id}: PostMessage by the script of an agent");
         }
         self.channel_owners.give(&data, target.event_loop.id());
 

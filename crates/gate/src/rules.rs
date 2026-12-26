@@ -12,7 +12,7 @@ use servo_url::ServoUrl;
 
 use crate::news::{self, Failure, News, Page};
 use crate::route::aliases;
-use crate::{Asker, clean, errand, site};
+use crate::{Asker, clean, errand, fence, site};
 
 /// The browser's own rules.
 pub type Rules = Arc<dyn Judge>;
@@ -56,8 +56,10 @@ pub fn decide(rules: &Rules, request: &Request, asker: Asker) -> Decision {
         // A website must never reach local files or anything else.
         _ => return Decision::Block(Unwanted::AtHome, None),
     }
-    if asker == Asker::Stranger {
-        return Decision::Block(Unwanted::AtHome, None);
+    match asker {
+        Asker::Stranger => return Decision::Block(Unwanted::AtHome, None),
+        Asker::Escape => return Decision::Block(Unwanted::Escape, None),
+        Asker::Person | Asker::Page | Asker::Neighbor => {}
     }
     match rules.judge(request) {
         Verdict::Allow if is_media => Decision::Skip,
@@ -90,6 +92,12 @@ pub fn check_part(request: &request::Request) -> Option<Reply> {
     if let (Some(tab), Decision::Send | Decision::Block(..)) = (tab, &decision) {
         let url = request.current_url().into_url();
         news::tell(tab, News::Requested { url, blocked });
+        if let Some(why) = blocked {
+            news::note_blocked(tab, request, why);
+        }
+    }
+    if decision == Decision::Send {
+        fence::uses(request);
     }
     if let Some(why) = blocked.filter(|_| is_reading) {
         errand::refuse(request, Failure::of(why));

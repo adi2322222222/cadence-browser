@@ -17,7 +17,7 @@ This is also the routine for an emergency security fix.
 
 1. Find the newest `mozjs` on [crates.io](https://crates.io/crates/mozjs/versions) and the SpiderMonkey version it contains (its `mozjs_sys` dependency).
 2. Download it: `curl -L https://static.crates.io/crates/mozjs/mozjs-VERSION.crate | tar xz`.
-3. Replace `third_party/mozjs/src` with its `src` folder.
+3. Replace `third_party/mozjs/src` with its `src` folder, and put patch 16 back into `rust.rs`.
 4. In `third_party/mozjs/Cargo.toml`, set `mozjs_sys` to the version from step 1. Copy any other dependency changes. Leave `version` as the one Servo requires.
 5. Run `cargo update -p mozjs_sys`, then build and run the tests.
 
@@ -203,6 +203,19 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/engine/tests/clean.rs` tries cookies, storage, the cache and messages between tabs in both directions. It fails without the clean side, without its new start, without the names of its own, and if the browser hears about its cookies. `crates/shell/tests/clean_pages.rs` does it as an agent. `crates/engine/tests/read_file.rs` and `crates/shell/tests/read_pages.rs` do the same for files, and fail without the rules for the home network, `robots.txt` and pictures.
 - **Delete it when:** Servo lets its host open pages in a side of their own and close that again.
 
+## 16. Scripts of agents
+
+- **Where:** `constellation.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, `rust.rs` in `third_party/mozjs`, and `fetch/methods.rs` in `third_party/servo-net`, marked "Hedgewren patch 16". The rules are in `fence.rs` of `crates/gate`, and `news.rs` there keeps the log of a page.
+- **Why:** an AI agent can run a script in a page. A website could talk it into one that sends away what the page shows. And a script can go on for ever, while Servo has no way to end it without the page.
+- **What changed:**
+  - The browser tells the fence when a page, a frame or a page of another tab begins and ends, and in which process.
+  - A script that comes from an agent has a mark that only the browser can write, because pages can't ask the browser for scripts. It names the website, and the script only runs if the page still is of that website. From then on, there is a fence around this page and all others in its process that fill a tab.
+  - Behind a fence, a page can't go to a website that it didn't use before, or to a page that a script wrote, and it can't give messages to a tab of another website. The gate refuses all of its other requests to new websites.
+  - Every page process has a line on which the browser can say "stop". A thread of its own listens, because the thread of the page is busy. It ends the running script the way Firefox does, with an interrupt of the script engine.
+  - The network tells the browser what came of each request: the status, the size and the time. It keeps that only for tabs of an agent.
+- **Tests:** `crates/gate` has a test for each rule of the fence. `crates/shell/tests/run_script.rs` runs endless scripts, and tries more than thirty ways to send something to a new website. They fail without the fence.
+- **Delete it when:** Servo lets its host end a script, and decide about each address that a page goes to.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
@@ -211,7 +224,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4 and 8 to 15 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 16 to a new Servo release
 
 1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.

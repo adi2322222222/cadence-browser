@@ -6,13 +6,14 @@ use servo_url::ServoUrl;
 
 use crate::gate::is_led_from_outside;
 use crate::home::{is_at_home, is_closed};
-use crate::{errand, site, tab};
+use crate::{errand, fence, site, tab};
 
 /// Only the browser's copy of a request has this. It never goes to a website.
 const NOTE: HeaderName = HeaderName::from_static("hedgewren-asker");
 const PERSON: HeaderValue = HeaderValue::from_static("person");
 const PAGE: HeaderValue = HeaderValue::from_static("page");
 const NEIGHBOR: HeaderValue = HeaderValue::from_static("neighbor");
+const ESCAPE: HeaderValue = HeaderValue::from_static("escape");
 
 /// Who wants something from the network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +27,8 @@ pub enum Asker {
     /// there often do whatever they are asked, because they don't expect anyone else. In a tab that an
     /// agent uses, this also stands for the agent.
     Stranger,
+    /// A page in which an agent ran a script, and which wants something from a new website.
+    Escape,
 }
 
 impl Asker {
@@ -44,6 +47,9 @@ impl Asker {
             || request.url_list.iter().any(|before| !leads_home(&before.url()));
         if to_home && (is_led || is_closed(request.target_webview_id)) {
             return Self::Stranger;
+        }
+        if fence::stops(request) {
+            return Self::Escape;
         }
 
         if request.destination == Destination::Document {
@@ -75,6 +81,7 @@ impl Asker {
             Some(note) if note == PERSON => Self::Person,
             Some(note) if note == PAGE => Self::Page,
             Some(note) if note == NEIGHBOR => Self::Neighbor,
+            Some(note) if note == ESCAPE => Self::Escape,
             _ => Self::Stranger,
         }
     }
@@ -92,6 +99,7 @@ pub fn headers_with_asker(request: &Request) -> HeaderMap {
         Asker::Person => PERSON,
         Asker::Page => PAGE,
         Asker::Neighbor => NEIGHBOR,
+        Asker::Escape => ESCAPE,
         Asker::Stranger => HeaderValue::from_static("stranger"),
     };
     // Replaces what a page may have written there.

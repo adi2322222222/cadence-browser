@@ -83,6 +83,12 @@ impl PageClipboard {
         self.acted.set(Some(Instant::now()));
     }
 
+    /// Nothing that the page does from now on comes from a click or a key.
+    pub fn forget(&self) {
+        self.acted.set(None);
+        self.pasted.set(None);
+    }
+
     fn with_clipboard<T>(
         &self,
         work: impl FnOnce(&mut Board) -> Result<T, arboard::Error>,

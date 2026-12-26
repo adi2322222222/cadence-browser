@@ -91,6 +91,13 @@ pub const VERSIONS: &[Version] = &[
                       goes through the pages and gets one file with a row for each.",
                 offers_look: false,
             },
+            Change {
+                icon: dots::CODE,
+                what: "Agents can run scripts",
+                how: "In your tabs, you see each script first and decide for the website. Nothing \
+                      from the page gets to a website that it didn't use before.",
+                offers_look: false,
+            },
         ],
     },
     Version {

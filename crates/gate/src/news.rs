@@ -4,21 +4,24 @@
 //! The network runs in the browser process, so a page process that was taken over can't make
 //! any of this up.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use hedgewren_core::{Unwanted, Url};
+use hedgewren_core::{RequestKind, Unwanted, Url};
 use net_traits::NetworkError;
-use net_traits::request::{Destination, Request};
-use net_traits::response::Response;
+use net_traits::request::{Destination, Request, RequestId};
+use net_traits::response::{Response, ResponseBody};
 use servo_base::id::WebViewId;
 use servo_url::ServoUrl;
 
 use crate::home::close_home;
+use crate::rules::kind;
 use crate::{Download, Rules};
+
+/// How many files of a page are in its log. Some pages ask for something every second.
+const MOST_IN_LOG: usize = 500;
 
 pub enum News {
     /// The page at this address couldn't be loaded. Servo shows an error page in its place.
@@ -42,12 +45,18 @@ pub enum Failure {
     Blocked,
     /// Hedgewren didn't ask for the page, because it is known to do harm.
     Harmful,
+    /// Hedgewren didn't ask for the page, because the script of an agent may have led there.
+    Escape,
 }
 
 impl Failure {
     /// Why a page doesn't open that the rules are against.
     pub fn of(why: Unwanted) -> Self {
-        if why == Unwanted::Harmful { Self::Harmful } else { Self::Blocked }
+        match why {
+            Unwanted::Harmful => Self::Harmful,
+            Unwanted::Escape => Self::Escape,
+            _ => Self::Blocked,
+        }
     }
 
     /// What this answer says about it, if the network couldn't get the page.
@@ -80,10 +89,69 @@ struct Tab {
     shown: Option<Url>,
     /// The page that it is at or on its way to.
     page: Page,
-    /// The requests that have no whole answer yet, by their number, and since when.
-    underway: Vec<(u64, Instant)>,
+    /// The requests that have no whole answer yet, and since when.
+    underway: Vec<(RequestId, Instant)>,
     /// When the last answer was complete.
     answered: Option<Instant>,
+    /// What the page asked for, if someone wants to know.
+    log: Option<Log>,
+}
+
+/// What a page asked for from the internet, the newest at the end.
+#[derive(Clone, Default)]
+pub struct Log {
+    pub files: VecDeque<File>,
+    /// How many older ones are not in here any more.
+    pub forgotten: usize,
+}
+
+/// Something that a page asked for.
+#[derive(Clone)]
+pub struct File {
+    id: RequestId,
+    pub address: Url,
+    pub kind: RequestKind,
+    pub method: String,
+    pub since: Instant,
+    /// Why Hedgewren didn't ask for it, if it was in the way of a rule.
+    pub blocked: Option<Unwanted>,
+    /// Nothing as long as the answer isn't complete.
+    pub answer: Option<FileAnswer>,
+}
+
+#[derive(Clone)]
+pub struct FileAnswer {
+    /// Nothing if no answer came.
+    pub status: Option<u16>,
+    /// The number of bytes after unpacking.
+    pub size: usize,
+    pub took: Duration,
+    /// Where it came from in the end, if that is another address.
+    pub from: Option<Url>,
+}
+
+impl Log {
+    /// The entry for this request, which may be a new one.
+    fn entry(&mut self, request: &Request, since: Instant) -> &mut File {
+        let place = self.files.iter().rposition(|file| file.id == request.id);
+        let place = place.unwrap_or_else(|| {
+            if self.files.len() == MOST_IN_LOG {
+                self.files.pop_front();
+                self.forgotten += 1;
+            }
+            self.files.push_back(File {
+                id: request.id,
+                address: request.url().into_url(),
+                kind: kind(request.destination),
+                method: request.method.to_string(),
+                since,
+                blocked: None,
+                answer: None,
+            });
+            self.files.len() - 1
+        });
+        &mut self.files[place]
+    }
 }
 
 /// What a tab waits for from the network.
@@ -98,20 +166,47 @@ pub struct Traffic {
 /// A request that is on its way, until this is dropped.
 pub struct Underway {
     tab: WebViewId,
-    number: u64,
+    id: RequestId,
+    since: Instant,
 }
 
 /// Notes that the network begins to work on a request, so that the browser can tell when a page has
 /// everything it asked for. There is nothing for a request that never leaves this computer.
 pub fn underway(request: &Request) -> Option<Underway> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let tab = request.target_webview_id?;
     if !matches!(request.current_url().scheme(), "http" | "https" | "ws" | "wss") {
         return None;
     }
-    let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    BROWSER.get()?.tabs().get_mut(&tab)?.underway.push((number, Instant::now()));
-    Some(Underway { tab, number })
+    let (id, since) = (request.id, Instant::now());
+    if let Some(tab) = BROWSER.get()?.tabs().get_mut(&tab) {
+        tab.underway.push((id, since));
+        if let Some(log) = &mut tab.log {
+            log.entry(request, since);
+        }
+    }
+    Some(Underway { tab, id, since })
+}
+
+impl Underway {
+    /// Notes what came of the request.
+    pub fn done(self, request: &Request, response: &Response) {
+        let Some(browser) = BROWSER.get() else { return };
+        let mut tabs = browser.tabs();
+        let Some(log) = tabs.get_mut(&self.tab).and_then(|tab| tab.log.as_mut()) else { return };
+        let file = log.entry(request, self.since);
+        let answer = response.actual_response();
+        let size = match &*answer.body.lock() {
+            ResponseBody::Receiving(body) | ResponseBody::Done(body) => body.len(),
+            ResponseBody::Empty => 0,
+        };
+        let from = answer.url().map(|url| url.clone().into_url());
+        file.answer = Some(FileAnswer {
+            status: answer.status.try_code().map(|code| code.as_u16()),
+            size,
+            took: self.since.elapsed(),
+            from: from.filter(|from| *from != file.address),
+        });
+    }
 }
 
 impl Drop for Underway {
@@ -119,7 +214,7 @@ impl Drop for Underway {
         let Some(browser) = BROWSER.get() else { return };
         // The tab may be closed by now.
         if let Some(tab) = browser.tabs().get_mut(&self.tab) {
-            tab.underway.retain(|(number, _)| *number != self.number);
+            tab.underway.retain(|(id, _)| *id != self.id);
             tab.answered = Some(Instant::now());
         }
     }
@@ -170,7 +265,24 @@ impl Mailbox {
     /// because it decides about the parts of the page by itself. `is_empty` is whether an empty page
     /// takes its place.
     pub fn goes_to(&self, address: Url, is_empty: bool) {
-        self.change(|tab| tab.page = Page { address: Some(address), is_empty });
+        self.change(|tab| {
+            tab.page = Page { address: Some(address), is_empty };
+            if let Some(log) = &mut tab.log {
+                // Only the request for the new page itself belongs to it.
+                let is_new = |file: &File| file.kind == RequestKind::Page && file.answer.is_none();
+                log.files.retain(is_new);
+                log.forgotten = 0;
+            }
+        });
+    }
+
+    /// Begins to keep a log of what the page asks for, or forgets it.
+    pub fn keep_log(&self, keeps: bool) {
+        self.change(|tab| tab.log = keeps.then(|| tab.log.take().unwrap_or_default()));
+    }
+
+    pub fn log(&self) -> Log {
+        self.change(|tab| tab.log.clone()).flatten().unwrap_or_default()
     }
 
     /// The tab shows this page now.
@@ -237,6 +349,33 @@ pub(crate) fn tell(tab: WebViewId, news: News) {
     drop(tabs);
     drop(unwanted);
     wake();
+}
+
+/// Notes in the log of a tab that a rule was in the way of a request.
+pub(crate) fn note_blocked(tab: WebViewId, request: &Request, why: Unwanted) {
+    if let Some(browser) = BROWSER.get()
+        && let Some(log) = browser.tabs().get_mut(&tab).and_then(|tab| tab.log.as_mut())
+    {
+        log.entry(request, Instant::now()).blocked = Some(why);
+    }
+}
+
+/// Notes the same for a page that one in the tab wanted to go to.
+pub(crate) fn note_escape(tab: WebViewId, address: Url) {
+    if let Some(browser) = BROWSER.get()
+        && let Some(log) = browser.tabs().get_mut(&tab).and_then(|tab| tab.log.as_mut())
+        && log.files.len() < MOST_IN_LOG
+    {
+        log.files.push_back(File {
+            id: RequestId::default(),
+            address,
+            kind: RequestKind::Page,
+            method: "GET".to_owned(),
+            since: Instant::now(),
+            blocked: Some(Unwanted::Escape),
+            answer: None,
+        });
+    }
 }
 
 /// Tells the browser if the page for a tab couldn't be loaded.

@@ -14,6 +14,7 @@ pub mod dns;
 mod download;
 pub mod drawing;
 mod errand;
+pub mod fence;
 mod files;
 mod gate;
 mod home;
@@ -39,7 +40,10 @@ pub use gate::{Gate, Load, Move, Next, Tab, Way, after, allow_fast_scripts};
 pub use hedgewren_core::{Dressing, Proxy, ProxyKind, Resolver, StandIn};
 pub use home::{close_home, is_home_closed, leads_home, learn, outdated_name, unknown_name};
 pub use kept::{CookieJar, SiteStore, cookies_changed, forget_sites, gather, keep_sites, use_jar};
-pub use news::{Failure, Mailbox, News, Traffic, Underway, listen, report_failure, underway};
+pub use news::{
+    Failure, File, FileAnswer, Log, Mailbox, News, Traffic, Underway, listen, report_failure,
+    underway,
+};
 pub use page_file::{Contents, PageFile};
 pub use route::{has_alias, proxy_to, remember, remembered, resolver_of, route_number, use_route};
 pub use rules::{Decision, Reply, Rules, check_part, decide, dress, kind, shorten_referrer};
