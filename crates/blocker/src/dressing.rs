@@ -11,6 +11,8 @@ use hedgewren_core::{Dressing, Preset};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::css::is_harmless;
+
 /// What every website has to hide, one selector in each line.
 const HIDDEN: &str = include_str!(concat!(env!("OUT_DIR"), "/hidden"));
 /// More of them, with the preset "Strict".
@@ -75,6 +77,7 @@ impl Wardrobe {
 
         let (mut hidden, mut found): (Vec<_>, Vec<_>) =
             all.hide_selectors.into_iter().partition(|selector| is_plain(selector));
+        hidden.retain(|selector| is_harmless(selector, ""));
         // The order says nothing, but the same page should get the same text every time.
         hidden.sort_unstable();
         found.sort_unstable();
@@ -88,8 +91,11 @@ impl Wardrobe {
             let Rule { selector: [Part { arg: selector }], action } = rule;
             match action {
                 Action::Style(style) if is_plain(&selector) => {
-                    writeln!(own, "{selector}{{{style}}}").expect("a text has room");
+                    if is_harmless(&selector, &style) {
+                        writeln!(own, "{selector}{{{style}}}").expect("a text has room");
+                    }
                 }
+                Action::Style(style) if !is_harmless("a", &style) => {}
                 Action::Style(arg) => rules.push(rule_with(&selector, "style", &arg)),
                 Action::RemoveAttr(arg) => rules.push(rule_with(&selector, "remove-attr", &arg)),
                 Action::RemoveClass(arg) => rules.push(rule_with(&selector, "remove-class", &arg)),

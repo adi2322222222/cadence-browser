@@ -8,7 +8,7 @@
 //! once for the rules, and lead to a device at home a moment later.
 
 use std::collections::{HashMap, HashSet};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -175,18 +175,32 @@ pub(crate) fn is_nearby(host: &Host) -> bool {
             address.is_loopback()
                 || address.is_private()
                 || address.is_link_local()
-                || address.is_unspecified()
+                // 0.0.0.0/8 means "here".
+                || address.octets()[0] == 0
                 || is_shared(*address)
         }
-        Host::Ipv6(address) => match address.to_ipv4_mapped() {
+        Host::Ipv6(address) => match inner(address) {
             Some(address) => is_nearby(&Host::Ipv4(address)),
             None => {
                 address.is_loopback()
                     || address.is_unique_local()
                     || address.is_unicast_link_local()
                     || address.is_unspecified()
+                    // fec0::/10, which networks used before fc00::/7.
+                    || address.segments()[0] & 0xffc0 == 0xfec0
             }
         },
+    }
+}
+
+/// The old kind of address inside a new one: `::ffff:192.168.0.1`, and `64:ff9b::192.168.0.1`, which
+/// leads there in networks that only have the new kind.
+fn inner(address: &Ipv6Addr) -> Option<Ipv4Addr> {
+    match address.segments() {
+        [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
+            Some(Ipv4Addr::from_bits(u32::from(high) << 16 | u32::from(low)))
+        }
+        _ => address.to_ipv4_mapped(),
     }
 }
 
@@ -211,6 +225,18 @@ mod tests {
             ("100.63.0.1", false),
             ("100.128.0.1", false),
             ("8.8.8.8", false),
+            ("0.0.0.0", true),
+            ("0.1.2.3", true),
+            ("::1", true),
+            ("::", true),
+            ("::ffff:192.168.0.1", true),
+            ("::ffff:8.8.8.8", false),
+            ("64:ff9b::192.168.0.1", true),
+            ("64:ff9b::8.8.8.8", false),
+            ("fd00::1", true),
+            ("fe80::1", true),
+            ("fec0::1", true),
+            ("2606:4700::1111", false),
         ] {
             assert_eq!(is_nearby(&host(address.parse().unwrap())), expected, "{address}");
         }

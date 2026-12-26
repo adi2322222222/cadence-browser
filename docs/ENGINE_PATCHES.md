@@ -101,11 +101,13 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 8. A page process speaks only for its own pages
 
-- **Where:** `page_orders.rs` and small changes in `third_party/servo-constellation`, one call in `third_party/servo-net/fetch/methods.rs`, and `crates/gate`. Changed places are marked "Hedgewren patch 8".
+- **Where:** `page_orders.rs` and small changes in `third_party/servo-constellation`, one call in `third_party/servo-net/fetch/methods.rs`, the numbers of pictures and fonts in `paint.rs` and `painter.rs` of `third_party/servo-paint`, and `crates/gate`. Changed places are marked "Hedgewren patch 8".
 - **Why:** Servo believes a page process when it says which page and which website a message is about. A hacked page could ask for the cookies, the stored data and the pages of your bank, and could change what another tab shows. The sandbox doesn't help against that.
 - **What changed:**
   - Every page process has a channel of its own, so the browser knows who is speaking. It ignores what a process says about a page that runs in another one, and doesn't tell it which websites are open in other tabs.
-  - What a page tells the window, such as a title or a message box, can only be about its own tab.
+  - What a page tells the window can only be about its own tab. Only the website in the tab can change its title and icon and ask the person something with a message box, because the window shows these as if they came from it. In Servo, an advertisement could ask for your password in the name of your bank. [The web standard](https://html.spec.whatwg.org/multipage/#cannot-show-simple-dialogs) forbids that too.
+  - A page can't turn its tab into a `data:` page, which has no address that would show whose it is. Other browsers don't allow it either. A frame can still have one.
+  - A process can say only of itself that it crashed, and can change the size only of its own frames. It can scroll only pages in its own tab, and send messages only to tabs that it has something to do with.
   - A process can draw only its own pages. All tabs share one painter, so a hacked page could draw a false page over your bank's. The biggest part of a picture is passed on by a thread of its own, because that has to wait for the painter.
   - The gate knows which websites a process belongs to: those whose pages the browser opened in it. It gives cookies, stored data and saved history entries only to them.
   - When the browser runs a script in a page, for example to find text, only that page can answer. A made-up answer ended the browser.
@@ -116,9 +118,12 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - Service workers are off, so the browser refuses what a page says about them. Before, a hacked page could still start one.
   - A page can read the clipboard only in the five seconds after the person pastes, and change it only after a click or a key. Servo hands it over whenever a page process asks. This part is in `crates/engine/src/clipboard.rs` and changes nothing in Servo.
   - A request that one website sends to another one inside the same tab brings no cookies, whatever its `SameSite` rule says. The answer would arrive in the process that asked.
-  - When a page process is gone, the browser takes back the pictures and fonts that the process gave to the painter. Servo leaves that to the process, and one that crashed never did it. The browser also didn't notice that it couldn't reach a crashed process any more, so its pages stayed in memory for as long as the browser was open. Pictures that a page draws with a `canvas` are not part of this.
-- **A hacked page can still** crash the browser, keep other pages from opening channels by taking their numbers first, send requests without cookies to any website, and read what its own website stored. It can also **swap a single picture or font in another tab**: all tabs share one store for them, and their numbers are easy to guess. An advertiser that has taken over its process can do the things above to the tab it is in, such as changing the title or reading what is pasted there.
-- **Tests:** `crates/engine/tests/hacked_page.rs` runs a false page process next to a tab with a bank. It fails if any of the guards is taken out: for messages about pages, for the network, for whose data it is, for which websites are open, for message channels, and for drawing. `crates/gate` has a test for each rule, `crates/shell/tests/across_sites.rs` checks redirects, and `crates/shell/tests/agent.rs` ends page processes and measures the memory of the browser.
+  - When a page process is gone, the browser takes back the pictures and fonts that the process gave to the painter. Servo leaves that to the process, and one that crashed never did it. The browser also didn't notice that it couldn't reach a crashed process any more, so its pages stayed in memory for as long as the browser was open.
+  - The browser notes which process each picture and font in the painter belongs to, and only that process can change or delete it. All tabs share one store for them. Servo numbers them one after the other, so a hacked page could swap the logo of your bank. Their numbers are random now.
+  - Every process has a thread of its own for what its pages draw with a `canvas`. In Servo, all tabs share one, with numbers that are easy to guess. A hacked page could read what your bank draws there, change it, and end the thread for all tabs with a wrong number.
+  - Page processes can't reach the memory profiler any more. It told whoever asked the address of every open page.
+- **A hacked page can still** crash the browser, keep other pages from opening channels by taking their numbers first, send requests without cookies to any website, and read what its own website stored. An advertiser that has taken over its process can also read what is pasted in the tab it is in.
+- **Tests:** `crates/engine/tests/hacked_page.rs` runs a false page process next to a tab with a bank. It fails if any of the guards is taken out: for messages about pages, for the network, for whose data it is, for which websites are open, for message channels, for drawing, and for what the window shows. Pictures and fonts have two guards, the random numbers and the owner, and it fails without both. `crates/engine/tests/frames.rs` checks message boxes of frames and `data:` pages with real websites, `crates/gate` has a test for each rule, `crates/shell/tests/across_sites.rs` checks redirects, and `crates/shell/tests/agent.rs` ends page processes and measures the memory of the browser.
 - **Delete it when:** Servo checks the same things.
 
 ## 9. The JIT is a setting of each page process
@@ -189,7 +194,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ### How to move patches 2, 3, 4 and 8 to 14 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, the commit is "Copy servo-paint 0.9.0 into the project".
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8 and 11 change, the commit is "Copy servo-paint 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 
