@@ -1585,6 +1585,11 @@ async fn http_network_or_cache_fetch(
     http_request.headers.remove(header::HOST);
     // unlike http_loader, we should not set the accept header here
     set_default_accept_encoding(&mut http_request.headers);
+    // Hedgewren patch 14: asks the website not to sell or share what it learns. In some places, it
+    // has to obey: https://w3c.github.io/gpc/
+    http_request
+        .headers
+        .insert("sec-gpc", HeaderValue::from_static("1"));
 
     let current_url = http_request.current_url();
 
@@ -2296,12 +2301,12 @@ async fn http_network_fetch(
         // Let connection be the result of obtaining a connection, given networkPartitionKey,
         // request’s current URL, includeCredentials, and newConnection.
         _ => {
+            let client = context.state.client.get();
             let response_future = obtain_response(
                 fetch_params,
                 &client,
                 &url,
                 body,
-            let client = context.state.client.get();
                 Some(&request_id),
                 context,
                 fetch_terminated_sender,

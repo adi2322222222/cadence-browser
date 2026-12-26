@@ -547,6 +547,9 @@ pub async fn main_fetch(
             )
         },
     };
+    // Hedgewren patch 14: another website never hears which page someone comes from.
+    let referrer_url = referrer_url
+        .and_then(|referrer| hedgewren_gate::shorten_referrer(referrer, &request.current_url()));
     request.referrer = referrer_url.map_or(Referrer::NoReferrer, Referrer::ReferrerUrl);
 
     // Step 10.
