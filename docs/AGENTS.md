@@ -89,12 +89,17 @@ The tab has a name such as `t3fa91c07be`. The agent gets it from `open_page` and
 
 After a click, the agent gets only the lines that changed. Long pages come in parts, and the agent can search in them. This keeps the number of tokens small.
 
+The answer comes as soon as the page is quiet: it took in the click, has the answers to its requests, draws nothing new, and no script keeps it busy. If nothing changed at all, the agent waits 0.4 seconds in all, because some pages take a moment. A page that is never quiet gets four seconds.
+
+An agent that knows several things to do sends them together with `do_steps`, up to 20. That can be a whole form and the button that sends it. The card shows each step, and you can stop it between two of them. If one doesn't work, the ones after it don't happen. The same goes if a message box comes up, if another page opens, or if a field changes the text that was typed into it. The agent hears how far it got.
+
 | Tool | What it does |
 |---|---|
 | `open_page` | Opens an address, or searches the web, in the tab that you have in front |
 | `read_open_page` | Goes on with the page that you have in front |
 | `read_page`, `find_in_page` | Reads the page, or looks for text in it |
 | `click`, `type_text`, `choose_option`, `press_key` | Uses the page. `click` also takes a place in a screenshot |
+| `do_steps` | Does up to 20 things in one go: click, type, choose, press a key, scroll and wait |
 | `scroll`, `wait_for`, `go_to` | Scrolls, waits for a text, goes back, forward or loads again |
 | `take_screenshot` | Takes a picture of the page, at most 1280 by 800 pixels |
 | `close_tab` | Closes its tab |

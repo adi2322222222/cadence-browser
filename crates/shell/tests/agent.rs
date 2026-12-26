@@ -576,6 +576,183 @@ fn an_agent_can_change_its_mind() {
     assert!(start.elapsed() < Duration::from_secs(20));
 }
 
+/// Each step waits only for what the next one needs, and the answer comes at the end.
+#[test]
+fn an_agent_can_do_several_things_at_once() {
+    let form = "<form action=/order><label>Name <input name=name></label>
+        <label>Drink <select name=drink><option>Tea<option>Coffee</select></label>
+        <label>Phone <input name=phone oninput='this.value = this.value.replace(/[^0-9]/g, ``)'></label>
+        <button>Send it</button></form>
+        <button onclick='alert(`Sure?`)'>Ask</button> <a href=/other>Leave</a>
+        <button onclick='setTimeout(() => done.textContent = `it is done`, 700)'>Work</button>
+        <p id=done></p>";
+    let site = Site::answering(move |request| match path(request) {
+        "/" => page(form),
+        path => page(&format!("You asked for {path} <button autofocus>Buy</button>")),
+    });
+    let mut agent = agent!(&json!({}), None);
+    let start = agent.open(&site.address());
+    let named = |name: &str| start.reference(name);
+    let typing =
+        |name: &str, text: &str| json!({ "do": "type_text", "ref": named(name), "text": text });
+    let click = |name: &str| json!({ "do": "click", "ref": named(name) });
+
+    // Without a change of the page, everything stays as it was, so the agent can go on from there.
+    let steps = json!([
+        typing("Name", "Zoë"),
+        { "do": "choose_option", "ref": named("Drink"), "options": ["Coffee"] },
+        click("Work"),
+        { "do": "wait_for", "text": "it is done" },
+        { "do": "press_key", "key": "Tab" },
+        { "do": "scroll", "direction": "top" },
+    ]);
+    let done = agent.call("do_steps", json!({ "steps": steps }));
+    assert!(!done.failed && done.text.contains("Name = \"Zoë\""), "{}", done.text);
+    assert!(done.text.contains("\"Coffee\"") && done.text.contains("it is done"), "{}", done.text);
+
+    // It stops at the first step that doesn't work, and nothing is sent.
+    let steps = json!([typing("Name", "Ana"), click("Name"), { "do": "click", "ref": "e999" }, click("Send it")]);
+    let gone = agent.call("do_steps", json!({ "steps": steps }));
+    assert!(gone.failed && gone.text.contains("Step 3 of 4 (click) didn't work."), "{}", gone.text);
+    assert!(gone.text.contains("Steps 1 to 2 were done.\nStep 4 was not done."), "{}", gone.text);
+    assert!(gone.text.contains("Name = \"Ana\""), "{}", gone.text);
+    let steps = json!([typing("Phone", "+40 1"), click("Send it")]);
+    let other = agent.call("do_steps", json!({ "steps": steps }));
+    assert!(
+        other.failed && other.text.contains("Step 1 of 2 (type_text) didn't go"),
+        "{}",
+        other.text
+    );
+    let slow = json!([{ "do": "wait_for", "text": "never", "seconds": 0.2 }, click("Send it")]);
+    let slow = agent.call("do_steps", json!({ "steps": slow }));
+    assert!(slow.failed && slow.text.contains("The text didn't appear."), "{}", slow.text);
+
+    let steps = json!([click("Ask"), click("Send it")]);
+    let asked = agent.call("do_steps", json!({ "steps": steps }));
+    assert!(asked.failed && asked.text.contains("Sure?"), "{}", asked.text);
+    assert!(asked.text.contains("Step 2 of 2 (click) has to wait."), "{}", asked.text);
+    agent.call("answer_message", json!({ "accept": true }));
+
+    // Enter would press a button in the other page.
+    let steps = json!([click("Leave"), { "do": "press_key", "key": "Enter" }]);
+    let left = agent.call("do_steps", json!({ "steps": steps }));
+    assert!(left.failed && left.text.contains("Another page is open now"), "{}", left.text);
+    assert!(left.text.contains("You asked for /other"), "{}", left.text);
+
+    // What leads to another page can be the last step.
+    let start = agent.open(&site.address());
+    let steps = json!([
+        { "do": "type_text", "ref": start.reference("Name"), "text": "Ana", "submit": true },
+        { "do": "wait_for", "text": "You asked for" },
+    ]);
+    let sent = agent.call("do_steps", json!({ "steps": steps }));
+    let wanted = "You asked for /order?name=Ana&drink=Tea&phone=";
+    assert!(!sent.failed && sent.text.contains(wanted), "{}", sent.text);
+
+    allow(&agent.folder, &json!({ "asks": false, "home": true, "acts": false }));
+    let steps = json!([{ "do": "scroll" }, { "do": "press_key", "key": "a" }]);
+    let forbidden = agent.call("do_steps", json!({ "steps": steps }));
+    assert!(forbidden.failed && forbidden.text.contains("only read pages"), "{}", forbidden.text);
+    assert!(!agent.call("do_steps", json!({ "steps": [{ "do": "scroll" }] })).failed);
+}
+
+/// The browser answers once the page has nothing left to do. That is soon for most clicks, but it
+/// has to wait for what comes later.
+#[test]
+fn an_agent_gets_an_answer_once_the_page_is_quiet() {
+    let start = "<button onclick='out.textContent = ++clicks'>Count</button>
+        <button onclick='fetch(`/slow`).then(answer => answer.text()).then(text => {
+            setTimeout(() => out.textContent = text, 10); })'>Fetch</button>
+        <button onclick='setTimeout(() => out.textContent = `later`, 250)'>Later</button>
+        <button onclick='fetch(`/wait`)'>Never</button>
+        <input title=Search oninput='clearTimeout(window.timer);
+            window.timer = setTimeout(() => out.textContent = `found ${this.value}`, 300)'>
+        <p id=out></p><script>let clicks = 0; onmessage = event => out.textContent = event.data;
+        </script><div style='height: 3000px'></div>
+        <iframe srcdoc=\"<button onclick='parent.postMessage(`from the frame`)'>Inside</button>\">
+        </iframe>";
+    let site = Site::answering(move |request| match path(request) {
+        "/slow" => {
+            thread::sleep(Duration::from_millis(700));
+            answer(&["Content-Type: text/plain"], "slow but here")
+        }
+        _ => page(start),
+    });
+    let mut agent = agent!(&json!({}), None);
+    let start = agent.open(&site.address());
+    let mut click = |name: &str| {
+        let begin = Instant::now();
+        let reply = agent.call("click", json!({ "ref": start.reference(name) }));
+        assert!(!reply.failed, "{}", reply.text);
+        (reply.text, begin.elapsed())
+    };
+    for (name, wanted) in [
+        ("Fetch", "slow but here"),
+        ("Later", "later"),
+        ("Inside", "from the frame"),
+        ("Never", "has no answer yet"),
+    ] {
+        let (text, _) = click(name);
+        assert!(text.contains(wanted), "{text}");
+    }
+    let mut fastest = TIME_LIMIT;
+    for number in 1..=8 {
+        let (text, time) = click("Count");
+        assert!(text.contains(&format!("\n{number}\n")), "{text}");
+        fastest = fastest.min(time);
+    }
+    println!("a click takes {fastest:?}");
+    // It was more than half a second when each click had to wait for a fixed time.
+    assert!(fastest < Duration::from_millis(450));
+    let search = json!({ "ref": start.reference("Search"), "text": "owl" });
+    let found = agent.call("type_text", search);
+    assert!(found.text.contains("found owl"), "{}", found.text);
+}
+
+/// Servo waits for ever until a closed page is done, so its process went on for as long as the
+/// browser was open, with a processor for itself.
+#[test]
+fn a_closed_page_whose_script_never_ends_goes_away() {
+    let away = Site::at([127, 0, 0, 2], |_| {
+        page("hanging soon<script>setTimeout(() => { for (;;); }, 300)</script>")
+    });
+    let start = format!(
+        "<a href={} target=_blank>Hang</a> <button onclick='window.open(`/busy`)'>Busy</button>",
+        away.address()
+    );
+    let site = Site::answering(move |request| match path(request) {
+        // This one shares a process with the page that opened it.
+        "/busy" => page(
+            "busy soon<script>setTimeout(() => {
+                const end = Date.now() + 7500; while (Date.now() < end); }, 300)</script>",
+        ),
+        _ => page(&start),
+    });
+    let mut agent = agent!(&json!({}), None);
+    let start = agent.open(&site.address());
+    let count = |agent: &Agent| processes(agent.window.id()).len();
+    let before = count(&agent);
+    for name in ["Hang", "Busy"] {
+        let opened = agent.call("click", json!({ "ref": start.reference(name) }));
+        assert!(opened.text.contains("soon"), "{}", opened.text);
+        thread::sleep(Duration::from_millis(500));
+        let closed = agent.call("close_tab", json!({ "tab": opened.tab() }));
+        assert!(closed.text.contains("is closed"), "{}", closed.text);
+        if name == "Hang" {
+            assert!(count(&agent) > before);
+        }
+    }
+    // The page that is still open only has to wait.
+    let still = agent.call("read_page", json!({}));
+    assert!(!still.failed && still.text.contains("Busy"), "{}", still.text);
+    let end = Instant::now() + Duration::from_secs(20);
+    while count(&agent) > before {
+        assert!(Instant::now() < end, "the page that hangs is still there");
+        thread::sleep(Duration::from_millis(500));
+    }
+    assert!(!agent.call("read_page", json!({})).failed);
+}
+
 /// The page of the person is the one that the agent goes on with, together with its sign-in.
 #[test]
 fn an_agent_goes_on_where_the_person_is() {

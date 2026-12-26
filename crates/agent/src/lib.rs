@@ -10,4 +10,4 @@ mod tools;
 
 pub use protocol::{Answer, Call, Incoming, answer, program, read};
 pub use text::{Outline, page_block};
-pub use tools::{Action, Direction, Move, Order, Reference, Scroll, TabId, Tool};
+pub use tools::{Action, Direction, Move, Order, Reference, Scroll, Step, TabId, Tool};

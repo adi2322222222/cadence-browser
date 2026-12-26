@@ -30,7 +30,7 @@ pub use hedgewren_gate::{
     Download, Errand, Failure, Progress, Rules, SiteName, SiteStore, gather, leads_home,
 };
 pub use icon::ICON_SIZE;
-pub use page::{Control, ControlId, Page, PageEvent};
+pub use page::{Control, ControlId, Page, PageEvent, Pulse};
 pub use page_process::{page_process_token, run_page_process};
 pub use reader::{Later, NoAnswer, Picture, Reading, Reply};
 pub use servo::{
