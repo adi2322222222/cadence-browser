@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::hash::{BuildHasher, RandomState};
-use std::sync::{PoisonError, RwLock, RwLockWriteGuard};
+use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 
 use hedgewren_blocker::Blocker;
 use hedgewren_core::{
@@ -16,7 +16,8 @@ const DISGUISE: &str = include_str!("disguise.js");
 /// threads.
 #[derive(Default)]
 pub struct Shield {
-    blocker: Blocker,
+    /// The newest lists. They can change while the browser runs.
+    blocker: RwLock<Arc<Blocker>>,
     state: RwLock<State>,
     /// Another one at each start. Websites see a number that comes from it, and can't connect that
     /// to what they saw the day before.
@@ -39,6 +40,15 @@ impl State {
 }
 
 impl Shield {
+    /// Takes newer lists. Pages that are open keep what they got.
+    pub fn use_lists(&self, blocker: Blocker) {
+        *self.blocker.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(blocker);
+    }
+
+    fn blocker(&self) -> Arc<Blocker> {
+        self.blocker.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     /// Sets how much it blocks, and on which websites it is off. Returns whether that is new.
     pub fn set(&self, preset: Preset, open: &[String]) -> bool {
         let open: HashSet<_> = open.iter().cloned().collect();
@@ -72,7 +82,8 @@ impl Judge for Shield {
         // While a page is on its way, the tab still has the one before.
         let page = if is_page { Some(&request.url) } else { request.page.as_ref() };
         let Some(preset) = self.preset(page) else { return Verdict::Allow };
-        if let Some((why, stand_in)) = self.blocker.check(request, preset) {
+        let blocker = self.blocker();
+        if let Some((why, stand_in)) = blocker.check(request, preset) {
             return Verdict::Block(why, stand_in);
         }
         // Anything but a plain visit carries data that a second visit would lose.
@@ -82,7 +93,7 @@ impl Judge for Shield {
                 url: clean.clone().unwrap_or_else(|| request.url.clone()),
                 ..request.clone()
             };
-            if let Some(clean) = self.blocker.without_codes(&request).or(clean) {
+            if let Some(clean) = blocker.without_codes(&request).or(clean) {
                 return Verdict::OpenInstead(clean);
             }
         }
@@ -92,7 +103,7 @@ impl Judge for Shield {
     fn dress(&self, address: &Url, tab: Option<&Url>) -> Dressing {
         let tab = tab.unwrap_or(address);
         let Some(preset) = self.preset(Some(tab)) else { return Dressing::default() };
-        let Dressing { style, script } = self.blocker.dress(address, preset);
+        let Dressing { style, script } = self.blocker().dress(address, preset);
         // JavaScript has whole numbers only up to here without another kind of number.
         let seed = self.secret.hash_one(site(tab)) as u32;
         let is_strict = preset == Preset::Strict;

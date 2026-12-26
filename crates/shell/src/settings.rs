@@ -8,6 +8,8 @@ use egui::{
 };
 use hedgewren_core::{NAME, Search};
 use hedgewren_vault::Error;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use zeroize::Zeroizing;
 
 use crate::agent_page::AgentPage;
@@ -461,20 +463,25 @@ fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) -> Wish {
     let allowed = memory.contents().updates;
     ui.label(look::heading(format!("This is {NAME} {VERSION}")));
     let has_proxy = memory.contents().route.proxy.is_some();
-    if has_proxy && updates.is_possible() && updates.ready().is_none() {
+    let lists = updates.lists().filter(|lists| lists.is_possible());
+    let is_possible = updates.is_possible() || lists.is_some();
+    if has_proxy && is_possible && updates.ready().is_none() {
         ui.label(
-            "Hedgewren doesn't look for new versions while you use a proxy, because the question \
-             would go around it. Turn the proxy off now and then to get them.",
+            "Hedgewren doesn't look for new versions or block lists while you use a proxy, because \
+             the question would go around it. Turn the proxy off now and then to get them.",
         );
     } else {
         ui.label(state(updates, allowed));
+    }
+    if let Some(lists) = updates.lists() {
+        ui.label(lists_state(lists.state()));
     }
     ui.horizontal_wrapped(|ui| {
         if updates.ready().is_some() {
             if ui.button("Update now").clicked() {
                 wish = Wish::Do(Action::Update);
             }
-        } else if updates.is_possible() && allowed && !has_proxy {
+        } else if is_possible && allowed && !has_proxy {
             ui.add_enabled_ui(!updates.is_checking(), |ui| {
                 if ui.button("Look now").clicked() {
                     updates.check_now();
@@ -485,16 +492,18 @@ fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) -> Wish {
             wish = Wish::ReadNews;
         }
     });
-    if updates.is_possible() {
+    if is_possible {
         ui.add_space(8.0);
         let mut allows = allowed;
-        if check(ui, &mut allows, "Look for a new version at every start and once a day") {
+        let choice = "Look for new versions and block lists at every start and once a day";
+        if check(ui, &mut allows, choice) {
             memory.set_updates(allows);
         }
         ui.label(
-            "Hedgewren asks GitHub, where its versions are kept. GitHub sees your internet \
-             address, and the question says nothing else about you. Updates close security holes \
-             that others know about, so leave this on unless you update by hand.",
+            "Hedgewren asks GitHub, where its versions and block lists are kept. GitHub sees your \
+             internet address, and the question says nothing else about you. New lists stop new \
+             ads and trackers, and updates close security holes that others know about, so leave \
+             this on.",
         );
     }
     wish
@@ -522,6 +531,21 @@ fn state(updates: &Updates, allowed: bool) -> String {
         format!("You have the newest version. Hedgewren looked {}.", ago(last))
     } else {
         "Hedgewren hasn't looked for a new version yet.".to_owned()
+    }
+}
+
+/// How old the block lists are, and when they were last asked for.
+fn lists_state(state: crate::fresh::State) -> String {
+    let made = Timestamp::from_second(i64::try_from(state.made).unwrap_or_default());
+    let day = made
+        .map(|made| made.to_zoned_datetime(TimeZone::system()).strftime("%-d %B %Y").to_string());
+    let lists = match day {
+        Ok(day) => format!("Block lists from {day}."),
+        Err(_) => "Block lists.".to_owned(),
+    };
+    match state.last_check {
+        Some(last) => format!("{lists} Hedgewren asked {}.", ago(last)),
+        None => lists,
     }
 }
 
