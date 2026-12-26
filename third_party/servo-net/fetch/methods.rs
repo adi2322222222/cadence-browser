@@ -294,6 +294,9 @@ pub async fn fetch(request: Request, target: Target<'_>, context: &FetchContext)
     };
     let request_id = request.id;
 
+    // Hedgewren patch 4: the browser wants to know when a page has everything it asked for.
+    let _underway = hedgewren_gate::underway(&fetch_params.request);
+
     // Step 17: Run main fetch given fetchParams.
     let response = main_fetch(&mut fetch_params, false, target, &mut None, context).await;
 

@@ -5,7 +5,8 @@
 //! do after them are the same.
 
 use std::fmt::Display;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 use image::codecs::png::PngEncoder;
 use image::imageops::{FilterType, resize};
@@ -23,9 +24,9 @@ const MOST_NUMBERS: u32 = 100_000;
 /// `reader.js` stops a bit earlier, but the page could answer in its place.
 const MOST_LETTERS: usize = 700_000;
 
-type Place<T> = Arc<Mutex<Option<Result<T, NoAnswer>>>>;
+type Place<T> = Arc<(Mutex<Option<Result<T, NoAnswer>>>, Condvar)>;
 
-/// An answer that comes later. Any thread can wait for it.
+/// An answer that comes later. Any thread can wait for it, except the one of the window.
 pub struct Later<T>(Place<T>);
 
 /// The page can't answer, for example because it is gone.
@@ -34,16 +35,26 @@ pub struct NoAnswer;
 
 impl<T: 'static> Later<T> {
     pub(crate) fn new() -> (Self, impl FnOnce(Result<T, NoAnswer>) + 'static) {
-        let place = Place::<T>::default();
-        let answer = place.clone();
-        let answer =
-            move |result| *answer.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+        let place: Place<T> = Arc::new((Mutex::new(None), Condvar::new()));
+        let theirs = place.clone();
+        let answer = move |result| {
+            *theirs.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+            theirs.1.notify_all();
+        };
         (Self(place), answer)
     }
 
     /// The answer, once it is there.
     pub fn take(&self) -> Option<Result<T, NoAnswer>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    /// The answer, as soon as it is there, but at most this much later.
+    pub fn wait(&self, most: Duration) -> Option<Result<T, NoAnswer>> {
+        let (place, comes) = &*self.0;
+        let answer = place.lock().unwrap_or_else(PoisonError::into_inner);
+        let waited = comes.wait_timeout_while(answer, most, |answer| answer.is_none());
+        waited.unwrap_or_else(PoisonError::into_inner).0.take()
     }
 }
 
@@ -86,7 +97,8 @@ impl Page {
         })
     }
 
-    /// Finds out where to click on an element, and scrolls there if `scrolls`.
+    /// Finds out where to click on an element. If that isn't in sight, it scrolls there if `scrolls`,
+    /// and says so with the text `scrolled`.
     pub fn locate(&self, element: u32, scrolls: bool) -> Later<Reply> {
         let pixels = f64::from(self.pixels());
         self.ask(format!("locate({element}, {scrolls})"), move |answer| {
@@ -94,6 +106,15 @@ impl Page {
             reply.numbers.iter_mut().for_each(|number| *number *= pixels);
             Some(reply)
         })
+    }
+
+    /// Asks the page for nothing. The answer comes once the page is done with what it got before.
+    pub fn call(&self) -> Later<()> {
+        let (later, answer) = Later::new();
+        self.view().evaluate_javascript("0", move |result| {
+            answer(result.map(drop).map_err(|_| NoAnswer));
+        });
+        later
     }
 
     /// Presses the main mouse button and lets it go, as often as `times` says.
@@ -176,7 +197,7 @@ impl Page {
                 false,
                 false,
             );
-            self.view().notify_input_event(InputEvent::Keyboard(event));
+            self.send(InputEvent::Keyboard(event));
         }
         true
     }
@@ -207,7 +228,7 @@ impl Page {
                 false,
                 false,
             );
-            self.view().notify_input_event(InputEvent::Keyboard(event));
+            self.send(InputEvent::Keyboard(event));
         }
     }
 

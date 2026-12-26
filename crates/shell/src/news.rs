@@ -63,6 +63,13 @@ pub const VERSIONS: &[Version] = &[
                       nothing goes around it.",
                 offers_look: false,
             },
+            Change {
+                icon: dots::ROBOT,
+                what: "Agents answer sooner",
+                how: "A click of your AI program takes a third of the time or less, and it can fill \
+                      in a whole form in one go. The card still shows every step.",
+                offers_look: false,
+            },
         ],
     },
     Version {

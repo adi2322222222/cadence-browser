@@ -386,6 +386,16 @@
         const inner = hit?.shadowRoot && topmost(hit.shadowRoot, x, y);
         return inner && inner !== hit ? inner : hit;
     };
+    // What a click hits instead of the frame that shows this place, or `null` if it hits that. A
+    // frame can also be out of sight itself, and then it is `false`.
+    const overFrame = (page, x, y) => {
+        const frame = page.defaultView.frameElement;
+        if (!frame) return null;
+        const { left, top } = frame.getBoundingClientRect(), outer = frame.ownerDocument;
+        const [outerX, outerY] = [left + frame.clientLeft + x, top + frame.clientTop + y];
+        const hit = topmost(outer, outerX, outerY);
+        return hit === frame ? overFrame(outer, outerX, outerY) : hit ?? false;
+    };
     const isPartOf = (inner, outer) => {
         for (let node = inner; node; node = node.parentNode ?? node.host)
             if (node === outer) return true;
@@ -400,10 +410,16 @@
         const seen = [element, ...labelsOf(element)].find(other =>
             [...other.getClientRects()].some(({ width, height }) => width > 0 && height > 0));
         if (!seen || !isField(element) && opacityOf(element) < FAINT) return ['hidden'];
-        if (scrolls) {
-            for (let outer = seen; outer; outer = outer.ownerDocument.defaultView.frameElement)
-                outer.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-        }
+        const place = placeOf(seen);
+        if (place[0] === 'ok' || !scrolls) return place;
+        for (let outer = seen; outer; outer = outer.ownerDocument.defaultView.frameElement)
+            outer.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        const next = placeOf(seen);
+        return next[0] === 'ok' ? [...next, 'scrolled'] : next;
+    };
+
+    // Where a click hits an element. Only what is in sight counts.
+    const placeOf = seen => {
         const { ownerDocument: page } = seen, { innerWidth, innerHeight } = page.defaultView;
         const [moveX, moveY] = offset(seen);
         let covered = null;
@@ -414,10 +430,12 @@
             for (const [across, down] of [[0.5, 0.5], [0.2, 0.5], [0.8, 0.5], [0.5, 0.2], [0.5, 0.8]]) {
                 const x = from[0] + (to[0] - from[0]) * across;
                 const y = from[1] + (to[1] - from[1]) * down;
-                const hit = topmost(page, x, y);
-                if (hit && (isPartOf(hit, seen) || isPartOf(seen, hit)))
-                    return ['ok', x + moveX, y + moveY];
-                covered ??= hit;
+                let hit = topmost(page, x, y);
+                if (hit && (isPartOf(hit, seen) || isPartOf(seen, hit))) {
+                    hit = overFrame(page, x, y);
+                    if (hit === null) return ['ok', x + moveX, y + moveY];
+                }
+                covered ??= hit || null;
             }
         }
         if (!covered) return ['out of sight'];

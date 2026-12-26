@@ -7,6 +7,7 @@ use std::process::Child;
 use crossbeam_channel::{Receiver, Select};
 use log::{debug, warn};
 use servo_base::generic_channel::SendError;
+use servo_base::id::ScriptEventLoopId;
 
 pub enum Process {
     Unsandboxed(Child),
@@ -24,6 +25,20 @@ impl Process {
             #[cfg(target_os = "windows")]
             Self::Contained(process) => process.id(),
         }
+    }
+
+    /// Hedgewren patch 5: ends it without asking. Returns whether that is possible.
+    fn end(&mut self) -> bool {
+        let result = match self {
+            Self::Unsandboxed(child) => child.kill(),
+            Self::Sandboxed(_) => return false,
+            #[cfg(target_os = "windows")]
+            Self::Contained(process) => process.end(),
+        };
+        if let Err(error) = &result {
+            warn!("Ending a page process failed: {error}");
+        }
+        result.is_ok()
     }
 
     fn wait(&mut self) {
@@ -48,7 +63,8 @@ impl Process {
 type ProcessReceiver = Receiver<Result<(), SendError>>;
 
 pub(crate) struct ProcessManager {
-    processes: Vec<(Process, ProcessReceiver)>,
+    /// Hedgewren patch 5: with the pages that run there, if there are some.
+    processes: Vec<(Process, ProcessReceiver, Option<ScriptEventLoopId>)>,
 }
 
 impl ProcessManager {
@@ -56,25 +72,39 @@ impl ProcessManager {
         Self { processes: vec![] }
     }
 
-    pub fn add(&mut self, receiver: ProcessReceiver, process: Process) {
+    pub fn add(
+        &mut self,
+        receiver: ProcessReceiver,
+        process: Process,
+        event_loop: Option<ScriptEventLoopId>,
+    ) {
         debug!("Adding process pid={}", process.pid());
-        self.processes.push((process, receiver));
+        self.processes.push((process, receiver, event_loop));
+    }
+
+    /// Hedgewren patch 5: ends the process of these pages without asking. It goes away like one that
+    /// ended by itself. Returns whether that is possible.
+    pub fn end(&mut self, event_loop: ScriptEventLoopId) -> bool {
+        let mut processes = self.processes.iter_mut();
+        processes
+            .find(|(.., other)| *other == Some(event_loop))
+            .is_some_and(|(process, ..)| process.end())
     }
 
     pub fn register<'a>(&'a self, select: &mut Select<'a>) {
-        for (_, receiver) in &self.processes {
+        for (_, receiver, _) in &self.processes {
             select.recv(receiver);
         }
     }
 
     pub fn receiver_at(&self, index: usize) -> &ProcessReceiver {
-        let (_, receiver) = &self.processes[index];
+        let (_, receiver, _) = &self.processes[index];
         receiver
     }
 
     #[servo_tracing::instrument(skip_all)]
     pub fn remove(&mut self, index: usize) {
-        let (mut process, _) = self.processes.swap_remove(index);
+        let (mut process, ..) = self.processes.swap_remove(index);
         debug!("Removing process pid={}", process.pid());
         // Hedgewren patch 8: page processes don't know the memory profiler, so there is nothing to
         // take back.

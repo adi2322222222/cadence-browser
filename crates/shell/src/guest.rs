@@ -17,7 +17,7 @@ use std::{fs, io, thread};
 
 use hedgewren_agent::TabId;
 use hedgewren_core::{Search, Url};
-use hedgewren_engine::{Control, Failure, Page, PageEvent, SimpleDialog, leads_home};
+use hedgewren_engine::{Control, Failure, Page, PageEvent, Pulse, SimpleDialog, leads_home};
 use hedgewren_sandbox::Door;
 use winit::event_loop::EventLoopProxy;
 use winit::window::UserAttentionType;
@@ -48,6 +48,10 @@ const KEPT: Duration = Duration::from_secs(30 * 60);
 const QUIET: Duration = Duration::from_secs(60);
 /// Someone who typed or clicked this short a time ago isn't done yet.
 const TOUCH: Duration = Duration::from_secs(2);
+/// How long to wait until a page took in a click or key. Some of them get lost on the way.
+const HANDLING: Duration = Duration::from_millis(300);
+/// How long to wait for the answer to the last request of a page.
+const FETCHING: Duration = Duration::from_secs(1);
 
 /// Something that the thread of an agent wants from the window.
 type Job = Box<dyn FnOnce(&mut Browser) + Send>;
@@ -143,6 +147,13 @@ pub struct Sight<'a> {
 }
 
 impl Guest {
+    fn shows(&mut self, step: String) {
+        if self.steps.len() == MOST_STEPS {
+            self.steps.pop_front();
+        }
+        self.steps.push_back(step);
+    }
+
     /// How much longer to show it.
     pub fn shown_for(&self) -> Option<Duration> {
         if self.is_at_work { Some(SHOWN) } else { SHOWN.checked_sub(self.used.elapsed()) }
@@ -245,7 +256,43 @@ pub struct State {
     pub has_crashed: bool,
     pub has_failed: bool,
     pub visits: usize,
-    pub active: Instant,
+    active: Instant,
+    pulse: Pulse,
+}
+
+impl State {
+    /// When the page last did something that its text may depend on, apart from drawing.
+    pub fn active(&self) -> Instant {
+        self.pulse.traffic.answered.map_or(self.active, |answered| answered.max(self.active))
+    }
+
+    /// Whether the page still works on a click or key, or waits for a website. Some websites
+    /// answer only once there is news, so that doesn't count for ever.
+    pub fn is_busy(&self) -> bool {
+        let since =
+            |start: Option<Instant>, most| start.is_some_and(|start| start.elapsed() < most);
+        since(self.pulse.input, HANDLING) || since(self.pulse.traffic.waits_since, FETCHING)
+    }
+
+    /// Whether the page asked a website for something after this moment and has no answer yet.
+    pub fn asked_after(&self, moment: Instant) -> bool {
+        self.pulse.traffic.waits_since.is_some_and(|since| since > moment)
+    }
+
+    /// Whether the page drew something new after this moment.
+    pub fn drew_after(&self, moment: Instant) -> bool {
+        self.pulse.drawn.is_some_and(|drawn| drawn > moment)
+    }
+
+    /// Whether the page drew something new within this time.
+    pub fn draws(&self, within: Duration) -> bool {
+        self.pulse.drawn.is_some_and(|drawn| drawn.elapsed() < within)
+    }
+
+    /// Whether the page is done with everything that an agent did there.
+    pub fn is_done(&self) -> bool {
+        self.pulse.input.is_none()
+    }
 }
 
 /// What the agent gets to know about its tab, apart from the text of the page.
@@ -529,6 +576,14 @@ impl Browser {
         self.memory.contents().search
     }
 
+    /// An agent goes on with the next of several steps.
+    pub fn agent_continues(&mut self, session: u64, step: String) {
+        if let Some(guest) = self.guests.guest(session) {
+            guest.shows(step);
+            self.request_redraw();
+        }
+    }
+
     /// An agent begins to do something. `tab` is the one it named, if it did, and `shows` says
     /// whether that has to come to the front.
     pub fn agent_begins(
@@ -548,10 +603,7 @@ impl Browser {
         guest.is_at_work = true;
         guest.used = Instant::now();
         guest.tab = tab.or(guest.tab);
-        if guest.steps.len() == MOST_STEPS {
-            guest.steps.pop_front();
-        }
-        guest.steps.push_back(step);
+        guest.shows(step);
         self.close_home_to(session, !opens_home);
         if shows {
             self.comes_in_sight(session);
@@ -777,6 +829,7 @@ impl Browser {
             has_failed: held.failure.is_some(),
             visits: held.visits,
             active: held.active,
+            pulse: tab.page.as_ref().map(Page::pulse).unwrap_or_default(),
         })
     }
 

@@ -5,13 +5,16 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use hedgewren_core::{Unwanted, Url};
-use hedgewren_gate::{Asker, Decision, Download, Errand, Failure, Mailbox, News, Rules, is_errand};
+use hedgewren_gate::{
+    Asker, Decision, Download, Errand, Failure, Mailbox, News, Rules, Traffic, is_errand,
+};
 use servo::{
     CompositionEvent, CompositionState, ConsoleLogLevel, ContextMenuAction,
     CreateNewWebViewRequest, Cursor, DeviceIntPoint, DeviceIntRect, DevicePoint, EmbedderControl,
-    EmbedderControlId, ImeEvent, InputEvent, LoadStatus, MouseButtonAction, MouseButtonEvent,
-    MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest, RenderingContext, ScreenGeometry,
-    WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate, WheelDelta, WheelEvent, WheelMode,
+    EmbedderControlId, ImeEvent, InputEvent, InputEventId, InputEventResult, LoadStatus,
+    MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest,
+    RenderingContext, ScreenGeometry, WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate,
+    WheelDelta, WheelEvent, WheelMode,
 };
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton};
@@ -82,6 +85,16 @@ pub enum PageEvent {
     ControlGone(ControlId),
 }
 
+/// What a page is still busy with, as far as one can tell from outside.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pulse {
+    /// When the last click or key went to the page, if the page isn't done with it yet.
+    pub input: Option<Instant>,
+    /// When there was something new to draw.
+    pub drawn: Option<Instant>,
+    pub traffic: Traffic,
+}
+
 /// One open page.
 pub struct Page {
     view: WebView,
@@ -102,6 +115,8 @@ impl Page {
         let listener = Rc::new(Listener {
             events: RefCell::default(),
             has_new_picture: Cell::default(),
+            drawn: Cell::default(),
+            sent: Cell::default(),
             news: OnceCell::new(),
             shown: RefCell::default(),
             allowed: RefCell::default(),
@@ -171,7 +186,7 @@ impl Page {
 
     fn primary_button(&self, action: MouseButtonAction, point: DevicePoint) {
         let event = MouseButtonEvent::new(action, servo::MouseButton::Primary, point.into());
-        self.view.notify_input_event(InputEvent::MouseButton(event));
+        self.send(InputEvent::MouseButton(event));
     }
 
     pub fn title(&self) -> Option<String> {
@@ -307,12 +322,11 @@ impl Page {
 
     pub fn pointer_moved(&self, (x, y): (f32, f32)) {
         let point = DevicePoint::new(x, y).into();
-        self.view.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(point)));
+        self.send(InputEvent::MouseMove(MouseMoveEvent::new(point)));
     }
 
     pub fn pointer_left(&self) {
-        self.view
-            .notify_input_event(InputEvent::MouseLeftViewport(MouseLeftViewportEvent::default()));
+        self.send(InputEvent::MouseLeftViewport(MouseLeftViewportEvent::default()));
     }
 
     pub fn mouse_button(&self, button: MouseButton, state: ElementState, (x, y): (f32, f32)) {
@@ -345,11 +359,21 @@ impl Page {
                 self.listener.press.set(Some((Instant::now(), point)));
             }
         }
-        self.view.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
-            action,
-            button,
-            point.into(),
-        )));
+        self.send(InputEvent::MouseButton(MouseButtonEvent::new(action, button, point.into())));
+    }
+
+    /// Passes on what the person or an agent did.
+    pub(crate) fn send(&self, event: InputEvent) {
+        let event = self.view.notify_input_event(event);
+        self.listener.sent.set(Some((event, Instant::now())));
+    }
+
+    pub fn pulse(&self) -> Pulse {
+        Pulse {
+            input: self.listener.sent.get().map(|(_, since)| since),
+            drawn: self.listener.drawn.get(),
+            traffic: self.listener.news.get().map(Mailbox::traffic).unwrap_or_default(),
+        }
     }
 
     /// Tells the page that the person just did something on purpose. For a short time, it may then
@@ -394,7 +418,7 @@ impl Page {
 
     /// Scrolls by a number of pixels, with the pointer at the given position.
     pub fn scroll(&self, delta: (f64, f64), (x, y): (f32, f32), modifiers: ModifiersState) {
-        self.view.notify_input_event(InputEvent::Wheel(WheelEvent::new(
+        self.send(InputEvent::Wheel(WheelEvent::new(
             WheelDelta { x: delta.0, y: delta.1, z: 0.0, mode: WheelMode::DeltaPixel },
             DevicePoint::new(x, y).into(),
             keyboard_modifiers_from_winit_modifiers(modifiers),
@@ -408,15 +432,14 @@ impl Page {
                 self.listener.clipboard.person_pasted();
             }
         }
-        self.view
-            .notify_input_event(InputEvent::Keyboard(keyboard_event_from_winit(event, modifiers)));
+        self.send(InputEvent::Keyboard(keyboard_event_from_winit(event, modifiers)));
     }
 
     /// Passes on text from an input method, which people use to type Chinese, for example.
     pub fn input_method(&self, event: &Ime) {
         let send = |state, data: &str| {
             let event = CompositionEvent { state, data: data.to_owned() };
-            self.view.notify_input_event(InputEvent::Ime(ImeEvent::Composition(event)));
+            self.send(InputEvent::Ime(ImeEvent::Composition(event)));
         };
         match event {
             Ime::Enabled => send(CompositionState::Start, ""),
@@ -444,6 +467,10 @@ struct Listener {
     events: RefCell<Vec<PageEvent>>,
     /// Whether Servo has something to draw that [`Page::paint`] hasn't drawn yet.
     has_new_picture: Cell<bool>,
+    /// When there was something new to draw.
+    drawn: Cell<Option<Instant>>,
+    /// The last click, key or movement that went to the page, until the page is done with it.
+    sent: Cell<Option<(InputEventId, Instant)>>,
     /// What the network says about this tab.
     news: OnceCell<Mailbox>,
     /// The address of the page in the tab.
@@ -521,7 +548,15 @@ impl WebViewDelegate for Listener {
 
     fn notify_new_frame_ready(&self, _: WebView) {
         self.has_new_picture.set(true);
+        self.drawn.set(Some(Instant::now()));
         self.push(PageEvent::NewFrame);
+    }
+
+    /// The page gets everything in order, so it is done with all of it after the last one.
+    fn notify_input_event_handled(&self, _: WebView, event: InputEventId, _: InputEventResult) {
+        if self.sent.get().is_some_and(|(sent, _)| sent == event) {
+            self.sent.set(None);
+        }
     }
 
     fn notify_page_title_changed(&self, _: WebView, _: Option<String>) {

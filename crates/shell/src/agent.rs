@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use hedgewren_agent::{
-    Action, Answer, Call, Direction, Incoming, Move, Order, Outline, Reference, Scroll, TabId,
-    Tool, page_block,
+    Action, Answer, Call, Direction, Incoming, Move, Order, Outline, Reference, Scroll, Step,
+    TabId, Tool, page_block,
 };
 use hedgewren_core::{Url, parse_address};
 use hedgewren_engine::{Failure, Later, NoAnswer, Page, leads_home};
@@ -41,13 +41,29 @@ const LOADING: Duration = Duration::from_secs(30);
 const ANSWERING: Duration = Duration::from_secs(10);
 /// Pictures have to wait for everything in the page.
 const PAINTING: Duration = Duration::from_secs(20);
-/// How long a page gets to react to a click.
-const REACTING: Duration = Duration::from_millis(300);
-/// A page has come to rest if it asks for nothing new for this long.
+/// A page is quiet if nothing new happens for this long, and it has nothing left to do.
+const QUIET: Duration = Duration::from_millis(60);
+/// The same between two steps, where the agent doesn't look at the page.
+const BRIEF: Duration = Duration::from_millis(30);
+/// A page that did nothing for this long was quiet before the agent came.
 const REST: Duration = Duration::from_millis(500);
-/// Some pages never come to rest.
+/// Some pages are never quiet.
 const RESTLESS: Duration = Duration::from_secs(4);
-const MOST_WAITING: f32 = 30.0;
+/// A page that draws nothing new for this long doesn't move. That is three pictures.
+const STILL: Duration = Duration::from_millis(50);
+/// How long to wait for a page that moves. Most menus take less than this to open, and some pages
+/// move all the time.
+const MOVING: Duration = Duration::from_millis(400);
+/// How long a page gets to show anything at all after a click. Many search fields wait for a moment
+/// after the last key.
+const REACTING: Duration = Duration::from_millis(400);
+/// How long to look at a field that has another text than the agent typed.
+const DOUBT: Duration = Duration::from_millis(200);
+/// How long a text has to stay in a field before it is sent.
+const STAYING: Duration = Duration::from_millis(100);
+/// How long several steps in one call can take. Most programs wait a minute for an answer.
+const STEPPING: Duration = Duration::from_secs(30);
+const MOST_WAITING: Duration = Duration::from_secs(30);
 /// How long the person gets to decide whether an agent may start. Most programs wait a minute for an
 /// answer, and the page has to load in that time too.
 const DECIDING: Duration = Duration::from_secs(30);
@@ -86,6 +102,9 @@ pub fn serve(number: u64, connection: Connection, window: Handle) {
         call: None,
         tabs: HashMap::new(),
         tab: TabId(0),
+        acted: Instant::now(),
+        patient_until: Instant::now(),
+        typed: None,
         next: 1,
         has_worked: false,
         settings: mode::folder(),
@@ -165,6 +184,12 @@ struct Session {
     tabs: HashMap<TabId, Known>,
     /// The tab that the call is about.
     tab: TabId,
+    /// When it last did something in a page.
+    acted: Instant,
+    /// Until when that may show nothing yet.
+    patient_until: Instant,
+    /// The field that it typed into, if that was the last thing it did.
+    typed: Option<Reference>,
     /// The number of the next new element, in whatever page. So a reference to something in a page
     /// that is gone never means something else in the next page.
     next: u32,
@@ -375,10 +400,11 @@ impl Session {
             if !self.ask(move |browser, number| browser.agent_answers(number, accept, text))?? {
                 return Err("There is no message box.".into());
             }
-            self.settle(REACTING)?;
+            self.acts(REACTING);
+            self.settle(QUIET)?;
             return self.changes();
         }
-        if self.go_on()?.has_message {
+        if self.state()?.has_message {
             return Err(Stop::Look);
         }
         if tool.needs_sight() {
@@ -386,7 +412,7 @@ impl Session {
         }
         match tool {
             Tool::ReadPage { from_line, link_addresses } => {
-                self.settle(Duration::ZERO)?;
+                self.settle(QUIET)?;
                 let from = from_line.unwrap_or(1);
                 let outline = self.read(false)?;
                 let outline = if link_addresses { self.outline(true)? } else { outline };
@@ -402,42 +428,25 @@ impl Session {
                 self.note(note)?;
                 self.describe(Some(&found))
             }
-            Tool::Click { reference, x, y, action } => {
-                let place = match (reference, x, y) {
-                    (Some(reference), None, None) => self.locate(reference)?,
-                    (None, Some(x), Some(y)) => self.place_in_picture(x, y)?,
-                    _ => return Err("Give either ref, or both x and y.".into()),
-                };
-                self.click(place, action)?;
-                self.settle(REACTING)?;
+            Tool::Click { .. }
+            | Tool::TypeText { .. }
+            | Tool::ChooseOption { .. }
+            | Tool::PressKey { .. }
+            | Tool::Scroll(_) => {
+                self.act(tool)?;
+                self.settle(QUIET)?;
                 self.changes()
             }
-            Tool::TypeText { reference, text, submit, append } => {
-                self.type_text(reference, text, submit, append)
-            }
-            Tool::ChooseOption { reference: Reference(number), options } => {
-                let later = self.page(move |page| page.choose(number, &options))?;
-                let reply = self.wait_for(&later, ANSWERING)?;
-                if reply.what != "ok" {
-                    return Err(refusal(number, &reply.what, &reply.text).into());
-                }
-                self.settle(REACTING)?;
-                self.changes()
-            }
-            Tool::PressKey { key } => {
-                if !self.hands(None, move |page| page.press(&key))? {
-                    return Err("There is no such key. Names look like Enter, ArrowDown, a or \
-                                Control+a."
-                        .into());
-                }
-                self.settle(REACTING)?;
-                self.changes()
-            }
-            Tool::Scroll(scroll) => self.scroll(scroll),
+            Tool::DoSteps { steps } => self.do_steps(steps.0),
             Tool::GoTo { place } => self.go_to(place),
-            Tool::WaitFor { text, seconds } => self.wait(text.as_deref(), seconds),
+            Tool::WaitFor { text, seconds } => {
+                let is_there = self.wait(text.as_deref(), seconds, MOST_WAITING)?;
+                let mut answer = self.changes()?;
+                answer.failed |= !is_there;
+                Ok(answer)
+            }
             Tool::TakeScreenshot {} => {
-                self.settle(Duration::ZERO)?;
+                self.settle(QUIET)?;
                 let later = self.hands(None, |page| page.picture(PICTURE))?;
                 self.let_go()?;
                 let picture = self.wait_for(&later, PAINTING)?;
@@ -453,8 +462,138 @@ impl Session {
         }
     }
 
+    /// Does one thing in the page. Returns whether it went as the agent wanted, because it may count
+    /// on that in the next step. What came of it shows only after a moment.
+    fn act(&mut self, tool: Tool) -> Done<bool> {
+        self.typed = None;
+        // Pages that load more at the end do that as soon as someone scrolls there.
+        let patience = if matches!(tool, Tool::Scroll(_)) { REACTING / 2 } else { REACTING };
+        let went_well = match tool {
+            Tool::Click { reference, x, y, action } => {
+                let place = match (reference, x, y) {
+                    (Some(reference), None, None) => self.locate(reference)?,
+                    (None, Some(x), Some(y)) => self.place_in_picture(x, y)?,
+                    _ => return Err("Give either ref, or both x and y.".into()),
+                };
+                self.click(place, action)?;
+                true
+            }
+            Tool::TypeText { reference, text, submit, append } => {
+                self.typed = (!submit).then_some(reference);
+                self.type_text(reference, text, submit, append)?
+            }
+            Tool::ChooseOption { reference: Reference(number), options } => {
+                let later = self.page(move |page| page.choose(number, &options))?;
+                let reply = self.wait_for(&later, ANSWERING)?;
+                if reply.what != "ok" {
+                    return Err(refusal(number, &reply.what, &reply.text).into());
+                }
+                true
+            }
+            Tool::PressKey { key } => {
+                if !self.hands(None, move |page| page.press(&key))? {
+                    return Err("There is no such key. Names look like Enter, ArrowDown, a or \
+                                Control+a."
+                        .into());
+                }
+                true
+            }
+            Tool::Scroll(scroll) => {
+                self.scroll(scroll)?;
+                true
+            }
+            _ => return Err("This is not something to do in a page.".into()),
+        };
+        self.acts(patience);
+        Ok(went_well)
+    }
+
+    /// Does several things one after the other, and stops at the first one that doesn't work. The
+    /// agent gets one answer at the end.
+    fn do_steps(&mut self, steps: Vec<Step>) -> Done {
+        let end = Instant::now() + STEPPING;
+        let State { tab, visits, .. } = self.state()?;
+        let count = steps.len();
+        for (index, Step { name, tool }) in steps.into_iter().enumerate() {
+            if index > 0 {
+                let words = self.step(&tool)?;
+                self.ask(move |browser, number| browser.agent_continues(number, words))?;
+            }
+            let why = match self.next_step(tool, (tab, visits), end) {
+                Ok(true) => continue,
+                Ok(false) => " didn't go as you wanted.".to_owned(),
+                Err(Stop::Look) => " has to wait. Look at the page first.".to_owned(),
+                Err(Stop::Because(reason)) => format!(" didn't work. {reason}"),
+                Err(Stop::Unwanted) => return Err(Stop::Unwanted),
+            };
+            let steps = |first: usize, last: usize, are: &str| match last.checked_sub(first) {
+                None => String::new(),
+                Some(0) => format!("\nStep {first} {}.", are.replace("were", "was")),
+                Some(_) => format!("\nSteps {first} to {last} {are}."),
+            };
+            let number = index + 1;
+            let done = steps(1, index, "were done");
+            let left = steps(number + 1, count, "were not done");
+            let mut answer = self.what_is_there()?;
+            let text = [answer.text, format!("Step {number} of {count} ({name}){why}{done}{left}")];
+            answer.text = text.join("\n").trim_start().to_owned();
+            answer.failed = true;
+            return Ok(answer);
+        }
+        self.settle(QUIET)?;
+        self.changes()
+    }
+
+    /// Does one of several steps. `place` is the tab and the visit that the agent means.
+    fn next_step(&mut self, step: Tool, place: (TabId, usize), end: Instant) -> Done<bool> {
+        let state = self.state()?;
+        if state.has_message || state.has_crashed || state.has_failed {
+            return Err(Stop::Look);
+        }
+        if step.acts() && !self.rights.acts {
+            return Err(ONLY_READS.into());
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err("The steps before it took too long.".into());
+        }
+        // The agent can't know yet what a key or a click does there.
+        let is_harmless = matches!(step, Tool::WaitFor { .. } | Tool::Scroll(_));
+        if (state.tab, state.visits) != place && !is_harmless {
+            return Err("Another page is open now. Read that before you go on.".into());
+        }
+        if step.needs_sight() {
+            self.come_in_sight()?;
+        }
+        let quiet = match step {
+            Tool::WaitFor { text, seconds } => return self.wait(text.as_deref(), seconds, left),
+            Tool::Click { .. } | Tool::PressKey { .. } | Tool::TypeText { submit: true, .. } => {
+                QUIET
+            }
+            _ => BRIEF,
+        };
+        let went_well = self.act(step)?;
+        self.settle(quiet)?;
+        Ok(went_well)
+    }
+
+    /// What changed in the page, if there is still one that can tell.
+    fn what_is_there(&mut self) -> Done {
+        if self.known().is_stuck {
+            return Ok(Answer::default());
+        }
+        match self.settle(QUIET).and_then(|()| self.changes()) {
+            Err(Stop::Look) => self.describe(None),
+            Err(Stop::Because(_)) => Ok(Answer::default()),
+            result => result,
+        }
+    }
+
     /// What the person reads while the agent does this.
     fn step(&mut self, tool: &Tool) -> Done<String> {
+        if let Tool::DoSteps { steps } = tool {
+            return steps.0.first().map_or(Ok(String::new()), |first| self.step(&first.tool));
+        }
         if let Tool::OpenPage { address } = tool {
             let search = self.ask(|browser, _| browser.chosen_search())?;
             let url = parse_address(address, search).ok();
@@ -501,7 +640,8 @@ impl Session {
             self.still_wanted()?;
             thread::sleep(TICK * 6);
         }
-        self.settle(REACTING)?;
+        self.acts(REACTING);
+        self.settle(QUIET)?;
         self.whole_page()
     }
 
@@ -517,7 +657,7 @@ impl Session {
                 );
             }
         }
-        self.settle(Duration::ZERO)?;
+        self.settle(QUIET)?;
         self.whole_page()
     }
 
@@ -540,13 +680,15 @@ impl Session {
             let end = if place == Move::Back { "first" } else { "last" };
             return Err(format!("This is the {end} page.").into());
         }
+        self.acts(REACTING);
         // The page may come back without loading, so there may be no other sign of it.
         self.known().seen = None;
-        self.settle(REACTING)?;
+        self.rest_until_news(self.patient_until)?;
+        self.settle(QUIET)?;
         self.whole_page()
     }
 
-    fn scroll(&mut self, Scroll { direction, reference }: Scroll) -> Done {
+    fn scroll(&mut self, Scroll { direction, reference }: Scroll) -> Done<()> {
         let later = self.page(move |page| match (reference, direction) {
             (Some(Reference(number)), _) => page.scroll_to(number),
             (None, Direction::Down) => page.scroll_by_page("down"),
@@ -563,29 +705,31 @@ impl Session {
             let place = if most < 1.0 { 100.0 } else { (now / most * 100.0).clamp(0.0, 100.0) };
             self.note(format!("Scrolled to {place:.0}% of the page."))?;
         }
-        self.settle(REACTING)?;
-        self.changes()
+        Ok(())
     }
 
-    fn wait(&mut self, text: Option<&str>, seconds: Option<f32>) -> Done {
+    /// Waits for a text or for some seconds, but not longer than `most`. Returns whether the text
+    /// came.
+    fn wait(&mut self, text: Option<&str>, seconds: Option<f32>, most: Duration) -> Done<bool> {
         let seconds = seconds.filter(|seconds| seconds.is_finite()).unwrap_or(10.0);
-        let end = Instant::now() + Duration::from_secs_f32(seconds.clamp(0.0, MOST_WAITING));
+        let wanted = Duration::from_secs_f32(seconds.clamp(0.0, MOST_WAITING.as_secs_f32()));
+        let end = Instant::now() + wanted.min(most);
         let Some(text) = text else {
             self.rest_until(end)?;
-            return self.changes();
+            return Ok(true);
         };
         loop {
             if self.outline(false)?.contains(text) {
-                return self.changes();
+                return Ok(true);
             }
             let now = Instant::now();
             if now >= end {
                 self.note("The text didn't appear.")?;
-                let mut answer = self.changes()?;
-                answer.failed = true;
-                return Ok(answer);
+                return Ok(false);
             }
-            self.rest_until(end.min(now + REST))?;
+            // Reading a long page again and again would keep it from its own work.
+            self.rest_until(end.min(now + DOUBT / 2))?;
+            self.rest_until_news(end.min(now + REST))?;
         }
     }
 
@@ -595,7 +739,7 @@ impl Session {
         text: String,
         submit: bool,
         appends: bool,
-    ) -> Done {
+    ) -> Done<bool> {
         let wanted = text.clone();
         let later = self.hands(None, move |page| page.prepare_field(number, &wanted, appends))?;
         let reply = self.wait_for(&later, ANSWERING)?;
@@ -626,8 +770,7 @@ impl Session {
             // It would send something that the agent didn't write.
             self.note("So Enter was not pressed.")?;
         }
-        self.settle(REACTING)?;
-        self.changes()
+        Ok(is_there)
     }
 
     /// Waits until a field has the text of this length that was typed into it. Returns whether it
@@ -635,15 +778,23 @@ impl Session {
     /// page can change it right after the last key.
     fn check_field(&mut self, number: u32, length: usize, is_sent: bool) -> Done<bool> {
         // The page reads the keys one after the other. But it could also change the field for ever.
-        let end = Instant::now() + ANSWERING + Duration::from_millis(5) * length as u32;
-        let mut stays = !is_sent;
+        let start = Instant::now();
+        let end = start + ANSWERING + Duration::from_millis(5) * length as u32;
+        self.rest_until_done(start + REST)?;
+        let (mut right, mut wrong) = (None, None);
         loop {
             let later = self.page(move |page| page.value(number))?;
             let state = self.wait_for(&later, ANSWERING)?.what;
+            let now = Instant::now();
             match state.as_str() {
-                "ok" if stays => return Ok(true),
-                "ok" => stays = true,
-                "changing" if Instant::now() < end => stays = !is_sent,
+                "ok" => {
+                    wrong = None;
+                    if !is_sent || now - *right.get_or_insert(now) >= STAYING {
+                        return Ok(true);
+                    }
+                }
+                "changing" if now < end => (right, wrong) = (None, Some(now)),
+                "different" if now < end && now - *wrong.get_or_insert(now) < DOUBT => right = None,
                 "gone" => {
                     self.note("The field is gone now.")?;
                     return Ok(false);
@@ -653,21 +804,25 @@ impl Session {
                     return Ok(false);
                 }
             }
-            self.rest_until(Instant::now() + Duration::from_millis(200))?;
+            if !self.go_on()?.is_done() {
+                // There are still keys that the page hasn't read.
+                wrong = None;
+            }
         }
     }
 
-    /// Finds out where an element is, after scrolling there.
+    /// Finds out where an element is, after scrolling there if it isn't in sight.
     fn locate(&mut self, Reference(number): Reference) -> Done<(f32, f32)> {
         let later = self.page(move |page| page.locate(number, true))?;
-        let reply = self.wait_for(&later, ANSWERING)?;
-        if reply.what != "ok" {
-            return Err(refusal(number, &reply.what, &reply.text).into());
+        let mut reply = self.wait_for(&later, ANSWERING)?;
+        if reply.text == "scrolled" {
+            // A click goes to what is drawn there. And the page may move while it is drawn.
+            let now = Instant::now();
+            while !self.go_on()?.drew_after(now) && now.elapsed() < DOUBT / 2 {}
+            self.go_on()?;
+            let later = self.page(move |page| page.locate(number, false))?;
+            reply = self.wait_for(&later, ANSWERING)?;
         }
-        // The page may move while the new place is drawn.
-        self.rest_until(Instant::now() + Duration::from_millis(100))?;
-        let later = self.page(move |page| page.locate(number, false))?;
-        let reply = self.wait_for(&later, ANSWERING)?;
         match (reply.what.as_str(), &reply.numbers[..]) {
             ("ok", [x, y]) => Ok((*x as f32, *y as f32)),
             (what, _) => Err(refusal(number, what, &reply.text).into()),
@@ -691,7 +846,8 @@ impl Session {
     fn click(&mut self, place: (f32, f32), action: Action) -> Done<()> {
         self.hands(Some(place), move |page| page.pointer_moved(place))?;
         // Menus can open under the pointer.
-        self.rest_until(Instant::now() + Duration::from_millis(50))?;
+        self.rest_until_done(Instant::now() + TICK * 4)?;
+        self.go_on()?;
         let times = match action {
             Action::Hover => return Ok(()),
             Action::Click => 1,
@@ -704,16 +860,27 @@ impl Session {
         self.ask(|browser, number| browser.agent_lets_go(number))
     }
 
-    /// Lets the page go on for a moment, and returns how it is then.
-    fn go_on(&mut self) -> Done<State> {
+    /// Notes that something happened to the page just now, which can show within `patience`.
+    fn acts(&mut self, patience: Duration) {
+        self.acted = Instant::now();
+        self.patient_until = self.acted + patience;
+    }
+
+    /// How the page is right now.
+    fn state(&mut self) -> Done<State> {
         if self.looked.elapsed() >= LOOKING {
             self.look_at_rights()?;
         }
         self.still_wanted()?;
-        thread::sleep(TICK);
         let state = self.ask(|browser, number| browser.agent_state(number))??;
         self.tab = state.tab;
         Ok(state)
+    }
+
+    /// Lets the page go on for a moment, and returns how it is then.
+    fn go_on(&mut self) -> Done<State> {
+        thread::sleep(TICK);
+        self.state()
     }
 
     fn rest_until(&mut self, end: Instant) -> Done<()> {
@@ -723,27 +890,77 @@ impl Session {
         Ok(())
     }
 
-    /// Goes on for at least `shortest`, until the page is there and has come to rest.
-    fn settle(&mut self, shortest: Duration) -> Done<()> {
+    /// Waits until the page does or shows something new, but not longer than until `end`. Returns
+    /// whether it did.
+    fn rest_until_news(&mut self, end: Instant) -> Done<bool> {
+        let start = Instant::now();
+        while Instant::now() < end {
+            let state = self.go_on()?;
+            if state.is_loading || state.has_message || state.active() > start {
+                return Ok(true);
+            }
+            if state.drew_after(start) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Waits until the page took in every click and key, but not longer than until `end`.
+    fn rest_until_done(&mut self, end: Instant) -> Done<()> {
+        while !self.state()?.is_done() && Instant::now() < end {
+            thread::sleep(TICK / 4);
+        }
+        Ok(())
+    }
+
+    /// Waits until the page is there and has nothing left to do, as far as one can tell: it is done
+    /// with every click and key, has the answers to its requests, and did nothing new for as long as
+    /// `quiet`. Its scripts can still have work that nobody sees from outside. So the page also has
+    /// to answer twice after the last thing that happened, because it does so after all work that
+    /// was there before.
+    fn settle(&mut self, quiet: Duration) -> Done<()> {
         self.let_go()?;
         let start = Instant::now();
         let mut loaded = None;
+        let mut call: Option<(Later<()>, Instant)> = None;
+        // When the page was called for each answer that counts.
+        let mut answers = Vec::new();
         loop {
-            let state = self.go_on()?;
+            match call.take() {
+                Some((later, since)) => match later.wait(TICK) {
+                    Some(Ok(())) => answers.push(since),
+                    Some(Err(NoAnswer)) => thread::sleep(TICK),
+                    None => call = Some((later, since)),
+                },
+                None => thread::sleep(TICK / 4),
+            }
+            let state = self.state()?;
             if state.has_message || state.has_crashed {
                 return Ok(());
             }
             if state.is_loading {
-                loaded = None;
+                (loaded, call) = (None, None);
+                answers.clear();
                 if start.elapsed() > LOADING {
                     return self.note("The page is still loading. This is what is there so far.");
                 }
+                thread::sleep(TICK / 4);
                 continue;
             }
-            let loaded = loaded.get_or_insert_with(Instant::now);
-            let rests =
-                state.has_failed || state.active.elapsed() > REST || loaded.elapsed() > RESTLESS;
-            if start.elapsed() > shortest && rests {
+            let loaded = loaded.get_or_insert_with(Instant::now).elapsed();
+            let active = state.active().max(self.acted);
+            let was_quiet = loaded < TICK && active.elapsed() > REST && !state.is_busy();
+            if state.has_failed || was_quiet || loaded > RESTLESS {
+                return Ok(());
+            }
+            answers.retain(|since| *since > active);
+            let moves = loaded < MOVING && state.draws(quiet.min(STILL));
+            if answers.len() < 2 {
+                if call.is_none() {
+                    call = Some((self.page(Page::call)?, Instant::now()));
+                }
+            } else if active.elapsed() >= quiet && !moves && !state.is_busy() {
                 return Ok(());
             }
         }
@@ -752,14 +969,17 @@ impl Session {
     fn wait_for<T: 'static>(&mut self, later: &Later<T>, most: Duration) -> Done<T> {
         let end = Instant::now() + most;
         while Instant::now() < end {
-            match later.take() {
-                Some(Ok(answer)) => return Ok(answer),
+            match later.wait(TICK) {
+                Some(Ok(answer)) => {
+                    self.known().is_stuck = false;
+                    return Ok(answer);
+                }
                 Some(Err(NoAnswer)) => {
                     return Err("The page changed just now. Read it again.".into());
                 }
                 None => {}
             }
-            let state = self.go_on()?;
+            let state = self.state()?;
             if state.has_message || state.has_crashed {
                 return Err(Stop::Look);
             }
@@ -770,7 +990,7 @@ impl Session {
     }
 
     fn outline(&mut self, with_addresses: bool) -> Done<Outline> {
-        if self.go_on()?.has_failed {
+        if self.state()?.has_failed {
             return Err(Stop::Look);
         }
         let next = self.next;
@@ -783,7 +1003,7 @@ impl Session {
     /// Reads the page and remembers it as what the agent has seen.
     fn read(&mut self, with_addresses: bool) -> Done<Outline> {
         let outline = self.outline(with_addresses)?;
-        let visits = self.go_on()?.visits;
+        let visits = self.state()?.visits;
         self.known().seen = Some((visits, outline.clone()));
         Ok(outline)
     }
@@ -798,23 +1018,42 @@ impl Session {
         self.describe(Some(&text))
     }
 
-    /// Tells the agent what is different from what it saw last.
+    /// Tells the agent what is different from what it saw last. If there is nothing new, the page
+    /// gets a moment longer.
     fn changes(&mut self) -> Done {
-        let state = self.go_on()?;
-        if state.has_message || state.has_crashed {
-            return Err(Stop::Look);
-        }
-        let seen = self.known().seen.take();
-        let Some((_, before)) = seen.filter(|(visit, _)| *visit == state.visits) else {
-            return self.whole_page();
+        let end = self.patient_until;
+        let mut before = None;
+        let (text, note) = loop {
+            let state = self.state()?;
+            if state.has_message || state.has_crashed {
+                return Err(Stop::Look);
+            }
+            before = before.or_else(|| self.known().seen.take());
+            let Some((_, before)) = before.as_ref().filter(|(visit, _)| *visit == state.visits)
+            else {
+                return self.whole_page();
+            };
+            let (text, note) = self.read(false)?.news(before);
+            // What the agent typed is no news.
+            let own = self.typed.map(|Reference(number)| format!("[e{number} "));
+            let is_own = |line: &str| own.as_ref().is_some_and(|own| line.contains(own));
+            let is_new = !text.lines().all(is_own) || text.is_empty() && note.is_some();
+            if is_new || Instant::now() >= end {
+                break (text, note);
+            }
+            if self.rest_until_news(end)? {
+                self.settle(QUIET)?;
+            }
         };
-        let (text, note) = self.read(false)?.news(&before);
         self.note(if text.is_empty() && note.is_none() {
             "The text of the page is the same as before."
         } else {
             "Only the new lines are shown."
         })?;
         note.map(|note| self.note(note)).transpose()?;
+        if self.state()?.asked_after(self.acted) {
+            self.note(WAITS)?;
+        }
         self.describe(Some(&text))
     }
 
@@ -881,6 +1120,8 @@ const BUSY: &str = "The person is using Hedgewren for something else at the mome
                     works with your page in front. Try again later, or ask them to go to your tab.";
 const ELSEWHERE: &str = "The person went to another tab, so this didn't happen. Look at your page \
                          again before you go on.";
+const WAITS: &str = "The page asked its website for something and has no answer yet. Use wait_for if \
+                     you miss something.";
 const FILE: &str = "The website sent a file. Hedgewren asks the person whether to save it.";
 
 /// A text of a website without hidden letters, and not endless.

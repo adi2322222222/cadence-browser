@@ -114,8 +114,7 @@ impl PageProcess {
     /// Waits until the process ends, and ends it if that takes too long. Returns its exit code.
     pub fn wait(&self) -> io::Result<u32> {
         if !self.has_ended()? {
-            // SAFETY: `job` is open.
-            check(unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) })?;
+            self.end()?;
             // Windows only starts to end it, and until then there is no exit code.
             if !self.has_ended()? {
                 return Err(io::ErrorKind::TimedOut.into());
@@ -125,6 +124,12 @@ impl PageProcess {
         // SAFETY: `process` is open and `code` is a valid place for the answer.
         check(unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) })?;
         Ok(code)
+    }
+
+    /// Ends the process without asking it.
+    pub fn end(&self) -> io::Result<()> {
+        // SAFETY: `job` is open.
+        check(unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) })
     }
 
     /// Waits a while for the process to end. Returns whether it did.

@@ -56,6 +56,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - Servo asks for `/favicon.ico` if a page names no icon. The browser cancels that for the empty page in place of a blocked one, because the site would learn from it that someone wanted to go there.
   - An icon can be an SVG. Servo waits for the drawing of one, but nothing tells it when it is done, so a website such as GitHub had no icon. `image_cache.rs` now draws a picture of that size at once.
   - The gate refuses a request in the name of a tab that the page process has no part in. Otherwise a hacked page could show a file or an error in another tab.
+  - The browser knows how many requests of a tab have no whole answer yet, and when the last answer was complete. An agent waits for that before it looks at the page. Servo only tells when a request begins. The window isn't woken for this, because it matters only while an agent is at work.
   - The rules can give a blocked request something empty to stand in for it, such as a script that does nothing. The network answers with that (`request_interceptor.rs`). Otherwise many pages wait for the script or show a wall.
 - **Files that someone asks for:** "Save link", "Save image" and a link with the `download` attribute need no patch. The browser sends the request itself, in the name of the tab, and remembers its number. The gate then turns the answer into a file, also if a tab could show it. This is `errand.rs` in `crates/gate`. A script that runs before the ones of the page, `crates/engine/src/helper.js`, tells the browser about links with that attribute.
 - **Not there yet:** going on after a broken connection.
@@ -64,10 +65,13 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 5. Page processes start in a container
 
-- **Where:** two places in `third_party/servo-constellation` (`sandboxing.rs` and `process_manager.rs`), marked "Hedgewren patch 5". The container itself is `crates/sandbox/src/windows.rs`.
+- **Where:** `third_party/servo-constellation` (`sandboxing.rs`, `process_manager.rs` and `constellation.rs`), marked "Hedgewren patch 5". The container itself is `crates/sandbox/src/windows.rs`.
 - **Why:** on Windows, Servo starts page processes with all the rights of the person.
 - **What changed:** Servo asks our crate to start the process. If a page process ends before it has said hello, that tab fails and not the whole browser. If one doesn't end when it should, it is ended after five seconds.
-- **Delete it when:** Servo lets its host start page processes.
+- **Pages whose script never ends:** Servo asks a page to close and waits for its answer. A script such as `for (;;);` never lets the page answer, so its process stayed for as long as the browser was open, and kept a processor busy. Now the browser ends the process if every page in it had to close and didn't for five seconds. A process that still has an open page goes on, because that page would be gone too. What the page stored is safe, because that is in the browser process.
+- **Not there yet:** such a page goes on if it isn't closed but left behind, so that one can go back to it.
+- **Tests:** `a_closed_page_whose_script_never_ends_goes_away` in `crates/shell/tests/agent.rs`, and the ones in `crates/sandbox/tests`.
+- **Delete it when:** Servo lets its host start page processes, and ends the ones that don't answer.
 
 ## 6. Safe pipes
 

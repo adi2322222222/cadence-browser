@@ -6,7 +6,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Instant;
 
 use hedgewren_core::{Unwanted, Url};
 use net_traits::NetworkError;
@@ -60,6 +62,49 @@ struct Tab {
     shown: Option<Url>,
     /// The page that it is at or on its way to.
     page: Page,
+    /// The requests that have no whole answer yet, by their number, and since when.
+    underway: Vec<(u64, Instant)>,
+    /// When the last answer was complete.
+    answered: Option<Instant>,
+}
+
+/// What a tab waits for from the network.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Traffic {
+    /// When the latest request began that has no whole answer yet.
+    pub waits_since: Option<Instant>,
+    /// When the last answer was complete.
+    pub answered: Option<Instant>,
+}
+
+/// A request that is on its way, until this is dropped.
+pub struct Underway {
+    tab: WebViewId,
+    number: u64,
+}
+
+/// Notes that the network begins to work on a request, so that the browser can tell when a page has
+/// everything it asked for. There is nothing for a request that never leaves this computer.
+pub fn underway(request: &Request) -> Option<Underway> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let tab = request.target_webview_id?;
+    if !matches!(request.current_url().scheme(), "http" | "https" | "ws" | "wss") {
+        return None;
+    }
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    BROWSER.get()?.tabs().get_mut(&tab)?.underway.push((number, Instant::now()));
+    Some(Underway { tab, number })
+}
+
+impl Drop for Underway {
+    fn drop(&mut self) {
+        let Some(browser) = BROWSER.get() else { return };
+        // The tab may be closed by now.
+        if let Some(tab) = browser.tabs().get_mut(&self.tab) {
+            tab.underway.retain(|(number, _)| *number != self.number);
+            tab.answered = Some(Instant::now());
+        }
+    }
 }
 
 /// The page that a tab is at or on its way to.
@@ -113,6 +158,14 @@ impl Mailbox {
     /// The tab shows this page now.
     pub fn shows(&self, address: Url) {
         self.change(|tab| tab.shown = Some(address));
+    }
+
+    pub fn traffic(&self) -> Traffic {
+        self.change(|tab| Traffic {
+            waits_since: tab.underway.iter().map(|(_, since)| *since).max(),
+            answered: tab.answered,
+        })
+        .unwrap_or_default()
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut Tab) -> T) -> Option<T> {
