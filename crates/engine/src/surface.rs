@@ -20,7 +20,11 @@ pub type SurfaceError = Box<dyn std::error::Error>;
 
 /// Something pages can draw on.
 #[derive(Clone)]
-pub struct Surface(pub(crate) Rc<dyn RenderingContext>);
+pub struct Surface {
+    pub(crate) context: Rc<dyn RenderingContext>,
+    /// The window whose graphics card draws this, if any.
+    window: Option<Rc<WindowRenderingContext>>,
+}
 
 impl Surface {
     /// Draws in memory, without a window or a graphics card.
@@ -28,7 +32,22 @@ impl Surface {
         let context = SoftwareRenderingContext::new_with_refresh_driver(size, Pace::new())
             .map_err(|error| format!("can't draw in memory: {error:?}"))?;
         context.make_current().map_err(|error| format!("can't draw in memory: {error:?}"))?;
-        Ok(Self(Rc::new(context)))
+        Ok(Self { context: Rc::new(context), window: None })
+    }
+
+    /// Makes another place to draw, as big as this one, that no window shows. A page that has
+    /// its own can be drawn while nobody sees it.
+    pub fn another(&self) -> Result<Self, SurfaceError> {
+        let size = self.context.size();
+        match &self.window {
+            Some(window) => Ok(Self::beside(window, size)),
+            None => Self::offscreen(size),
+        }
+    }
+
+    fn beside(window: &Rc<WindowRenderingContext>, size: PhysicalSize<u32>) -> Self {
+        let context = Rc::new(window.offscreen_context(size));
+        Self { context, window: Some(window.clone()) }
     }
 }
 
@@ -86,7 +105,13 @@ impl WindowSurface {
 
     /// The part that pages draw on.
     pub fn pages(&self) -> Surface {
-        Surface(self.pages.clone())
+        Surface { context: self.pages.clone(), window: Some(self.window.clone()) }
+    }
+
+    /// A place of this size for a page that isn't in the window.
+    pub fn aside(&self, size: PhysicalSize<u32>) -> Surface {
+        self.activate();
+        Surface::beside(&self.window, size)
     }
 
     pub fn gl(&self) -> Arc<glow::Context> {

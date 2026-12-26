@@ -57,7 +57,7 @@ use webrender_api::{FontInstanceKey, FontKey, ImageKey};
 use webxr::WebXrRegistry;
 
 use crate::InitialPaintState;
-use crate::painter::Painter;
+use crate::painter::{Painter, Shared};
 use crate::webview_renderer::UnknownWebView;
 
 /// An option to control what kind of WebRender debugging is enabled while Servo is running.
@@ -123,6 +123,9 @@ pub struct Paint {
     /// All of the [`Painters`] for this [`Paint`]. Each [`Painter`] handles painting to
     /// a single [`RenderingContext`].
     painters: Vec<Rc<RefCell<Painter>>>,
+
+    /// Hedgewren patch 15: what all painters use together.
+    pub(crate) shared: Shared,
 
     /// A [`PaintProxy`] which can be used to allow other parts of Servo to communicate
     /// with this [`Paint`].
@@ -235,6 +238,7 @@ impl Paint {
         };
         Rc::new(RefCell::new(Paint {
             painters: Default::default(),
+            shared: Shared::new(),
             paint_proxy: state.paint_proxy,
             event_loop_waker: state.event_loop_waker,
             shutdown_state: state.shutdown_state,

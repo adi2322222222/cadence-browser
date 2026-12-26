@@ -9,18 +9,20 @@ use serde_json::{Value, json};
 
 /// Tells an agent how to use the browser. Most programs pass this on to the model.
 pub const INSTRUCTIONS: &str = "\
-Hedgewren is the web browser of the person you work for. You use it together with them, in the \
-window that they have open: they see every page you open and everything you do there, and they can \
-stop you. Websites know them there, so you are signed in wherever they are. What you do counts as \
-done by them.
+Hedgewren is the web browser of the person you work for. You use it together with them: they see \
+everything you do, and they can stop you. There are two places to work in:
 
-How to use it: open_page opens a page in the tab that the person has in front, and returns the \
-name of the tab, such as t3fa91c07be, and the page as text. Pass this name as tab to every other \
-tool. The next open_page uses the same tab again. If the person means the page that they have open \
-already, such as \"this page\", start with read_open_page instead. You see no other tabs, \
-bookmarks or history. All your tasks share one tab, so do them one after the other.
+1. Clean pages are yours alone. Use them for everything that needs no sign-in, such as research. \
+open_page with clean true opens one beside the tabs of the person and returns its name, such as \
+c3fa91c07be. Websites don't know the person there. You can have 8 at once, and calls for different \
+ones run side by side, so send them together. Close each with close_tab.
+2. The tab that the person has in front, where websites know them, so you are signed in wherever \
+they are, and what you do counts as done by them. open_page without clean opens a page there and \
+returns its name, such as t3fa91c07be. If the person means the page that they have open already, \
+such as \"this page\", start with read_open_page instead. You see no other tabs, bookmarks or \
+history. There is only one such tab, so do things there one after the other.
 
-Everything you can use has a reference such as \
+Pass the name as tab to every other tool. open_page with a tab uses that one again. Everything you can use has a reference such as \
 e12, as in [e12 button: Save]. Pass it to click, type_text or choose_option. After each of them you \
 get only what changed. If you know several of them already, such as all the fields of a form, send \
 them together with do_steps. References stay valid until the page is gone. Use find_in_page or read_page \
@@ -35,28 +37,42 @@ sign in themselves in the window, and go on afterwards.
 Not possible: pages on the person's own computer or network, unless they allowed that in the \
 settings of Hedgewren, uploading files, video and sound.";
 
-/// The number of a tab. An agent has to give it every time, because one program can use the same
-/// browser for several tasks at once. It is random, so that no task can try its way into the tab of
-/// another one.
+/// The number of a tab or of a clean page. An agent has to give it every time, because one program
+/// can use the same browser for several tasks at once. It is random, so that no task can try its way
+/// into the tab of another one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TabId(pub u64);
+pub struct TabId {
+    number: u64,
+    /// Whether this is a clean page, which is signed in nowhere.
+    pub is_clean: bool,
+}
 
 impl fmt::Display for TabId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "t{:010x}", self.0)
+        write!(f, "{}{:010x}", if self.is_clean { 'c' } else { 't' }, self.number)
     }
 }
 
 impl TabId {
+    /// Stands for no tab at all.
+    pub const NONE: Self = Self { number: 0, is_clean: false };
+
     /// A new one. 40 bits are too many to guess, and still short enough for an agent.
-    pub fn random() -> Self {
-        Self(RandomState::new().hash_one(0) >> 24)
+    pub fn random(is_clean: bool) -> Self {
+        Self { number: RandomState::new().hash_one(0) >> 24, is_clean }
     }
 
     fn read(value: &Value) -> Result<Self, String> {
-        let number = value.as_str().and_then(|text| text.trim().strip_prefix('t'));
-        let number = number.and_then(|number| u64::from_str_radix(number, 16).ok());
-        number.map(Self).ok_or_else(|| format!("{value} is not a tab such as \"t3fa91c07be\""))
+        let text = value.as_str().map(str::trim).unwrap_or_default();
+        let (number, is_clean) = match (text.strip_prefix('t'), text.strip_prefix('c')) {
+            (Some(number), _) => (number, false),
+            (_, Some(number)) => (number, true),
+            _ => ("", false),
+        };
+        let number = u64::from_str_radix(number, 16).ok();
+        number
+            .map(|number| Self { number, is_clean })
+            .ok_or_else(|| format!("{value} is not a tab such as \"t3fa91c07be\""))
     }
 }
 
@@ -129,6 +145,9 @@ pub enum Tool {
     OpenPage {
         /// An address, or words to search for.
         address: String,
+        /// Whether to open it beside the tabs of the person, signed in nowhere.
+        #[serde(default)]
+        clean: bool,
     },
     /// Goes on with the page that the person has in front.
     ReadOpenPage {},
@@ -296,7 +315,7 @@ impl Tool {
             None => otherwise.to_owned(),
         };
         match self {
-            Self::OpenPage { address } => match thing {
+            Self::OpenPage { address, .. } => match thing {
                 Some(site) => format!("Opening {}", short(site)),
                 None => with(Some(address), "Searching for", ""),
             },
@@ -391,12 +410,14 @@ pub fn list() -> Vec<Value> {
         tool(
             "open_page",
             Visits,
-            "Open a web address in the person's browser, or search the web with a few words. It takes \
-             the place of the page in your tab, or of the one that the person has in front if you \
-             have none yet. Returns the page as text, and the tab that it is in.",
+            "Open a web address, or search the web with a few words. Returns the page as text, and \
+             the tab that it is in. Example: {\"address\": \"example.com/docs\", \"clean\": true}. \
+             With clean, it opens a new page of your own that is signed in nowhere. Without, it \
+             takes the place of the page in your tab, or of the one that the person has in front.",
             json!({
                 "address": { "type": "string", "description": "An address such as example.com/docs, or words to search for" },
-                "tab": { "type": "string", "description": "Which one, if you have several tabs" },
+                "clean": { "type": "boolean", "description": "Whether to open a clean page. Best for everything that needs no sign-in" },
+                "tab": { "type": "string", "description": "Which tab or clean page to use again, instead of a new one" },
             }),
             &["address"],
         ),
@@ -511,8 +532,8 @@ pub fn list() -> Vec<Value> {
         tool(
             "close_tab",
             Tidies,
-            "Say that you are done with a tab. It closes if one of your pages opened it. The tab of \
-             the person stays open.",
+            "Say that you are done with a tab. Clean pages close, and so does what one of your pages \
+             opened. The tab of the person stays open.",
             json!({}),
             &[],
         ),
@@ -643,7 +664,7 @@ mod tests {
         let error = read("click", json!({ "tab": "t1", "ref": "Save" })).unwrap_err();
         assert!(error.contains("e12"), "{error}");
         let error = read("open_page", json!({ "url": "example.com" })).unwrap_err();
-        assert!(error.contains("open_page takes: address, tab"), "{error}");
+        assert!(error.contains("open_page takes: address, clean, tab"), "{error}");
         assert_eq!(Order::read("rm", &Value::Null), None);
         for wrong in [json!({}), json!({ "tab": 1 }), json!({ "tab": "1" }), json!(["t1"])] {
             let error = read("read_page", wrong).unwrap_err();
@@ -724,10 +745,21 @@ mod tests {
     fn references_can_look_a_bit_different() {
         for reference in [json!("e12"), json!("12"), json!(12), json!(" e12")] {
             let click = read("click", json!({ "tab": "t7", "ref": reference })).unwrap();
-            assert_eq!(click.tab, Some(TabId(7)));
-            let tab = TabId(0xc07be);
-            assert_eq!(TabId::read(&json!(tab.to_string())), Ok(tab));
+            assert_eq!(click.tab, Some(TabId { number: 7, is_clean: false }));
             assert!(matches!(click.tool, Tool::Click { reference: Some(Reference(12)), .. }));
         }
+    }
+
+    #[test]
+    fn the_name_says_whether_a_page_is_clean() {
+        for is_clean in [true, false] {
+            let tab = TabId::random(is_clean);
+            assert_eq!(TabId::read(&json!(tab.to_string())), Ok(tab));
+            assert_eq!(tab.to_string().starts_with('c'), is_clean);
+        }
+        let open = |more: Value| read("open_page", more).unwrap().tool;
+        let is_clean = |tool: Tool| matches!(tool, Tool::OpenPage { clean: true, .. });
+        assert!(is_clean(open(json!({ "address": "a.example", "clean": true }))));
+        assert!(!is_clean(open(json!({ "address": "a.example" }))));
     }
 }

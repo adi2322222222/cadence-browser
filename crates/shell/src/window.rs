@@ -20,6 +20,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Theme, Window, WindowId};
 
+use crate::aside::Aside;
 use crate::canvas::Canvas;
 use crate::chrome::{Action, Chrome, Sources, Zoom, wants_pointer};
 use crate::dialogs::{Dialogs, Purpose};
@@ -85,7 +86,8 @@ struct App {
 /// the window they draw on.
 pub struct Browser {
     pub tabs: Tabs<Tab>,
-    engine: Engine,
+    pub aside: Aside,
+    pub engine: Engine,
     /// What the network asks about every request.
     shield: Arc<Shield>,
     /// The way to the internet, as the engine knows it.
@@ -95,7 +97,7 @@ pub struct Browser {
     /// Whether the title bar is light or dark.
     light: Light,
     ui: Canvas,
-    surface: WindowSurface,
+    pub surface: WindowSurface,
     pub window: Window,
     /// The title that the window has now. Changing it is work for the whole desktop.
     title: String,
@@ -115,7 +117,7 @@ pub struct Browser {
     pub memory: Memory,
     keeper: Keeper,
     updates: Updates,
-    tidy: Tidy,
+    pub tidy: Tidy,
     pub guests: Guests,
     /// Whether the window closes as soon as possible.
     closes: bool,
@@ -204,6 +206,7 @@ impl Browser {
         window.set_visible(true);
         let mut browser = Self {
             tabs: Tabs::new(Tab::default()),
+            aside: Aside::default(),
             engine,
             shield: shield.clone(),
             route: Route::default(),
@@ -297,9 +300,10 @@ impl Browser {
     }
 
     /// Notes which websites are in a tab, because the files of the others go after a while.
-    fn note_sites(&mut self) {
+    pub fn note_sites(&mut self) {
         let pages = self.tabs.iter().filter(|tab| tab.page.is_some());
-        let sites = pages.filter_map(|tab| site_name(&tab.address()?));
+        let addresses = pages.filter_map(Tab::address).chain(self.aside.addresses());
+        let sites = addresses.filter_map(|address| site_name(&address));
         self.tidy.look_at(sites, Instant::now());
     }
 
@@ -753,6 +757,7 @@ impl Browser {
             Action::AgentAllow => self.answer_agent(true),
             Action::AgentRefuse => self.answer_agent(false),
             Action::AgentStop => self.stop_agent(),
+            Action::CloseCleanPages => self.close_aside(|_| true),
             Action::GoToAgent => self.go_to_agent(),
             Action::Update => {
                 self.starts_again = true;
@@ -1021,6 +1026,7 @@ impl Browser {
             self.closes = !self.downloads.has_failures();
         }
         self.take_page_events();
+        self.take_aside_events();
         self.rouse();
     }
 
@@ -1272,7 +1278,7 @@ impl Browser {
             downloads: &self.downloads,
             updates: &self.updates,
             keeper: &self.keeper,
-            sight: self.guests.sight(self.tabs.front()),
+            sight: self.guests.sight(self.tabs.front(), self.aside.prints()),
             copy_page: &|| self.surface.copy_page(),
         };
         self.ui.run(&self.window, |root| {
@@ -1759,7 +1765,8 @@ impl ApplicationHandler<Signal> for App {
             event_loop.exit();
             return;
         }
-        let next = browser.next().into_iter().chain(browser.next_tidying()).min();
+        let aside = browser.look_after_aside();
+        let next = browser.next().into_iter().chain(browser.next_tidying()).chain(aside).min();
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 

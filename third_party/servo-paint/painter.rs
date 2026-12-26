@@ -162,6 +162,39 @@ impl Drop for Painter {
     }
 }
 
+/// Hedgewren patch 15: what all painters use together, so that another one costs less.
+pub(crate) struct Shared {
+    /// The programs for the graphics card. Translating them takes long, above all on Windows, so
+    /// only the first painter that needs one does it.
+    programs: Rc<webrender::ProgramCache>,
+    /// The threads that draw letters.
+    workers: Arc<rayon::ThreadPool>,
+}
+
+impl Shared {
+    pub(crate) fn new() -> Self {
+        let worker_threads = std::thread::available_parallelism()
+            .map(|i| i.get())
+            .unwrap_or(pref!(thread_pool_fallback_workers) as usize)
+            .min(pref!(thread_pool_webrender_workers_max).max(1) as usize);
+        let workers = rayon::ThreadPoolBuilder::new()
+            .num_threads(worker_threads)
+            .thread_name(|idx| format!("WRWorker#{}", idx))
+            .start_handler(|_| {
+                servo_base::threadboost::boost_thread(
+                    ThreadPriority::Elevated,
+                    BoostAffinity::Boost,
+                )
+            })
+            .build()
+            .expect("Unable to initialize WebRender worker pool.");
+        Self {
+            programs: webrender::ProgramCache::new(None),
+            workers: Arc::new(workers),
+        }
+    }
+}
+
 impl Painter {
     pub(crate) fn new(rendering_context: Rc<dyn RenderingContext>, paint: &Paint) -> Self {
         let webrender_gl = rendering_context.gleam_gl_api();
@@ -222,23 +255,20 @@ impl Painter {
         } else {
             UploadMethod::PixelBuffer(ONE_TIME_USAGE_HINT)
         };
-        let worker_threads = std::thread::available_parallelism()
-            .map(|i| i.get())
-            .unwrap_or(pref!(thread_pool_fallback_workers) as usize)
-            .min(pref!(thread_pool_webrender_workers_max).max(1) as usize);
-        let workers = Some(Arc::new(
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(worker_threads)
-                .thread_name(|idx| format!("WRWorker#{}", idx))
-                .start_handler(|_| {
-                    servo_base::threadboost::boost_thread(
-                        ThreadPriority::Elevated,
-                        BoostAffinity::Boost,
-                    )
-                })
-                .build()
-                .expect("Unable to initialize WebRender worker pool."),
-        ));
+        // Hedgewren patch 15: a clean page of an agent has a painter for itself, and there can be
+        // eight of them. Smaller sheets are enough for one page, and most clean pages show text.
+        // Whatever doesn't fit gets a sheet of its own.
+        let is_clean = hedgewren_gate::is_opening_clean();
+        let texture_cache_config = if is_clean {
+            webrender::TextureCacheConfig {
+                color8_linear_texture_size: 1024,
+                color8_glyph_texture_size: 1024,
+                alpha8_glyph_texture_size: 1024,
+                ..webrender::TextureCacheConfig::DEFAULT
+            }
+        } else {
+            webrender::TextureCacheConfig::DEFAULT
+        };
 
         let painter_id = PainterId::next();
         let (mut webrender_renderer, webrender_api_sender) = webrender::create_webrender_instance(
@@ -258,12 +288,16 @@ impl Painter {
                     ShaderPrecacheFlags::empty()
                 },
                 enable_aa: pref!(gfx_text_antialiasing_enabled),
-                enable_subpixel_aa: pref!(gfx_subpixel_text_antialiasing_enabled),
+                enable_subpixel_aa: !is_clean &&
+                    pref!(gfx_subpixel_text_antialiasing_enabled),
+                texture_cache_config,
+                max_shared_surface_size: if is_clean { 1024 } else { 2048 },
+                cached_programs: Some(paint.shared.programs.clone()),
                 allow_texture_swizzling: pref!(gfx_texture_swizzling_enabled),
                 enable_dithering: true,
                 clear_color,
                 upload_method,
-                workers,
+                workers: Some(paint.shared.workers.clone()),
                 size_of_op: Some(servo_allocator::usable_size),
                 // This ensures that we can use the `PainterId` as the `IdNamespace`, which allows mapping
                 // from `FontKey`, `FontInstanceKey`, and `ImageKey` back to `PainterId`.

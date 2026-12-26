@@ -140,7 +140,7 @@ impl Page {
         let _ = listener.news.set(Mailbox::new(view.id()));
         Self {
             view,
-            surface: surface.0.clone(),
+            surface: surface.context.clone(),
             listener,
             finder: Finder::default(),
             is_outdated: Cell::new(true),
@@ -284,6 +284,27 @@ impl Page {
         true
     }
 
+    /// How bright the last picture of the page is in each of `columns` by `rows` parts, row by row,
+    /// from 0 to 1. The page has to have a surface of its own.
+    pub fn brightness(&self, columns: usize, rows: usize) -> Option<Vec<f32>> {
+        self.surface.make_current().ok()?;
+        let size = self.surface.size2d().to_i32();
+        let picture = self.surface.read_to_image(DeviceIntRect::from_size(size))?;
+        let (width, height) = (picture.width() as usize, picture.height() as usize);
+        let mut sums = vec![(0, 0); columns * rows];
+        for (y, line) in picture.as_raw().chunks_exact(width * 4).enumerate() {
+            let row = y * rows / height * columns;
+            for (x, pixel) in line.as_chunks::<4>().0.iter().enumerate() {
+                let (sum, count) = &mut sums[row + x * columns / width];
+                // The eye sees green best and blue least.
+                *sum += 3 * u32::from(pixel[0]) + 6 * u32::from(pixel[1]) + u32::from(pixel[2]);
+                *count += 1;
+            }
+        }
+        let bright = |(sum, count): (u32, u32)| sum as f32 / (count.max(1) * 10 * 255) as f32;
+        Some(sums.into_iter().map(bright).collect())
+    }
+
     pub fn size(&self) -> PhysicalSize<u32> {
         let size = self.view.size();
         PhysicalSize::new(size.width as u32, size.height as u32)
@@ -412,6 +433,11 @@ impl Page {
         hedgewren_gate::close_home(self.view.id(), closes);
     }
 
+    /// Whether this page is signed in nowhere. See [`Engine::open_clean`](crate::Engine::open_clean).
+    pub fn is_clean(&self) -> bool {
+        hedgewren_gate::is_clean(self.view.id())
+    }
+
     pub(crate) fn view(&self) -> &WebView {
         &self.view
     }
@@ -451,6 +477,21 @@ impl Page {
             Ime::Disabled => {}
         }
     }
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        hedgewren_gate::close_clean(self.view.id());
+    }
+}
+
+/// Makes the page that `open` opens a clean one, before it can ask for anything.
+pub(crate) fn clean(may_go_home: bool, open: impl FnOnce() -> Page) -> Page {
+    hedgewren_gate::open_clean(|| {
+        let page = open();
+        page.close_home(!may_go_home);
+        (page.view.id(), page)
+    })
 }
 
 fn is_paste(event: &KeyEvent, modifiers: ModifiersState) -> bool {
@@ -618,11 +659,22 @@ impl WebViewDelegate for Listener {
         if !may_open {
             return;
         }
-        let mut builder = request.builder(self.surface.0.clone());
-        if let Some(additions) = view.user_content_manager() {
-            builder = builder.user_content_manager(additions);
-        }
-        let page = Page::build(builder, &self.surface, self.scale.get(), self.rules.clone());
+        let is_clean = hedgewren_gate::is_clean(view.id());
+        // Nobody sees a clean page, so each one draws in a place of its own.
+        let surface = if is_clean { self.surface.another() } else { Ok(self.surface.clone()) };
+        let surface = match surface {
+            Ok(surface) => surface,
+            Err(error) => return log::error!("can't open another page: {error}"),
+        };
+        let open = || {
+            let mut builder = request.builder(surface.context.clone());
+            if let Some(additions) = view.user_content_manager() {
+                builder = builder.user_content_manager(additions);
+            }
+            Page::build(builder, &surface, self.scale.get(), self.rules.clone())
+        };
+        let may_go_home = !hedgewren_gate::is_home_closed(view.id());
+        let page = if is_clean { clean(may_go_home, open) } else { open() };
         self.push(PageEvent::Opened(page));
     }
 

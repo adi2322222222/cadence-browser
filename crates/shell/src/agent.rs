@@ -4,14 +4,16 @@
 //! ready, and words the answers. Everything that touches the window or a page goes through
 //! `guest.rs`. The protections for websites hold here too, because the agent uses the same pages as
 //! the person.
+//!
+//! Every clean page has a thread of its own, so an agent can do something in several at once.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::channel;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -25,7 +27,8 @@ use hedgewren_engine::{Failure, Later, NoAnswer, Page, leads_home};
 use hedgewren_sandbox::Connection;
 use serde_json::Value;
 
-use crate::guest::{Entry, Gone, Handle, Look, NoPage, State};
+use crate::aside::MOST_PAGES;
+use crate::guest::{Entry, Gone, Handle, Look, NoPage, Opening, Seat, State};
 use crate::mode;
 use crate::rights::Rights;
 use crate::window::Browser;
@@ -94,27 +97,116 @@ pub fn serve(number: u64, connection: Connection, window: Handle) {
         let line = line.clone();
         move || line.listen(&mut input, |call| drop(sender.send(call)))
     });
-    let mut session = Session {
+    let agent = Agent {
         number,
         program,
         window,
         line,
-        call: None,
-        tabs: HashMap::new(),
-        tab: TabId(0),
-        acted: Instant::now(),
-        patient_until: Instant::now(),
-        typed: None,
-        next: 1,
-        has_worked: false,
         settings: mode::folder(),
-        rights: Rights::default(),
-        looked: Instant::now(),
+        next: AtomicU32::new(1),
+        has_worked: AtomicBool::new(false),
+        desks: Mutex::default(),
     };
-    for call in calls {
-        session.serve(call);
+    let agent = Arc::new(agent);
+    agent.work(calls);
+    agent.window.ask(move |browser| browser.forget(number));
+}
+
+/// What all threads of an agent share.
+struct Agent {
+    number: u64,
+    program: String,
+    window: Handle,
+    line: Arc<Line>,
+    /// The folder where the person's choice is.
+    settings: PathBuf,
+    /// The number of the next new element, in whatever page. So a reference to something in a page
+    /// that is gone never means something else in the next page.
+    next: AtomicU32,
+    /// Whether the person ever let it in.
+    has_worked: AtomicBool,
+    desks: Mutex<Desks>,
+}
+
+/// The threads for clean pages.
+#[derive(Default)]
+struct Desks {
+    /// How to reach each of them.
+    calls: HashMap<u32, Sender<Call>>,
+    /// Which one has which page.
+    pages: HashMap<TabId, u32>,
+    count: u32,
+}
+
+impl Agent {
+    /// Passes every call on to the thread that has the page, until there are no more.
+    fn work(self: &Arc<Self>, calls: Receiver<Call>) {
+        let (main, own) = channel();
+        let mut threads = vec![self.start(None, own)];
+        for call in calls {
+            let Some(call) = self.pass_aside(call, &mut threads) else { continue };
+            if main.send(call).is_err() {
+                break;
+            }
+        }
+        drop(main);
+        self.desks().calls.clear();
+        for thread in threads {
+            let _ = thread.join();
+        }
     }
-    session.window.ask(move |browser| browser.forget(number));
+
+    /// Passes a call on that is about a clean page. Returns it if it isn't, or if nobody has such a
+    /// page. The person's tabs then say that there is none.
+    fn pass_aside(self: &Arc<Self>, call: Call, threads: &mut Vec<JoinHandle<()>>) -> Option<Call> {
+        let mut desks = self.desks();
+        let desk = match &call.order {
+            Ok(Order { tab: Some(tab), .. }) => desks.pages.get(tab).copied(),
+            Ok(Order { tab: None, tool: Tool::OpenPage { clean: true, .. } }) => {
+                desks.count += 1;
+                let desk = desks.count;
+                let (sender, own) = channel();
+                desks.calls.insert(desk, sender);
+                threads.retain(|thread| !thread.is_finished());
+                threads.push(self.start(Some(desk), own));
+                Some(desk)
+            }
+            _ => None,
+        };
+        match desk.and_then(|desk| desks.calls.get(&desk)) {
+            Some(sender) => sender.send(call).err().map(|back| back.0),
+            None => Some(call),
+        }
+    }
+
+    /// Starts a thread that does one call after the other.
+    fn start(self: &Arc<Self>, desk: Option<u32>, calls: Receiver<Call>) -> JoinHandle<()> {
+        let mut session = Session::new(self.clone(), desk);
+        thread::spawn(move || {
+            for call in &calls {
+                session.serve(call);
+                if !session.is_needed() {
+                    break;
+                }
+            }
+            // Nobody finds this thread from now on, but a call may have come in the meantime.
+            if let Some(desk) = desk {
+                session.agent.desks().leave(desk);
+                calls.try_iter().for_each(|call| session.serve(call));
+            }
+        })
+    }
+
+    fn desks(&self) -> MutexGuard<'_, Desks> {
+        self.desks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Desks {
+    fn leave(&mut self, desk: u32) {
+        self.calls.remove(&desk);
+        self.pages.retain(|_, other| *other != desk);
+    }
 }
 
 /// The connection to the program of the agent.
@@ -173,11 +265,10 @@ impl Line {
     }
 }
 
+/// Works in one place, which is the person's tabs or a clean page with everything that it opened.
 struct Session {
-    number: u64,
-    program: String,
-    window: Handle,
-    line: Arc<Line>,
+    agent: Arc<Agent>,
+    seat: Seat,
     /// The number of the call that it works on.
     call: Option<String>,
     /// What the agent knows about its tabs.
@@ -190,13 +281,6 @@ struct Session {
     patient_until: Instant,
     /// The field that it typed into, if that was the last thing it did.
     typed: Option<Reference>,
-    /// The number of the next new element, in whatever page. So a reference to something in a page
-    /// that is gone never means something else in the next page.
-    next: u32,
-    /// Whether the person ever let it in.
-    has_worked: bool,
-    /// The folder where the person's choice is.
-    settings: PathBuf,
     rights: Rights,
     /// When it last looked at that choice.
     looked: Instant,
@@ -238,21 +322,34 @@ impl From<&str> for Stop {
     }
 }
 
-impl From<Gone> for Stop {
-    fn from(gone: Gone) -> Self {
-        match gone {
-            Gone::Stopped => STOPPED.into(),
-            Gone::Closed => LOST.into(),
-        }
-    }
-}
-
 type Done<T = Answer> = Result<T, Stop>;
 
 impl Session {
+    fn new(agent: Arc<Agent>, desk: Option<u32>) -> Self {
+        Self {
+            seat: Seat { session: agent.number, desk },
+            agent,
+            call: None,
+            tabs: HashMap::new(),
+            tab: TabId::NONE,
+            acted: Instant::now(),
+            patient_until: Instant::now(),
+            typed: None,
+            rights: Rights::default(),
+            looked: Instant::now(),
+        }
+    }
+
+    /// Whether there can be another call for this place.
+    fn is_needed(&self) -> bool {
+        let seat = self.seat;
+        seat.desk.is_none()
+            || self.agent.window.ask(move |browser| browser.agent_has_pages(seat)) == Some(true)
+    }
+
     fn serve(&mut self, call: Call) {
         let id = call.id.to_string();
-        if !self.line.is_wanted(&id) {
+        if !self.agent.line.is_wanted(&id) {
             return;
         }
         self.call = Some(id.clone());
@@ -264,31 +361,45 @@ impl Session {
             Err(Stop::Look) => self.describe(None),
             result => result,
         };
-        let number = self.number;
-        self.window.ask(move |browser| browser.agent_ends(number));
+        let seat = self.seat;
+        self.agent.window.ask(move |browser| browser.agent_ends(seat));
         self.call = None;
         let answer = match result {
             Ok(answer) => answer,
             Err(Stop::Because(text)) => Answer { text, picture: None, failed: true },
             Err(Stop::Look | Stop::Unwanted) => return,
         };
-        if self.line.stop_waiting(&id) {
-            self.line.send(&hedgewren_agent::answer(&call, answer));
+        if self.agent.line.stop_waiting(&id) {
+            self.agent.line.send(&hedgewren_agent::answer(&call, answer));
         }
     }
 
     /// Runs this in the window.
     fn ask<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&mut Browser, u64) -> T + Send + 'static,
+        job: impl FnOnce(&mut Browser, Seat) -> T + Send + 'static,
     ) -> Done<T> {
-        let number = self.number;
-        self.window.ask(move |browser| job(browser, number)).ok_or(Stop::Unwanted)
+        let seat = self.seat;
+        self.agent.window.ask(move |browser| job(browser, seat)).ok_or(Stop::Unwanted)
+    }
+
+    /// The same for something that only works with a tab or a clean page.
+    fn ask_there<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut Browser, Seat) -> Result<T, Gone> + Send + 'static,
+    ) -> Done<T> {
+        let is_clean = self.seat.desk.is_some();
+        self.ask(job)?.map_err(|gone| match gone {
+            Gone::Stopped if is_clean => STOPPED_ASIDE.into(),
+            Gone::Stopped => STOPPED.into(),
+            Gone::Closed if is_clean => LOST_ASIDE.into(),
+            Gone::Closed => LOST.into(),
+        })
     }
 
     /// Runs this with the page of the agent.
     fn page<T: Send + 'static>(&self, job: impl FnOnce(&Page) -> T + Send + 'static) -> Done<T> {
-        Ok(self.ask(move |browser, number| browser.with_agent_page(number, job))??)
+        self.ask_there(move |browser, seat| browser.with_agent_page(seat, job))
     }
 
     /// The same for what only works in front of the person: `pointer` goes there, if there is one.
@@ -297,13 +408,22 @@ impl Session {
         pointer: Option<(f32, f32)>,
         job: impl FnOnce(&Page) -> T + Send + 'static,
     ) -> Done<T> {
-        let done = self.ask(move |browser, number| browser.with_agent_hands(number, pointer, job));
-        done??.ok_or_else(|| ELSEWHERE.into())
+        let job = move |browser: &mut Browser, seat| browser.with_agent_hands(seat, pointer, job);
+        self.ask_there(job)?.ok_or_else(|| ELSEWHERE.into())
     }
 
     fn note(&self, note: impl Into<String>) -> Done<()> {
         let note = note.into();
-        self.ask(move |browser, number| browser.agent_notes(number, note))
+        self.ask(move |browser, seat| browser.agent_notes(seat, note))
+    }
+
+    /// Goes on in this tab, because a page can open another one.
+    fn go_to_tab(&mut self, tab: TabId) {
+        if std::mem::replace(&mut self.tab, tab) != tab
+            && let Some(desk) = self.seat.desk
+        {
+            self.agent.desks().pages.insert(tab, desk);
+        }
     }
 
     fn known(&mut self) -> &mut Known {
@@ -313,14 +433,14 @@ impl Session {
     /// Finds out what agents may do now, and stops this one if that is nothing.
     fn look_at_rights(&mut self) -> Done<()> {
         self.looked = Instant::now();
-        let before = std::mem::replace(&mut self.rights, Rights::read(&self.settings));
+        let before = std::mem::replace(&mut self.rights, Rights::read(&self.agent.settings));
         if !self.rights.allowed {
-            self.ask(|browser, number| browser.forget(number))?;
+            self.ask(|browser, seat| browser.forget(seat.session))?;
             return Err(TURNED_OFF.into());
         }
         if before.home != self.rights.home {
             let closes = !self.rights.home;
-            self.ask(move |browser, number| browser.close_home_to(number, closes))?;
+            self.ask(move |browser, seat| browser.close_home_to(seat.session, closes))?;
         }
         Ok(())
     }
@@ -329,13 +449,15 @@ impl Session {
     fn come_in(&mut self) -> Done<()> {
         let start = Instant::now();
         loop {
-            let (program, asks) = (self.program.clone(), self.rights.asks);
-            match self.ask(move |browser, number| browser.let_in(number, &program, asks))? {
+            let (program, asks) = (self.agent.program.clone(), self.rights.asks);
+            match self.ask(move |browser, seat| browser.let_in(seat.session, &program, asks))? {
                 Entry::Open => {
-                    self.has_worked = true;
+                    self.agent.has_worked.store(true, Ordering::Relaxed);
                     return Ok(());
                 }
-                Entry::Refused if self.has_worked => return Err(STOPPED.into()),
+                Entry::Refused if self.agent.has_worked.load(Ordering::Relaxed) => {
+                    return Err(STOPPED.into());
+                }
                 Entry::Refused => return Err(REFUSED.into()),
                 Entry::Taken(other) => {
                     return Err(format!(
@@ -357,7 +479,7 @@ impl Session {
 
     fn still_wanted(&self) -> Done<()> {
         match &self.call {
-            Some(call) if !self.line.is_wanted(call) => Err(Stop::Unwanted),
+            Some(call) if !self.agent.line.is_wanted(call) => Err(Stop::Unwanted),
             _ => Ok(()),
         }
     }
@@ -368,15 +490,18 @@ impl Session {
             return Err(ONLY_READS.into());
         }
         self.come_in()?;
-        self.tab = tab.unwrap_or(self.tab);
+        self.go_to_tab(tab.unwrap_or(self.tab));
         let step = self.step(&tool)?;
         let opens_home = self.rights.home;
         // Its own tab must not take the place of the page that this is about.
         let shows = !matches!(tool, Tool::ReadOpenPage {});
-        let begins = move |browser: &mut Browser, number| {
-            browser.agent_begins(number, tab, opens_home, step, shows)
+        let begins = move |browser: &mut Browser, seat| {
+            browser.agent_begins(seat, tab, opens_home, step, shows)
         };
         if self.ask(begins)?.is_err() {
+            if tab.is_some_and(|tab| tab.is_clean) {
+                return Err(LOST_ASIDE.into());
+            }
             return Err(format!(
                 "{} is not open for you. The person may have closed it, or went on there \
                  themselves. Use open_page, or read_open_page for the page that they have open.",
@@ -384,20 +509,21 @@ impl Session {
             )
             .into());
         }
-        if let Tool::OpenPage { address } = tool {
+        if let Tool::OpenPage { address, .. } = tool {
             return self.open(&address);
         }
         if let Tool::ReadOpenPage {} = tool {
             return self.read_open_page();
         }
         if let Tool::CloseTab {} = tool {
-            let closes = self.ask(|browser, number| browser.agent_closes(number))?;
+            let closes = self.ask(|browser, seat| browser.agent_closes(seat))?;
             self.tabs.remove(&self.tab);
+            self.agent.desks().pages.remove(&self.tab);
             let what = if closes { "is closed" } else { "belongs to the person again" };
             return Ok(Answer { text: format!("{} {what}.", self.tab), ..Answer::default() });
         }
         if let Tool::AnswerMessage { accept, text } = tool {
-            if !self.ask(move |browser, number| browser.agent_answers(number, accept, text))?? {
+            if !self.ask_there(move |browser, seat| browser.agent_answers(seat, accept, text))? {
                 return Err("There is no message box.".into());
             }
             self.acts(REACTING);
@@ -517,7 +643,7 @@ impl Session {
         for (index, Step { name, tool }) in steps.into_iter().enumerate() {
             if index > 0 {
                 let words = self.step(&tool)?;
-                self.ask(move |browser, number| browser.agent_continues(number, words))?;
+                self.ask(move |browser, seat| browser.agent_continues(seat.session, words))?;
             }
             let why = match self.next_step(tool, (tab, visits), end) {
                 Ok(true) => continue,
@@ -594,7 +720,7 @@ impl Session {
         if let Tool::DoSteps { steps } = tool {
             return steps.0.first().map_or(Ok(String::new()), |first| self.step(&first.tool));
         }
-        if let Tool::OpenPage { address } = tool {
+        if let Tool::OpenPage { address, .. } = tool {
             let search = self.ask(|browser, _| browser.chosen_search())?;
             let url = parse_address(address, search).ok();
             let site = url.as_ref().and_then(Url::host_str);
@@ -610,7 +736,7 @@ impl Session {
     /// Waits until the person is done in another tab, so that the page can come to the front.
     fn come_in_sight(&mut self) -> Done<()> {
         let end = Instant::now() + PATIENCE;
-        while !self.ask(|browser, number| browser.agent_needs_sight(number))? {
+        while !self.ask(|browser, seat| browser.agent_needs_sight(seat))? {
             if Instant::now() > end {
                 return Err(BUSY.into());
             }
@@ -630,9 +756,18 @@ impl Session {
         loop {
             let url = url.clone();
             let opens =
-                move |browser: &mut Browser, number| browser.agent_opens(number, &url, is_stuck);
-            if self.ask(opens)?.is_some() {
-                break;
+                move |browser: &mut Browser, seat| browser.agent_opens(seat, &url, is_stuck);
+            match self.ask(opens)? {
+                Opening::Done => break,
+                Opening::Busy => {}
+                Opening::TooMany => {
+                    return Err(format!(
+                        "You have {MOST_PAGES} clean pages open, which is the most. Close one with \
+                         close_tab, or open the address in one of them with tab."
+                    )
+                    .into());
+                }
+                Opening::Failed => return Err(LOST.into()),
             }
             if Instant::now() > end {
                 return Err(BUSY.into());
@@ -646,7 +781,7 @@ impl Session {
     }
 
     fn read_open_page(&mut self) -> Done {
-        match self.ask(|browser, number| browser.agent_takes_front(number))? {
+        match self.ask(|browser, seat| browser.agent_takes_front(seat.session))? {
             Ok(()) => {}
             Err(NoPage::AtHome) => return Err(AT_HOME.into()),
             Err(NoPage::None) => {
@@ -676,7 +811,7 @@ impl Session {
             }
             can_move
         };
-        if !self.ask(move |browser, number| browser.agent_moves(number, moves))?? {
+        if !self.ask_there(move |browser, seat| browser.agent_moves(seat, moves))? {
             let end = if place == Move::Back { "first" } else { "last" };
             return Err(format!("This is the {end} page.").into());
         }
@@ -857,7 +992,7 @@ impl Session {
     }
 
     fn let_go(&self) -> Done<()> {
-        self.ask(|browser, number| browser.agent_lets_go(number))
+        self.ask(|browser, seat| browser.agent_lets_go(seat))
     }
 
     /// Notes that something happened to the page just now, which can show within `patience`.
@@ -872,8 +1007,8 @@ impl Session {
             self.look_at_rights()?;
         }
         self.still_wanted()?;
-        let state = self.ask(|browser, number| browser.agent_state(number))??;
-        self.tab = state.tab;
+        let state = self.ask_there(|browser, seat| browser.agent_state(seat))?;
+        self.go_to_tab(state.tab);
         Ok(state)
     }
 
@@ -993,10 +1128,10 @@ impl Session {
         if self.state()?.has_failed {
             return Err(Stop::Look);
         }
-        let next = self.next;
+        let next = self.agent.next.load(Ordering::Relaxed);
         let later = self.page(move |page| page.read(next, with_addresses))?;
         let reading = self.wait_for(&later, ANSWERING)?;
-        self.next = reading.next;
+        self.agent.next.fetch_max(reading.next, Ordering::Relaxed);
         Ok(Outline::new(&reading.text))
     }
 
@@ -1059,9 +1194,9 @@ impl Session {
 
     /// Words an answer. Everything that a website decides goes between the marks.
     fn describe(&mut self, text: Option<&str>) -> Done {
-        let look = self.ask(|browser, number| browser.agent_looks(number))??;
+        let look = self.ask_there(|browser, seat| browser.agent_looks(seat))?;
         let Look { tab, address, title, has_crashed, failure, message, files, mut notes } = look;
-        self.tab = tab;
+        self.go_to_tab(tab);
         let known = self.known();
         let mut inside = Vec::new();
         // A website chooses its address too, so it could hide words for the agent in there.
@@ -1086,7 +1221,7 @@ impl Session {
             inside.push(format!("[{kind}: {}]", clean(&message)));
         }
         if !files.is_empty() {
-            notes.push(FILE.to_owned());
+            notes.push(if tab.is_clean { FILE_ASIDE } else { FILE }.to_owned());
             inside.extend(files.iter().map(|name| format!("[file: {}]", clean(name))));
         }
         inside.extend(text.filter(|text| !text.is_empty()).map(str::to_owned));
@@ -1107,6 +1242,8 @@ const TURNED_OFF: &str = "The person turned agents off in the settings of Hedgew
                           Don't try again unless they ask you to.";
 const STOPPED: &str = "The person stopped you. The page stays open for them. Tell them how far you \
                        got, and don't go on unless they ask you to.";
+const STOPPED_ASIDE: &str = "The person stopped you, and your clean pages are closed. Tell them how \
+                             far you got, and don't go on unless they ask you to.";
 const REFUSED: &str = "The person didn't let you use the browser. Don't try again unless they ask \
                        you to.";
 const UNDECIDED: &str = "Hedgewren asked the person whether you may use it, and they haven't \
@@ -1116,6 +1253,9 @@ const ONLY_READS: &str = "The person lets agents only read pages, not click, typ
                           change that in the settings of Hedgewren, under Agent.";
 const LOST: &str = "This tab is not open for you any more. The person may have closed it, or went on \
                     there themselves. Ask them before you go on.";
+const LOST_ASIDE: &str = "This clean page is not open any more. Clean pages close when you are done \
+                          with them, and after ten minutes in which you didn't use them. Open a new \
+                          one with open_page and clean.";
 const BUSY: &str = "The person is using Hedgewren for something else at the moment, and this only \
                     works with your page in front. Try again later, or ask them to go to your tab.";
 const ELSEWHERE: &str = "The person went to another tab, so this didn't happen. Look at your page \
@@ -1123,6 +1263,8 @@ const ELSEWHERE: &str = "The person went to another tab, so this didn't happen. 
 const WAITS: &str = "The page asked its website for something and has no answer yet. Use wait_for if \
                      you miss something.";
 const FILE: &str = "The website sent a file. Hedgewren asks the person whether to save it.";
+const FILE_ASIDE: &str = "The website sent a file, but clean pages save none. If the person wants it, \
+                          open its address in their tab.";
 
 /// A text of a website without hidden letters, and not endless.
 fn clean(text: &str) -> String {

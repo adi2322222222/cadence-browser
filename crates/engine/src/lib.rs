@@ -123,9 +123,19 @@ impl Engine {
 
     /// Opens `url` as a new page that draws on `surface`. It stays hidden until [`Page::show`].
     pub fn open(&self, url: Url, surface: &Surface, scale: f32) -> Page {
-        let builder = WebViewBuilder::new(&self.servo, surface.0.clone())
+        let builder = WebViewBuilder::new(&self.servo, surface.context.clone())
             .user_content_manager(self.additions.clone())
             .url(url);
         Page::build(builder, surface, scale, self.rules.clone())
+    }
+
+    /// Opens `url` as a new clean page. It is signed in nowhere, and nothing that it stores gets to
+    /// the pages from [`Engine::open`], or the other way round. All clean pages share what they
+    /// store, and once the last one is closed, it is gone.
+    ///
+    /// A clean page opens nothing on the person's own computer and in their home network, unless
+    /// `may_go_home`.
+    pub fn open_clean(&self, url: Url, surface: &Surface, scale: f32, may_go_home: bool) -> Page {
+        page::clean(may_go_home, || self.open(url, surface, scale))
     }
 }

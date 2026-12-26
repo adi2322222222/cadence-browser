@@ -240,9 +240,11 @@ fn create_http_states(
     let hsts_list = config_dir
         .and_then(|config_dir| servo_base::read_json_from_file(config_dir, "hsts_list.json").ok())
         .unwrap_or_default();
-    let cookie_jar = config_dir
+    let mut cookie_jar = config_dir
         .and_then(|config_dir| servo_base::read_json_from_file(config_dir, "cookie_jar.json").ok())
         .unwrap_or_else(|| CookieStorage::new(150));
+    // Hedgewren patch 15
+    cookie_jar.is_of_person = true;
 
     let override_manager = CertificateErrorOverrideManager::new();
     let http_state = HttpState {
@@ -261,8 +263,19 @@ fn create_http_states(
         embedder_proxy: embedder_proxy.clone(),
     };
 
+    let private_http_state =
+        create_private_state(ca_certificates, ignore_certificate_errors, embedder_proxy);
+    (Arc::new(http_state), Arc::new(private_http_state))
+}
+
+/// Hedgewren patch 15: also for a new start, once the last clean page is closed.
+fn create_private_state(
+    ca_certificates: CACertificates<'static>,
+    ignore_certificate_errors: bool,
+    embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
+) -> HttpState {
     let override_manager = CertificateErrorOverrideManager::new();
-    let private_http_state = HttpState {
+    HttpState {
         hsts_list: RwLock::new(HstsList::default()),
         cookie_jar: RwLock::new(CookieStorage::new(150)),
         auth_cache: RwLock::new(AuthCache::default()),
@@ -276,9 +289,7 @@ fn create_http_states(
         )),
         override_manager,
         embedder_proxy,
-    };
-
-    (Arc::new(http_state), Arc::new(private_http_state))
+    }
 }
 
 impl ResourceChannelManager {
@@ -293,19 +304,22 @@ impl ResourceChannelManager {
         protocols: Arc<ProtocolRegistry>,
         embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
     ) {
-        let (public_http_state, private_http_state) = create_http_states(
+        let (public_http_state, mut private_http_state) = create_http_states(
             self.config_dir.as_deref(),
             self.ca_certificates.clone(),
             self.ignore_certificate_errors,
-            embedder_proxy,
+            embedder_proxy.clone(),
         );
         // Hedgewren patch 2
         hedgewren_gate::use_jar(Arc::new(Jar(Arc::downgrade(&public_http_state))));
         // Hedgewren patch 10
-        hedgewren_gate::use_cache(Arc::new(Files(
-            Arc::downgrade(&public_http_state),
-            Arc::downgrade(&private_http_state),
-        )));
+        let use_cache = |private_http_state: &Arc<HttpState>| {
+            hedgewren_gate::use_cache(Arc::new(Files(
+                Arc::downgrade(&public_http_state),
+                Arc::downgrade(private_http_state),
+            )));
+        };
+        use_cache(&private_http_state);
 
         let mut rx_set = GenericReceiverSet::new();
         let private_id = rx_set.add(private_receiver);
@@ -361,6 +375,17 @@ impl ResourceChannelManager {
                                 log::error!("memory reporter should only send CollectMemoryReport");
                             }
                         } else {
+                            // Hedgewren patch 15: the last clean page is closed, so everything goes
+                            // that the network knows about clean pages. What is still on its way
+                            // keeps the old state until it ends, and can't change the new one.
+                            if id == private_id && matches!(msg, CoreResourceMsg::ClearCache(_)) {
+                                private_http_state = Arc::new(create_private_state(
+                                    self.ca_certificates.clone(),
+                                    self.ignore_certificate_errors,
+                                    embedder_proxy.clone(),
+                                ));
+                                use_cache(&private_http_state);
+                            }
                             let group = if id == private_id {
                                 &private_http_state
                             } else {

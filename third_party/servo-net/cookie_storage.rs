@@ -35,6 +35,10 @@ pub struct CookieStorage {
     max_per_host: usize,
     #[serde(skip)]
     listeners: HashMap<CookieStoreId, (ServoUrl, GenericCallback<CookieAsyncResponse>)>,
+    /// Hedgewren patch 15: whether these are the cookies of the person's own tabs. The browser hears
+    /// nothing about the others.
+    #[serde(skip)]
+    pub(crate) is_of_person: bool,
 }
 
 struct ServoCookieChange {
@@ -55,6 +59,7 @@ impl CookieStorage {
             cookies_map: HashMap::new(),
             max_per_host: max_cookies,
             listeners: HashMap::new(),
+            is_of_person: false,
         }
     }
 
@@ -229,8 +234,10 @@ impl CookieStorage {
             // This new cookie is not allowed to overwrite an existing one.
             return;
         };
-        // Hedgewren patch 2
-        hedgewren_gate::cookies_changed(&reg_host(cookie.cookie.domain().unwrap_or("")));
+        // Hedgewren patches 2 and 15
+        if self.is_of_person {
+            hedgewren_gate::cookies_changed(&reg_host(cookie.cookie.domain().unwrap_or("")));
+        }
 
         // Step 11
         if let Some(old_cookie) = &old_cookie {
