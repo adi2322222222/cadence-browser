@@ -1,0 +1,24 @@
+[package]
+name = "hedgewren-lists"
+description = "Keeps the block lists fresh: the daily job that publishes them, and the browser that takes them."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
+flate2 = "1.1"
+hedgewren-blocker.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[dev-dependencies]
+hedgewren-core.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
