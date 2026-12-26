@@ -4,7 +4,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use hedgewren_core::{Search, Url};
+use hedgewren_core::{Preset, Route, Search, Url};
 use hedgewren_vault::{Error, FolderKey, Vault, delete, set_aside};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -28,6 +28,13 @@ pub struct Contents {
     folders: Vec<Folder>,
     pub search: Search,
     pub preset: Preset,
+    /// The websites where the protection is off.
+    open_sites: Vec<String>,
+    /// The way to the internet.
+    pub route: Route,
+    /// Whether sites that the person uses often get faster scripts. In files from before 0.0.8, the
+    /// preset decided that.
+    fast_scripts: Option<bool>,
     /// The sites whose scripts may use the JIT because the person said so.
     fast_sites: Vec<String>,
     /// The sites whose scripts may not, however often the person uses them.
@@ -54,6 +61,9 @@ impl Default for Contents {
             folders: Vec::new(),
             search: Search::default(),
             preset: Preset::default(),
+            open_sites: Vec::new(),
+            route: Route::default(),
+            fast_scripts: None,
             fast_sites: Vec::new(),
             slow_sites: Vec::new(),
             updates: true,
@@ -72,16 +82,6 @@ pub struct Place {
     pub sites: PathBuf,
     pub history: PathBuf,
     pub key: FolderKey,
-}
-
-/// How much the browser gives up for safety. There are only two, because every other switch would
-/// make people easier to tell apart.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Preset {
-    #[default]
-    Standard,
-    /// No site gets the JIT, and pages see only a rounded window size.
-    Strict,
 }
 
 /// What the window looks like.
@@ -228,6 +228,11 @@ impl Contents {
         if contents.spaces.is_empty() {
             contents.spaces = Self::default().spaces;
         }
+        // Until 0.0.8, whoever chose strict protection chose to do without faster scripts.
+        if contents.fast_scripts.is_none() && contents.preset == Preset::Strict {
+            contents.fast_scripts = Some(false);
+            contents.fast_sites.clear();
+        }
         // Until 0.0.3, a folder was only a name on its bookmarks.
         let mut used: Vec<_> = contents.bookmarks.iter().map(Bookmark::place).collect();
         used.sort_unstable();
@@ -270,6 +275,16 @@ impl Contents {
     pub fn spaces(&self) -> &[Space] {
         &self.spaces
     }
+
+    /// The websites where the protection is off, in the order of the alphabet.
+    pub fn open_sites(&self) -> &[String] {
+        &self.open_sites
+    }
+
+    /// Whether sites that the person uses often get faster scripts.
+    pub fn has_fast_scripts(&self) -> bool {
+        self.fast_scripts.unwrap_or(self.preset == Preset::Standard)
+    }
 }
 
 impl Bookmark {
@@ -303,18 +318,19 @@ impl Memory {
     pub fn open_at(folder: PathBuf) -> Self {
         let choice = Choice::read(&folder);
         let mut memory = Self {
+            leftover: mode::forget(&folder, choice.mode).err(),
             choice,
             vault: None,
             contents: Contents::default(),
             familiar: Vec::new(),
             problem: None,
-            leftover: mode::forget(&folder, choice.mode).err(),
             folder,
         };
-        if choice.mode == Mode::CleanSlate {
+        if memory.choice.mode == Mode::CleanSlate {
             memory.vault = Some(Vault::new(&memory.folder.join(VAULT)));
-            memory.contents.preset = choice.preset;
-            memory.contents.updates = choice.updates;
+            let Choice { preset, updates, fast_scripts, route, .. } = memory.choice.clone();
+            memory.contents =
+                Contents { preset, updates, fast_scripts, route, ..Contents::default() };
         } else {
             memory.load(None);
         }
@@ -328,6 +344,10 @@ impl Memory {
             Ok((vault, contents)) => {
                 self.vault = Some(vault);
                 self.contents = contents;
+                if self.contents.route == Route::default() {
+                    // Maybe nothing protects the encrypted file here, so it is empty.
+                    self.contents.route = self.choice.route.clone();
+                }
                 self.problem = None;
             }
             Err(error) => self.close(error),
@@ -336,7 +356,8 @@ impl Memory {
 
     fn close(&mut self, why: Error) {
         self.vault = None;
-        self.contents = Contents::default();
+        // Nothing may go around the proxy, only because the file is locked or damaged.
+        self.contents = Contents { route: self.choice.route.clone(), ..Contents::default() };
         self.problem = Some(why);
     }
 
@@ -379,8 +400,14 @@ impl Memory {
         }
     }
 
+    /// Writes down what the browser has to know before the encrypted file is open.
     fn write_choice(&mut self, mode: Mode) {
-        let choice = Choice { mode, preset: self.contents.preset, updates: self.contents.updates };
+        let Contents { preset, updates, fast_scripts, .. } = self.contents;
+        let route = mode::without_password(&self.contents.route);
+        let choice = Choice { mode, preset, updates, fast_scripts, route };
+        if choice == self.choice {
+            return;
+        }
         match choice.write(&self.folder) {
             Ok(()) => self.choice = choice,
             Err(error) => self.problem = Some(error.into()),
@@ -609,7 +636,31 @@ impl Memory {
     }
 
     pub fn set_preset(&mut self, preset: Preset) {
-        self.change(|contents| contents.preset = preset);
+        self.change(|contents| {
+            // From now on, the one has nothing to do with the other.
+            contents.fast_scripts = Some(contents.has_fast_scripts());
+            contents.preset = preset;
+        });
+    }
+
+    /// Turns the protection off or on for a website.
+    pub fn set_open(&mut self, site: &str, is_open: bool) {
+        self.change(|contents| {
+            contents.open_sites.retain(|other| other != site);
+            if is_open {
+                contents.open_sites.push(site.to_owned());
+                contents.open_sites.sort_unstable();
+            }
+        });
+    }
+
+    pub fn set_route(&mut self, route: Route) {
+        self.change(|contents| contents.route = route);
+    }
+
+    /// Whether sites that the person uses often get faster scripts.
+    pub fn set_fast_scripts_often(&mut self, allowed: bool) {
+        self.change(|contents| contents.fast_scripts = Some(allowed));
     }
 
     pub fn set_updates(&mut self, allowed: bool) {
@@ -652,9 +703,14 @@ impl Memory {
         self.familiar = sites;
     }
 
+    /// The sites that the person uses often, if that says something about their scripts.
+    fn familiar(&self) -> &[String] {
+        if self.contents.has_fast_scripts() { &self.familiar } else { &[] }
+    }
+
     /// The sites whose scripts may use the JIT now, in the order of the alphabet.
     pub fn fast_sites(&self) -> Vec<String> {
-        let sites = self.contents.fast_sites.iter().chain(&self.familiar);
+        let sites = self.contents.fast_sites.iter().chain(self.familiar());
         let mut sites: Vec<_> =
             sites.filter(|site| !self.refuses_fast_scripts(site)).cloned().collect();
         sites.sort_unstable();
@@ -663,14 +719,15 @@ impl Memory {
     }
 
     pub fn has_fast_scripts(&self, site: &str) -> bool {
-        let mut sites = self.contents.fast_sites.iter().chain(&self.familiar);
+        let mut sites = self.contents.fast_sites.iter().chain(self.familiar());
         !self.refuses_fast_scripts(site) && sites.any(|other| other == site)
     }
 
     /// Whether the person said no to the JIT for this site. Until the file is open, nobody knows.
     pub fn refuses_fast_scripts(&self, site: &str) -> bool {
+        let is_chosen = self.contents.fast_sites.iter().any(|other| other == site);
         !self.is_open()
-            || self.contents.preset == Preset::Strict
+            || !self.contents.has_fast_scripts() && !is_chosen
             || self.contents.slow_sites.iter().any(|other| other == site)
     }
 
@@ -681,13 +738,14 @@ impl Memory {
         // Another window may have chosen to forget everything, and may have done it already.
         self.choice.mode = Choice::read(&self.folder).mode;
         if self.mode() != Mode::CleanSlate {
-            return self.save(self.problem.is_none(), change);
+            self.save(self.problem.is_none(), change);
+            if self.is_open() && mode::without_password(&self.contents.route) != self.choice.route {
+                self.write_choice(self.mode());
+            }
+            return;
         }
         change(&mut self.contents);
-        let Contents { preset, updates, .. } = self.contents;
-        if (preset, updates) != (self.choice.preset, self.choice.updates) {
-            self.write_choice(Mode::CleanSlate);
-        }
+        self.write_choice(Mode::CleanSlate);
     }
 
     /// Changes the file. If it `is_saved`, the file has everything that we know, and maybe more.
@@ -746,6 +804,8 @@ fn short(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use hedgewren_core::{Names, Proxy, ProxyKind};
+
     use super::*;
 
     const PASSPHRASE: &str = "correct horse battery staple";
@@ -836,7 +896,12 @@ mod tests {
         assert_eq!(memory.contents().bookmarks.len(), 3);
         assert!(files(&memory).contains(&VAULT.to_owned()));
         // Someone who chose this doesn't become less safe with every start.
-        let expected = Contents { preset: Preset::Strict, updates: false, ..Contents::default() };
+        let expected = Contents {
+            preset: Preset::Strict,
+            updates: false,
+            fast_scripts: Some(true),
+            ..Contents::default()
+        };
         for _ in 0..2 {
             memory = again(memory);
             assert_eq!((memory.mode(), memory.contents()), (Mode::CleanSlate, &expected));
@@ -929,8 +994,53 @@ mod tests {
         assert!(!memory.refuses_fast_scripts("other.example"));
         memory.set_fast_scripts("often.example", true);
         assert_eq!(memory.fast_sites(), ["often.example"]);
+        // How much is blocked has nothing to do with it.
         memory.set_preset(Preset::Strict);
-        assert!(memory.fast_sites().is_empty());
+        memory.set_familiar(vec!["new.example".to_owned()]);
+        assert_eq!(memory.fast_sites(), ["new.example", "often.example"]);
+        memory.set_fast_scripts_often(false);
+        assert_eq!(memory.fast_sites(), ["often.example"]);
+        assert!(memory.refuses_fast_scripts("new.example"));
+        assert!(!memory.refuses_fast_scripts("often.example"));
+    }
+
+    #[test]
+    fn whoever_was_strict_stays_without_faster_scripts() {
+        let old = br#"{"preset":"Strict","fast_sites":["chosen.example"]}"#;
+        let contents = Contents::read(old).unwrap();
+        assert!(!contents.has_fast_scripts() && contents.fast_sites.is_empty());
+        let contents = Contents::read(br#"{"fast_sites":["chosen.example"]}"#).unwrap();
+        assert!(contents.has_fast_scripts() && contents.fast_sites.len() == 1);
+    }
+
+    #[test]
+    fn nothing_goes_around_the_proxy_while_the_file_is_locked() {
+        let folder = tempfile::tempdir().unwrap();
+        let open = || Memory::open_at(folder.path().to_owned());
+        let mut memory = open();
+        memory.set_passphrase(Some(PASSPHRASE)).unwrap();
+        let proxy = Proxy::parse(ProxyKind::Socks5, "me:secret@proxy.example:1080").unwrap();
+        let route = Route { names: Names::Quad9, proxy: Some(proxy) };
+        memory.set_route(route.clone());
+        let public = mode::without_password(&route);
+
+        let mut memory = open();
+        assert!(!memory.is_open());
+        assert_eq!(memory.contents().route, public);
+        memory.unlock(PASSPHRASE);
+        assert_eq!(memory.contents().route, route);
+        let text = std::fs::read_to_string(folder.path().join("mode")).unwrap();
+        assert!(text.contains("proxy.example") && !text.contains("secret"));
+
+        std::fs::write(folder.path().join(VAULT), "damaged").unwrap();
+        let mut memory = open();
+        memory.start_over();
+        assert_eq!(memory.contents().route, public);
+        memory.set_mode(Mode::CleanSlate);
+        let mut memory = again(memory);
+        assert_eq!(memory.contents().route, public);
+        memory.set_route(Route::default());
+        assert_eq!(again(memory).contents().route, Route::default());
     }
 
     #[test]

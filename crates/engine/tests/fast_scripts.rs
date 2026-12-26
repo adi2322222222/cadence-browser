@@ -7,7 +7,7 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hedgewren_core::{Url, Verdict};
+use hedgewren_core::{Request, Url, Verdict};
 use hedgewren_engine::{Engine, EventLoopWaker, Page, Surface};
 use winit::dpi::PhysicalSize;
 
@@ -62,8 +62,11 @@ fn main() {
 
     let folder = tempfile::tempdir().unwrap();
     let (sender, wakeups) = sync_channel(1);
-    let engine =
-        Engine::start(Box::new(Waker(sender)), folder.path(), Arc::new(|_| Verdict::Allow));
+    let engine = Engine::start(
+        Box::new(Waker(sender)),
+        folder.path(),
+        Arc::new(|_: &Request| Verdict::Allow),
+    );
     let surface = Surface::offscreen(SIZE).unwrap();
     let open = |address: &str| {
         let url = Url::parse(&format!("http://{address}")).unwrap();

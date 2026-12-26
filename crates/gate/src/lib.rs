@@ -9,6 +9,7 @@
 
 mod asker;
 mod cookies;
+pub mod dns;
 mod download;
 mod errand;
 mod files;
@@ -16,6 +17,7 @@ mod gate;
 mod home;
 mod kept;
 mod news;
+mod route;
 mod rules;
 #[cfg(test)]
 mod test_requests;
@@ -30,10 +32,12 @@ pub use download::{Arriving, Download, Progress, show_text};
 pub use errand::{Errand, fetch, is_errand};
 pub use files::{FileCache, SiteName, forget_files_except, site_name, use_cache};
 pub use gate::{Gate, Load, Move, Next, Tab, Way, after, allow_fast_scripts};
+pub use hedgewren_core::{Dressing, Proxy, ProxyKind, Resolver, StandIn};
 pub use home::{close_home, leads_home, learn, outdated_name, unknown_name};
 pub use kept::{CookieJar, SiteStore, cookies_changed, forget_sites, gather, keep_sites, use_jar};
 pub use news::{Failure, Mailbox, News, listen, report_failure};
-pub use rules::{Decision, Reply, Rules, check_part, decide, kind};
+pub use route::{has_alias, proxy_to, remember, remembered, resolver_of, route_number, use_route};
+pub use rules::{Decision, Reply, Rules, check_part, decide, dress, kind, shorten_referrer};
 
 /// The part of an origin that belongs to one owner: `example.co.uk` for
 /// `https://shop.example.co.uk`. Pages without an address, such as `data:` pages, have none.

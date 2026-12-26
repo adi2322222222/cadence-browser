@@ -11,7 +11,7 @@ use servo::{ServoDelegate, WebResourceLoad, WebResourceRequest, WebResourceRespo
 pub(crate) fn carry_out(load: WebResourceLoad, decision: &Decision) {
     match decision {
         Decision::Internal | Decision::Send => {}
-        Decision::Skip | Decision::Block => block(load),
+        Decision::Skip | Decision::Block(..) => block(load),
         Decision::OpenInstead(address) => {
             let headers = HeaderMap::from_iter([
                 (CONTENT_TYPE, HeaderValue::from_static("text/html")),
@@ -62,7 +62,7 @@ pub(crate) fn without_codes(rules: &Rules, mut errand: Errand) -> Errand {
         method: "GET".to_owned(),
         asked_by_person: errand.page.is_none(),
     };
-    if let Verdict::OpenInstead(address) = rules(&request) {
+    if let Verdict::OpenInstead(address) = rules.judge(&request) {
         errand.address = address;
     }
     errand

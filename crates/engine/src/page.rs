@@ -4,7 +4,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use hedgewren_core::Url;
+use hedgewren_core::{Unwanted, Url};
 use hedgewren_gate::{Asker, Decision, Download, Errand, Failure, Mailbox, News, Rules, is_errand};
 use servo::{
     CompositionEvent, CompositionState, ConsoleLogLevel, ContextMenuAction,
@@ -65,7 +65,8 @@ pub enum PageEvent {
     /// The page asked for something from the internet.
     Requested {
         url: Url,
-        blocked: bool,
+        /// Why it was blocked, if it was.
+        blocked: Option<Unwanted>,
         /// Whether this is the page itself and not a part of it.
         is_page: bool,
     },
@@ -632,12 +633,16 @@ impl WebViewDelegate for Listener {
         }
         match &decision {
             Decision::Send => {
-                self.push(PageEvent::Requested { url, blocked: false, is_page: true });
+                self.push(PageEvent::Requested { url, blocked: None, is_page: true });
             }
-            Decision::Block => {
-                let why = Failure::Blocked;
+            Decision::Block(unwanted, _) => {
+                let why = if *unwanted == Unwanted::Harmful {
+                    Failure::Harmful
+                } else {
+                    Failure::Blocked
+                };
                 self.push(PageEvent::Failed { address: url.clone(), why });
-                self.push(PageEvent::Requested { url, blocked: true, is_page: true });
+                self.push(PageEvent::Requested { url, blocked: Some(*unwanted), is_page: true });
             }
             Decision::OpenInstead(address) => {
                 // The tiny page belongs to no site, so it would look like a stranger.

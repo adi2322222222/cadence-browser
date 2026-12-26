@@ -7,7 +7,7 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
-use hedgewren_core::{Url, Verdict};
+use hedgewren_core::{Request, Url, Verdict};
 use hedgewren_engine::{Engine, EventLoopWaker, ICON_SIZE, Page, PageEvent, Surface};
 use winit::dpi::PhysicalSize;
 
@@ -27,8 +27,11 @@ fn main() {
     let address = serve();
     let temporary = tempfile::tempdir().unwrap();
     let (sender, wakeups) = sync_channel(1);
-    let engine =
-        Engine::start(Box::new(Waker(sender)), temporary.path(), Arc::new(|_| Verdict::Allow));
+    let engine = Engine::start(
+        Box::new(Waker(sender)),
+        temporary.path(),
+        Arc::new(|_: &Request| Verdict::Allow),
+    );
     let surface = Surface::offscreen(SIZE).unwrap();
     let open = |path: &str| {
         let page = engine.open(Url::parse(&format!("{address}{path}")).unwrap(), &surface, 1.0);

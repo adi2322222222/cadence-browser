@@ -81,7 +81,7 @@ use hedgewren_gate::Cookies;
 
 use crate::async_runtime::spawn_task;
 use crate::connector::{
-    CertificateErrorOverrideManager, ServoClient, TlsHandshakeInfo, create_tls_config,
+    CertificateErrorOverrideManager, Clients, ServoClient, TlsHandshakeInfo, create_tls_config,
 };
 use crate::cookie::ServoCookie;
 use crate::cookie_storage::CookieStorage;
@@ -131,7 +131,8 @@ pub struct HttpState {
     pub auth_cache: RwLock<AuthCache>,
     pub cors_cache: RwLock<CorsCache>,
     pub history_states: RwLock<FxHashMap<HistoryStateId, Vec<u8>>>,
-    pub client: ServoClient,
+    /// Hedgewren patch 13
+    pub client: Clients,
     pub override_manager: CertificateErrorOverrideManager,
     pub embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
 }
@@ -1584,6 +1585,11 @@ async fn http_network_or_cache_fetch(
     http_request.headers.remove(header::HOST);
     // unlike http_loader, we should not set the accept header here
     set_default_accept_encoding(&mut http_request.headers);
+    // Hedgewren patch 14: asks the website not to sell or share what it learns. In some places, it
+    // has to obey: https://w3c.github.io/gpc/
+    http_request
+        .headers
+        .insert("sec-gpc", HeaderValue::from_static("1"));
 
     let current_url = http_request.current_url();
 
@@ -2295,9 +2301,10 @@ async fn http_network_fetch(
         // Let connection be the result of obtaining a connection, given networkPartitionKey,
         // request’s current URL, includeCredentials, and newConnection.
         _ => {
+            let client = context.state.client.get();
             let response_future = obtain_response(
                 fetch_params,
-                &context.state.client,
+                &client,
                 &url,
                 body,
                 Some(&request_id),

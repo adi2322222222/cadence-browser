@@ -17,6 +17,8 @@ use net_traits::request::Request;
 use servo_base::id::WebViewId;
 use servo_url::Host;
 
+use crate::route::is_proxied;
+
 /// How long the browser believes that a name leads home before it looks again. A laptop can move
 /// to another network, and a hotel may lead every name to its own sign-in page at first.
 const FRESH: Duration = Duration::from_secs(60);
@@ -105,7 +107,8 @@ pub fn outdated_name(request: &Request) -> Option<String> {
 /// The name in the address of `request`, if the address alone doesn't say where it leads.
 fn name(request: &Request) -> Option<String> {
     let url = request.current_url();
-    if !matches!(url.scheme(), "http" | "https" | "ws" | "wss") {
+    // A proxy finds the names by itself, and the browser must not ask anyone else for them.
+    if !matches!(url.scheme(), "http" | "https" | "ws" | "wss") || is_proxied(request) {
         return None;
     }
     match url.host()?.to_owned() {
@@ -158,7 +161,7 @@ fn host(address: IpAddr) -> Host {
 
 /// Whether the address alone says that this is the person's own computer or something in the same
 /// house or office.
-fn is_nearby(host: &Host) -> bool {
+pub(crate) fn is_nearby(host: &Host) -> bool {
     match host {
         Host::Domain(name) => {
             let name = key(name);

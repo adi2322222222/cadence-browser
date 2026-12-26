@@ -183,6 +183,16 @@ pub fn keys(ui: &mut Ui, names: &[&str]) {
 
 /// A field for a passphrase, with its name in front. Returns whether someone pressed Enter in it.
 pub fn secret(ui: &mut Ui, name: &str, text: &mut String) -> bool {
+    named_field(ui, name, text, "", true)
+}
+
+/// A field with its name in front, and an example of what belongs there. Returns whether someone
+/// pressed Enter in it.
+pub fn field(ui: &mut Ui, name: &str, text: &mut String, example: &str) -> bool {
+    named_field(ui, name, text, example, false)
+}
+
+fn named_field(ui: &mut Ui, name: &str, text: &mut String, example: &str, is_secret: bool) -> bool {
     let room = ui.available_width();
     // In a narrow window, the name goes above the field.
     let is_wide = room >= 420.0;
@@ -198,15 +208,25 @@ pub fn secret(ui: &mut Ui, name: &str, text: &mut String) -> bool {
         let frame = Frame::new().fill(paper()).stroke(border).corner_radius(CONTROL);
         let field = TextEdit::singleline(text)
             .id(Id::new(name))
-            .password(true)
+            .password(is_secret)
+            .hint_text(RichText::new(example).color(faded()))
             .text_color(ink())
             .frame(frame.inner_margin(Margin::symmetric(10, 6)))
             .desired_width(280.0);
         let response = ui.add(field).labelled_by(label);
-        field_menu(ui, &response, text, true);
+        field_menu(ui, &response, text, is_secret);
         response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))
     })
     .inner
+}
+
+/// What opens next to a button, to explain something and to change it.
+pub fn popup<'a>(button: &'a Response, ui: &Ui) -> Popup<'a> {
+    Popup::from_toggle_button_response(button)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .frame(Frame::popup(ui.style()).inner_margin(14))
+        .gap(6.0)
+        .width(320.0)
 }
 
 /// The look of every menu.

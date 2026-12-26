@@ -13,13 +13,15 @@ use std::{fmt, io};
 
 use futures::task::{Context, Poll};
 use futures::{Future, TryFutureExt};
+use headers::{Authorization, HeaderMapExt};
+use hedgewren_gate::{Proxy, ProxyKind};
 use http::uri::{Authority, Uri as Destination};
 use http_body_util::combinators::BoxBody;
 use hyper::body::Bytes;
 use hyper::rt::Executor;
 use hyper_rustls::{HttpsConnector as HyperRustlsHttpsConnector, MaybeHttpsStream};
 use hyper_util::client::legacy::Client;
-use hyper_util::client::legacy::connect::proxy::Tunnel;
+use hyper_util::client::legacy::connect::proxy::{SocksV5, Tunnel};
 use hyper_util::client::legacy::connect::{
     Connected, Connection, HttpConnector as HyperHttpConnector,
 };
@@ -34,6 +36,7 @@ use rustls::crypto::CryptoProvider;
 use rustls::{CipherSuite, ClientConfig, NamedGroup, ProtocolVersion};
 use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
 use servo_config::pref;
+use servo_url::Host;
 use tokio::net::TcpStream;
 use tower::Service;
 
@@ -72,7 +75,8 @@ impl Service<Name> for Lookup {
 }
 
 pub(crate) async fn look_up(name: &str) -> io::Result<Vec<SocketAddr>> {
-    let found = tokio::net::lookup_host((name, 0)).await?.collect();
+    // Hedgewren patch 13
+    let found = crate::names::find(name).await?;
     Ok(hedgewren_gate::learn(name, found))
 }
 
@@ -88,7 +92,7 @@ pub(crate) async fn learn(name: Option<String>) {
 
 /// Hedgewren patch 4: whether nobody found out where the name in the address of `request` leads. The
 /// next lookup could lead it home, and by then nobody asks any more. A proxy looks up names itself,
-/// but not for WebSockets.
+/// but the one that the computer has in its environment isn't there for WebSockets.
 pub(crate) fn leads_nowhere(request: &Request) -> bool {
     let url = request.current_url();
     let has_proxy = || {
@@ -433,7 +437,7 @@ pub fn create_tls_config(
 }
 
 #[derive(Clone)]
-struct TokioExecutor {}
+pub(crate) struct TokioExecutor {}
 
 impl<F> Executor<F> for TokioExecutor
 where
@@ -698,6 +702,12 @@ impl Service<Destination> for ProxyConnector {
     }
 
     fn call(&mut self, req: Destination) -> Self::Future {
+        // Hedgewren patch 13: the proxy that the person chose. If it doesn't answer, nothing goes
+        // around it.
+        let host = req.host().and_then(|host| Host::parse(host).ok());
+        if let Some(proxy) = host.and_then(|host| hedgewren_gate::proxy_to(&host)) {
+            return Box::pin(through(proxy, req, self.client.clone()));
+        }
         match self.matcher.intercept(&req) {
             Some(intercept) => {
                 let mut tunnel = Tunnel::new(intercept.uri().clone(), self.client.clone());
@@ -716,6 +726,88 @@ impl Service<Destination> for ProxyConnector {
                     .map_err(|error| ConnectionError::ProxyError(BoxError::from(error))),
             ),
         }
+    }
+}
+
+/// Hedgewren patch 13: opens a connection through a proxy. The proxy finds the name.
+async fn through(
+    proxy: Arc<Proxy>,
+    address: Destination,
+    connector: ServoHttpConnector,
+) -> Result<TokioIo<TcpStream>, ConnectionError> {
+    let failed = |error: BoxError| ConnectionError::ProxyError(error);
+    let way = Destination::builder()
+        .scheme("http")
+        .authority(proxy.address())
+        .path_and_query("/")
+        .build()
+        .map_err(|error| failed(error.into()))?;
+    let (user, password) = (proxy.user.clone(), proxy.password.clone());
+    match proxy.kind {
+        ProxyKind::Socks5 => {
+            let mut socks = SocksV5::new(way, connector);
+            if !user.is_empty() {
+                socks = socks.with_auth(user, password);
+            }
+            socks.call(address).await.map_err(|error| failed(error.into()))
+        },
+        ProxyKind::Http => {
+            let mut tunnel = Tunnel::new(way, connector);
+            if !user.is_empty() {
+                let mut headers = http::HeaderMap::new();
+                headers.typed_insert(Authorization::basic(&user, &password));
+                if let Some(pass) = headers.remove(http::header::AUTHORIZATION) {
+                    tunnel = tunnel.with_auth(pass);
+                }
+            }
+            tunnel.call(address).await.map_err(|error| failed(error.into()))
+        },
+    }
+}
+
+/// Hedgewren patch 13: opens a connection for a WebSocket.
+pub(crate) async fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
+    let host = Host::parse(host).map_err(io::Error::other)?;
+    if let Some(proxy) = hedgewren_gate::proxy_to(&host) {
+        let address = Destination::builder()
+            .scheme("https")
+            .authority(format!("{host}:{port}"))
+            .path_and_query("/")
+            .build()
+            .map_err(io::Error::other)?;
+        let stream = through(proxy, address, ServoHttpConnector::new()).await;
+        return Ok(stream.map_err(io::Error::other)?.into_inner());
+    }
+    // Hedgewren patch 4: the same rules about names as for any other connection.
+    let mut addresses = match host {
+        Host::Domain(name) => look_up(&name).await?,
+        Host::Ipv4(address) => vec![(address, port).into()],
+        Host::Ipv6(address) => vec![(address, port).into()],
+    };
+    addresses.iter_mut().for_each(|address| address.set_port(port));
+    TcpStream::connect(&*addresses).await
+}
+
+/// Hedgewren patch 13: a client keeps its connections for the next request. After a change of the
+/// way to the internet, none of the old ones may be used again.
+pub struct Clients {
+    tls: TlsConfig,
+    current: Mutex<(u64, ServoClient)>,
+}
+
+impl Clients {
+    pub fn new(tls: TlsConfig) -> Self {
+        let current = (hedgewren_gate::route_number(), create_http_client(tls.clone()));
+        Self { tls, current: Mutex::new(current) }
+    }
+
+    pub fn get(&self) -> ServoClient {
+        let mut current = self.current.lock();
+        let number = hedgewren_gate::route_number();
+        if current.0 != number {
+            *current = (number, create_http_client(self.tls.clone()));
+        }
+        current.1.clone()
     }
 }
 

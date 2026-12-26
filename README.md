@@ -29,7 +29,13 @@ These are goals. The list below is what works today, and each line has a test.
 
 ## What works today
 
-- Ads and trackers on [EasyList and EasyPrivacy](crates/blocker/lists/README.md) are blocked before they load, and the number next to the address counts them. This also holds for a tracker behind a redirect. A page that belongs to a known tracker opens only if you ask for it.
+- Ads and trackers are blocked before they load, with the [same lists as uBlock Origin](crates/blocker/lists/README.md): trackers that follow you across websites, tracking pixels, trackers of social networks, cryptominers, and scripts that recognise your computer. This also holds for a tracker behind a redirect. A page that belongs to a known tracker opens only if you ask for it, and a harmful one shows a warning first.
+- The empty places of ads close, and pages that wait for a blocked script get [something empty](crates/shell/tests/shield.rs) in its place. So most of them go on, and don't notice that anything is missing.
+- The shield next to the address shows what was blocked on the page, by kind. One click there turns it off for a website that doesn't work.
+- You choose between two settings. **Standard** blocks what follows you, and pages work as usual. **Strict** also removes social buttons, cookie banners, chats and newsletters, tells websites less, and loads faster: [our test page](docs/LIMITS.md#how-fast-is-strict) like the one of a newspaper takes 0.67 seconds without the shield, 0.26 on Standard and 0.10 on Strict.
+- You can choose [who finds websites](crates/engine/tests/route.rs) for you, over an encrypted connection: Quad9, Cloudflare, AdGuard or any other service with DNS over HTTPS. Then your internet provider doesn't get the names, and a tracker can't hide behind a name of the website that you visit.
+- Everything can go through a SOCKS5 or HTTP proxy. The proxy also finds the names. If it doesn't answer, nothing opens, instead of going around it.
+- Websites hear that you don't want your data sold ([Global Privacy Control](https://globalprivacycontrol.org)). Another website that you go to hears at most the name of the one that you come from. All websites see the same number of processor cores and the same graphics card for almost everyone.
 - Tracking codes such as `fbclid` and `utm_source` are cut out of the links you open.
 - Every website opens over HTTPS. A site that can't do that doesn't open.
 - An advertiser or widget that is part of several websites can't recognise you through cookies, stored data or cached files. Every website gets its own copy, and embedded ones get no cookies at all.
@@ -39,7 +45,7 @@ These are goals. The list below is what works today, and each line has a test.
 - Every website runs in its own process, and a widget inside it in another one. On Windows, each process is in a sandbox: [a test that plays a hacked page](crates/sandbox/tests/escape.rs) can't read or write files, use the network, start a program, reach the browser process, use the clipboard or draw on the screen.
 - A page process gets only the cookies, stored data and pages of its own website. [A test with a hacked page next to a bank](crates/engine/tests/hacked_page.rs) checks that it can't read the bank's data, change the bank's title or address, draw over it, or read the clipboard.
 - Scripts run without the JIT, the part of a JavaScript engine that attackers use most, and without WebAssembly. Both come on for sites that you use on three different days, and the lightning bolt next to the address turns them on or off for [one site](crates/engine/tests/fast_scripts.rs) at once. No other site inside its pages gets them.
-- Websites don't learn the size of your screen or where your window is. The Strict setting also rounds the size of the page, and keeps the JIT off everywhere.
+- Websites don't learn the size of your screen or where your window is. The Strict setting also rounds the size of the page, and makes drawings come out a little different for each website, so that they can't compare them.
 - You choose how it looks: a picture for the start page, one of six sets of colours, and day or night. Rusty the bluebird and Dot the blue tit sit on the start page and answer you, or stay away if you don't want them. [The design page](docs/DESIGN.md) says how everything fits together.
 - The sidebar has the icons of the websites that you opened last, your tabs, and what you keep: bookmarks, and folios, which are folders for pages. Drag tabs into them. Work and private things stay apart in spaces, and every space has a picture and colours of its own. Icons come only from websites that you open, and the list of them goes wherever your history goes.
 - The search bar is above the page or in the sidebar, as you like. In the sidebar it shows whose page you see, and the whole address when you click it.
@@ -49,7 +55,7 @@ These are goals. The list below is what works today, and each line has a test.
 - You choose what Hedgewren remembers. **Everyday** works like other browsers. **Short memory** deletes your history every time, and you stay signed in. **Clean slate** deletes everything every time, also bookmarks, sign-ins and settings. [A test](crates/shell/tests/modes.rs) opens and closes the browser in each of them, lets it crash, and looks at what is left on the disk.
 - Everything that stays is in encrypted files that only your Windows account can open: spaces, bookmarks, settings, history, and what websites stored. You can add a passphrase. If the file with your bookmarks is damaged, Hedgewren says so and doesn't use it.
 - Hedgewren never writes down your history or what websites store while your choice doesn't keep it. If you kept it before, it is deleted when you close the browser, or at the next start if the browser was killed.
-- The browser sends nothing by itself, with one exception: an installed copy asks GitHub for a newer version at every start and once a day. [The question](crates/updater/src/lib.rs) has no ID and no version in it, and you can turn it off. There are no statistics. What the search bar suggests while you type comes from your own bookmarks and history.
+- The browser sends nothing by itself, with one exception: an installed copy asks GitHub for a newer version at every start and once a day, unless you use a proxy. [The question](crates/updater/src/lib.rs) has no ID and no version in it, and you can turn it off. There are no statistics. What the search bar suggests while you type comes from your own bookmarks and history.
 - It rests when there is nothing to do: a page in a minimized window or another tab stops drawing, the window draws only the parts that changed, and only the last three pages behind the Back button stay in memory. [A test](crates/shell/tests/light.rs) opens the window, measures the processor time and counts the processes on every change.
 - AI agents such as Claude can use the browser: [connect them in the settings](docs/AGENTS.md). They ask first, work in the tab that you have open, and a card shows every step, with a button that stops them. Websites know them as you. They can't see your other tabs, bookmarks, history and clipboard, and can't open anything on your computer or home network. [Tests](crates/shell/tests/agent.rs) play an agent, and a page that tries to fool it.
 - Updates install themselves when you close the window, and a short note then says what is new. [A test](tests/update.ps1) offers an installed copy an older version, a changed one and a genuine one, and it takes only the last. New lists of ads and trackers come with them.
@@ -58,7 +64,8 @@ These are goals. The list below is what works today, and each line has a test.
 
 - An independent check. The sandbox and the rules around it have only our own tests.
 - Signed updates. They are built and tested, but the first test version comes without them. It says so on its start page.
-- Protection against websites that recognise your device by details such as fonts, screen scaling and time zone.
+- Complete protection against websites that recognise your device. They still see details such as fonts, screen scaling and time zone.
+- New block lists between two versions. For now, they come only with updates.
 - Video and sound, printing, PDF files, and screen reader support for page content.
 
 [What Hedgewren can't do](docs/LIMITS.md) has the full list, including what a hacked page could still do.

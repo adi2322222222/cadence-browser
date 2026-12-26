@@ -26,6 +26,39 @@ struct Change {
 /// nobody can forget to say what is new.
 pub const VERSIONS: &[Version] = &[
     Version {
+        number: "0.0.8",
+        changes: &[
+            Change {
+                icon: dots::SHIELD,
+                what: "A much stronger shield",
+                how: "It has the same lists as uBlock Origin now, and the empty places of ads close. \
+                      Click the shield next to the address to see what it blocked.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::BOLT,
+                what: "Strict loads pages faster",
+                how: "It also removes cookie banners, social buttons and chats. Choose it in the \
+                      shield or under Protection. If a page breaks, turn the shield off there.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::GLOBE,
+                what: "Choose who finds websites",
+                how: "Under Connection, an encrypted service can do it in place of your internet \
+                      provider: Quad9, Cloudflare, AdGuard or your own.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::KEY,
+                what: "Go through a proxy",
+                how: "SOCKS5 and HTTP proxies are under Connection too. If the proxy doesn't answer, \
+                      nothing goes around it.",
+                offers_look: false,
+            },
+        ],
+    },
+    Version {
         number: "0.0.7",
         changes: &[Change {
             icon: dots::NOTE,

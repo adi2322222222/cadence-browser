@@ -78,7 +78,8 @@ Redaction is printed in dots. At its two sizes, one of its dots is exactly 1 or 
 | `check` | To turn one thing on or off. |
 | `row` | For a list of things to go to. The one in front is paper. |
 | `chip`, `note` | For a button or a text that lies on the picture. |
-| `secret` | For a passphrase. |
+| `field`, `secret` | For something to type, with its name in front, such as an address or a passphrase. |
+| `popup` | For what a button in the toolbar explains and can change, right below it. |
 | `deletes` | For a button that deletes something nobody can bring back. It asks first. |
 | `keys` | For a keyboard shortcut. |
 | `menu`, `menu_item` | For what someone can do with a thing after a right click, or behind the three dots. A shortcut is at the end of the row. |
@@ -105,6 +106,14 @@ From top to bottom, and each thing is in only one of these places:
 The wren of the app icon sits on the row of the page in front. The start page is no tab, so there it sits on "New tab". It is the only wren in the window, and it never moves by itself.
 
 An icon looks the way its website drew it. If it can't be seen on the ground, such as a black one at night, it gets a tile in ink behind it. A website without an icon gets the first letter of its name.
+
+## The shield
+
+The shield is next to the address, with the number of requests that it blocked on this page, in the accent. If nothing was blocked, it is faded. If someone turned it off for the website, a line goes through it and it says "Off". Where there is little room, only the number stays.
+
+A click opens what the number is made of: one line for each kind of request, with everyday names such as "Ads" and "Cross-site trackers", and only the kinds that this page had. Below are the two presets, which count for all websites, and one button that turns the shield off or on for this one.
+
+A page that is known to do harm doesn't open, and a message says why. There, "Go back" comes before "Open anyway".
 
 ## An agent at work
 

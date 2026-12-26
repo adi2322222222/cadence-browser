@@ -12,7 +12,7 @@ use egui::{
     Shape, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_glow::CallbackFn;
-use hedgewren_core::{AddressError, Tabs, Url, parse_address, site};
+use hedgewren_core::{AddressError, Preset, Tabs, Url, parse_address, site};
 use hedgewren_engine::{CopyPage, Failure, Found, Page};
 use winit::dpi::PhysicalSize;
 
@@ -25,9 +25,10 @@ use crate::guest::Sight;
 use crate::history::History;
 use crate::keeper::Keeper;
 use crate::look::{self, CARD, CONTROL, LARGE, LINE, accent, faded, ground, ink, paper, shade};
-use crate::memory::{Bar, Kept, Memory, Preset, Side};
+use crate::memory::{Bar, Kept, Memory, Side};
 use crate::motion;
-use crate::parts::{self, BUTTON, ROW_HEIGHT, field_menu, icon_button, menu, menu_item};
+use crate::parts::{self, BUTTON, ROW_HEIGHT, field_menu, icon_button, menu, menu_item, popup};
+use crate::shield;
 use crate::sidebar::{self, Sidebar};
 use crate::start::{Front, StartPage};
 use crate::suggest::{self, Suggestion};
@@ -102,6 +103,13 @@ pub enum Action {
     StopFinding,
     /// Turns faster scripts on or off for the site in the tab.
     FastScripts(bool),
+    /// Turns the protection off or on for a website.
+    Shield {
+        site: String,
+        is_off: bool,
+    },
+    /// Changes how much is blocked everywhere.
+    Protect(Preset),
     /// The person is done with the address, so typing goes to the page again.
     LeaveAddress,
     SavePage,
@@ -444,8 +452,9 @@ impl Chrome {
                         zoomed(ui, page, actions);
                         if tab.page.is_some() {
                             ui.add_space(4.0);
-                            let (count, color, help) = blocked(tab.requests());
-                            ui.label(RichText::new(count).color(color)).on_hover_text(help);
+                            let address = tab.address();
+                            let site = address.as_ref().and_then(site);
+                            shield::button(ui, false, site, tab.requests(), memory, actions);
                         }
                         ui.add_space(8.0);
                         if let Some(address) = tab.address() {
@@ -1000,9 +1009,8 @@ pub fn side_controls(
                 }
                 zoomed(ui, page, actions);
                 if page.is_some() {
-                    let (count, color, help) = blocked(tab.requests());
-                    let count = RichText::new(count).font(look::small()).color(color);
-                    ui.label(count).on_hover_text(help);
+                    let site = current.as_ref().and_then(site);
+                    shield::button(ui, true, site, tab.requests(), memory, actions);
                 }
             });
         });
@@ -1124,12 +1132,7 @@ fn fast_scripts(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut Vec<Acti
         ("Faster scripts are off", dots::BOLT)
     };
     let button = icon_button(ui, name, true, icon);
-    let popup = egui::Popup::from_toggle_button_response(&button)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .frame(Frame::popup(ui.style()).inner_margin(14))
-        .gap(6.0)
-        .width(320.0);
-    popup.show(|ui| fast_scripts_choice(ui, site, memory, actions));
+    popup(&button, ui).show(|ui| fast_scripts_choice(ui, site, memory, actions));
 }
 
 fn fast_scripts_choice(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut Vec<Action>) {
@@ -1142,32 +1145,11 @@ fn fast_scripts_choice(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut V
          attacker more to work with, so they come on by themselves only for sites that you use \
          often. For others, turn them on if you trust the site.",
     );
-    if memory.contents().preset == Preset::Strict {
-        ui.label("Strict protection keeps them off everywhere. You can change that in Settings.");
-        return;
-    }
     ui.add_space(6.0);
     if ui.button(if is_on { "Turn off and reload" } else { "Turn on and reload" }).clicked() {
         actions.push(Action::FastScripts(!is_on));
         ui.close();
     }
-}
-
-/// How many requests of this page were ads or trackers, in which colour, and what that means.
-fn blocked(requests: &RequestLog) -> (String, Color32, String) {
-    let color = if requests.blocked > 0 { accent() } else { faded() };
-    let help = match requests.blocked {
-        0 => format!(
-            "This page asked for {} addresses. None of them is on the block lists.",
-            requests.total
-        ),
-        blocked => format!(
-            "This page asked for {} addresses. {blocked} of them belong to ads or trackers, so \
-             Hedgewren never contacted them.",
-            requests.total
-        ),
-    };
-    (format!("{} blocked", requests.blocked), color, help)
 }
 
 /// One tick for every request, in order: up if it was sent, down and in the accent if it was blocked.
@@ -1238,6 +1220,13 @@ impl Trouble {
                      program, open it."
                 ),
             ),
+            Self::Failed(Failure::Harmful) => (
+                format!("{site} is known to do harm"),
+                "It is on a list of websites that cheat people, or that spread harmful programs. \
+                 Nothing was sent there. If you came here from a message, somebody may be trying \
+                 to trick you."
+                    .to_owned(),
+            ),
         };
         CentralPanel::default().frame(Frame::new().fill(ground()).inner_margin(48)).show(
             root,
@@ -1249,17 +1238,21 @@ impl Trouble {
                 });
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    let is_blocked = matches!(self, Self::Failed(Failure::Blocked));
-                    if is_blocked {
-                        if ui.button("Open anyway").clicked() {
-                            actions.push(Action::OpenAnyway);
-                        }
-                    } else if ui.button("Reload").clicked() {
-                        actions.push(Action::Reload);
+                    let mut offers = vec![("Reload", Action::Reload)];
+                    if matches!(self, Self::Failed(Failure::Blocked | Failure::Harmful)) {
+                        offers = vec![("Open anyway", Action::OpenAnyway)];
                     }
-                    let can_go_back = tab.page.as_ref().is_some_and(|page| page.can_go_back());
-                    if can_go_back && ui.button("Go back").clicked() {
-                        actions.push(Action::Back);
+                    if tab.page.as_ref().is_some_and(|page| page.can_go_back()) {
+                        offers.push(("Go back", Action::Back));
+                    }
+                    // The better way out comes first.
+                    if matches!(self, Self::Failed(Failure::Harmful)) {
+                        offers.reverse();
+                    }
+                    for (name, action) in offers {
+                        if ui.button(name).clicked() {
+                            actions.push(action);
+                        }
                     }
                     if matches!(self, Self::Crashed)
                         && ui.button("Open in system browser").clicked()

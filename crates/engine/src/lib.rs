@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 pub use clipboard::{CopiedPicture, copied_text};
 pub use find::Found;
-use hedgewren_core::Url;
+use hedgewren_core::{Route, Url};
 pub use hedgewren_gate::{
     Download, Errand, Failure, Progress, Rules, SiteName, SiteStore, gather, leads_home,
 };
@@ -87,6 +87,11 @@ impl Engine {
     /// it has until it loads again. Another site inside such a page never gets this.
     pub fn allow_fast_scripts<'a>(&self, sites: impl IntoIterator<Item = &'a str>) {
         hedgewren_gate::allow_fast_scripts(sites);
+    }
+
+    /// Sets the way that all new connections take to the internet.
+    pub fn use_route(&self, route: &Route) {
+        hedgewren_gate::use_route(route);
     }
 
     /// Sets where to keep the cookies and the stored data of websites. Without a place, they are gone

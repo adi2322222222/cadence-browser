@@ -1,0 +1,239 @@
+//! Writes and reads the messages of the domain name system, for services that find names over an
+//! encrypted connection. RFC 1035 has their format, and RFC 8484 how they travel over HTTPS.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::time::Duration;
+
+/// What to ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    V4 = 1,
+    V6 = 28,
+}
+
+const ALIAS: u16 = 5;
+const INTERNET: u16 = 1;
+/// The part of a message that can hold options.
+const OPTIONS: u16 = 41;
+const PADDING: u16 = 12;
+/// All questions are this long, so that nobody can guess the name from the size.
+const SIZE: usize = 128;
+/// No name has more letters, or needs more steps to read.
+const LONGEST_NAME: usize = 255;
+
+/// Where a name leads.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub addresses: Vec<IpAddr>,
+    /// The names that this one stands for, in order. Some trackers hide behind a name of the
+    /// website that they are on.
+    pub aliases: Vec<String>,
+    /// How long that is true.
+    pub fresh: Duration,
+}
+
+/// The question where `name` leads, or nothing if this can't be a name.
+pub fn question(name: &str, kind: Kind) -> Option<Vec<u8>> {
+    // The number is 0, and the service may ask others. There is one question, and one part with
+    // options at the end.
+    let mut message = vec![0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1];
+    let name = name.trim_end_matches('.');
+    if name.is_empty() || name.len() > LONGEST_NAME - 2 {
+        return None;
+    }
+    for label in name.split('.') {
+        let length = u8::try_from(label.len()).ok().filter(|length| (1..64).contains(length))?;
+        message.push(length);
+        message.extend(label.bytes());
+    }
+    message.push(0);
+    for number in [kind as u16, INTERNET] {
+        message.extend(number.to_be_bytes());
+    }
+    // An empty name, the kind, the longest answer, and no flags.
+    message.push(0);
+    message.extend(OPTIONS.to_be_bytes());
+    message.extend(4096_u16.to_be_bytes());
+    message.extend([0; 4]);
+    let padding = (message.len() + 6).next_multiple_of(SIZE) - message.len() - 6;
+    for number in [padding + 4, PADDING.into(), padding] {
+        message.extend(u16::try_from(number).expect("less than SIZE").to_be_bytes());
+    }
+    message.resize(message.len() + padding, 0);
+    Some(message)
+}
+
+/// Reads the answer to a question about `name`. A name that leads nowhere has no addresses. Returns
+/// nothing if this is no answer.
+pub fn answer(message: &[u8], name: &str) -> Option<Found> {
+    let mut reader = Reader { message, at: 0 };
+    let [_, flags, questions, answers, ..] = [(); 6].map(|()| reader.number());
+    let (flags, questions, answers) = (flags?, questions?, answers?);
+    let is_answer = flags & 0x8000 != 0;
+    // There was no mistake, or there is no such name.
+    if !is_answer || !matches!(flags & 0xf, 0 | 3) {
+        return None;
+    }
+    for _ in 0..questions {
+        reader.name()?;
+        reader.skip(4)?;
+    }
+    let mut aliases = Vec::new();
+    let mut addresses = Vec::new();
+    let mut fresh = u32::MAX;
+    for _ in 0..answers {
+        let owner = reader.name()?;
+        let (kind, class) = (reader.number()?, reader.number()?);
+        let time = u32::from(reader.number()?) << 16 | u32::from(reader.number()?);
+        let length = usize::from(reader.number()?);
+        let start = reader.at;
+        let data = message.get(start..start + length)?;
+        if class == INTERNET {
+            let address = match kind {
+                1 => <[u8; 4]>::try_from(data).ok().map(|data| Ipv4Addr::from(data).into()),
+                28 => <[u8; 16]>::try_from(data).ok().map(|data| Ipv6Addr::from(data).into()),
+                ALIAS => {
+                    aliases.push((owner.clone(), reader.name()?));
+                    None
+                }
+                _ => None,
+            };
+            if let Some(address) = address {
+                addresses.push((owner, address));
+            }
+            fresh = fresh.min(time);
+        }
+        reader.at = start + length;
+    }
+
+    // From the name to what it stands for. The answers can be in any order.
+    let mut found = Found { fresh: Duration::from_secs(fresh.into()), ..Found::default() };
+    let mut current = name.trim_end_matches('.').to_ascii_lowercase();
+    while let Some(at) = aliases.iter().position(|(owner, _)| *owner == current) {
+        current = aliases.swap_remove(at).1;
+        found.aliases.push(current.clone());
+    }
+    let is_current = |(owner, address): (String, IpAddr)| (owner == current).then_some(address);
+    found.addresses = addresses.into_iter().filter_map(is_current).collect();
+    Some(found)
+}
+
+struct Reader<'a> {
+    message: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn skip(&mut self, count: usize) -> Option<()> {
+        self.at = self.at.checked_add(count).filter(|&at| at <= self.message.len())?;
+        Some(())
+    }
+
+    fn number(&mut self) -> Option<u16> {
+        let bytes = self.message.get(self.at..self.at + 2)?;
+        self.at += 2;
+        Some(u16::from_be_bytes(bytes.try_into().ok()?))
+    }
+
+    /// Reads a name, in small letters. The end of it can be somewhere earlier in the message.
+    fn name(&mut self) -> Option<String> {
+        let mut name = String::new();
+        let mut at = self.at;
+        let mut after = None;
+        // Every step reads a letter or goes to an earlier place, so this can't go round in circles.
+        for _ in 0..LONGEST_NAME {
+            let length = *self.message.get(at)?;
+            match length {
+                0 => {
+                    self.at = after.unwrap_or(at + 1);
+                    return Some(name);
+                }
+                1..64 => {
+                    let label = self.message.get(at + 1..at + 1 + usize::from(length))?;
+                    if !name.is_empty() {
+                        name.push('.');
+                    }
+                    let is_plain = |&letter: &u8| letter.is_ascii_graphic() && letter != b'.';
+                    if !label.iter().all(is_plain) || name.len() + label.len() > LONGEST_NAME {
+                        return None;
+                    }
+                    name.extend(
+                        label.iter().map(|&letter| char::from(letter.to_ascii_lowercase())),
+                    );
+                    at += 1 + label.len();
+                }
+                192.. => {
+                    let low = *self.message.get(at + 1)?;
+                    let place = usize::from(length & 63) << 8 | usize::from(low);
+                    after.get_or_insert(at + 2);
+                    if place >= at {
+                        return None;
+                    }
+                    at = place;
+                }
+                64..192 => return None,
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An answer that says: `shop.example` stands for `x.tracker.example`, which is at 203.0.113.7.
+    fn message() -> Vec<u8> {
+        let mut message = vec![0, 0, 0x81, 0x80, 0, 1, 0, 2, 0, 0, 0, 0];
+        message.extend(b"\x04Shop\x07example\x00\x00\x01\x00\x01");
+        // The name is a pointer to byte 12, and the alias ends with the same "example".
+        message.extend(b"\xc0\x0c\x00\x05\x00\x01\x00\x00\x01\x2c\x00\x0c");
+        message.extend(b"\x01x\x07tracker\xc0\x11");
+        // The alias is at byte 42.
+        message.extend(b"\xc0\x2a\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\xcb\x00\x71\x07");
+        message
+    }
+
+    #[test]
+    fn a_name_leads_to_its_alias() {
+        let found = answer(&message(), "shop.example.").unwrap();
+        assert_eq!(found.addresses, [IpAddr::from([203, 0, 113, 7])]);
+        assert_eq!(found.aliases, ["x.tracker.example"]);
+        assert_eq!(found.fresh, Duration::from_mins(1));
+        // An address that belongs to another name than the one that was asked for.
+        assert!(answer(&message(), "other.example").unwrap().addresses.is_empty());
+    }
+
+    #[test]
+    fn nobody_can_confuse_the_browser() {
+        let whole = message();
+        for length in 0..whole.len() {
+            assert_eq!(answer(&whole[..length], "shop.example"), None, "{length}");
+        }
+        // Every possible change of one byte.
+        for at in 0..whole.len() {
+            for value in 0..=255 {
+                let mut changed = whole.clone();
+                changed[at] = value;
+                let _ = answer(&changed, "shop.example");
+            }
+        }
+        // A name that leads to itself.
+        let mut circle = whole;
+        circle[42..44].copy_from_slice(b"\xc0\x2a");
+        assert_eq!(answer(&circle, "shop.example"), None);
+    }
+
+    #[test]
+    fn nobody_can_read_the_length_of_a_name() {
+        let sizes = ["a.example", "a-very-long-name-of-a-website.example"]
+            .map(|name| question(name, Kind::V6).unwrap().len());
+        assert_eq!(sizes, [SIZE, SIZE]);
+        let start = b"\0\0\x01\0\0\x01\0\0\0\0\0\x01\x01a\x07example\0\0\x1c\0\x01";
+        assert!(question("a.example.", Kind::V6).unwrap().starts_with(start));
+        let long = "a".repeat(64);
+        for name in ["", ".", "a..example", &long, &"a.".repeat(130)] {
+            assert_eq!(question(name, Kind::V4), None, "{name}");
+        }
+    }
+}

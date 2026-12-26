@@ -5,15 +5,17 @@
 
 use std::sync::Arc;
 
-use hedgewren_core::{Request, RequestKind, Url, Verdict};
+use hedgewren_core::{Dressing, Judge, Request, RequestKind, StandIn, Unwanted, Url, Verdict};
 use net_traits::request::{self, Destination};
+use servo_base::id::WebViewId;
+use servo_url::ServoUrl;
 
 use crate::news::{self, News, Page};
-use crate::{Asker, errand};
+use crate::route::aliases;
+use crate::{Asker, errand, site};
 
-/// The browser's own rules. They run for every request, on any thread, so they have to be quick.
-/// Only a page can open another address instead.
-pub type Rules = Arc<dyn Fn(&Request) -> Verdict + Send + Sync>;
+/// The browser's own rules.
+pub type Rules = Arc<dyn Judge>;
 
 /// What happens to a request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,7 +25,8 @@ pub enum Decision {
     Send,
     /// It stays here, although no rule is against it.
     Skip,
-    Block,
+    /// A page can get something in its place that does nothing.
+    Block(Unwanted, Option<StandIn>),
     /// This address opens in the tab instead.
     OpenInstead(Url),
 }
@@ -36,6 +39,8 @@ pub enum Reply {
     /// Servo waits forever for a frame whose request was cancelled, and the page around it never
     /// finishes loading. An empty page takes the place of the answer instead.
     EmptyPage,
+    /// Pages often wait for a script that was blocked. This one takes its place.
+    StandIn(StandIn),
 }
 
 /// Decides about a request that `asker` sends.
@@ -49,15 +54,15 @@ pub fn decide(rules: &Rules, request: &Request, asker: Asker) -> Decision {
         "about" | "blob" | "data" => return Decision::Internal,
         "http" | "https" | "ws" | "wss" => {}
         // A website must never reach local files or anything else.
-        _ => return Decision::Block,
+        _ => return Decision::Block(Unwanted::AtHome, None),
     }
     if asker == Asker::Stranger {
-        return Decision::Block;
+        return Decision::Block(Unwanted::AtHome, None);
     }
-    match rules(request) {
+    match rules.judge(request) {
         Verdict::Allow if is_media => Decision::Skip,
         Verdict::Allow => Decision::Send,
-        Verdict::Block => Decision::Block,
+        Verdict::Block(why, stand_in) => Decision::Block(why, stand_in),
         Verdict::OpenInstead(address) => Decision::OpenInstead(address),
     }
 }
@@ -74,13 +79,17 @@ pub fn check_part(request: &request::Request) -> Option<Reply> {
     let Some(rules) = news::rules() else { return Some(Reply::Cancel) };
     let tab = request.target_webview_id;
     let decision = decide_part(rules, request, tab.and_then(news::page_in));
-    let blocked = decision == Decision::Block;
-    if let (Some(tab), Decision::Send | Decision::Block) = (tab, &decision) {
+    let blocked = match decision {
+        Decision::Block(why, _) => Some(why),
+        _ => None,
+    };
+    if let (Some(tab), Decision::Send | Decision::Block(..)) = (tab, &decision) {
         let url = request.current_url().into_url();
         news::tell(tab, News::Requested { url, blocked });
     }
     Some(match decision {
         Decision::Internal | Decision::Send => Reply::GoOn,
+        Decision::Block(_, Some(stand_in)) => Reply::StandIn(stand_in),
         _ if kind(request.destination) == RequestKind::Frame => Reply::EmptyPage,
         _ => Reply::Cancel,
     })
@@ -103,8 +112,53 @@ fn decide_part(rules: &Rules, request: &request::Request, page: Option<Page>) ->
         None => request.referrer.to_url().map(|address| address.clone().into_url()),
     };
     let method = request.method.as_str().to_owned();
-    let asked = Request { url, page, kind, method, asked_by_person: false };
-    decide(rules, &asked, Asker::of(request))
+    let mut asked = Request { url, page, kind, method, asked_by_person: false };
+    let decision = decide(rules, &asked, Asker::of(request));
+    if decision != Decision::Send {
+        return decision;
+    }
+    let aliases = asked.url.host().map(|host| aliases(&host)).unwrap_or_default();
+    for alias in aliases {
+        if asked.url.set_host(Some(&alias)).is_ok()
+            && let Verdict::Block(why, stand_in) = rules.judge(&asked)
+        {
+            return Decision::Block(why, stand_in);
+        }
+    }
+    decision
+}
+
+/// What a website hears about the page that someone comes from. Another website only hears the name of
+/// the first one, or nothing at all.
+pub fn shorten_referrer(referrer: ServoUrl, address: &ServoUrl) -> Option<ServoUrl> {
+    shorten(referrer, address, news::rules().is_none_or(|rules| rules.hides_referrer()))
+}
+
+fn shorten(mut referrer: ServoUrl, address: &ServoUrl, hides: bool) -> Option<ServoUrl> {
+    if site(&referrer.origin()) == site(&address.origin()) {
+        return Some(referrer);
+    }
+    if hides {
+        return None;
+    }
+    referrer.as_mut_url().set_path("");
+    referrer.as_mut_url().set_query(None);
+    Some(referrer)
+}
+
+/// What the page at `address` gets from the browser before its own parts. `is_whole` is whether it
+/// fills the tab.
+pub fn dress(tab: WebViewId, address: &ServoUrl, is_whole: bool) -> Dressing {
+    let (Some(rules), "http" | "https") = (news::rules(), address.scheme()) else {
+        return Dressing::default();
+    };
+    let address = address.clone().into_url();
+    let around = if is_whole {
+        Some(address.clone())
+    } else {
+        news::page_in(tab).and_then(|page| page.address)
+    };
+    rules.dress(&address, around.as_ref())
 }
 
 pub fn kind(destination: Destination) -> RequestKind {
@@ -134,15 +188,16 @@ mod tests {
 
     const NEWS: &str = "https://www.news.example/";
     const ADS: &str = "https://ads.example/";
+    const AD: Decision = Decision::Block(Unwanted::Ad, None);
     const HOME: &str = "http://127.0.0.1:3000/";
 
     /// Blocks everything from the advertiser, but only on this page.
     fn rules_for(page: &'static str) -> Rules {
-        Arc::new(move |request| {
+        Arc::new(move |request: &Request| {
             assert!(!request.asked_by_person);
             let is_there = request.page.as_ref().is_some_and(|there| there.as_str() == page);
             if is_there && request.url.as_str().starts_with(ADS) {
-                Verdict::Block
+                Verdict::Block(Unwanted::Ad, None)
             } else {
                 Verdict::Allow
             }
@@ -164,14 +219,14 @@ mod tests {
         let rules = rules_for(NEWS);
         for kind in [Destination::Script, Destination::Image, Destination::IFrame] {
             let ad = part(ADS, kind);
-            assert_eq!(decide_part(&rules, &ad, at(NEWS)), Decision::Block);
+            assert_eq!(decide_part(&rules, &ad, at(NEWS)), AD);
             assert_eq!(decide_part(&rules, &ad, at("https://other.example/")), Decision::Send);
             assert_eq!(decide_part(&rules, &part(NEWS, kind), at(NEWS)), Decision::Send);
         }
         // A worker belongs to the page that it says it comes from.
         let mut ad = part(ADS, Destination::Script);
         ad.referrer = Referrer::ReferrerUrl(url(NEWS));
-        assert_eq!(decide_part(&rules, &ad, None), Decision::Block);
+        assert_eq!(decide_part(&rules, &ad, None), AD);
     }
 
     #[test]
@@ -179,9 +234,9 @@ mod tests {
         let rules = rules_for(NEWS);
         let part = |address, kind| decide_part(&rules, &part(address, kind), at(NEWS));
         for kind in [Destination::None, Destination::Image, Destination::IFrame] {
-            assert_eq!(part(HOME, kind), Decision::Block);
-            assert_eq!(part("file:///etc/passwd", kind), Decision::Block);
-            assert_eq!(part("ftp://files.example/", kind), Decision::Block);
+            assert_eq!(part(HOME, kind), Decision::Block(Unwanted::AtHome, None));
+            assert_eq!(part("file:///etc/passwd", kind), Decision::Block(Unwanted::AtHome, None));
+            assert_eq!(part("ftp://files.example/", kind), Decision::Block(Unwanted::AtHome, None));
             assert_eq!(part("data:text/html,hello", kind), Decision::Internal);
             assert_eq!(part("wss://chat.example/", kind), Decision::Send);
         }
@@ -195,7 +250,7 @@ mod tests {
             assert_eq!(decide_part(&rules, &film, at(NEWS)), Decision::Skip);
         }
         let ad = part(ADS, Destination::Video);
-        assert_eq!(decide_part(&rules, &ad, at(NEWS)), Decision::Block);
+        assert_eq!(decide_part(&rules, &ad, at(NEWS)), AD);
     }
 
     #[test]
@@ -207,6 +262,17 @@ mod tests {
         assert_eq!(decide_part(&rules, &icon, Some(empty)), Decision::Skip);
         // The tab is closed.
         assert_eq!(decide_part(&rules, &icon, None), Decision::Skip);
+    }
+
+    #[test]
+    fn another_website_hears_at_most_a_name() {
+        let page = url("https://www.news.example/story?id=1");
+        for address in ["https://www.news.example/", "https://cdn.news.example/a.js"] {
+            assert_eq!(shorten(page.clone(), &url(address), true), Some(page.clone()));
+        }
+        let name = url("https://www.news.example/");
+        assert_eq!(shorten(page.clone(), &url(ADS), false), Some(name));
+        assert_eq!(shorten(page, &url(ADS), true), None);
     }
 
     #[test]

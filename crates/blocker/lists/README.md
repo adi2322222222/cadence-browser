@@ -1,14 +1,30 @@
 # Block lists
 
-These two lists decide what Hedgewren blocks. They are data, not part of Hedgewren's own code, and they keep their own licence.
+These lists decide what Hedgewren blocks and hides. They are the ones that [uBlock Origin](https://github.com/gorhill/uBlock) uses. They are data, not part of Hedgewren's own code, and they keep their own licence. The build script (`build.rs`) sorts them by kind and packs them into the program.
 
-| File | List |
-|---|---|
-| `easylist.txt` | [EasyList](https://easylist.to), which blocks ads |
-| `easyprivacy.txt` | [EasyPrivacy](https://easylist.to), which blocks trackers |
+| Folder | Lists | Licence |
+|---|---|---|
+| `easylist` | [EasyList](https://easylist.to) blocks ads, and EasyPrivacy blocks trackers. The others count only with the preset "Strict": social networks, cookie banners, annoyances, chat, newsletters and notifications. | [GNU GPL 3 or later, or Creative Commons Attribution-ShareAlike 3.0 or later](https://easylist.to/pages/licence.html). Hedgewren uses them under the second one. |
+| `ublock` | [uBlock filters](https://github.com/uBlockOrigin/uAssets): ads, privacy, harmful websites, miners, quick fixes and repairs. The two lists about annoyances count only with "Strict". | GNU GPL 3, in `ublock/LICENSE` |
+| `hedgewren.txt` | Our own list. It says which trackers belong to social networks, mine coins or recognise computers. | The one of Hedgewren |
 
-**Credit:** The EasyList authors (<https://easylist.to/>). The lists are available under the [GNU GPL 3 or later, or Creative Commons Attribution-ShareAlike 3.0 or later](https://easylist.to/pages/licence.html). Hedgewren uses them unchanged under Creative Commons Attribution-ShareAlike 3.0.
+**Credit:** the EasyList authors (<https://easylist.to/>), and Raymond Hill and the other authors of uAssets. The files are unchanged.
 
-**Version:** the copies in [uBlockOrigin/uAssets at `3d6c505c9a79`](https://github.com/uBlockOrigin/uAssets/tree/3d6c505c9a7981c96ebd715d00957755725e2556/thirdparties/easylist), fetched on 22 December 2026.
+**Version:** the copies in [uBlockOrigin/uAssets at `4bf189b54f5c`](https://github.com/uBlockOrigin/uAssets/tree/4bf189b54f5ceb9a78986c4bb5feec9f5a873685), fetched on 26 December 2026.
 
-To update them, replace both files with the copies from a newer commit, change the version above, and run `cargo test -p hedgewren-blocker`.
+**Left out:**
+
+- Peter Lowe's list, because its licence forbids commercial use.
+- The URLhaus list of harmful websites. Most of them were broken into and are repaired within days, so an old copy would warn about websites that are fine again. It can come once the lists refresh by themselves.
+- The list against AI suggestions and the ones for phones.
+
+To update them, replace the files with the copies from a newer commit, change the version above, and run `cargo test -p hedgewren-blocker`.
+
+## What the build script does
+
+- `!#if` picks the parts for Chromium, because Hedgewren can't change a page before it arrives either.
+- `$denyallow=a` becomes `$to=~a`, which means the same.
+- A rule with `$badfilter` cancels rules in all lists.
+- What a rule hides on every website goes into one style sheet. Rules that only a script can find are left out there, and count only on the websites that they name.
+
+Our library ([adblock-rust](https://github.com/brave/adblock-rust)) leaves out rules with options that it doesn't know, such as `$urlskip`, `$replace` and `$header`. Rules with `$csp` have no effect yet.

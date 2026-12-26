@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 use std::{fs, process, thread};
 
 use egui_winit::accesskit_winit;
-use hedgewren_core::{Tabs, Url, site};
+use hedgewren_core::{Route, Tabs, Url, site};
 use hedgewren_engine::{
-    Control, ControlId, Download, Engine, Errand, EventLoopWaker, Page, PageEvent, SurfaceError,
-    WindowSurface, site_name,
+    Control, ControlId, Download, Engine, Errand, EventLoopWaker, Failure, Page, PageEvent,
+    SurfaceError, WindowSurface, site_name,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -31,11 +31,12 @@ use crate::keeper::Keeper;
 use crate::left::{LeftTab, MOST_KEPT};
 use crate::memory::{Light, Memory};
 use crate::recent::is_same;
+use crate::rules::Shield;
 use crate::start::Front;
 use crate::tab::{Counted, RequestLog, Tab};
 use crate::tidy::Tidy;
 use crate::updates::Updates;
-use crate::{controls, look, motion, rules, sidebar};
+use crate::{controls, look, motion, sidebar};
 
 /// How far one notch of a mouse wheel scrolls.
 const PIXELS_PER_LINE: f64 = 76.0;
@@ -85,6 +86,10 @@ struct App {
 pub struct Browser {
     pub tabs: Tabs<Tab>,
     engine: Engine,
+    /// What the network asks about every request.
+    shield: Arc<Shield>,
+    /// The way to the internet, as the engine knows it.
+    route: Route,
     /// The sites whose scripts may use the JIT, as the engine knows them.
     fast_sites: Vec<String>,
     /// Whether the title bar is light or dark.
@@ -194,11 +199,14 @@ impl Browser {
             };
         });
 
-        let engine = Engine::start(Box::new(Waker(proxy.clone())), folder, rules::rules());
+        let shield = Arc::new(Shield::default());
+        let engine = Engine::start(Box::new(Waker(proxy.clone())), folder, shield.clone());
         window.set_visible(true);
         let mut browser = Self {
             tabs: Tabs::new(Tab::default()),
             engine,
+            shield,
+            route: Route::default(),
             fast_sites: Vec::new(),
             light: Light::default(),
             ui,
@@ -616,7 +624,25 @@ impl Browser {
             Action::Back => self.move_in_tab(Page::go_back),
             Action::Forward => self.move_in_tab(Page::go_forward),
             Action::Reload => self.move_in_tab(Page::reload),
-            Action::OpenAnyway => self.move_in_tab(Page::open_anyway),
+            Action::OpenAnyway => {
+                if let Some(tab) = self.tabs.front()
+                    && tab.failure() == Some(Failure::Harmful)
+                    && let Some(address) = tab.address()
+                {
+                    self.shield.trust(&address);
+                }
+                self.move_in_tab(Page::open_anyway);
+            }
+            Action::Shield { site, is_off } => {
+                self.memory.set_open(&site, is_off);
+                self.apply_settings();
+                self.move_in_tab(Page::reload);
+            }
+            Action::Protect(preset) => {
+                self.memory.set_preset(preset);
+                self.apply_settings();
+                self.move_in_tab(Page::reload);
+            }
             Action::OpenInSystemBrowser => {
                 if let Some(url) = self.tabs.front().and_then(Tab::address) {
                     open_in_system_browser(&url);
@@ -926,8 +952,15 @@ impl Browser {
                 tab.load_again();
             }
         }
-        // Until the file is open, nobody knows whether the person wants updates.
-        self.updates.allow(self.memory.is_open() && contents.updates);
+        self.shield.set(contents.preset, contents.open_sites());
+        if self.route != contents.route {
+            self.route = contents.route.clone();
+            self.engine.use_route(&self.route);
+        }
+        // Until the file is open, nobody knows whether the person wants updates. The question about
+        // them would go around a proxy.
+        let may_ask = contents.updates && contents.route.proxy.is_none();
+        self.updates.allow(self.memory.is_open() && may_ask);
     }
 
     /// Lets nothing move if the person wants that, here or in Windows.
@@ -1061,7 +1094,9 @@ impl Browser {
                         redraw |= counted != Counted::Again && (index == front || !front_has_page);
                         match counted {
                             Counted::New => self.session.add(blocked),
-                            Counted::BlockedLater => self.session.blocked += 1,
+                            Counted::BlockedLater => {
+                                blocked.into_iter().for_each(|why| self.session.count(why));
+                            }
                             Counted::Again => {}
                         }
                     }

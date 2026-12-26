@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hedgewren_core::Url;
+use hedgewren_core::{Preset, Url};
 use hedgewren_engine::{Download, Engine, EventLoopWaker, Failure, PageEvent, Progress, Surface};
 use winit::dpi::PhysicalSize;
 
-use crate::rules;
+use crate::rules::Shield;
 
 /// When this variable is set, every page process prints its process id.
 pub const REPORT_PROCESSES: &str = "HEDGEWREN_REPORT_PROCESSES";
@@ -31,12 +31,18 @@ enum Outcome {
 }
 
 /// Succeeds only if every page finished loading and none crashed.
-pub fn run(urls: &[Url], temporary_folder: &Path) -> Result<ExitCode, Box<dyn std::error::Error>> {
+pub fn run(
+    urls: &[Url],
+    preset: Preset,
+    temporary_folder: &Path,
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
     // This has to be the first, so that it is the last to go and also watches the closing.
     let watch = Watch::start();
     let (waker, wakeups) = Waker::new();
     let surface = Surface::offscreen(SIZE)?;
-    let engine = Engine::start(Box::new(waker), temporary_folder, rules::rules());
+    let shield = Shield::default();
+    shield.set(preset, &[]);
+    let engine = Engine::start(Box::new(waker), temporary_folder, Arc::new(shield));
 
     let mut failures = 0;
     // The page before stays open, like a tab in the background.
