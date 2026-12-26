@@ -6,6 +6,8 @@
 //! view of a script thread. When an `EventLoop` is dropped, an `ExitScriptThread`
 //! message is sent to the script thread, asking it to shut down.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,6 +15,9 @@ use std::sync::Arc;
 use background_hang_monitor_api::{BackgroundHangMonitorControlMsg, HangAlert};
 #[cfg(feature = "multiprocess")]
 use embedder_traits::resources::ResourceBytes;
+use embedder_traits::user_contents::{
+    UserContentManagerId, UserContents, UserScript, UserStyleSheet,
+};
 use layout_api::ScriptThreadFactory;
 use log::error;
 use media::WindowGLContext;
@@ -25,13 +30,18 @@ use servo_config::opts::{self, Opts};
 #[cfg(feature = "multiprocess")]
 use servo_config::prefs::{self, Preferences};
 use servo_constellation_traits::ServiceWorkerManagerFactory;
+use servo_url::ServoUrl;
 
-use hedgewren_gate::Gate;
+use hedgewren_gate::{Dressing, Gate};
 
 use crate::Constellation;
 use crate::constellation::page_orders::{
     Belongings, FromPages, connect_to_painter, connect_to_window,
 };
+
+/// Hedgewren patch 12: how many of them a process keeps. Each takes about as much memory as a small
+/// picture.
+const DRESSINGS: usize = 8;
 
 /// <https://html.spec.whatwg.org/multipage/#event-loop>
 pub struct EventLoop {
@@ -45,6 +55,8 @@ pub struct EventLoop {
     gate: Gate,
     /// Hedgewren patch 8: what these pages gave to the painter goes only after the last of them.
     _belongings: Arc<Belongings>,
+    /// Hedgewren patch 12: what its latest pages got from the browser, and under which name.
+    dressings: RefCell<VecDeque<(Dressing, UserContentManagerId)>>,
     dont_send_or_sync: PhantomData<Rc<()>>,
 }
 
@@ -173,6 +185,7 @@ impl EventLoop {
             background_hang_monitor_sender: None,
             gate,
             _belongings: belongings,
+            dressings: RefCell::default(),
             dont_send_or_sync: PhantomData,
         }
     }
@@ -219,6 +232,7 @@ impl EventLoop {
             background_hang_monitor_sender: Some(background_hand_monitor_sender),
             gate,
             _belongings: belongings,
+            dressings: RefCell::default(),
             dont_send_or_sync: PhantomData,
         })
     }
@@ -230,6 +244,36 @@ impl EventLoop {
     /// Hedgewren patch 3
     pub(crate) fn gate(&self) -> &Gate {
         &self.gate
+    }
+
+    /// Hedgewren patch 12: gives this to the next page, in addition to `base`. Returns the name that
+    /// the page has to ask for. Pages of one website mostly get the same, so it goes there only once.
+    pub(crate) fn dress(&self, dressing: Dressing, base: UserContents) -> UserContentManagerId {
+        let mut dressings = self.dressings.borrow_mut();
+        if let Some((_, name)) = dressings.iter().find(|(other, _)| *other == dressing) {
+            return *name;
+        }
+        let mut contents = base;
+        if !dressing.style.is_empty() {
+            let address = ServoUrl::parse("about:hedgewren").expect("a valid address");
+            contents.stylesheets.push(UserStyleSheet::new(
+                dressing.style.to_string(),
+                address.into_url(),
+            ));
+        }
+        if !dressing.script.is_empty() {
+            contents.scripts.push(UserScript::new(dressing.script.to_string(), None));
+        }
+        let name = UserContentManagerId::next();
+        // If the process is gone, starting the page there fails too.
+        let _ = self.send(ScriptThreadMessage::SetUserContents(name, contents));
+        dressings.push_back((dressing, name));
+        if dressings.len() > DRESSINGS
+            && let Some((_, oldest)) = dressings.pop_front()
+        {
+            let _ = self.send(ScriptThreadMessage::DestroyUserContentManager(oldest));
+        }
+        name
     }
 
     /// Send a message to the event loop.

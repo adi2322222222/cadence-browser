@@ -102,7 +102,7 @@ use accesskit::{ActionRequest, TreeId};
 use background_hang_monitor_api::{
     BackgroundHangMonitorControlMsg, BackgroundHangMonitorRegister, HangAlert,
 };
-use hedgewren_gate::{Gate, Tab, Way};
+use hedgewren_gate::{Dressing, Gate, Tab, Way};
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use crossbeam_channel::{Receiver, Select, Sender, unbounded};
 #[cfg(feature = "devtools")]
@@ -1091,6 +1091,8 @@ where
         event_loop.gate().open(new_pipeline_id, load);
 
         let start = (new_pipeline_info.clone(), is_private);
+        // Hedgewren patch 12
+        let new_pipeline_info = self.dress(new_pipeline_info, &event_loop);
         let mut pipeline =
             match Pipeline::spawn(new_pipeline_info, event_loop, self, webview_hidden) {
                 Ok(pipeline) => pipeline,
@@ -1100,6 +1102,29 @@ where
 
         assert!(!self.pipelines.contains_key(&new_pipeline_id));
         self.pipelines.insert(new_pipeline_id, pipeline);
+    }
+
+    /// Hedgewren patch 12: what hides ads in this page, and the scripts against ad walls. They are
+    /// different for every website.
+    fn dress(&self, mut info: NewPipelineInfo, event_loop: &EventLoop) -> NewPipelineInfo {
+        let load = &info.load_data;
+        // An empty frame belongs to the page that made it.
+        let maker = info
+            .parent_info
+            .or(load.creator_pipeline_id)
+            .filter(|_| matches!(load.url.as_str(), "about:blank" | "about:srcdoc"))
+            .and_then(|maker| self.pipelines.get(&maker));
+        let address = maker.map_or(&load.url, |maker| &maker.url);
+        let is_whole = info.parent_info.is_none();
+        let dressing = hedgewren_gate::dress(info.webview_state.id, address, is_whole);
+        if dressing != Dressing::default() {
+            let base = info
+                .user_content_manager_id
+                .and_then(|id| self.user_contents_for_manager_id.get(&id));
+            let name = event_loop.dress(dressing, base.cloned().unwrap_or_default());
+            info.user_content_manager_id = Some(name);
+        }
+        info
     }
 
     /// Get an iterator for the fully active browsing contexts in a subtree.
