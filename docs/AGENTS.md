@@ -65,6 +65,7 @@ This is on the same page of the settings. A change counts within a moment, also 
 | Read, click and type, or Only read | With "Only read", the tools that click, type, choose, press keys or say OK to a message box do nothing. |
 | Ask me before one starts | It is on at first. Without it, every program that you connected can start at any time. |
 | Let them open this computer and the home network | For a website that you are building, such as one at `localhost:3000`. It is off at first. |
+| Keep the files that agents get | Without it, they are deleted when the agent is done. It is off at first. If there are any, a button below opens their folder. |
 
 These choices are in a small file of their own, `%LOCALAPPDATA%\Hedgewren\agent`. If the file is damaged, agents may do nothing until you choose again.
 
@@ -104,12 +105,28 @@ The answer comes as soon as the page is quiet: it took in the click, has the ans
 `read_pages` takes up to 20 addresses and brings the text, the links or the tables of all of them. It reads on the clean side, so nobody is signed in there, your tab stays as it is, and nothing gets into your history.
 
 - **The quick way:** most pages have their text in their file. Hedgewren asks only for that file and runs no script. Twenty small pages from websites on our build computer itself take 0.2 seconds.
-- **The thorough way:** a page that is empty without its scripts opens in the engine, without pictures and fonts, and closes at once. Twelve of them take 1.3 seconds there.
-- **Memory:** at most eight pages are open like this, and fewer if the agent also has clean pages. In our trial they took up to 330 MB more, and gave it back within seconds.
+- **The thorough way:** a page that is empty without its scripts opens in the engine, without pictures and fonts, and closes at once. Twelve of them take 0.9 seconds there.
+- **Memory:** at most eight pages are open like this, and fewer if the agent also has clean pages. In our trial they took up to 300 MB more, and gave it back within seconds.
 - **Good manners:** a website gets at most two questions at the same time. Hedgewren reads its `robots.txt`, leaves out what programs shouldn't read, and waits as long as a website asks for. It names itself as it does in your tabs, and it doesn't get around riddles for people.
 - **Long pages:** the answer has room for about 12,000 words, shared fairly between the pages. The agent goes on with a line number, or looks for a text in all of them, and the website isn't asked again for that.
 
 The card says how far it is, and so does the AI program if it can. After 45 seconds the agent gets what is there and learns which pages are missing.
+
+### Products, search results and tables as rows
+
+`collect_rows` turns something that repeats in a page into rows with columns. The agent gives an address, or its tab if you are signed in there, and Hedgewren does the rest:
+
+- **It finds the list itself.** What looks alike again and again is a list, and what most rows have is a column. The names come from the page: from the head of a table, from labels such as "Weight:", or from how the website calls its own parts. If a page has several lists, the agent gets the most important one, reads which others there are, and can choose another by its number, its name or a text in it.
+- **It goes on to the next pages**, up to 20 with one call. It follows "Next" in many languages, or numbers. If there is only a button such as "Load more", it presses that, and otherwise it scrolls to the end. Rows that come twice are there once.
+- **All rows are in a file**, as CSV or JSON, and the first 20 are in the answer. An agent that can't open files gets the rest in parts.
+
+[A test](../crates/shell/tests/collect_rows.rs) collects 57 products from five shops that are built in five ways, and compares every name, price and address. Eight pages of a shop without scripts take 0.1 seconds there, and 2 seconds with a button that loads more.
+
+It never presses a button that sends a form away, and with "Only read" it presses none. In a tab, it leaves the page where the list ended.
+
+### Files for agents
+
+What is too big for an answer goes into a file in `%LOCALAPPDATA%\Hedgewren\agent-files`. Hedgewren chooses the name, so neither the agent nor a website decides where something is saved. The files are deleted when the agent is done, unless you choose otherwise. In a CSV file, a text that a program such as Excel would run as a formula has an apostrophe in front.
 
 ### Several steps with one call
 
@@ -121,6 +138,7 @@ An agent that knows several things to do sends them together with `do_steps`, up
 | `read_open_page` | Goes on with the page that you have in front |
 | `read_page`, `find_in_page` | Reads the page, or looks for text in it |
 | `read_pages` | Reads up to 20 pages at once, as text, links or tables, and opens none of them for you to see |
+| `collect_rows` | Turns a list or a table into rows, also from several pages, and writes them into a file |
 | `click`, `type_text`, `choose_option`, `press_key` | Uses the page. `click` also takes a place in a screenshot |
 | `do_steps` | Does up to 20 things in one go: click, type, choose, press a key, scroll and wait |
 | `scroll`, `wait_for`, `go_to` | Scrolls, waits for a text, goes back, forward or loads again |
@@ -166,6 +184,6 @@ An update of Hedgewren goes in when the window is closed, also while an AI progr
 
 The AI program starts `hedgewren --agent`. That is only a bridge ([`bridge.rs`](../crates/shell/src/bridge.rs)): it opens the door to the window and carries lines back and forth. Behind the door, [`agent.rs`](../crates/shell/src/agent.rs) does the work, [`guest.rs`](../crates/shell/src/guest.rs) knows which tab belongs to the agent, [`aside.rs`](../crates/shell/src/aside.rs) keeps the clean pages, and [`agent_card.rs`](../crates/shell/src/agent_card.rs) draws the card. `rights.rs` has your choices, and `programs.rs` knows the files of other programs.
 
-`crates/agent` knows the protocol, the tools and how a page becomes short text, and `crates/engine/src/reader.js` reads the page. For `read_pages`, [`many.rs`](../crates/shell/src/agent/many.rs) reads several pages side by side, `queue.rs` next to it decides which one is next, and `crates/reader` makes text, links and tables out of a file. Clicks and keys take the same way as yours, so the rules about new tabs hold for them too.
+`crates/agent` knows the protocol, the tools and how a page becomes short text, and `crates/engine/src/reader.js` reads the page. For `read_pages`, [`many.rs`](../crates/shell/src/agent/many.rs) reads several pages side by side, `queue.rs` next to it decides which one is next, `fetch.rs` brings it, and `crates/reader` makes text, links and tables out of a file. It also finds the lists for `collect_rows`, and [`collect.rs`](../crates/shell/src/agent/collect.rs) goes from page to page. Clicks and keys take the same way as yours, so the rules about new tabs hold for them too.
 
 It speaks the protocol of 28 July 2026 and the four versions before it.

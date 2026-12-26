@@ -84,6 +84,13 @@ pub const VERSIONS: &[Version] = &[
                       tables within seconds, and none of them opens in front of you.",
                 offers_look: false,
             },
+            Change {
+                icon: dots::ROWS,
+                what: "Lists become tables",
+                how: "Ask your AI program for all products of a shop or all search results. It \
+                      goes through the pages and gets one file with a row for each.",
+                offers_look: false,
+            },
         ],
     },
     Version {

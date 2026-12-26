@@ -26,19 +26,22 @@ pub struct Rights {
     pub asks: bool,
     /// Whether they may open pages of this computer and the home network.
     pub home: bool,
+    /// Whether the files that they get stay when they are done.
+    pub keeps_files: bool,
 }
 
 impl Default for Rights {
     fn default() -> Self {
         // Nobody but the person can answer the question, so this is no risk.
-        Self { allowed: true, acts: true, asks: true, home: false }
+        Self { allowed: true, acts: true, asks: true, home: false, keeps_files: false }
     }
 }
 
 impl Rights {
     /// Reads the file. If nobody can tell what the person chose, agents may do nothing.
     pub fn read(folder: &Path) -> Self {
-        let nothing = Self { allowed: false, acts: false, asks: true, home: false };
+        let nothing =
+            Self { allowed: false, acts: false, asks: true, home: false, keeps_files: false };
         // On Windows, a file can be out of reach for a moment, for example while it is replaced. An
         // agent at work shouldn't lose its tabs because of that.
         for _ in 0..TRIES {
@@ -67,7 +70,8 @@ mod tests {
         let place = tempfile::tempdir().unwrap();
         let folder = place.path().join("Hedgewren");
         assert_eq!(Rights::read(&folder), Rights::default());
-        let rights = Rights { allowed: true, acts: false, asks: false, home: true };
+        let rights =
+            Rights { allowed: true, acts: false, asks: false, home: true, keeps_files: true };
         rights.write(&folder).unwrap();
         assert_eq!(Rights::read(&folder), rights);
         for text in ["", "{", r#"{"allowed":"yes"}"#] {

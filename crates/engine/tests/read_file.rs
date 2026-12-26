@@ -10,7 +10,8 @@ use std::{env, thread};
 
 use hedgewren_core::{Request, Unwanted, Url, Verdict};
 use hedgewren_engine::{
-    Contents, Engine, EventLoopWaker, Failure, Page, PageEvent, Purpose, Stay, Surface, read_file,
+    Contents, Engine, EventLoopWaker, Failure, Later, Page, PageEvent, Purpose, Stay, Surface,
+    read_file,
 };
 use winit::dpi::PhysicalSize;
 
@@ -27,6 +28,9 @@ const PAGE: &str = "
     <img src=/picture alt='An \"owl\"'><video src=/film></video>
     <h1 id=top>Owls</h1><em>34 cm</em><details><summary>More</summary><b>folded</b></details>
     <div id=root></div><div id=host></div><textarea>typed</textarea>
+    <a href='#' onclick='this.textContent = 5'>More</a><button disabled>Off</button>
+    <form method=post action=/order><button>Order</button><input type=button value=Look
+        onclick='this.value = 7'></form>
     <script>
         document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<p>inside';
         fetch('/list').then(answer => answer.text()).then(text => {
@@ -123,6 +127,23 @@ fn main() {
     ] {
         assert!(file.contains(wanted), "{wanted} is not in {file}");
     }
+    // Whatever leads nowhere can be a button.
+    assert_eq!(file.matches("data-button=").count(), 4, "{file}");
+    let mut said = Vec::new();
+    for name in ["More", "Off", "Order", "Look"] {
+        let place =
+            file.find(&format!("\"{name}\" data")).or_else(|| file.find(&format!(">{name}<")));
+        let place = place.unwrap_or_else(|| panic!("no {name} in {file}"));
+        let start = file[..place].rfind('<').unwrap();
+        let (_, number) = file[start..].split_once("data-button=\"").unwrap();
+        let number = number.split('"').next().unwrap().parse().unwrap();
+        said.push(test.wait(&page, page.press_button(number)).what);
+    }
+    assert_eq!(said, ["ok", "disabled", "refused", "ok"]);
+    assert_eq!(test.wait(&page, page.press_button(99)).what, "gone");
+    let after = test.file(&page);
+    assert!(after.contains(">5</a>") && after.contains("value=\"7\""), "{after}");
+    assert_eq!(asked("/order"), 0);
     for hidden in ["gone", "faint</p>", ">hidden", "attachShadow", "@font-face"] {
         assert!(!file.contains(hidden), "{hidden} is in {file}");
     }
@@ -154,12 +175,15 @@ impl Test {
     }
 
     fn file(&self, page: &Page) -> String {
-        let later = page.file();
+        self.wait(page, page.file())
+    }
+
+    fn wait<T: 'static>(&self, page: &Page, later: Later<T>) -> T {
         let end = Instant::now() + TIME_LIMIT;
         loop {
             self.turn(page);
-            if let Some(file) = later.take() {
-                return file.unwrap();
+            if let Some(answer) = later.take() {
+                return answer.unwrap();
             }
             assert!(Instant::now() < end, "the page doesn't answer");
         }

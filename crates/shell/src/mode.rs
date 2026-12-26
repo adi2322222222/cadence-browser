@@ -19,6 +19,8 @@ pub const VAULT: &str = "vault";
 pub const SITES: &str = "sites";
 /// The folder with the pages that someone visited.
 pub const HISTORY: &str = "history";
+/// The folder with the files that AI agents got.
+pub const AGENT_FILES: &str = "agent-files";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
@@ -148,6 +150,7 @@ pub fn forget(folder: &Path, mode: Mode) -> io::Result<()> {
             forget(folder.join(VAULT));
             forget(folder.join(HISTORY));
             forget(folder.join(SITES));
+            forget(folder.join(AGENT_FILES));
             // Files that couldn't be opened, or that weren't finished.
             let files = fs::read_dir(folder).into_iter().flatten().flatten();
             for name in files.map(|file| file.file_name()) {
@@ -168,7 +171,8 @@ mod tests {
     use super::*;
 
     /// Everything that can be in the folder.
-    const FILES: [&str; 9] = [
+    const FILES: [&str; 10] = [
+        "agent-files/a",
         "history/a",
         "mode",
         "sites/a",
@@ -197,7 +201,8 @@ mod tests {
     #[test]
     fn each_mode_deletes_what_it_says() {
         assert_eq!(left(Mode::Everyday), FILES);
-        assert_eq!(left(Mode::ShortMemory), FILES[1..]);
+        let others: Vec<_> = FILES.into_iter().filter(|file| *file != "history/a").collect();
+        assert_eq!(left(Mode::ShortMemory), others);
         assert_eq!(left(Mode::CleanSlate), ["mode", "update/last", "vault.lock"]);
     }
 
