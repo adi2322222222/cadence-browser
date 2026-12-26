@@ -2,11 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use hedgewren_gate::{Asker, Reply};
+use hedgewren_gate::{Asker, Reply, StandIn};
 use content_security_policy::Destination;
 use embedder_traits::{GenericEmbedderProxy, WebResourceRequest, WebResourceResponseMsg};
 use http::HeaderValue;
-use http::header::CONTENT_TYPE;
+use http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CONTENT_TYPE};
 use log::error;
 use net_traits::http_status::HttpStatus;
 use net_traits::request::Request;
@@ -115,6 +115,14 @@ fn answer(
         Reply::EmptyPage => {
             let mut page = Response::new(request.current_url(), timing_info.inner().clone());
             page.headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/html"));
+            Some(page)
+        },
+        Reply::StandIn(StandIn { media, body }) => {
+            let mut page = Response::new(request.current_url(), timing_info.inner().clone());
+            page.headers.insert(CONTENT_TYPE, HeaderValue::from_static(media));
+            // Scripts often ask in a way that needs the permission of the website.
+            page.headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+            *page.body.lock() = ResponseBody::Done(body.to_vec());
             Some(page)
         },
     }

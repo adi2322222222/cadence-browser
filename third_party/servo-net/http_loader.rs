@@ -81,7 +81,7 @@ use hedgewren_gate::Cookies;
 
 use crate::async_runtime::spawn_task;
 use crate::connector::{
-    CertificateErrorOverrideManager, ServoClient, TlsHandshakeInfo, create_tls_config,
+    CertificateErrorOverrideManager, Clients, ServoClient, TlsHandshakeInfo, create_tls_config,
 };
 use crate::cookie::ServoCookie;
 use crate::cookie_storage::CookieStorage;
@@ -131,7 +131,8 @@ pub struct HttpState {
     pub auth_cache: RwLock<AuthCache>,
     pub cors_cache: RwLock<CorsCache>,
     pub history_states: RwLock<FxHashMap<HistoryStateId, Vec<u8>>>,
-    pub client: ServoClient,
+    /// Hedgewren patch 13
+    pub client: Clients,
     pub override_manager: CertificateErrorOverrideManager,
     pub embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
 }
@@ -2297,9 +2298,10 @@ async fn http_network_fetch(
         _ => {
             let response_future = obtain_response(
                 fetch_params,
-                &context.state.client,
+                &client,
                 &url,
                 body,
+            let client = context.state.client.get();
                 Some(&request_id),
                 context,
                 fetch_terminated_sender,

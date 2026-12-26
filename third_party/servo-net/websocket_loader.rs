@@ -27,8 +27,7 @@ use net_traits::request::{RequestBuilder, RequestMode};
 use net_traits::{CookieSource, MessageData, WebSocketDomAction, WebSocketNetworkEvent};
 use profile_traits::generic_callback::GenericCallback as ProfileGenericCallback;
 use servo_base::generic_channel::CallbackSetter;
-use servo_url::{Host, ServoUrl};
-use tokio::net::TcpStream;
+use servo_url::ServoUrl;
 use tokio::select;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio_rustls::TlsConnector;
@@ -40,7 +39,7 @@ use tungstenite::{ClientRequestBuilder, Message};
 use hedgewren_gate::Cookies;
 
 use crate::async_runtime::spawn_task;
-use crate::connector::{TlsConfig, look_up};
+use crate::connector::{TlsConfig, connect};
 use crate::cookie::ServoCookie;
 use crate::hosts::replace_host;
 use crate::http_loader::HttpState;
@@ -329,7 +328,7 @@ pub(crate) async fn start_websocket(
         .map_err(|e| Error::Url(UrlError::UnableToConnect(e.to_string())))?;
 
     let domain = net_url
-        .host()
+        .host_str()
         .ok_or_else(|| Error::Url(UrlError::NoHostName))?;
     let port = net_url
         .port_or_known_default()
@@ -338,14 +337,8 @@ pub(crate) async fn start_websocket(
     // Race the entire connection attempt (including DNS, TCP and TLS) against
     // cancellation, so a stalled handshake cannot retain the DOM callback.
     let connection = async {
-        // Hedgewren patch 4: the same rules about names as for any other connection.
-        let mut addresses = match domain {
-            Host::Domain(name) => look_up(name).await.map_err(Error::Io)?,
-            Host::Ipv4(address) => vec![(address, port).into()],
-            Host::Ipv6(address) => vec![(address, port).into()],
-        };
-        addresses.iter_mut().for_each(|address| address.set_port(port));
-        let try_socket = TcpStream::connect(&*addresses).await;
+        // Hedgewren patches 4 and 13
+        let try_socket = connect(domain, port).await;
         let socket = try_socket.map_err(Error::Io)?;
         let connector = TlsConnector::from(Arc::new(tls_config));
 

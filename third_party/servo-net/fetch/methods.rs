@@ -581,7 +581,8 @@ pub async fn main_fetch(
         // then the second one has the right answer.
         if crate::connector::leads_nowhere(request) {
             response = Some(Response::network_error(NetworkError::ConnectionFailure));
-        } else if hedgewren_gate::is_stranger(request) {
+        // Hedgewren patch 13: a tracker can also hide behind another name of the same website.
+        } else if hedgewren_gate::is_stranger(request) || hedgewren_gate::has_alias(request) {
             context
                 .request_interceptor
                 .lock()
