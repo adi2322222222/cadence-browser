@@ -98,6 +98,7 @@ use std::mem::replace;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use std::{process, thread};
 
 use accesskit::{ActionRequest, TreeId};
@@ -542,6 +543,9 @@ pub struct Constellation<STF, SWF> {
     #[cfg(feature = "multiprocess")]
     pub(crate) process_manager: crate::process_manager::ProcessManager,
 
+    /// Hedgewren patch 5: pages that have to close but haven't yet, and since when.
+    closing: HashMap<PipelineId, Instant>,
+
     /// The async runtime.
     async_runtime: Box<dyn AsyncRuntime>,
 
@@ -634,6 +638,9 @@ pub struct InitialConstellationState {
 
 /// The number of warnings to include in each crash report.
 const WARNINGS_BUFFER_SIZE: usize = 32;
+
+/// Hedgewren patch 5: how long a page may take to close before its process has to end.
+const ENDING_TIME: Duration = Duration::from_secs(5);
 
 impl<STF, SWF> Constellation<STF, SWF>
 where
@@ -779,6 +786,7 @@ where
                     broken_image_icon_data: broken_image_icon_data.clone(),
                     #[cfg(feature = "multiprocess")]
                     process_manager: crate::process_manager::ProcessManager::new(),
+                    closing: HashMap::new(),
                     async_runtime: state.async_runtime,
                     event_loop_join_handles: Default::default(),
                     privileged_urls: state.privileged_urls,
@@ -820,6 +828,54 @@ where
             .retain(|join_handle| !join_handle.is_finished());
         self.event_loops
             .retain(|event_loop| event_loop.upgrade().is_some());
+    }
+
+    /// Hedgewren patch 5: page processes in which every page has to close but hasn't yet, and since
+    /// when that is so.
+    fn closing_event_loops(&self) -> HashMap<ScriptEventLoopId, Instant> {
+        if self.closing.is_empty() {
+            return HashMap::new();
+        }
+        let mut latest = HashMap::new();
+        for pipeline in self.pipelines.values() {
+            let since = self.closing.get(&pipeline.id).copied();
+            latest
+                .entry(pipeline.event_loop.id())
+                .and_modify(|last: &mut Option<Instant>| {
+                    *last = last.zip(since).map(|(last, since)| last.max(since));
+                })
+                .or_insert(since);
+        }
+        latest
+            .into_iter()
+            .filter_map(|(event_loop, since)| Some((event_loop, since?)))
+            .collect()
+    }
+
+    /// Hedgewren patch 5: ends the processes of closed pages whose script never ends. In Servo, they
+    /// go on for as long as the browser is open, and each keeps a processor busy. Returns when to
+    /// look again.
+    fn end_stuck_pages(&mut self) -> Option<Instant> {
+        let mut next = None;
+        for (event_loop, since) in self.closing_event_loops() {
+            let end = since + ENDING_TIME;
+            if Instant::now() < end {
+                next = next.min(Some(end)).or(Some(end));
+                continue;
+            }
+            warn!("{event_loop:?} doesn't close, so it has to end");
+            #[cfg(feature = "multiprocess")]
+            self.process_manager.end(event_loop);
+            let pipelines = self.pipelines.values();
+            let gone: Vec<_> = pipelines
+                .filter(|pipeline| pipeline.event_loop.id() == event_loop)
+                .map(|pipeline| pipeline.id)
+                .collect();
+            for pipeline_id in gone {
+                self.handle_pipeline_exited(pipeline_id, PipelineExitSource::all());
+            }
+        }
+        next
     }
 
     /// The main event loop for the constellation.
@@ -1262,6 +1318,9 @@ where
         // produces undefined behaviour, resulting in the destructor
         // being called. If this happens, there's not much we can do
         // other than panic.
+        // Hedgewren patch 5
+        let next_look = self.end_stuck_pages();
+
         let mut sel = Select::new();
         sel.recv(&self.sw_manager_receiver);
         sel.recv(&self.namespace_receiver);
@@ -1275,7 +1334,14 @@ where
         let request = {
             let oper = {
                 let _span = profile_traits::trace_span!("handle_request::select").entered();
-                sel.select()
+                // Hedgewren patch 5
+                match next_look {
+                    Some(time) => match sel.select_deadline(time) {
+                        Ok(oper) => oper,
+                        Err(_) => return,
+                    },
+                    None => sel.select(),
+                }
             };
             let index = oper.index();
 
@@ -2782,7 +2848,7 @@ where
 
                     if let Ok(process) = content.spawn_multiprocess() {
                         let crossbeam_receiver = receiver.route_preserving_errors();
-                        self.process_manager.add(crossbeam_receiver, process);
+                        self.process_manager.add(crossbeam_receiver, process, None);
                     } else {
                         return warn!("Failed to spawn process for SW manager.");
                     }
@@ -3185,6 +3251,8 @@ where
     fn handle_pipeline_exited(&mut self, pipeline_id: PipelineId, exit_source: PipelineExitSource) {
         debug!("{}: Exited", pipeline_id);
         self.remove_worker_animation_frame_providers_for_pipeline(pipeline_id);
+        // Hedgewren patch 5
+        self.closing.remove(&pipeline_id);
 
         let Some(pipeline) = self.pipelines.remove(&pipeline_id) else {
             return;
@@ -6465,6 +6533,9 @@ where
             // that `Paint` cleans up the pipeline display immediately without waiting for
             // confirmation from the event loop.
             self.handle_pipeline_exited(pipeline_id, PipelineExitSource::all());
+        } else {
+            // Hedgewren patch 5
+            self.closing.entry(pipeline_id).or_insert_with(Instant::now);
         }
 
         // Remove this pipeline from pending changes if it hasn't loaded yet.
