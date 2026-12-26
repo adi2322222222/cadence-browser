@@ -2730,6 +2730,7 @@ dependencies = [
  "hedgewren-engine",
  "hedgewren-gate",
  "hedgewren-lists",
+ "hedgewren-reader",
  "hedgewren-sandbox",
  "hedgewren-updater",
  "hedgewren-vault",
@@ -2852,6 +2853,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "hedgewren-reader"
+version = "0.0.8"
+dependencies = [
+ "encoding_rs",
+ "hedgewren-core",
+ "html5ever",
 ]
 
 [[package]]

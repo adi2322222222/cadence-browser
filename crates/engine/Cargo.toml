@@ -106,5 +106,9 @@ harness = false
 name = "clean"
 harness = false
 
+[[test]]
+name = "read_file"
+harness = false
+
 [lints]
 workspace = true

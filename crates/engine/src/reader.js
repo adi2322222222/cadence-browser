@@ -369,6 +369,64 @@
         return [next, lines.join('\n')];
     };
 
+    // The page as it is now, in the form of a file. `crates/reader` reads it as it reads the files of
+    // pages that never open. What nobody can see isn't in there.
+    const file = () => {
+        const MOST_FILE = 3000000, MOST_VALUE = 2000;
+        const SILENT = ['audio', 'canvas', 'embed', 'head', 'math', 'noscript', 'object', 'script',
+            'style', 'svg', 'template', 'video'];
+        const EMPTY = ['br', 'hr', 'img', 'input', 'wbr'];
+        const KEPT = ['alt', 'aria-label', 'class', 'colspan', 'content', 'datetime', 'href', 'id',
+            'itemprop', 'itemscope', 'itemtype', 'rel', 'role', 'rowspan', 'src', 'title'];
+        // Elements that stand in a line with others, unless their style says something else.
+        const INLINE = /-|^(a|abbr|b|button|cite|code|data|em|i|label|mark|q|s|small|span|strong|time|u)$/;
+        let text = '';
+        const escaped = value => value.replace(/[&<>"]/g, sign => `&#${sign.charCodeAt()};`);
+        const look = (node, opacity, isFolded) => {
+            if (text.length > MOST_FILE) return;
+            if (node.nodeType === 3) {
+                const parent = node.parentElement ?? node.parentNode.host;
+                if (isFolded || !/\S/.test(node.data) || styleOf(parent).visibility === 'visible')
+                    text += escaped(node.data.slice(0, MOST_FILE - text.length));
+                return;
+            }
+            const { localName } = node;
+            if (node.nodeType !== 1 || SILENT.includes(localName)) return;
+            let style = '';
+            // The engine takes long to work out how something looks that is folded up.
+            if (!isFolded) {
+                const own = styleOf(node);
+                if (own.display === 'none') return;
+                opacity *= own.opacity;
+                if (opacity < FAINT || isAway(node, own)) return;
+                const isApart = !own.display.startsWith('inline') && own.display !== 'contents';
+                if (isApart && INLINE.test(localName)) style = ' style="display:block"';
+            }
+            if (localName === 'iframe') {
+                let page = null;
+                try { page = node.contentDocument; } catch { }
+                if (page?.body) look(page.body, opacity, isFolded);
+                return;
+            }
+            const name = localName === 'body' ? 'div' : localName;
+            text += `<${name}${style}`;
+            for (const key of KEPT) {
+                const value = node.getAttribute(key);
+                if (value !== null) text += ` ${key}="${escaped(value.slice(0, MOST_VALUE))}"`;
+            }
+            text += '>';
+            if (EMPTY.includes(localName)) return;
+            isFolded ||= localName === 'details' && !node.open;
+            const inner = localName === 'slot' ? node.assignedNodes() : [];
+            for (const child of inner.length ? inner : (node.shadowRoot ?? node).childNodes)
+                look(child, opacity, isFolded);
+            text += `</${name}>`;
+        };
+        if (document.body) look(document.body, 1, false);
+        return [`<base href="${escaped(document.baseURI)}"><title>${escaped(document.title)}</title>`
+            + text];
+    };
+
     const find = number => {
         const element = elements.get(number)?.deref();
         return element?.isConnected && element.ownerDocument.defaultView ? element : null;
@@ -549,5 +607,5 @@
         return ['ok', part.scrollTop, Math.max(part.scrollHeight - height, 0)];
     };
 
-    return { choose, locate, prepare, read, scroll, scrollTo, valueOf };
+    return { choose, file, locate, prepare, read, scroll, scrollTo, valueOf };
 })()

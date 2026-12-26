@@ -679,6 +679,23 @@ impl Browser {
         }
     }
 
+    /// The agent is further with what it does. `step` takes the place of the last one.
+    pub fn agent_goes_on(&mut self, session: u64, step: String) {
+        if let Some(guest) = self.guests.guest(session) {
+            guest.steps.pop_back();
+            guest.shows(step);
+            self.request_redraw();
+        }
+    }
+
+    /// Whether the agent may go on with something that needs no page.
+    pub fn agent_is_welcome(&mut self, session: u64) -> Result<(), Gone> {
+        if self.guests.refused.contains_key(&session) {
+            return Err(Gone::Stopped);
+        }
+        self.guests.guest(session).map(drop).ok_or(Gone::Closed)
+    }
+
     /// An agent begins to do something. `tab` is the one it named, if it did, and `shows` says
     /// whether that has to come to the front.
     pub fn agent_begins(
@@ -781,6 +798,14 @@ impl Browser {
             self.request_redraw();
         }
         is_here
+    }
+
+    /// Opens an address only to read what is there. Nobody sees this page.
+    pub fn agent_opens_to_read(&mut self, seat: Seat, url: &Url) -> Opening {
+        // The person may have stopped the agent.
+        let Some(desk) = self.guests.desk(seat) else { return Opening::Failed };
+        desk.is_at_work = true;
+        self.open_to_read(seat, url)
     }
 
     /// Opens an address in the tab that the agent uses, in the one in front, or in a clean page. A

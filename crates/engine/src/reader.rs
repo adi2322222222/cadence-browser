@@ -23,6 +23,8 @@ const READER: &str = include_str!("reader.js");
 const MOST_NUMBERS: u32 = 100_000;
 /// `reader.js` stops a bit earlier, but the page could answer in its place.
 const MOST_LETTERS: usize = 700_000;
+/// The same for the page as a file. A letter can have up to four bytes.
+const MOST_IN_FILE: usize = 16_000_000;
 
 type Place<T> = Arc<(Mutex<Option<Result<T, NoAnswer>>>, Condvar)>;
 
@@ -93,6 +95,14 @@ impl Page {
                 let text = text.chars().take(MOST_LETTERS).collect();
                 Some(Reading { text, next: last })
             }
+            _ => None,
+        })
+    }
+
+    /// The page as it is now, in the form of a file, without what nobody can see.
+    pub fn file(&self) -> Later<String> {
+        self.ask("file()", |answer| match answer {
+            [JSValue::String(text)] if text.len() <= MOST_IN_FILE => Some(text.clone()),
             _ => None,
         })
     }

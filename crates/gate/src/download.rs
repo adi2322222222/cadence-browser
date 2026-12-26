@@ -18,7 +18,8 @@ use net_traits::response::{Response, ResponseBody};
 use uuid::Uuid;
 
 use crate::errand::{self, Errand};
-use crate::news::{self, News};
+use crate::news::{self, Failure, News};
+use crate::page_file::Contents;
 
 /// How far a file has come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,7 +124,7 @@ impl Drop for Download {
     }
 }
 
-/// The network's end of a [`Download`].
+/// The network's end of a [`Download`] or a [`PageFile`](crate::PageFile).
 #[derive(Clone)]
 pub struct Arriving {
     path: Arc<Path>,
@@ -141,9 +142,45 @@ struct Part {
     file: Option<File>,
     length: u64,
     progress: Progress,
+    /// In place of the file, if this is for reading and stays in memory.
+    contents: Option<Contents>,
 }
 
 impl Arriving {
+    /// For what is read right away.
+    pub(crate) fn in_memory() -> Self {
+        let part = Part {
+            name: String::new(),
+            page_name: None,
+            is_answered: false,
+            size: None,
+            file: None,
+            length: 0,
+            progress: Progress::Arriving,
+            contents: Some(Contents::default()),
+        };
+        Self { path: Path::new("").into(), part: Arc::new(Mutex::new(part)), in_tab: false }
+    }
+
+    /// Notes why the browser doesn't even ask for it.
+    pub(crate) fn refuse(&self, why: Failure) {
+        if let Some(contents) = &mut self.part().contents {
+            contents.failure = Some(why);
+        }
+    }
+
+    pub(crate) fn take_contents(&self) -> Contents {
+        self.part().contents.take().unwrap_or_default()
+    }
+
+    /// Nobody needs the rest.
+    pub(crate) fn stop(&self) {
+        let mut part = self.part();
+        if part.progress == Progress::Arriving {
+            part.progress = Progress::Stopped;
+        }
+    }
+
     /// Makes an empty file in the temporary folder of the browser.
     fn new(name: String, in_tab: bool) -> Option<Self> {
         let path = news::folder()?.join(Uuid::new_v4().simple().to_string());
@@ -158,6 +195,7 @@ impl Arriving {
             file,
             length: 0,
             progress,
+            contents: None,
         };
         let part = Arc::new(Mutex::new(part));
         Some(Self { path: path.into(), part, in_tab })
@@ -207,8 +245,15 @@ impl Arriving {
 
     /// Takes over the answer to what the browser asked for itself, whatever it is.
     fn answer(&self, request: &Request, response: &Response) {
-        let answer = response.actual_response();
         let mut part = self.part();
+        if let Some(contents) = &mut part.contents {
+            contents.answer(request, response);
+            if contents.failure.is_some() {
+                part.progress = Progress::Missing;
+            }
+            return;
+        }
+        let answer = response.actual_response();
         let problem = match response.get_network_error() {
             // The rules of the browser do this.
             Some(NetworkError::LoadCancelled) => Some(Progress::Refused),
@@ -251,6 +296,13 @@ impl Arriving {
 
     pub fn write(&self, bytes: &[u8]) {
         let mut part = self.part();
+        if let Some(contents) = &mut part.contents {
+            if !contents.write(bytes) && part.progress == Progress::Arriving {
+                // The start is enough.
+                part.progress = Progress::Complete;
+            }
+            return;
+        }
         let Some(file) = &mut part.file else { return };
         if file.write_all(bytes).is_ok() {
             part.length += bytes.len() as u64;
@@ -269,8 +321,11 @@ impl Arriving {
         if part.progress == Progress::Arriving {
             part.progress = if is_complete { Progress::Complete } else { Progress::Broken };
         }
+        let is_for_window = part.contents.is_none();
         drop(part);
-        news::wake();
+        if is_for_window {
+            news::wake();
+        }
     }
 
     /// Whether the rest of the file is still of use.

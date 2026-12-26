@@ -44,6 +44,8 @@ pub struct Call {
     /// What to do, or what is wrong with the question.
     pub order: Result<Order, String>,
     is_modern: bool,
+    /// The number under which the agent wants to hear how far it is.
+    pub progress: Option<Value>,
 }
 
 /// What came of a call.
@@ -128,7 +130,10 @@ pub fn read(line: &str) -> Incoming {
         "tools/call" => {
             let name = parameters["name"].as_str().unwrap_or_default();
             match Order::read(name, &parameters["arguments"]) {
-                Some(order) => Incoming::Call(Call { id: id.clone(), order, is_modern }),
+                Some(order) => {
+                    let progress = parameters["_meta"].get("progressToken").cloned();
+                    Incoming::Call(Call { id: id.clone(), order, is_modern, progress })
+                }
                 None => error(id, WRONG_PARAMETERS, &format!("Unknown tool: {name}"), None),
             }
         }
@@ -169,6 +174,25 @@ pub fn answer(call: &Call, answer: Answer) -> String {
     }
     let answer = json!({ "content": content, "isError": answer.failed });
     result_line(&call.id, answer, call.is_modern)
+}
+
+/// How a line says how far a call is.
+const PROGRESS: &str = "notifications/progress";
+
+/// The line that says how far a call is. `token` is what the agent gave the call for that.
+pub fn progress(token: &Value, done: usize, total: usize, message: &str) -> String {
+    let progress = json!({
+        "progressToken": token,
+        "progress": done,
+        "total": total,
+        "message": message,
+    });
+    json!({ "jsonrpc": "2.0", "method": PROGRESS, "params": progress }).to_string()
+}
+
+/// The token in a line that says how far a call is.
+pub fn token(line: &Value) -> Option<&Value> {
+    (line["method"] == PROGRESS).then(|| &line["params"]["progressToken"])
 }
 
 fn server() -> Value {
@@ -285,6 +309,16 @@ mod tests {
         assert_eq!(line["id"], "x");
         assert_eq!(line["result"]["content"][0]["text"], "one\ntwo");
         assert_eq!(line["result"]["content"][1]["mimeType"], "image/png");
+
+        assert_eq!(call.progress, None);
+        let line = r#"{"id":1,"method":"tools/call","params":{"name":"read_page","_meta":{"progressToken":"p7"}}}"#;
+        let Incoming::Call(call) = read(line) else { panic!() };
+        let line = progress(&call.progress.unwrap(), 1, 2, "One");
+        let line: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(line["method"], "notifications/progress");
+        assert_eq!(token(&line), Some(&json!("p7")));
+        let wanted = json!({ "progressToken": "p7", "progress": 1, "total": 2, "message": "One" });
+        assert_eq!((&line["params"], line.get("id")), (&wanted, None));
 
         let cancel = r#"{"method":"notifications/cancelled","params":{"requestId":"x"}}"#;
         assert_eq!(read(cancel), Incoming::Cancelled(json!("x")));

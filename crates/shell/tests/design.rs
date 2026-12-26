@@ -2,7 +2,7 @@
 //! and corners there are, and everything else uses theirs.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What nobody may write, and the files that decide it.
 const RULES: &[(&str, &[&str], &str)] = &[
@@ -28,8 +28,7 @@ const RULES: &[(&str, &[&str], &str)] = &[
 #[test]
 fn only_a_few_files_decide_how_things_look() {
     let mut problems = Vec::new();
-    for file in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
-        let path = file.unwrap().path();
+    for path in files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
         let name = path.file_name().unwrap().to_str().unwrap().to_owned();
         // Git may give the lines other ends on Windows.
         let text = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
@@ -54,6 +53,12 @@ fn only_a_few_files_decide_how_things_look() {
         }
     }
     assert!(problems.is_empty(), "docs/DESIGN.md says why:\n{}", problems.join("\n"));
+}
+
+/// All files in a folder and in the ones inside it.
+fn files(folder: &Path) -> Vec<PathBuf> {
+    let inside = fs::read_dir(folder).unwrap().map(|file| file.unwrap().path());
+    inside.flat_map(|path| if path.is_dir() { files(&path) } else { vec![path] }).collect()
 }
 
 /// The size in a call, if it is a number and not a name. For a rectangle, it comes second.
