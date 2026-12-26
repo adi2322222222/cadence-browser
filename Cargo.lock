@@ -2729,6 +2729,7 @@ dependencies = [
  "hedgewren-core",
  "hedgewren-engine",
  "hedgewren-gate",
+ "hedgewren-lists",
  "hedgewren-sandbox",
  "hedgewren-updater",
  "hedgewren-vault",
@@ -2836,6 +2837,20 @@ dependencies = [
  "servo-url",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "hedgewren-lists"
+version = "0.0.8"
+dependencies = [
+ "aws-lc-rs",
+ "flate2",
+ "hedgewren-blocker",
+ "hedgewren-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]

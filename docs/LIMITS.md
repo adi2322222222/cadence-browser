@@ -16,10 +16,12 @@ Don't use Hedgewren for banking or important accounts for now.
 - **What pages see instead of the truth**, such as the number of processor cores, comes from a script that runs before the ones of the page. A page that looks closely can find out that there is something, and an empty frame or a background worker still tells the truth.
 - **Shared connections:** two websites that load something from the same company can use one connection to it. The company could tell that both visits are yours. Cookies, stored data and cached files are separate for every website, so they don't give this away.
 - **Forms:** a new cookie without a `SameSite` rule goes along for two minutes when another website sends you to its owner with a form. The web standard allows that, and some sign-ins need it.
-- **Updates:** an installed copy asks GitHub for a newer version at every start and once a day, so GitHub sees your internet address and that you use Hedgewren. You can turn that off, but then security holes stay open until you update by hand.
-- **Trackers that no list knows:** Hedgewren blocks what is on [its lists](../crates/blocker/lists/README.md), and they are only as new as your version of Hedgewren. A website can also pass on by itself what you do there.
+- **Updates:** an installed copy asks GitHub for a newer version and newer block lists at every start and once a day, so GitHub sees your internet address and that you use Hedgewren. You can turn that off, but then security holes stay open until you update by hand, and the lists stay as they are.
+- **Trackers that no list knows:** Hedgewren blocks what is on [its lists](../crates/blocker/lists/README.md), and they are a day old at best, and as old as your version of Hedgewren if it doesn't ask for new ones. A website can also pass on by itself what you do there.
 
 ## Ads that can still show up
+
+Fresh lists aren't signed with the key on the maker's computer, which only signs new versions, because that can't happen every day. So someone who got into Hedgewren's GitHub could block websites you need, hide parts of pages or use the built-in scripts against you, but couldn't run a program or a script of their own ([LISTS.md](LISTS.md)).
 
 Hedgewren has the lists of uBlock Origin, but not everything that uBlock Origin does with them:
 

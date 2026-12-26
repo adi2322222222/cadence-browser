@@ -4,9 +4,11 @@
 //! them by kind.
 
 mod dressing;
+pub mod pack;
 mod scripts;
 mod stand_ins;
 
+use std::borrow::Cow;
 use std::sync::{LazyLock, OnceLock};
 
 use adblock::Engine;
@@ -15,16 +17,22 @@ use adblock::resources::{InMemoryResourceStorage, ResourceImpl, ResourceStorageB
 use hedgewren_core::{Dressing, Preset, Request, RequestKind, StandIn, Unwanted, Url, site};
 
 use dressing::Wardrobe;
+pub use pack::{Packed, pack};
+
+/// When the lists that came with the browser were made, in seconds since 1970.
+pub fn built_in_made() -> u64 {
+    env!("HEDGEWREN_LISTS_MADE").parse().unwrap_or_default()
+}
 
 /// The rules about one kind of thing, as the build script prepared them.
 macro_rules! shelf {
     ($kind:ident, $name:literal) => {
-        (Unwanted::$kind, include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".rules")))
+        (Unwanted::$kind, $name, include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".rules")))
     };
 }
 
 /// The most exact kind comes first, because a request can be on several shelves.
-const SHELVES: [(Unwanted, &[u8]); 6] = [
+const SHELVES: [(Unwanted, &str, &[u8]); 6] = [
     shelf!(Harmful, "harmful"),
     shelf!(Miner, "miners"),
     shelf!(Fingerprinter, "fingerprinters"),
@@ -34,8 +42,13 @@ const SHELVES: [(Unwanted, &[u8]); 6] = [
 ];
 
 /// Counts only with the preset "Strict".
-const STRICT_SHELVES: [(Unwanted, &[u8]); 2] =
+const STRICT_SHELVES: [(Unwanted, &str, &[u8]); 2] =
     [shelf!(Social, "strict-social"), shelf!(Nuisance, "strict-nuisances")];
+
+/// Addresses that must not be blocked, whatever the lists say.
+const WANTED: &str = include_str!("../tests/wanted.txt");
+/// Addresses that the lists have to block.
+const UNWANTED: &str = include_str!("../tests/unwanted.txt");
 
 struct Shelf {
     kind: Unwanted,
@@ -43,11 +56,11 @@ struct Shelf {
 }
 
 impl Shelf {
-    fn new((kind, rules): (Unwanted, &[u8])) -> Self {
+    fn new(kind: Unwanted, rules: &[u8]) -> Result<Self, String> {
         let mut engine = Engine::default();
-        engine.deserialize(rules).expect("the build script wrote these rules with the same code");
+        engine.deserialize(rules).map_err(|error| format!("the rules are damaged: {error}"))?;
         engine.use_resource_storage(Shared);
-        Self { kind, engine }
+        Ok(Self { kind, engine })
     }
 }
 
@@ -64,17 +77,29 @@ impl ResourceStorageBackend for Shared {
     }
 }
 
+/// The rules of the strict shelves, until someone wants them.
+type Rules = Vec<(Unwanted, Cow<'static, [u8]>)>;
+
 pub struct Blocker {
     shelves: Vec<Shelf>,
+    strict_rules: Rules,
     /// Loaded once someone wants it.
     strict_shelves: OnceLock<Vec<Shelf>>,
     wardrobe: Wardrobe,
 }
 
 impl Default for Blocker {
+    /// With the lists that came with the browser.
     fn default() -> Self {
+        let shelf = |(kind, _, rules)| {
+            Shelf::new(kind, rules).expect("the build script wrote these rules with the same code")
+        };
         Self {
-            shelves: SHELVES.into_iter().map(Shelf::new).collect(),
+            shelves: SHELVES.into_iter().map(shelf).collect(),
+            strict_rules: STRICT_SHELVES
+                .into_iter()
+                .map(|(kind, _, rules)| (kind, Cow::Borrowed(rules)))
+                .collect(),
             strict_shelves: OnceLock::new(),
             wardrobe: Wardrobe::default(),
         }
@@ -82,6 +107,80 @@ impl Default for Blocker {
 }
 
 impl Blocker {
+    /// With other lists, packed by [`pack`].
+    pub fn from_packed(packed: Packed) -> Result<Self, String> {
+        let Packed { mut shelves, hidden, strict_hidden } = packed;
+        let mut rules =
+            |name: &str| shelves.remove(name).ok_or_else(|| format!("the shelf {name} is missing"));
+        let loaded = SHELVES
+            .into_iter()
+            .map(|(kind, name, _)| Shelf::new(kind, &rules(name)?))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut strict_rules = Rules::new();
+        for (kind, name, _) in STRICT_SHELVES {
+            let rules = rules(name)?;
+            // They load only later, when nobody could say that they are damaged.
+            Shelf::new(kind, &rules)?;
+            strict_rules.push((kind, rules.into()));
+        }
+        Ok(Self {
+            shelves: loaded,
+            strict_rules,
+            strict_shelves: OnceLock::new(),
+            wardrobe: Wardrobe::new(hidden.into(), strict_hidden.into()),
+        })
+    }
+
+    /// Whether these lists block what they should and leave alone what people need. A broken or
+    /// spoiled copy of a list shall not break the web or stop blocking.
+    pub fn is_sane(&self) -> Result<(), String> {
+        let asked = |line: &str, kind: &str, url: &str, preset: Preset| {
+            let kind = match kind {
+                "script" => RequestKind::Script,
+                "image" => RequestKind::Image,
+                "frame" => RequestKind::Frame,
+                "data" => RequestKind::Data,
+                "style" => RequestKind::Style,
+                "font" => RequestKind::Font,
+                "page" => RequestKind::Page,
+                _ => return Err(format!("{line}: an unknown kind")),
+            };
+            let request = Request {
+                url: Url::parse(url).map_err(|error| format!("{line}: {error}"))?,
+                page: Url::parse("https://news.example/").ok(),
+                kind,
+                method: "GET".to_owned(),
+                asked_by_person: false,
+            };
+            Ok(self.check(&request, preset).is_some())
+        };
+        let lines = |list: &'static str| {
+            list.lines().filter(|line| !line.is_empty() && !line.starts_with('#'))
+        };
+        for line in lines(WANTED) {
+            let [kind, url] = line.split(' ').collect::<Vec<_>>()[..] else {
+                return Err(format!("{line}: not two words"));
+            };
+            if asked(line, kind, url, Preset::Standard)? {
+                return Err(format!("{url} would be blocked"));
+            }
+        }
+        let (mut all, mut blocked) = (0, 0);
+        for line in lines(UNWANTED) {
+            let [preset, _, kind, url] = line.split(' ').collect::<Vec<_>>()[..] else {
+                return Err(format!("{line}: not four words"));
+            };
+            let preset = if preset == "strict" { Preset::Strict } else { Preset::Standard };
+            all += 1;
+            blocked += u32::from(asked(line, kind, url, preset)?);
+        }
+        // Trackers move to other addresses, so some can get through without the lists being broken.
+        if blocked * 10 < all * 8 {
+            return Err(format!("only {blocked} of {all} known trackers would be blocked"));
+        }
+        Ok(())
+    }
+
     /// Why this request is unwanted, and what takes its place if the page can't do without it.
     ///
     /// What the person asked for opens, unless it is known to do harm.
@@ -132,7 +231,12 @@ impl Blocker {
 
     fn shelves(&self, preset: Preset) -> impl Iterator<Item = &Shelf> {
         let strict = (preset == Preset::Strict).then(|| {
-            self.strict_shelves.get_or_init(|| STRICT_SHELVES.into_iter().map(Shelf::new).collect())
+            self.strict_shelves.get_or_init(|| {
+                let shelf = |(kind, rules): &(Unwanted, Cow<'static, [u8]>)| {
+                    Shelf::new(*kind, rules).expect("these rules loaded before")
+                };
+                self.strict_rules.iter().map(shelf).collect()
+            })
         });
         self.shelves.iter().chain(strict.into_iter().flatten())
     }
@@ -345,5 +449,44 @@ mod tests {
         let shop = "https://www.amazon.com/dp/B0?pd_rd_r=1&page=1";
         assert_eq!(clean(shop).as_deref(), Some("https://www.amazon.com/dp/B0?page=1"));
         assert_eq!(clean("https://example.com/?a=1"), None);
+    }
+
+    /// The lists in the repository, with `extra` at the end of EasyList.
+    fn packed(extra: &str) -> Packed {
+        pack(|list| {
+            let mut text = std::fs::read_to_string(format!("lists/{list}.txt"))
+                .map_err(|error| error.to_string())?;
+            if list == "easylist/easylist" {
+                text.push_str(extra);
+            }
+            Ok(text)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn lists_packed_later_work_like_the_ones_in_the_box() {
+        Blocker::default().is_sane().unwrap();
+        let fresh = Blocker::from_packed(packed("\n||fresh-tracker.example^\n")).unwrap();
+        fresh.is_sane().unwrap();
+        let ad = request(
+            RequestKind::Script,
+            "https://fresh-tracker.example/a.js",
+            "https://news.example/",
+        );
+        assert!(fresh.check(&ad, Preset::Standard).is_some());
+        assert!(Blocker::default().check(&ad, Preset::Standard).is_none());
+    }
+
+    #[test]
+    fn spoiled_lists_are_refused() {
+        let spoiled = Blocker::from_packed(packed("\n||youtube.com^$document\n")).unwrap();
+        assert!(spoiled.is_sane().unwrap_err().contains("youtube.com"));
+        let mut damaged = packed("");
+        damaged.shelves.get_mut("ads").unwrap()[100] ^= 1;
+        assert!(Blocker::from_packed(damaged).is_err());
+        let mut missing = packed("");
+        missing.shelves.remove("strict-social");
+        assert!(Blocker::from_packed(missing).is_err());
     }
 }

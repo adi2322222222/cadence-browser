@@ -205,7 +205,7 @@ impl Browser {
         let mut browser = Self {
             tabs: Tabs::new(Tab::default()),
             engine,
-            shield,
+            shield: shield.clone(),
             route: Route::default(),
             fast_sites: Vec::new(),
             light: Light::default(),
@@ -224,7 +224,7 @@ impl Browser {
             errands: Errands::new(Box::new(Waker(proxy.clone()))),
             memory,
             keeper: Keeper::new(),
-            updates: Updates::new(Box::new(Waker(proxy.clone()))),
+            updates: Updates::new(Box::new(Waker(proxy.clone()))).with_lists(shield.clone()),
             tidy: Tidy::default(),
             guests: Guests::new(proxy.clone(), folder),
             closes: false,

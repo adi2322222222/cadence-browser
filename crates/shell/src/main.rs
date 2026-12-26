@@ -27,6 +27,7 @@ mod downloads;
 mod downloads_page;
 mod errands;
 mod familiar;
+mod fresh;
 mod guest;
 mod history;
 mod history_page;

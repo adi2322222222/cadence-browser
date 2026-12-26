@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -9,6 +10,9 @@ use std::time::{Duration, SystemTime};
 use hedgewren_core::IS_DEV;
 use hedgewren_engine::EventLoopWaker;
 use hedgewren_updater::{Error, Update};
+
+use crate::fresh::Fresh;
+use crate::rules::Shield;
 
 /// Tests build versions with other numbers.
 pub const VERSION: &str = match option_env!("HEDGEWREN_VERSION") {
@@ -33,6 +37,8 @@ pub struct Updates {
     last_check: Option<SystemTime>,
     ready: Option<Update>,
     problem: Option<Error>,
+    /// The block lists, which change without a new version.
+    lists: Option<Fresh>,
 }
 
 #[derive(Clone, Copy)]
@@ -60,7 +66,18 @@ impl Updates {
         let source = ADDRESS.zip(KEY).filter(|_| is_installed());
         let source = source.map(|(address, key)| Source { address, key });
         let last_check = source.and_then(|_| hedgewren_updater::last_check(&folder()));
-        Self { source, waker, worker: None, last_check, ready: None, problem: None }
+        Self { source, waker, worker: None, last_check, ready: None, problem: None, lists: None }
+    }
+
+    /// Keeps the block lists of `shield` fresh, too.
+    pub fn with_lists(mut self, shield: Arc<Shield>) -> Self {
+        self.lists = Some(Fresh::new(shield, self.waker.clone_box()));
+        self
+    }
+
+    /// The block lists, if this copy keeps them fresh.
+    pub fn lists(&self) -> Option<&Fresh> {
+        self.lists.as_ref()
     }
 
     /// Whether this copy can update itself.
@@ -70,6 +87,9 @@ impl Updates {
 
     /// Starts or stops looking for new versions.
     pub fn allow(&mut self, allowed: bool) {
+        if let Some(lists) = &mut self.lists {
+            lists.allow(allowed);
+        }
         if !allowed {
             self.worker = None;
             self.ready = None;
@@ -96,6 +116,9 @@ impl Updates {
 
     /// Looks for a new version right away.
     pub fn check_now(&self) {
+        if let Some(lists) = &self.lists {
+            lists.check_now();
+        }
         if let Some(worker) = &self.worker {
             worker.is_checking.set(worker.ask.send(()).is_ok());
         }
@@ -154,7 +177,7 @@ impl Updates {
 }
 
 /// Whether the setup program put this copy here. It leaves the program that removes it.
-fn is_installed() -> bool {
+pub fn is_installed() -> bool {
     std::env::current_exe().is_ok_and(|program| program.with_file_name("unins000.exe").exists())
 }
 
