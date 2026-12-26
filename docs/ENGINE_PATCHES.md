@@ -1,6 +1,6 @@
 # Changes we carry on top of Servo
 
-Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0, and number 11 is the one exception. Delete an entry as soon as Servo ships the same fix.
+Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, and numbers 12 to 14 are what the shield and the choice of a proxy can't do without. Delete an entry as soon as Servo ships the same fix.
 
 The numbers are the ones in the plan. Servo doesn't accept AI-written code, so never send any of these upstream.
 
@@ -56,6 +56,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - Servo asks for `/favicon.ico` if a page names no icon. The browser cancels that for the empty page in place of a blocked one, because the site would learn from it that someone wanted to go there.
   - An icon can be an SVG. Servo waits for the drawing of one, but nothing tells it when it is done, so a website such as GitHub had no icon. `image_cache.rs` now draws a picture of that size at once.
   - The gate refuses a request in the name of a tab that the page process has no part in. Otherwise a hacked page could show a file or an error in another tab.
+  - The rules can give a blocked request something empty to stand in for it, such as a script that does nothing. The network answers with that (`request_interceptor.rs`). Otherwise many pages wait for the script or show a wall.
 - **Files that someone asks for:** "Save link", "Save image" and a link with the `download` attribute need no patch. The browser sends the request itself, in the name of the tab, and remembers its number. The gate then turns the answer into a file, also if a tab could show it. This is `errand.rs` in `crates/gate`. A script that runs before the ones of the page, `crates/engine/src/helper.js`, tells the browser about links with that attribute.
 - **Not there yet:** going on after a broken connection.
 - **Tests:** `crates/gate`, `crates/core/src/files.rs`, the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`, `crates/engine/tests/icons.rs`, and `crates/engine/tests/parts.rs`, in which the window does nothing while the parts of a page load.
@@ -149,6 +150,35 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/engine/tests/sheets.rs` looks for a blank picture, and fails without the waiting. `picture_sheets_shrink_after_a_tab_closes` in `crates/shell/tests/agent.rs` measures the memory of the browser.
 - **Delete it when:** Servo lets its host do this.
 
+## 12. The browser dresses each page
+
+- **Where:** `constellation.rs` and `event_loop.rs` in `third_party/servo-constellation`, marked "Hedgewren patch 12". What a page gets is decided in `crates/shell/src/rules.rs` and `crates/blocker/src/dressing.rs`.
+- **Why:** Servo gives a tab one set of style sheets and scripts for all of its pages. But what has to be hidden depends on the website, and on the preset at that moment.
+- **What changed:** when a page or a frame starts, the browser asks the rules for its style sheet and its script, and sends them to the page process before the page. A process keeps the last eight different ones, because most frames get the same.
+- **Not there yet:** the first empty page in a new frame gets nothing. A page after a redirect gets what belongs to the address before it.
+- **Tests:** `crates/shell/tests/shield.rs`.
+- **Delete it when:** Servo lets its host choose style sheets and scripts for each page.
+
+## 13. The way to the internet
+
+- **Where:** `names.rs`, `connector.rs`, `websocket_loader.rs`, and a few lines in `resource_thread.rs`, `http_loader.rs` and `fetch/methods.rs` in `third_party/servo-net`, marked "Hedgewren patch 13". The rules are in `route.rs` and `dns.rs` of `crates/gate`, and what someone can choose is in `crates/core/src/route.rs`.
+- **Why:** Servo asks the computer for names. It knows proxies only from settings that it reads once at the start, it has no SOCKS5, and WebSockets go around the proxy.
+- **What changed:**
+  - A service with DNS over HTTPS can find the names. Nobody else is asked if it doesn't answer. Names that only exist at home stay with the computer.
+  - If the service says that a name of a website is only another name for a tracker, the rules look at the request again with that name.
+  - Every connection to the internet, also of a WebSocket, can go through a SOCKS5 or HTTP proxy. The proxy finds the name. Addresses at home never go there.
+  - After a change, no connection from before is used again.
+- **Tests:** `crates/engine/tests/route.rs` has a service for names and both kinds of proxies, and `crates/gate` reads broken answers about names.
+- **Delete it when:** Servo lets its host open the connections.
+
+## 14. Websites hear less
+
+- **Where:** one line in `fetch/methods.rs` and one in `http_loader.rs` in `third_party/servo-net`, marked "Hedgewren patch 14". The rule is `shorten_referrer` in `crates/gate/src/rules.rs`.
+- **Why:** a website can make the browser tell others the whole address of the page that someone comes from. Servo also has no way to say that someone doesn't want their data sold.
+- **What changed:** another website hears only the name of the one before, and nothing with the preset "Strict". Every request has the header `Sec-GPC: 1`.
+- **Tests:** `crates/gate` and `crates/shell/tests/shield.rs`.
+- **Delete it when:** Servo has settings for both.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
@@ -157,7 +187,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4, 8, 9, 10 and 11 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 14 to a new Servo release
 
 1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, the commit is "Copy servo-paint 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.

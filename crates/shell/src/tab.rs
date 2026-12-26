@@ -5,7 +5,7 @@ use std::collections::hash_map::Entry;
 use std::time::{Duration, Instant};
 
 use hedgewren_agent::TabId;
-use hedgewren_core::{Position, Url, site};
+use hedgewren_core::{Position, Unwanted, Url, site};
 use hedgewren_engine::{Control, Download, Failure, Page};
 
 use crate::guest::Held;
@@ -30,21 +30,35 @@ pub struct RequestLog {
     latest: Vec<bool>,
     pub total: usize,
     pub blocked: usize,
+    /// How many were blocked for each reason, in the order of [`Unwanted::ALL`].
+    reasons: [usize; Unwanted::ALL.len()],
 }
 
 impl RequestLog {
-    pub fn add(&mut self, blocked: bool) {
+    pub fn add(&mut self, blocked: Option<Unwanted>) {
         if self.latest.len() == REMEMBERED {
             self.latest.remove(0);
         }
-        self.latest.push(blocked);
+        self.latest.push(blocked.is_some());
         self.total += 1;
-        self.blocked += usize::from(blocked);
+        if let Some(why) = blocked {
+            self.count(why);
+        }
+    }
+
+    pub fn count(&mut self, why: Unwanted) {
+        self.blocked += 1;
+        self.reasons[why as usize] += 1;
+    }
+
+    /// Why something was blocked, and how often. Reasons that didn't come up are left out.
+    pub fn reasons(&self) -> impl Iterator<Item = (Unwanted, usize)> {
+        Unwanted::ALL.into_iter().zip(self.reasons).filter(|(_, count)| *count > 0)
     }
 
     /// Counts the request after which there were `total` as blocked after all.
-    fn block(&mut self, total: usize) {
-        self.blocked += 1;
+    fn block(&mut self, total: usize, why: Unwanted) {
+        self.count(why);
         let place = (self.latest.len() + total).checked_sub(self.total + 1);
         if let Some(place) = place {
             self.latest[place] = true;
@@ -99,7 +113,7 @@ struct PageLogs {
 impl PageLogs {
     /// Counts a request, unless the page asked for the same address before. Servo looks for
     /// addresses while a page is still arriving and often asks again later.
-    fn add(&mut self, url: Url, blocked: bool, is_page: bool) -> Counted {
+    fn add(&mut self, url: Url, blocked: Option<Unwanted>, is_page: bool) -> Counted {
         if is_page {
             self.current.pages.push(url.clone());
         }
@@ -109,17 +123,17 @@ impl PageLogs {
             Entry::Vacant(entry) => {
                 log.add(blocked);
                 if has_room {
-                    entry.insert((log.total, blocked));
+                    entry.insert((log.total, blocked.is_some()));
                 }
                 Counted::New
             }
             Entry::Occupied(mut entry) => {
                 let (total, was_blocked) = entry.get_mut();
-                if !blocked || *was_blocked {
+                let Some(why) = blocked.filter(|_| !*was_blocked) else {
                     return Counted::Again;
-                }
+                };
                 *was_blocked = true;
-                log.block(*total);
+                log.block(*total, why);
                 Counted::BlockedLater
             }
         }
@@ -355,7 +369,7 @@ impl Tab {
     }
 
     /// Counts a request, unless this page asked for the same address before.
-    pub fn add_request(&mut self, url: Url, blocked: bool, is_page: bool) -> Counted {
+    pub fn add_request(&mut self, url: Url, blocked: Option<Unwanted>, is_page: bool) -> Counted {
         self.logs.add(url, blocked, is_page)
     }
 
@@ -408,13 +422,15 @@ impl Tab {
 mod tests {
     use super::*;
 
+    const AD: Option<Unwanted> = Some(Unwanted::Ad);
+
     fn visit(logs: &mut PageLogs, address: &str, requests: usize) {
         logs.leave();
-        logs.add(Url::parse(address).unwrap(), false, true);
+        logs.add(Url::parse(address).unwrap(), None, true);
         for number in 0..requests {
             let url = Url::parse(&format!("https://ads.example/{number}")).unwrap();
-            assert_eq!(logs.add(url.clone(), true, false), Counted::New);
-            assert_eq!(logs.add(url, true, false), Counted::Again);
+            assert_eq!(logs.add(url.clone(), AD, false), Counted::New);
+            assert_eq!(logs.add(url, AD, false), Counted::Again);
         }
         move_to(logs, address);
     }
@@ -431,17 +447,19 @@ mod tests {
             (logs.add(url, blocked, false), logs.current.log.blocked)
         };
         for number in 0..=REMEMBERED {
-            assert_eq!(add(number, false), (Counted::New, 0));
+            assert_eq!(add(number, None), (Counted::New, 0));
         }
         // The first one has no tick any more.
-        assert_eq!(add(0, true), (Counted::BlockedLater, 1));
-        assert_eq!(add(1, true), (Counted::BlockedLater, 2));
-        assert_eq!(add(REMEMBERED, true), (Counted::BlockedLater, 3));
-        assert_eq!(add(1, true), (Counted::Again, 3));
-        assert_eq!(add(1, false), (Counted::Again, 3));
+        assert_eq!(add(0, AD), (Counted::BlockedLater, 1));
+        assert_eq!(add(1, AD), (Counted::BlockedLater, 2));
+        assert_eq!(add(REMEMBERED, Some(Unwanted::AtHome)), (Counted::BlockedLater, 3));
+        assert_eq!(add(1, AD), (Counted::Again, 3));
+        assert_eq!(add(1, None), (Counted::Again, 3));
         let latest = logs.current.log.latest();
         assert!(latest[0] && latest[REMEMBERED - 1]);
         assert_eq!(latest.iter().filter(|&&blocked| blocked).count(), 2);
+        let reasons: Vec<_> = logs.current.log.reasons().collect();
+        assert_eq!(reasons, [(Unwanted::Ad, 2), (Unwanted::AtHome, 1)]);
     }
 
     #[test]
@@ -462,9 +480,9 @@ mod tests {
         visit(&mut logs, "https://a.example/", 3);
         visit(&mut logs, "https://b.example/", 1);
         logs.leave();
-        logs.add(Url::parse("https://slow.example/").unwrap(), true, true);
+        logs.add(Url::parse("https://slow.example/").unwrap(), AD, true);
         // It can also show the page before in a frame.
-        logs.add(Url::parse("https://a.example/").unwrap(), false, false);
+        logs.add(Url::parse("https://a.example/").unwrap(), None, false);
         move_to(&mut logs, "https://a.example/");
         assert_eq!(logs.current.log.blocked, 3);
         move_to(&mut logs, "https://b.example/");
@@ -508,7 +526,7 @@ mod tests {
         assert_eq!(logs.earlier.len(), MOST_EARLIER);
         visit(&mut logs, "https://chat.example/", MOST_ADDRESSES - 1);
         let url = Url::parse("https://chat.example/one-more").unwrap();
-        assert_eq!(logs.add(url, true, false), Counted::New);
+        assert_eq!(logs.add(url, AD, false), Counted::New);
         assert_eq!(logs.current.log.total, MOST_ADDRESSES + 1);
         assert_eq!(logs.current.seen.len(), MOST_ADDRESSES);
     }

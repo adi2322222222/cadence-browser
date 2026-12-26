@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
 use hedgewren_vault::delete;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::memory::Preset;
+use hedgewren_core::{Preset, Proxy, Route};
 
 /// The file with the choice.
 const CHOICE: &str = "mode";
@@ -54,28 +54,52 @@ impl Mode {
             }
             Self::CleanSlate => {
                 "Deletes everything every time: your history, sign-ins, bookmarks, spaces and \
-                 settings. Only this choice, your protection level, what AI agents may do and \
-                 whether to look for updates stay."
+                 settings. Only this choice, your protection level, your connection, what AI \
+                 agents may do and whether to look for updates stay."
             }
         }
     }
 }
 
 /// What the file says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Choice {
     pub mode: Mode,
-    /// These two are here only for [`Mode::CleanSlate`]. Without them, someone with strict
-    /// protection would lose it at every start, and the browser would ask for updates again after
-    /// someone said no.
+    /// These are here for [`Mode::CleanSlate`]. Without them, someone with strict protection would
+    /// lose it at every start, and the browser would ask for updates again after someone said no.
     pub preset: Preset,
     pub updates: bool,
+    /// Whether sites that someone uses often get faster scripts. In files from before 0.0.8, the
+    /// preset decided that.
+    pub fast_scripts: Option<bool>,
+    /// The way to the internet, without the password of a proxy. The browser needs it before the
+    /// encrypted file is open, or if that is damaged. Otherwise, it would go around the proxy.
+    #[serde(deserialize_with = "known_route")]
+    pub route: Route,
+}
+
+/// A newer Hedgewren may know other services. This file has to work without them too.
+fn known_route<'de, D: Deserializer<'de>>(file: D) -> Result<Route, D::Error> {
+    let route = serde_json::Value::deserialize(file)?;
+    Ok(serde_json::from_value(route).unwrap_or_default())
+}
+
+/// The route without what nobody may read.
+pub fn without_password(route: &Route) -> Route {
+    let proxy = route.proxy.clone().map(|proxy| Proxy { password: String::new(), ..proxy });
+    Route { proxy, ..route.clone() }
 }
 
 impl Default for Choice {
     fn default() -> Self {
-        Self { mode: Mode::default(), preset: Preset::default(), updates: true }
+        Self {
+            mode: Mode::default(),
+            preset: Preset::default(),
+            updates: true,
+            fast_scripts: None,
+            route: Route::default(),
+        }
     }
 }
 
@@ -86,9 +110,9 @@ impl Choice {
         file.and_then(|file| serde_json::from_slice(&file).ok()).unwrap_or_default()
     }
 
-    pub fn write(self, folder: &Path) -> io::Result<()> {
+    pub fn write(&self, folder: &Path) -> io::Result<()> {
         fs::create_dir_all(folder)?;
-        let text = serde_json::to_vec(&self).expect("these are only words");
+        let text = serde_json::to_vec(self).expect("these are only words");
         hedgewren_vault::write(&folder.join(CHOICE), &text)
     }
 }
@@ -139,6 +163,8 @@ pub fn forget(folder: &Path, mode: Mode) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use hedgewren_core::Names;
+
     use super::*;
 
     /// Everything that can be in the folder.
@@ -180,7 +206,13 @@ mod tests {
         let place = tempfile::tempdir().unwrap();
         let folder = place.path().join("Hedgewren");
         assert_eq!(Choice::read(&folder), Choice::default());
-        let choice = Choice { mode: Mode::CleanSlate, preset: Preset::Strict, updates: false };
+        let choice = Choice {
+            mode: Mode::CleanSlate,
+            preset: Preset::Strict,
+            updates: false,
+            fast_scripts: Some(false),
+            route: Route { names: Names::Quad9, proxy: None },
+        };
         choice.write(&folder).unwrap();
         assert_eq!(Choice::read(&folder), choice);
         // Nobody should lose bookmarks because a file is damaged or from a newer version.
@@ -188,5 +220,9 @@ mod tests {
             fs::write(folder.join(CHOICE), text).unwrap();
             assert_eq!(Choice::read(&folder).mode, Mode::ShortMemory);
         }
+        let newer = r#"{"mode":"Everyday","route":{"names":"Carrier pigeon"}}"#;
+        fs::write(folder.join(CHOICE), newer).unwrap();
+        let expected = Choice { mode: Mode::Everyday, ..Choice::default() };
+        assert_eq!(Choice::read(&folder), expected);
     }
 }

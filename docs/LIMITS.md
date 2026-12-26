@@ -10,13 +10,37 @@ Don't use Hedgewren for banking or important accounts for now.
 
 ## You are not anonymous
 
-- **Internet address:** every website sees it. Use [Tor Browser](https://www.torproject.org) if your safety depends on being anonymous, or a VPN if you only want to hide the address from websites.
-- **Names of websites:** Windows looks them up, usually without encryption. Your internet provider or the owner of the network can see which websites you visit, but not what you read there.
-- **Your device looks special:** a website can ask for the time zone, the language, the number of processor cores, the scaling of the screen, the installed fonts, the size of the page, and how a drawing comes out. Together they can point to you. Strict only rounds the size of the page. Hedgewren also tells websites that it runs on Servo, and few people use that.
+- **Internet address:** every website sees it. Use [Tor Browser](https://www.torproject.org) if your safety depends on being anonymous, or a VPN or a proxy if you only want to hide the address from websites. Tor also works as a proxy in Hedgewren, but that hides only your address: websites can still tell that it is the same browser.
+- **Names of websites:** Windows looks them up, usually without encryption, unless you choose a service under Connection in the settings. Even then, your internet provider or the owner of the network sees the addresses of the computers that you connect to, and mostly also the name at the start of an encrypted connection. They don't see what you read there.
+- **Your device looks special:** a website can ask for the time zone, the language, the scaling of the screen, the installed fonts, and the size of the page. Together they can point to you. Strict rounds the size of the page and changes drawings a little. Hedgewren also tells websites that it runs on Servo, and few people use that.
+- **What pages see instead of the truth**, such as the number of processor cores, comes from a script that runs before the ones of the page. A page that looks closely can find out that there is something, and an empty frame or a background worker still tells the truth.
 - **Shared connections:** two websites that load something from the same company can use one connection to it. The company could tell that both visits are yours. Cookies, stored data and cached files are separate for every website, so they don't give this away.
 - **Forms:** a new cookie without a `SameSite` rule goes along for two minutes when another website sends you to its owner with a form. The web standard allows that, and some sign-ins need it.
 - **Updates:** an installed copy asks GitHub for a newer version at every start and once a day, so GitHub sees your internet address and that you use Hedgewren. You can turn that off, but then security holes stay open until you update by hand.
-- **Trackers that no list knows:** Hedgewren blocks what is on EasyList and EasyPrivacy. A website can also pass on by itself what you do there.
+- **Trackers that no list knows:** Hedgewren blocks what is on [its lists](../crates/blocker/lists/README.md), and they are only as new as your version of Hedgewren. A website can also pass on by itself what you do there.
+
+## Ads that can still show up
+
+Hedgewren has the lists of uBlock Origin, but not everything that uBlock Origin does with them:
+
+- **Ads that come with the page itself**, for example inside the film of a video website or in the same file as the text, can't be cut out. Video doesn't work yet anyway.
+- **Rules that hide something because of what is inside it** work only where a list names the website.
+- **After a redirect** from one name of a website to another one, such as from `example.com` to `www.example.com`, rules that are only for the second name are missing on that page.
+- **An empty frame** can stay where an ad was.
+
+If a page doesn't work, turn the shield off for it: click the shield next to the address. Then its ads and trackers load too, but websites are still kept apart.
+
+## A proxy and a service for names
+
+- **You trust someone else instead.** The service that finds names knows every website that you visit, and so does the owner of a proxy. Nobody on the way to an HTTP or SOCKS5 proxy is kept from reading your password for it.
+- **Devices at home** never go through the proxy, and your computer finds them itself.
+- **Behind a proxy, Hedgewren can't check where a name leads**, because the proxy finds it. A website could use that to reach a device in the network of the proxy, but not in yours.
+- **Updates wait** while a proxy is on, because the question about them would go around it. Turn it off now and then, or security holes stay open.
+- **What is open stays open:** after a change, a connection that a page keeps open goes on until the page loads again.
+
+## How fast is Strict
+
+Strict is faster because it loads less. On our test page like the one of a newspaper, with 22 scripts of others that take 80 ms to arrive and 25 ms to run, a page takes 0.67 seconds without the shield, 0.26 on Standard and 0.10 on Strict (Linux build computer, 26 December 2026). A page with nothing to block takes about 6 ms longer on Strict, and each page process needs about 10 MB more, because the rules are longer.
 
 ## What a hacked page can still do
 
@@ -32,7 +56,7 @@ The browser process draws the pages and reads the fonts they bring along. A mist
 
 There is no sandbox on Linux. We only use Linux for testing.
 
-**Faster scripts:** a website that you use on three different days gets the JIT and WebAssembly, the parts that attackers use most. If someone breaks into such a website, they have more to work with. The sandbox stays on. The lightning bolt next to the address turns them on or off for a website at once, and Strict keeps them off everywhere. A page that is already open keeps its setting until it loads again.
+**Faster scripts:** a website that you use on three different days gets the JIT and WebAssembly, the parts that attackers use most. If someone breaks into such a website, they have more to work with. The sandbox stays on. The lightning bolt next to the address turns them on or off for a website at once, and under Protection in the settings you can keep them off until you do that. A page that is already open keeps its setting until it loads again.
 
 ## Devices at home and at work
 

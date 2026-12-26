@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
-use hedgewren_core::{Url, Verdict};
+use hedgewren_core::{Request, Url, Verdict};
 use hedgewren_engine::{Engine, EventLoopWaker, Page, SiteStore, Surface, gather};
 use winit::dpi::PhysicalSize;
 
@@ -73,8 +73,11 @@ fn main() {
 fn browse(folder: &Path, address: &str, titles: &[String]) {
     let temporary = tempfile::tempdir().unwrap();
     let (sender, wakeups) = sync_channel(1);
-    let engine =
-        Engine::start(Box::new(Waker(sender)), temporary.path(), Arc::new(|_| Verdict::Allow));
+    let engine = Engine::start(
+        Box::new(Waker(sender)),
+        temporary.path(),
+        Arc::new(|_: &Request| Verdict::Allow),
+    );
     let store = Arc::new(Store { folder: folder.to_owned(), changes: Mutex::default() });
     engine.keep_sites(Some(store.clone()));
     let surface = Surface::offscreen(SIZE).unwrap();

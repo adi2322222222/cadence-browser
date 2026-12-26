@@ -908,6 +908,9 @@ fn explain(address: &Url, why: Failure) -> String {
              encrypt its connections, which Hedgewren insists on."
         }
         Failure::Blocked if leads_home(address) => AT_HOME,
+        Failure::Harmful => {
+            "This website is known to cheat people or to spread harmful programs, so it stays closed."
+        }
         Failure::Blocked => "This page is on the lists of ads and trackers, so it stays closed.",
     };
     format!("This address didn't open. {what}")

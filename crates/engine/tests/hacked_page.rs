@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use embedder_traits::{EmbedderMsg, JSValue, JavaScriptEvaluationId};
-use hedgewren_core::{Url, Verdict};
+use hedgewren_core::{Request, Url, Verdict};
 use http::HeaderMap;
 use ipc_channel::ipc::{self, IpcSender};
 use net_traits::blob_url_store::UrlWithBlobClaim;
@@ -137,7 +137,7 @@ fn run_browser() {
 
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let folder = tempfile::tempdir().unwrap();
-    hedgewren_gate::listen(folder.path(), Arc::new(|_| Verdict::Allow), || {});
+    hedgewren_gate::listen(folder.path(), Arc::new(|_: &Request| Verdict::Allow), || {});
     let (sender, wakeups) = sync_channel(1);
     let servo = ServoBuilder::default()
         .opts(settings::options())

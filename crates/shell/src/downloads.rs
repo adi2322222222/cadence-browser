@@ -291,9 +291,11 @@ pub fn short(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use super::*;
+    use crate::rules::Shield;
 
     struct Waker;
 
@@ -309,7 +311,7 @@ mod tests {
     fn a_file_goes_where_the_person_says() {
         let folder = tempfile::tempdir().unwrap();
         // Files wait there until the person decides.
-        hedgewren_gate::listen(folder.path(), crate::rules::rules(), || {});
+        hedgewren_gate::listen(folder.path(), Arc::new(Shield::default()), || {});
         let mut downloads = Downloads::new(Box::new(Waker));
         let file = |name: &str| {
             let address = Url::parse("https://news.example/today").unwrap();

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
-use hedgewren_core::Url;
+use hedgewren_core::{Unwanted, Url};
 use net_traits::NetworkError;
 use net_traits::request::{Destination, Request};
 use net_traits::response::Response;
@@ -24,7 +24,7 @@ pub enum News {
     /// A website sent a file.
     File { download: Download, in_tab: bool },
     /// A part of the page asked for something from the internet.
-    Requested { url: Url, blocked: bool },
+    Requested { url: Url, blocked: Option<Unwanted> },
 }
 
 /// Why a page couldn't be loaded.
@@ -38,6 +38,8 @@ pub enum Failure {
     NoAnswer,
     /// Hedgewren didn't ask for the page, because a website had no business opening it.
     Blocked,
+    /// Hedgewren didn't ask for the page, because it is known to do harm.
+    Harmful,
 }
 
 /// What the network needs to reach the browser.

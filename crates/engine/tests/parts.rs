@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, SyncSender, channel, sync_channel};
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
-use hedgewren_core::{Request, RequestKind, Url, Verdict};
+use hedgewren_core::{Request, RequestKind, Unwanted, Url, Verdict};
 use hedgewren_engine::{Engine, EventLoopWaker, PageEvent, Surface};
 use winit::dpi::PhysicalSize;
 
@@ -33,7 +33,11 @@ fn main() {
         // The rules always hear about the page in the tab, on whatever thread they run.
         assert_eq!(request.page.as_ref(), Some(&page_address));
         assert_eq!(request.asked_by_person, request.kind == RequestKind::Page);
-        if request.url.path().starts_with("/ad") { Verdict::Block } else { Verdict::Allow }
+        if request.url.path().starts_with("/ad") {
+            Verdict::Block(Unwanted::Ad, None)
+        } else {
+            Verdict::Allow
+        }
     };
     let engine = Engine::start(Box::new(Waker(sender)), temporary.path(), Arc::new(rules));
     let size = PhysicalSize::new(400, 300);
@@ -71,7 +75,7 @@ fn main() {
         .into_iter()
         .filter_map(|event| match event {
             PageEvent::Requested { url, blocked, is_page: false } => {
-                Some((url.path().to_owned(), blocked))
+                Some((url.path().to_owned(), blocked.is_some()))
             }
             _ => None,
         })

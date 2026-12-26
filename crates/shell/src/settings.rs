@@ -12,15 +12,16 @@ use zeroize::Zeroizing;
 
 use crate::agent_page::AgentPage;
 use crate::chrome::{Action, Sources};
+use crate::connection::Connection;
 use crate::customise;
 use crate::dots::{self, Icon, draw};
-use crate::familiar::DAYS;
 use crate::keeper::Keeper;
 use crate::look::{self, ink};
-use crate::memory::{Memory, Preset};
+use crate::memory::Memory;
 use crate::mode::Mode;
 use crate::parts::{self, check, deletes, forget_typing, icon_button, option, secret};
 use crate::scenery::Scenery;
+use crate::shield;
 use crate::start::not_saved;
 use crate::updates::{Updates, VERSION};
 
@@ -76,6 +77,7 @@ enum Subject {
     Files,
     Privacy,
     Protection,
+    Connection,
     Passphrase,
     Agent,
     Updates,
@@ -84,12 +86,13 @@ enum Subject {
 }
 
 impl Subject {
-    const ALL: [(Self, &str, Icon); 10] = [
+    const ALL: [(Self, &str, Icon); 11] = [
         (Self::Look, "Look", dots::BRUSH),
         (Self::Search, "Search", dots::SEARCH),
         (Self::Files, "Files", dots::SAVE),
         (Self::Privacy, "Privacy", dots::HOURGLASS),
         (Self::Protection, "Protection", dots::SHIELD),
+        (Self::Connection, "Connection", dots::GLOBE),
         (Self::Passphrase, "Passphrase", dots::KEY),
         (Self::Agent, "Agent", dots::ROBOT),
         (Self::Updates, "Updates", dots::ARRIVE),
@@ -118,6 +121,8 @@ pub struct Settings {
     asks: [bool; 2],
     /// This is here only while someone looks at that page.
     agent: Option<AgentPage>,
+    /// In a box, because it has a lot to remember.
+    connection: Box<Connection>,
 }
 
 impl Settings {
@@ -251,7 +256,8 @@ impl Settings {
             Subject::Search => search(ui, memory),
             Subject::Files => wish = files(ui, memory),
             Subject::Privacy => wish = self.privacy(ui, memory, sources.keeper),
-            Subject::Protection => protection(ui, memory),
+            Subject::Protection => shield::settings(ui, memory, sources.session),
+            Subject::Connection => self.connection.show(ui, memory),
             Subject::Passphrase => self.passphrase(ui, memory),
             Subject::Agent => self.agent.get_or_insert_default().show(ui),
             Subject::Updates => wish = show_updates(ui, memory, sources.updates),
@@ -386,6 +392,7 @@ impl Settings {
     /// Wipes what was typed.
     fn forget(&mut self, ui: &Ui) {
         PASSPHRASES.iter().for_each(|name| forget_typing(ui, name));
+        self.connection.forget(ui);
         *self = Self { subject: self.subject, ..Self::default() };
     }
 }
@@ -449,70 +456,25 @@ fn files(ui: &mut Ui, memory: &mut Memory) -> Wish {
     Wish::Stay
 }
 
-fn protection(ui: &mut Ui, memory: &mut Memory) {
-    for (preset, name, meaning) in [
-        (
-            Preset::Standard,
-            "Standard",
-            "Blocks ads and trackers, and keeps websites apart. Faster scripts are on for sites \
-             that you use often, and for others that you choose.",
-        ),
-        (
-            Preset::Strict,
-            "Strict",
-            "Also keeps faster scripts off on every site, and rounds the size of the page, so \
-             that your window says less about you. Pages get a margin, and open ones that use \
-             faster scripts load again.",
-        ),
-    ] {
-        if option(ui, preset == memory.contents().preset, name, meaning) {
-            memory.set_preset(preset);
-        }
-    }
-
-    ui.add_space(8.0);
-    ui.label(look::heading("Faster scripts"));
-    let sites = memory.fast_sites();
-    if memory.contents().preset == Preset::Strict {
-        ui.label("They are off everywhere, because the protection is strict.");
-    } else {
-        ui.label(format!(
-            "They make heavy pages about twice as fast, and attacks easier. They come on once you \
-             use a site on {DAYS} different days, and the lightning bolt next to the address turns \
-             them on or off at once."
-        ));
-        ui.label(if sites.is_empty() {
-            "They are off everywhere for now."
-        } else {
-            "They are on for these sites:"
-        });
-    }
-    for site in sites {
-        ui.horizontal(|ui| {
-            ui.label(&site);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let button = ui.button("Turn off and reload");
-                let name = format!("Turn off and reload {site}");
-                button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
-                if button.clicked() {
-                    memory.set_fast_scripts(&site, false);
-                }
-            });
-        });
-    }
-}
-
 fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) -> Wish {
     let mut wish = Wish::Stay;
     let allowed = memory.contents().updates;
     ui.label(look::heading(format!("This is {NAME} {VERSION}")));
-    ui.label(state(updates, allowed));
+    let has_proxy = memory.contents().route.proxy.is_some();
+    if has_proxy && updates.is_possible() && updates.ready().is_none() {
+        ui.label(
+            "Hedgewren doesn't look for new versions while you use a proxy, because the question \
+             would go around it. Turn the proxy off now and then to get them.",
+        );
+    } else {
+        ui.label(state(updates, allowed));
+    }
     ui.horizontal_wrapped(|ui| {
         if updates.ready().is_some() {
             if ui.button("Update now").clicked() {
                 wish = Wish::Do(Action::Update);
             }
-        } else if updates.is_possible() && allowed {
+        } else if updates.is_possible() && allowed && !has_proxy {
             ui.add_enabled_ui(!updates.is_checking(), |ui| {
                 if ui.button("Look now").clicked() {
                     updates.check_now();
@@ -603,8 +565,12 @@ fn about(ui: &mut Ui) {
     ui.label(look::heading("Thanks to"));
     ui.label("Servo, the engine that shows the pages.");
     ui.label(
-        "The EasyList authors (easylist.to), whose EasyList and EasyPrivacy block ads and \
-         trackers. Used under CC BY-SA 3.0.",
+        "The EasyList authors (easylist.to), whose lists block ads, trackers and banners. Used \
+         under CC BY-SA 3.0.",
+    );
+    ui.label(
+        "Raymond Hill and the others who write the lists of uBlock Origin \
+         (github.com/uBlockOrigin/uAssets), under the GPL 3.",
     );
     ui.label(
         "The Braille Institute for the letters of all texts, and the Redaction Project for the \

@@ -214,7 +214,7 @@ impl Held {
             }
             PageEvent::Control(Control::SimpleDialog(_))
             | PageEvent::ControlGone(_)
-            | PageEvent::Requested { blocked: false, .. }
+            | PageEvent::Requested { blocked: None, .. }
             | PageEvent::Changed => {}
             _ => return,
         }

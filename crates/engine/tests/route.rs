@@ -1,0 +1,309 @@
+//! Opens pages through a service for names and through proxies. All of them are in this program.
+//!
+//! No name here exists anywhere else. So a page that arrives took the way that it should.
+
+use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, SyncSender, channel, sync_channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use hedgewren_core::{Names, Proxy, ProxyKind, Request, Route, Unwanted, Url, Verdict};
+use hedgewren_engine::{Engine, EventLoopWaker, PageEvent, Surface};
+use winit::dpi::PhysicalSize;
+
+const TIME_LIMIT: Duration = Duration::from_secs(20);
+const SIZE: PhysicalSize<u32> = PhysicalSize::new(400, 300);
+
+/// The page counts as loaded once everything on it arrived or failed. Nothing arrives, because the
+/// websites have no certificate. But they see who tries to greet them.
+///
+/// Every visit has names of its own, because something from the last one can still be on its way.
+const PAGE: &str = "<!DOCTYPE html><script src='https://VISIT-cdn.news.example:PORT/'></script>
+    <script src='https://VISIT-stats.news.example:PORT/'></script>
+    <img src='https://VISIT-nowhere.example:PORT/'>
+    <script>
+        const socket = new WebSocket('wss://VISIT-chat.news.example:PORT/');
+        socket.onerror = () => { document.title = 'done'; };
+    </script>";
+const NAMES: [&str; 4] =
+    ["cdn.news.example", "chat.news.example", "nowhere.example", "stats.news.example"];
+
+fn main() {
+    if let Some(token) = hedgewren_engine::page_process_token(std::env::args()) {
+        hedgewren_sandbox::enter_page_process(|| hedgewren_engine::run_page_process(token));
+    }
+
+    let (greeted, website) = website();
+    let (names, resolver) = resolver();
+    let (through_socks, socks) = proxy(socks);
+    let (through_http, http) = proxy(http);
+
+    let folder = tempfile::tempdir().unwrap();
+    let (sender, wakeups) = sync_channel(1);
+    let judge = |request: &Request| match request.url.host_str() {
+        Some("x.tracker.example") => Verdict::Block(Unwanted::Tracker, None),
+        _ => Verdict::Allow,
+    };
+    let engine = Engine::start(Box::new(Waker(sender)), folder.path(), Arc::new(judge));
+    let surface = Surface::offscreen(SIZE).unwrap();
+    let visit = Cell::new(0);
+    // What arrived of this visit, without its number and without repetitions.
+    let all = |receiver: &Receiver<String>| {
+        let mark = format!("{}-", visit.get());
+        let names =
+            receiver.try_iter().filter_map(|name| Some(name.strip_prefix(&mark)?.to_owned()));
+        names.collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>()
+    };
+    // Opens the page, and returns the names of the websites that heard from it.
+    let open = || {
+        visit.set(visit.get() + 1);
+        let address = format!("http://127.0.0.1:{website}/{}", visit.get());
+        let page = engine.open(Url::parse(&address).unwrap(), &surface, 1.0);
+        page.resize(SIZE);
+        page.show();
+        let until = Instant::now() + TIME_LIMIT;
+        let mut is_loaded = false;
+        while !is_loaded || page.title().as_deref() != Some("done") {
+            assert!(Instant::now() < until, "the page takes too long");
+            engine.work();
+            for event in page.take_events() {
+                match event {
+                    PageEvent::NewFrame => {
+                        page.paint();
+                    }
+                    PageEvent::Loaded => is_loaded = true,
+                    PageEvent::Failed { why, .. } => panic!("the page itself failed: {why:?}"),
+                    PageEvent::Crashed(why) => panic!("crashed: {why}"),
+                    _ => {}
+                }
+            }
+            let _ = wakeups.recv_timeout(Duration::from_millis(16));
+        }
+        all(&greeted)
+    };
+    let at = |kind, port| Proxy::parse(kind, &format!("127.0.0.1:{port}")).unwrap();
+    let service = |port| Names::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+    let use_names = |port| engine.use_route(&Route { names: service(port), proxy: None });
+    let use_proxy = |proxy| engine.use_route(&Route { proxy: Some(proxy), ..Route::default() });
+
+    // The computer knows none of the names.
+    assert_eq!(open(), [""; 0]);
+    assert_eq!(all(&names), [""; 0]);
+
+    use_names(resolver);
+    // The service says that the third name leads nowhere, and that the fourth one belongs to a
+    // tracker.
+    assert_eq!(open(), NAMES[..2]);
+    assert_eq!(all(&names), NAMES);
+
+    // If the service is gone, nobody else gets to know the names.
+    use_names(1);
+    assert_eq!(open(), [""; 0]);
+
+    let mut with_password = at(ProxyKind::Socks5, socks);
+    (with_password.user, with_password.password) = ("me".to_owned(), "secret".to_owned());
+    let proxies = [(with_password, &through_socks), (at(ProxyKind::Http, http), &through_http)];
+    for (proxy, connections) in proxies {
+        use_proxy(proxy.clone());
+        assert_eq!(open(), NAMES, "{proxy:?}");
+        // The page itself is on this computer, and that isn't on the other side of a proxy.
+        let expected = NAMES.map(|name| format!("{name}:{website}"));
+        assert_eq!(all(connections), expected, "{proxy:?}");
+    }
+
+    let mut wrong = at(ProxyKind::Socks5, socks);
+    (wrong.user, wrong.password) = ("me".to_owned(), "wrong".to_owned());
+    for proxy in [wrong, at(ProxyKind::Socks5, 1), at(ProxyKind::Http, 1)] {
+        use_proxy(proxy.clone());
+        assert_eq!(open(), [""; 0], "{proxy:?}");
+    }
+    // A proxy finds the names itself.
+    assert_eq!(all(&names), [""; 0]);
+    println!("everything took its way");
+}
+
+/// Has the page, and says which websites someone looks for here.
+fn website() -> (Receiver<String>, u16) {
+    let (sender, greeted) = channel();
+    let port = serve(move |port, mut stream| {
+        let mut start = [0; 4096];
+        let length = stream.read(&mut start).unwrap_or_default();
+        let start = &start[..length];
+        // This is how an encrypted connection starts, and the name follows as it is.
+        if start.first() == Some(&0x16) {
+            let is_part = |byte: &u8| byte.is_ascii_alphanumeric() || b"-.".contains(byte);
+            let mut words = start.split(|byte| !is_part(byte));
+            let name =
+                words.find(|word| word.ends_with(b".example")).expect("the name of a website");
+            let _ = sender.send(String::from_utf8_lossy(name).into_owned());
+        } else {
+            let request = String::from_utf8_lossy(start);
+            let visit = request.split(' ').nth(1).unwrap_or_default().trim_start_matches('/');
+            let page = PAGE.replace("PORT", &port.to_string()).replace("VISIT", visit);
+            answer(&stream, "text/html", page.as_bytes());
+        }
+    });
+    (greeted, port)
+}
+
+/// Finds names over HTTP, and says which ones.
+fn resolver() -> (Receiver<String>, u16) {
+    let (sender, names) = channel();
+    let port = serve(move |_, stream| {
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let lines = reader.by_ref().lines().map_while(Result::ok);
+        let head: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+        assert_eq!(head[0], "POST /dns-query HTTP/1.1");
+        let length = head.iter().find_map(|line| line.strip_prefix("content-length: "));
+        let mut question = vec![0; length.unwrap().parse().unwrap()];
+        reader.read_exact(&mut question).unwrap();
+        let (name, end) = read_name(&question);
+        let is_v4 = question[end + 1] == 1;
+        // The question again, with the bits for an answer.
+        let mut reply = question[..end + 4].to_vec();
+        reply[2..4].copy_from_slice(&[0x81, 0x80]);
+        reply[6..12].fill(0);
+        let mut add = |owner: &[u8], kind: u8, data: &[u8]| {
+            reply[7] += 1;
+            reply.extend(owner);
+            reply.extend([0, kind, 0, 1, 0, 0, 0, 60, 0, data.len() as u8]);
+            reply.extend(data);
+        };
+        // The place of the name in the question.
+        let mut owner = vec![0xc0, 12];
+        if name.ends_with("-stats.news.example") {
+            let tracker = write_name("x.tracker.example");
+            add(&owner, 5, &tracker);
+            owner = tracker;
+        }
+        if is_v4 && !name.ends_with("-nowhere.example") {
+            add(&owner, 1, &[127, 0, 0, 1]);
+        }
+        let _ = sender.send(name);
+        answer(&stream, "application/dns-message", &reply);
+    });
+    (names, port)
+}
+
+/// The name in a question, and where it ends.
+fn read_name(message: &[u8]) -> (String, usize) {
+    let (mut parts, mut place) = (Vec::new(), 12);
+    while message[place] != 0 {
+        let end = place + 1 + message[place] as usize;
+        parts.push(String::from_utf8(message[place + 1..end].to_vec()).unwrap());
+        place = end;
+    }
+    (parts.join("."), place + 1)
+}
+
+fn write_name(name: &str) -> Vec<u8> {
+    let parts = name.split('.').flat_map(|part| [&[part.len() as u8], part.as_bytes()].concat());
+    parts.chain([0]).collect()
+}
+
+/// Leads every connection to this computer, whatever its name is, and says that name.
+fn proxy(greet: fn(&mut TcpStream) -> Option<String>) -> (Receiver<String>, u16) {
+    let (sender, connections) = channel();
+    let port = serve(move |_, mut stream| {
+        let Some(target) = greet(&mut stream) else { return };
+        let port: u16 = target.rsplit(':').next().unwrap().parse().unwrap();
+        let _ = sender.send(target);
+        let there = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (mut back, mut to) = (there.try_clone().unwrap(), stream.try_clone().unwrap());
+        thread::spawn(move || {
+            let _ = std::io::copy(&mut back, &mut to);
+            let _ = to.shutdown(Shutdown::Both);
+        });
+        let _ = std::io::copy(&mut stream, &mut { there });
+    });
+    (connections, port)
+}
+
+/// The start of a connection as in RFC 1928 and 1929. Lets in only one person.
+fn socks(stream: &mut TcpStream) -> Option<String> {
+    let mut read = |length: usize| {
+        let mut bytes = vec![0; length];
+        stream.read_exact(&mut bytes).ok()?;
+        Some(bytes)
+    };
+    let [5, count] = read(2)?[..] else { panic!("not SOCKS5") };
+    assert!(read(count.into())?.contains(&2), "the browser offers no password");
+    stream.write_all(&[5, 2]).ok()?;
+    let mut read = |length: usize| {
+        let mut bytes = vec![0; length];
+        stream.read_exact(&mut bytes).ok()?;
+        Some(bytes)
+    };
+    let length = read(2)?[1];
+    let user = read(length.into())?;
+    let length = read(1)?[0];
+    let password = read(length.into())?;
+    let is_right = user == b"me" && password == b"secret";
+    stream.write_all(&[1, u8::from(!is_right)]).ok()?;
+    if !is_right {
+        return None;
+    }
+    let mut start = [0; 5];
+    stream.read_exact(&mut start).ok()?;
+    let [5, 1, 0, 3, length] = start else { panic!("the name should go to the proxy: {start:?}") };
+    let mut rest = vec![0; usize::from(length) + 2];
+    stream.read_exact(&mut rest).ok()?;
+    let (name, port) = rest.split_at(length.into());
+    stream.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).ok()?;
+    let port = u16::from_be_bytes([port[0], port[1]]);
+    Some(format!("{}:{port}", String::from_utf8_lossy(name)))
+}
+
+fn http(stream: &mut TcpStream) -> Option<String> {
+    // One at a time, because everything after the empty line belongs to the connection.
+    let (mut head, mut byte) = (Vec::new(), [0]);
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).ok()?;
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8(head).unwrap();
+    let mut words = head.split(' ');
+    assert_eq!(words.next(), Some("CONNECT"), "{head}");
+    stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").ok()?;
+    words.next().map(str::to_owned)
+}
+
+/// Calls `answer` for every connection, each on its own thread.
+fn serve(answer: impl Fn(u16, TcpStream) + Send + Sync + 'static) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let answer = Arc::new(answer);
+    thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            let answer = answer.clone();
+            thread::spawn(move || answer(port, stream));
+        }
+    });
+    port
+}
+
+fn answer(mut stream: &TcpStream, kind: &str, body: &[u8]) {
+    let length = body.len();
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n\
+         Connection: close\r\n\r\n"
+    );
+    let _ = stream.write_all(&[head.as_bytes(), body].concat());
+}
+
+#[derive(Clone)]
+struct Waker(SyncSender<()>);
+
+impl EventLoopWaker for Waker {
+    fn clone_box(&self) -> Box<dyn EventLoopWaker> {
+        Box::new(self.clone())
+    }
+
+    fn wake(&self) {
+        let _ = self.0.try_send(());
+    }
+}

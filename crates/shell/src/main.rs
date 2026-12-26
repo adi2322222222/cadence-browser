@@ -17,6 +17,7 @@ mod canvas;
 mod changes;
 mod check;
 mod chrome;
+mod connection;
 mod controls;
 mod customise;
 mod dialogs;
@@ -46,6 +47,7 @@ mod rights;
 mod rules;
 mod scenery;
 mod settings;
+mod shield;
 mod sidebar;
 mod start;
 mod suggest;
@@ -60,7 +62,7 @@ use std::fs::File;
 use std::os::windows::fs::OpenOptionsExt;
 use std::process::ExitCode;
 
-use hedgewren_core::{NAME, TemporaryProfile, Url, parse_address};
+use hedgewren_core::{NAME, Preset, TemporaryProfile, Url, parse_address};
 
 use crate::memory::Memory;
 
@@ -96,7 +98,11 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let profile = TemporaryProfile::create(&std::env::temp_dir().join(NAME))?;
     match args.split_first() {
         Some((flag, addresses)) if flag == "--check" => {
-            check::run(&parse(addresses)?, profile.folder())
+            let (preset, addresses) = match addresses.split_first() {
+                Some((flag, others)) if flag == "--strict" => (Preset::Strict, others),
+                _ => (Preset::Standard, addresses),
+            };
+            check::run(&parse(addresses)?, preset, profile.folder())
         }
         address => {
             let memory = Memory::open();

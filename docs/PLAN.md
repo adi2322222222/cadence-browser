@@ -47,7 +47,7 @@ Servo's rules say contributions [must not include AI-generated content](https://
 
 That has three costs. You re-apply and re-test every patch each month, against roughly [585 new commits](https://servo.org/blog/2026/12/11/servo-0.9.0-release/). No Servo expert reviews your security code. And the pile only grows unless you prune it. Falling behind is what ended Verso, an earlier Servo browser that [could not keep pace with limited people and money](https://github.com/versotile-org/verso/blob/main/README.md).
 
-So the rules are: one commit per patch; put a small hook in Servo and the real logic in your own code; and delete a patch as soon as Servo ships its own version. The budget is ten patches up to version 1.0. The one exception so far is [patch 11](ENGINE_PATCHES.md), which gives memory back after tabs close.
+So the rules are: one commit per patch; put a small hook in Servo and the real logic in your own code; and delete a patch as soon as Servo ships its own version. The budget is ten patches up to version 1.0. The exceptions so far are in [the list of patches](ENGINE_PATCHES.md): number 11 gives memory back after tabs close, 12 hides what is left of ads, 13 is for a proxy and encrypted names, and 14 tells websites less.
 
 | # | Patch | Where | Phase |
 |---|---|---|---|
