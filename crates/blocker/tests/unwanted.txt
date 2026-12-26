@@ -1,0 +1,98 @@
+# Well-known addresses that the blocker has to stop on any site, and for the right reason.
+# Each line is the preset ("strict" ones are only blocked there), why it is unwanted, what the request
+# is for, and its address.
+
+# Analytics
+both tracker script https://www.google-analytics.com/analytics.js
+both tracker data https://www.google-analytics.com/g/collect?v=2&tid=G-XXXXXXX
+both tracker script https://www.googletagmanager.com/gtag/js?id=G-XXXXXXX
+both tracker script https://static.hotjar.com/c/hotjar-1234567.js?sv=6
+both tracker script https://cdn.segment.com/analytics.js/v1/abcdef/analytics.min.js
+both tracker data https://api.segment.io/v1/t
+both tracker script https://cdn.mxpnl.com/libs/mixpanel-2-latest.min.js
+both tracker data https://api-js.mixpanel.com/track/
+both tracker script https://cdn.amplitude.com/libs/amplitude-8.21.4-min.gz.js
+both tracker data https://api2.amplitude.com/2/httpapi
+both tracker script https://js-agent.newrelic.com/nr-1234.min.js
+both tracker script https://edge.fullstory.com/s/fs.js
+both tracker script https://www.clarity.ms/tag/abcdef
+both tracker script https://mc.yandex.ru/metrika/tag.js
+both tracker script https://cdn.heapanalytics.com/js/heap-1234567.js
+both tracker script https://static.chartbeat.com/js/chartbeat.js
+both tracker script https://sb.scorecardresearch.com/beacon.js
+both tracker script https://secure.quantserve.com/quant.js
+both tracker script https://cdn.mouseflow.com/projects/abc.js
+both tracker script https://script.crazyegg.com/pages/scripts/0012/3456.js
+both tracker script https://bat.bing.com/bat.js
+
+# Pictures and frames that are only there to report
+both content image https://pixel.quantserve.com/pixel/p-abc.gif
+both content image https://b.scorecardresearch.com/p?c1=2&c2=1234
+both content image https://www.google-analytics.com/collect?v=1&t=pageview
+both content image https://bat.bing.com/action/0?ti=123
+both content frame https://www.googletagmanager.com/ns.html?id=GTM-ABC
+
+# Social networks
+both social script https://connect.facebook.net/en_US/fbevents.js
+both social image https://www.facebook.com/tr?id=123456&ev=PageView&noscript=1
+both social script https://analytics.tiktok.com/i18n/pixel/events.js?sdkid=ABC
+both social script https://snap.licdn.com/li.lms-analytics/insight.min.js
+both social image https://px.ads.linkedin.com/collect/?pid=123&fmt=gif
+both social script https://static.ads-twitter.com/uwt.js
+both social image https://t.co/i/adsct?txn_id=abc
+both social script https://s.pinimg.com/ct/core.js
+both social image https://ct.pinterest.com/v3/?tid=123
+both social script https://sc-static.net/scevent.min.js
+both social script https://www.redditstatic.com/ads/pixel.js
+strict social script https://connect.facebook.net/en_US/sdk.js
+strict social frame https://www.facebook.com/plugins/like.php?href=x
+strict social script https://platform.twitter.com/widgets.js
+strict social script https://assets.pinterest.com/js/pinit.js
+strict social script https://www.instagram.com/embed.js
+
+# Advertising
+both ad script https://securepubads.g.doubleclick.net/tag/js/gpt.js
+both ad script https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js
+both ad frame https://googleads.g.doubleclick.net/pagead/ads?client=ca-pub-1234
+both ad image https://ad.doubleclick.net/ddm/activity/src=123
+both ad script https://www.googleadservices.com/pagead/conversion.js
+both tracker script https://static.criteo.net/js/ld/ld.js
+both ad script https://c.amazon-adsystem.com/aax2/apstag.js
+both tracker script https://cdn.taboola.com/libtrc/site/loader.js
+both tracker script https://widgets.outbrain.com/outbrain.js
+both ad image https://ib.adnxs.com/getuid?https://x.example
+both ad image https://pixel.rubiconproject.com/tap.php?v=1
+both ad image https://us-u.openx.net/w/1.0/sd?id=1
+both ad image https://cm.g.doubleclick.net/pixel?google_nid=x
+both ad script https://ads.pubmatic.com/AdServer/js/pwt/1/2/pwt.js
+both ad image https://match.adsrvr.org/track/cmf/generic
+both content image https://sync.outbrain.com/cookie-sync?p=x
+both ad script https://a.magsrv.com/ad-provider.js
+both ad script https://www.popads.net/pop.js
+both ad page https://0i0i0i0.com/
+
+# Miners
+both miner script https://coinhive.com/lib/coinhive.min.js
+both miner script https://authedmine.com/lib/authedmine.min.js
+both miner script https://crypto-loot.com/lib/miner.min.js
+both miner script https://www.webminepool.com/lib/base.js
+both miner script https://www.coinimp.com/scripts/min.js
+both miner script https://static.example/js/coinhive.min.js
+
+# Scripts that recognise a computer
+both fingerprinter script https://fpjscdn.net/v3/abcdef/loader_v3.js
+both fingerprinter script https://openfpcdn.io/fingerprintjs/v4
+both fingerprinter data https://api.fpjs.io/?ci=js
+both fingerprinter script https://cdn.jsdelivr.net/npm/@fingerprintjs/fingerprintjs@3/dist/fp.min.js
+both fingerprinter script https://cdnjs.cloudflare.com/ajax/libs/fingerprintjs2/2.1.0/fingerprint2.min.js
+both fingerprinter script https://h.online-metrix.net/fp/tags.js?org_id=x
+both fingerprinter script https://mpsnare.iesnare.com/snare.js
+
+# Known to do harm
+both harmful page https://audacity.de/
+both harmful page https://vlc.de/
+
+# In the way
+strict nuisance script https://consent.cookiebot.com/uc.js
+strict nuisance script https://widget.intercom.io/widget/abcdef
+strict nuisance script https://embed.tawk.to/abc/default

@@ -1,81 +1,230 @@
-//! Decides which requests are ads or trackers, using EasyList and EasyPrivacy.
+//! Decides which requests are unwanted and what a page has to hide, with the lists of uBlock Origin.
 //!
-//! See `lists/README.md` for the lists, their licence and how to update them.
+//! See `lists/README.md` for the lists, their licence and how to update them. The build script sorts
+//! them by kind.
 
-use hedgewren_core::{Request, RequestKind};
+mod dressing;
+mod scripts;
+mod stand_ins;
 
-/// The lists, prepared by the build script.
-static RULES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rules.dat"));
+use std::sync::{LazyLock, OnceLock};
 
-pub struct Blocker(adblock::Engine);
+use adblock::Engine;
+use adblock::request::Request as Question;
+use adblock::resources::{InMemoryResourceStorage, ResourceImpl, ResourceStorageBackend};
+use hedgewren_core::{Dressing, Preset, Request, RequestKind, StandIn, Unwanted, Url, site};
+
+use dressing::Wardrobe;
+
+/// The rules about one kind of thing, as the build script prepared them.
+macro_rules! shelf {
+    ($kind:ident, $name:literal) => {
+        (Unwanted::$kind, include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".rules")))
+    };
+}
+
+/// The most exact kind comes first, because a request can be on several shelves.
+const SHELVES: [(Unwanted, &[u8]); 6] = [
+    shelf!(Harmful, "harmful"),
+    shelf!(Miner, "miners"),
+    shelf!(Fingerprinter, "fingerprinters"),
+    shelf!(Social, "social"),
+    shelf!(Ad, "ads"),
+    shelf!(Tracker, "trackers"),
+];
+
+/// Counts only with the preset "Strict".
+const STRICT_SHELVES: [(Unwanted, &[u8]); 2] =
+    [shelf!(Social, "strict-social"), shelf!(Nuisance, "strict-nuisances")];
+
+struct Shelf {
+    kind: Unwanted,
+    engine: Engine,
+}
+
+impl Shelf {
+    fn new((kind, rules): (Unwanted, &[u8])) -> Self {
+        let mut engine = Engine::default();
+        engine.deserialize(rules).expect("the build script wrote these rules with the same code");
+        engine.use_resource_storage(Shared);
+        Self { kind, engine }
+    }
+}
+
+/// The scripts and stand-ins that the rules name. All shelves use the same ones.
+struct Shared;
+
+static RESOURCES: LazyLock<InMemoryResourceStorage> = LazyLock::new(|| {
+    InMemoryResourceStorage::from_resources(scripts::all().into_iter().chain(stand_ins::all()))
+});
+
+impl ResourceStorageBackend for Shared {
+    fn get_resource(&self, name: &str) -> Option<ResourceImpl> {
+        RESOURCES.get_resource(name)
+    }
+}
+
+pub struct Blocker {
+    shelves: Vec<Shelf>,
+    /// Loaded once someone wants it.
+    strict_shelves: OnceLock<Vec<Shelf>>,
+    wardrobe: Wardrobe,
+}
 
 impl Default for Blocker {
     fn default() -> Self {
-        let mut engine = adblock::Engine::new_with_filter_set(adblock::FilterSet::new(false));
-        engine.deserialize(RULES).expect("the build script wrote these rules with the same code");
-        Self(engine)
+        Self {
+            shelves: SHELVES.into_iter().map(Shelf::new).collect(),
+            strict_shelves: OnceLock::new(),
+            wardrobe: Wardrobe::default(),
+        }
     }
 }
 
 impl Blocker {
-    /// Whether the lists say that `request` is an ad or a tracker.
-    pub fn blocks(&self, request: &Request) -> bool {
-        let kind = match request.kind {
-            // What the person asked for always opens.
-            RequestKind::Page if request.asked_by_person => return false,
-            // Here only rules count that name a whole website or say that they are about pages.
-            RequestKind::Page => "document",
-            RequestKind::Frame => "subdocument",
-            RequestKind::Script => "script",
-            RequestKind::Style => "stylesheet",
-            RequestKind::Image => "image",
-            RequestKind::Font => "font",
-            RequestKind::Media => "media",
-            RequestKind::Object => "object",
-            RequestKind::Data => "xmlhttprequest",
-            RequestKind::Other => "other",
+    /// Why this request is unwanted, and what takes its place if the page can't do without it.
+    ///
+    /// What the person asked for opens, unless it is known to do harm.
+    pub fn check(&self, request: &Request, preset: Preset) -> Option<(Unwanted, Option<StandIn>)> {
+        let question = question(request)?;
+        let shelves = || {
+            self.shelves(preset)
+                .filter(|shelf| !request.asked_by_person || shelf.kind == Unwanted::Harmful)
         };
-        let page = request.page.as_ref().map_or("", |page| page.as_str());
-        adblock::request::Request::new(request.url.as_str(), page, kind, &request.method)
-            .is_ok_and(|request| self.0.check_network_request(&request).should_block())
+        let mut kind = None;
+        let mut stand_in = None;
+        let (mut is_important, mut is_exception) = (false, false);
+        for shelf in shelves() {
+            let answer = shelf.engine.check_network_request(&question);
+            is_important |= answer.important;
+            is_exception |= answer.exception.is_some();
+            if answer.should_block() {
+                kind = kind.or(Some(shelf.kind));
+            }
+            stand_in = stand_in.or(answer.redirect);
+        }
+        // Any list can say that a request is fine, whatever the others say about it. That doesn't
+        // count for important rules. Most requests are on no list, and nobody has to look then.
+        let is_fine = |shelf: &Shelf| {
+            shelf.engine.check_network_request_subset(&question, false, true).exception.is_some()
+        };
+        if !is_important && (is_exception || kind.is_some() && shelves().any(is_fine)) {
+            return None;
+        }
+        let stand_in = stand_in.and_then(|address| stand_ins::find(&address));
+        Some((exact(kind?, request), stand_in.or_else(|| stand_ins::nothing(request.kind))))
+    }
+
+    /// The same address without the parts by which websites follow people, if it has any.
+    pub fn without_codes(&self, request: &Request) -> Option<Url> {
+        let question = question(request)?;
+        let trackers = self.shelves.iter().find(|shelf| shelf.kind == Unwanted::Tracker)?;
+        let clean = trackers.engine.check_network_request(&question).rewritten_url?;
+        Url::parse(&clean).ok().filter(|clean| *clean != request.url)
+    }
+
+    /// What a page at this address has to hide, and the scripts that disarm it.
+    pub fn dress(&self, address: &Url, preset: Preset) -> Dressing {
+        let answers =
+            self.shelves(preset).map(|shelf| shelf.engine.url_cosmetic_resources(address.as_str()));
+        self.wardrobe.dress(answers, preset)
+    }
+
+    fn shelves(&self, preset: Preset) -> impl Iterator<Item = &Shelf> {
+        let strict = (preset == Preset::Strict).then(|| {
+            self.strict_shelves.get_or_init(|| STRICT_SHELVES.into_iter().map(Shelf::new).collect())
+        });
+        self.shelves.iter().chain(strict.into_iter().flatten())
+    }
+}
+
+/// The request in the words of the library. It can't read addresses without a name.
+fn question(request: &Request) -> Option<Question> {
+    let kind = match request.kind {
+        // Here only rules count that name a whole website or say that they are about pages.
+        RequestKind::Page => "document",
+        RequestKind::Frame => "subdocument",
+        RequestKind::Script => "script",
+        RequestKind::Style => "stylesheet",
+        RequestKind::Image => "image",
+        RequestKind::Font => "font",
+        RequestKind::Media => "media",
+        RequestKind::Object => "object",
+        RequestKind::Data => "xmlhttprequest",
+        RequestKind::Other => "other",
+    };
+    let page = request.page.as_ref().map_or("", |page| page.as_str());
+    Question::new(request.url.as_str(), page, kind, &request.method).ok()
+}
+
+/// Scripts of another website follow people around. A picture or a frame, and everything that comes
+/// from the website itself, is there to report what someone does on the page.
+fn exact(kind: Unwanted, request: &Request) -> Unwanted {
+    let is_foreign = request.page.as_ref().is_some_and(|page| site(page) != site(&request.url));
+    let is_content = matches!(
+        request.kind,
+        RequestKind::Image | RequestKind::Frame | RequestKind::Media | RequestKind::Object
+    );
+    match kind {
+        Unwanted::Tracker if is_content || !is_foreign => Unwanted::Content,
+        _ => kind,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use hedgewren_core::Url;
+    use std::sync::Arc;
 
     use super::*;
 
-    fn blocks(kind: RequestKind, url: &str, page: &str) -> bool {
-        Blocker::default().blocks(&Request {
+    fn request(kind: RequestKind, url: &str, page: &str) -> Request {
+        Request {
             url: Url::parse(url).unwrap(),
             page: Url::parse(page).ok(),
             kind,
             method: "GET".to_owned(),
             asked_by_person: false,
-        })
+        }
     }
 
-    /// Every address in this file has to be blocked, as the plan for this phase demands.
+    fn check(preset: Preset, kind: RequestKind, url: &str, page: &str) -> Option<Unwanted> {
+        static BLOCKER: LazyLock<Blocker> = LazyLock::new(Blocker::default);
+        BLOCKER.check(&request(kind, url, page), preset).map(|(kind, _)| kind)
+    }
+
+    /// Every address in this file has to be blocked, and for the reason that the file gives.
     #[test]
     fn blocks_every_known_tracker() {
-        let list = include_str!("../tests/trackers.txt");
-        let mut missed = Vec::new();
+        let list = include_str!("../tests/unwanted.txt");
+        let mut wrong = Vec::new();
         for line in list.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
-            let (kind, url) = line.split_once(' ').unwrap();
+            let [preset, why, kind, url] = line.split(' ').collect::<Vec<_>>()[..] else {
+                panic!("{line} has not four words");
+            };
             let kind = match kind {
                 "script" => RequestKind::Script,
                 "image" => RequestKind::Image,
                 "frame" => RequestKind::Frame,
                 "data" => RequestKind::Data,
+                "style" => RequestKind::Style,
+                "page" => RequestKind::Page,
                 other => panic!("unknown kind {other}"),
             };
-            if !blocks(kind, url, "https://news.example/") {
-                missed.push(line);
+            let in_preset = |preset| {
+                check(preset, kind, url, "https://news.example/")
+                    .map_or("nothing".to_owned(), |why| format!("{why:?}").to_lowercase())
+            };
+            let expected = match preset {
+                "both" => [why, why],
+                "strict" => ["nothing", why],
+                other => panic!("unknown preset {other}"),
+            };
+            let found = [in_preset(Preset::Standard), in_preset(Preset::Strict)];
+            if found != expected {
+                wrong.push(format!("{line}: {found:?}"));
             }
         }
-        assert!(missed.is_empty(), "not blocked: {missed:#?}");
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
@@ -85,8 +234,21 @@ mod tests {
             (RequestKind::Script, "https://en.wikipedia.org/w/load.php?modules=startup"),
             (RequestKind::Image, "https://upload.wikimedia.org/wikipedia/commons/a/a9/x.jpg"),
             (RequestKind::Style, "https://cdnjs.cloudflare.com/ajax/libs/normalize/8.0.1/n.css"),
+            (RequestKind::Script, "https://code.jquery.com/jquery-3.7.1.min.js"),
+            (RequestKind::Script, "https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"),
+            (RequestKind::Font, "https://fonts.gstatic.com/s/inter/v13/a.woff2"),
+            (RequestKind::Frame, "https://www.youtube-nocookie.com/embed/abc"),
+            (RequestKind::Frame, "https://js.stripe.com/v3/controller.html"),
+            (RequestKind::Script, "https://js.stripe.com/v3/"),
+            (RequestKind::Script, "https://www.paypal.com/sdk/js?client-id=a"),
+            (RequestKind::Script, "https://challenges.cloudflare.com/turnstile/v0/api.js"),
+            (RequestKind::Script, "https://www.google.com/recaptcha/api.js"),
+            (RequestKind::Script, "https://accounts.google.com/gsi/client"),
+            (RequestKind::Data, "https://api.github.com/repos/servo/servo"),
         ] {
-            assert!(!blocks(kind, url, page), "{url}");
+            for preset in [Preset::Standard, Preset::Strict] {
+                assert_eq!(check(preset, kind, url, page), None, "{url}");
+            }
         }
     }
 
@@ -95,24 +257,93 @@ mod tests {
         // The first one is on the list for everything, and the second one only inside others.
         let tracker = "https://0i0i0i0.com/";
         let company = "https://www.hotjar.com/";
+        let harmful = "https://audacity.de/";
         let visit = |url: &str, asked_by_person| {
-            let url = Url::parse(url).unwrap();
-            Blocker::default().blocks(&Request {
-                page: Some(url.clone()),
-                url,
-                kind: RequestKind::Page,
-                method: "GET".to_owned(),
-                asked_by_person,
-            })
+            let request = Request { asked_by_person, ..request(RequestKind::Page, url, url) };
+            Blocker::default().check(&request, Preset::Standard).map(|(kind, _)| kind)
         };
-        assert!(visit(tracker, false));
-        assert!(!visit(tracker, true));
-        assert!(!visit(company, false));
-        assert!(blocks(RequestKind::Frame, company, "https://news.example/"));
+        assert!(visit(tracker, false).is_some());
+        assert_eq!(visit(tracker, true), None);
+        assert_eq!(visit(company, false), None);
+        assert_eq!(visit(harmful, false), Some(Unwanted::Harmful));
+        assert_eq!(visit(harmful, true), Some(Unwanted::Harmful));
+        let inside = check(Preset::Standard, RequestKind::Frame, company, "https://news.example/");
+        assert_eq!(inside, Some(Unwanted::Content));
     }
 
     #[test]
     fn requests_that_belong_to_no_page_are_still_checked() {
-        assert!(blocks(RequestKind::Script, "https://www.google-analytics.com/analytics.js", ""));
+        let url = "https://www.google-analytics.com/analytics.js";
+        assert!(check(Preset::Standard, RequestKind::Script, url, "").is_some());
+    }
+
+    #[test]
+    fn a_page_that_waits_gets_something_empty() {
+        let blocker = Blocker::default();
+        let answer = |kind, url| {
+            let request = request(kind, url, "https://news.example/");
+            blocker.check(&request, Preset::Standard).unwrap().1
+        };
+        let analytics =
+            answer(RequestKind::Script, "https://www.google-analytics.com/analytics.js").unwrap();
+        assert_eq!(analytics.media, "application/javascript");
+        assert!(analytics.body.starts_with(b"// Stands in for Google Analytics."));
+        let ads = "https://securepubads.g.doubleclick.net/tag/js/gpt.js";
+        assert!(answer(RequestKind::Script, ads).is_some());
+        let bing = "https://bat.bing.com/bat.js";
+        assert_eq!(answer(RequestKind::Script, bing), None);
+        assert_eq!(answer(RequestKind::Image, bing).unwrap().media, "image/gif");
+        assert_eq!(answer(RequestKind::Frame, bing).unwrap().media, "text/html");
+    }
+
+    #[test]
+    fn pages_hide_what_is_left_of_ads() {
+        let blocker = Blocker::default();
+        let dress = |url: &str, preset| blocker.dress(&Url::parse(url).unwrap(), preset);
+        let usual = dress("https://news.example/", Preset::Standard);
+        assert!(usual.style.contains(".ad-banner-2,") && usual.style.contains("#ad_top,"));
+        assert!(usual.style.contains("a[href^="));
+        assert!(!usual.style.contains(":has(") && !usual.style.contains("~ *{"));
+        assert_eq!(&*usual.script, "");
+        // Another page without rules of its own shares the text.
+        let other = dress("https://other.example/", Preset::Standard);
+        assert!(Arc::ptr_eq(&usual.style, &other.style));
+
+        let strict = dress("https://news.example/", Preset::Strict);
+        assert!(strict.style.contains("#onetrust-consent-sdk"));
+        assert!(!usual.style.contains("#onetrust-consent-sdk"));
+    }
+
+    #[test]
+    fn websites_have_rules_of_their_own() {
+        let blocker = Blocker::default();
+        let dress = |url: &str| blocker.dress(&Url::parse(url).unwrap(), Preset::Standard);
+        // uBlock Origin: "djs.sk##+js(aopr, miner)".
+        let miner = dress("https://djs.sk/");
+        assert!(miner.script.contains("function abortOnPropertyRead("));
+        assert!(miner.script.contains("abortOnPropertyRead(\"miner\")"));
+        assert!(miner.script.contains("function atProperty("));
+        assert!(!miner.script.contains("function putCookie("));
+        // Google has exceptions, because its own parts have names like ads.
+        assert_ne!(
+            dress("https://www.google.com/search?q=a").style,
+            dress("https://a.example/").style
+        );
+        // The same page gets the same text again.
+        assert_eq!(
+            dress("https://www.youtube.com/").style,
+            dress("https://www.youtube.com/").style
+        );
+    }
+
+    #[test]
+    fn addresses_lose_their_codes() {
+        let clean = |url| {
+            let request = request(RequestKind::Page, url, url);
+            Blocker::default().without_codes(&request).map(String::from)
+        };
+        let shop = "https://www.amazon.com/dp/B0?pd_rd_r=1&page=1";
+        assert_eq!(clean(shop).as_deref(), Some("https://www.amazon.com/dp/B0?page=1"));
+        assert_eq!(clean("https://example.com/?a=1"), None);
     }
 }
