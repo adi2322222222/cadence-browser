@@ -149,7 +149,7 @@ fn an_agent_can_use_tabs_messages_and_files() {
     let away = agent.open(&format!("{}away", site.address()));
     let outside = away.text.split("<page ").next().unwrap();
     assert!(away.text.contains("/new\n") && !outside.contains("/new"), "{}", away.text);
-    assert!(agent.call("take_screenshot", json!({})).has_picture);
+    assert!(agent.call("take_screenshot", json!({})).picture.is_some());
 }
 
 #[test]
@@ -657,7 +657,7 @@ fn the_person_decides_what_agents_may_do() {
         let refused = agent.call(tool, arguments);
         assert!(refused.failed && refused.text.contains("only read"), "{}", refused.text);
     }
-    assert!(agent.call("take_screenshot", json!({})).has_picture);
+    assert!(agent.call("take_screenshot", json!({})).picture.is_some());
 
     // A change counts at once, also while the agent does something.
     allow(&agent.folder, &rights(json!({})));

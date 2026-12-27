@@ -64,18 +64,12 @@ fn main() {
 
     let start = Instant::now();
     loop {
-        let later = page.picture((1280, 800));
-        let picture = loop {
-            page.paint();
-            if let Some(picture) = later.take() {
-                break image::load_from_memory(&picture.unwrap().file).unwrap().into_rgba8();
-            }
-            work("picture", start);
-        };
+        let picture = page.look().unwrap();
         // The picture is there once the page has drawn itself again.
         if picture.get_pixel(125, 125).0 == BLUE && picture.get_pixel(249, 249).0 == BLUE {
             break;
         }
+        work("picture", start);
     }
     println!("test a_picture_as_large_as_an_icon_shows ... ok");
 

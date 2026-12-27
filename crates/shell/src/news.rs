@@ -112,6 +112,13 @@ pub const VERSIONS: &[Version] = &[
                       from the page gets to a website that it didn't use before.",
                 offers_look: false,
             },
+            Change {
+                icon: dots::FILM,
+                what: "Pictures and films of pages",
+                how: "Ask your AI program for a picture of a page from top to bottom, or for a \
+                      short film of what moves. You get both as files too.",
+                offers_look: false,
+            },
         ],
     },
     Version {
