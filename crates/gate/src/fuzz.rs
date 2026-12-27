@@ -4,7 +4,9 @@
 //! go into a pipe that Servo reads from. Whatever the gate lets through has to keep its rules.
 
 use std::cell::OnceCell;
+use std::sync::Once;
 
+use ipc_channel::TryRecvError;
 use ipc_channel::ipc::{IpcReceiver, IpcSender, OpaqueIpcSender, channel};
 use net_traits::filemanager_thread::FileManagerThreadMsg;
 use net_traits::request::{Destination, Origin, RedirectMode, RequestMode};
@@ -50,24 +52,31 @@ impl<'de> serde::Deserialize<'de> for Raw<'_> {
     }
 }
 
+/// Without this, Servo would believe that everything runs in one process.
+fn use_many_processes() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| initialize_options(Opts { multiprocess: true, ..Opts::default() }));
+}
+
 /// A pipe that reads messages of the type `T`.
 struct Pipe<T> {
     into: OpaqueIpcSender,
     out: IpcReceiver<T>,
     channel: IpcSender<()>,
-    _answers: IpcReceiver<()>,
+    answers: IpcReceiver<()>,
 }
 
 impl<T: for<'de> serde::Deserialize<'de> + Serialize> Pipe<T> {
     fn new() -> Self {
-        // Without this, Servo would believe that everything runs in one process.
-        initialize_options(Opts { multiprocess: true, ..Opts::default() });
+        use_many_processes();
         let (into, out) = channel::<T>().expect("a pipe");
-        let (channel, _answers) = channel().expect("a pipe");
-        Self { into: into.to_opaque(), out, channel, _answers }
+        let (channel, answers) = channel().expect("a pipe");
+        Self { into: into.to_opaque(), out, channel, answers }
     }
 
     fn take(&self, bytes: &[u8]) -> Option<T> {
+        // A full pipe would stop the gate when it answers.
+        while !matches!(self.answers.try_recv(), Err(TryRecvError::Empty)) {}
         let channels = [self.channel.clone(), self.channel.clone()];
         self.into.clone().to::<Raw>().send(Raw { bytes, channels }).expect("room in the pipe");
         self.out.recv().ok()
@@ -162,10 +171,15 @@ pub fn storage(bytes: &[u8]) {
         | SetItem(_, _, _, origin, _, _)
         | RemoveItem(_, _, _, origin, _)
         | Clear(_, _, _, origin) => {
-            if let ImmutableOrigin::Tuple(scheme, ..) = &origin {
-                let is_its_own = own == NEWS && site(&origin) == site(&url(NEWS).origin());
-                // Nothing that has a plus in front of its address is a website.
-                assert!(is_its_own || scheme.contains('+'), "{origin:?}");
+            if let ImmutableOrigin::Tuple(scheme, host, _) = &origin {
+                let host = host.to_string();
+                let is_news = |host: &str| format!(".{host}").ends_with(".news.example");
+                let is_its_own = own == NEWS
+                    && (is_news(&host) || host.strip_suffix(".clean1").is_some_and(is_news));
+                // No website has a plus in front of its address, or one of these endings.
+                let is_marked = scheme.contains('+')
+                    || [".clean1-inside", ".clean1-claimed"].iter().any(|end| host.ends_with(end));
+                assert!(is_its_own || is_marked, "{origin:?}");
             }
         }
         Clone { .. } => {}
@@ -181,10 +195,18 @@ fn nobody() -> GenericCallback<FetchResponseMsg> {
     GenericCallback::new(|_| ()).expect("a pipe")
 }
 
-/// A few good messages. The machine begins with these and breaks them in more and more places.
-pub fn seeds() -> Vec<(&'static str, String, Vec<u8>)> {
+/// Writes a few good messages into the folder that the machine begins with. It breaks them in more and
+/// more places.
+pub fn write_first(program: &str) {
+    let Some(folder) = std::env::var_os("HEDGEWREN_START") else { return };
+    for (_, name, bytes) in first().into_iter().filter(|(goes_to, ..)| *goes_to == program) {
+        std::fs::write(std::path::Path::new(&folder).join(name), bytes).expect("room for it");
+    }
+}
+
+fn first() -> Vec<(&'static str, String, Vec<u8>)> {
     let mut seeds = Vec::new();
-    initialize_options(Opts { multiprocess: true, ..Opts::default() });
+    use_many_processes();
     for (choice, own) in [NEWS, WIDGET].into_iter().enumerate() {
         let page = request(own, Destination::Document, own);
         let page = page.mode(RequestMode::Navigate).pipeline_id(Some(TEST_PIPELINE_ID));
@@ -200,7 +222,7 @@ pub fn seeds() -> Vec<(&'static str, String, Vec<u8>)> {
             let bytes = postcard::to_stdvec(&message).expect("a good message");
             seeds.push((
                 "network",
-                format!("{}", seeds.len()),
+                format!("first-{}", seeds.len()),
                 [vec![choice as u8], bytes].concat(),
             ));
         }
@@ -215,7 +237,7 @@ pub fn seeds() -> Vec<(&'static str, String, Vec<u8>)> {
             let bytes = postcard::to_stdvec(&message).expect("a good message");
             seeds.push((
                 "storage",
-                format!("{}", seeds.len()),
+                format!("first-{}", seeds.len()),
                 [vec![choice as u8], bytes].concat(),
             ));
         }

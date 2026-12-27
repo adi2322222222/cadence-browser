@@ -62,6 +62,9 @@ pub const POLICIES: &str = "policies";
 /// The rules about links with another address inside. `skip.rs` reads them.
 pub const SKIPS: &str = "skips";
 
+/// No list as a whole belongs on these. Without a rule for one, it is still there, but empty.
+const NAMED_BY_RULES: [&str; 4] = ["fingerprinters", "social", POLICIES, SKIPS];
+
 /// Everything on these shelves counts only with the preset "Strict".
 const STRICT: &str = "strict-";
 
@@ -110,7 +113,7 @@ pub fn pack(
     mut read: impl FnMut(&str) -> Result<String, String>,
     may_do_all: impl Fn(&str) -> bool,
 ) -> Result<Packed, String> {
-    let names = LISTS.iter().map(|(shelf, _)| *shelf).chain([POLICIES, SKIPS]);
+    let names = LISTS.iter().map(|(shelf, _)| *shelf).chain(NAMED_BY_RULES);
     let mut shelves: BTreeMap<_, _> =
         names.map(|name| (name.to_owned(), Rules::default())).collect();
     let mut powerful = Vec::new();

@@ -667,18 +667,21 @@ pub struct OsOpaqueIpcChannel {
 
 impl Drop for OsOpaqueIpcChannel {
     fn drop(&mut self) {
-        // Make sure we don't leak!
-        //
-        // The `OsOpaqueIpcChannel` objects should always be used,
-        // i.e. converted with `to_sender()` or `to_receiver()` --
-        // so the value should already be unset before the object gets dropped.
-        debug_assert!(self.fd == -1);
+        // Hedgewren patch 6: a page process can send more channels than its message uses. They were
+        // never closed, so it could use up all file descriptors of the browser.
+        if self.fd != -1 {
+            unsafe { libc::close(self.fd) };
+        }
     }
 }
 
 impl OsOpaqueIpcChannel {
     fn from_fd(fd: c_int) -> OsOpaqueIpcChannel {
         OsOpaqueIpcChannel { fd }
+    }
+
+    pub(crate) fn is_used(&self) -> bool {
+        self.fd == -1
     }
 
     pub fn to_sender(&mut self) -> OsIpcSender {

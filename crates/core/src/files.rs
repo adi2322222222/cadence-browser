@@ -212,6 +212,8 @@ pub fn file_name(
         if ending(&name).is_none() {
             name = format!("{name}.{usual}");
         }
+        // Without its last ending, it can have one that means something to Windows.
+        name = safe(&name);
     }
     name
 }
@@ -361,21 +363,29 @@ fn safe(name: &str) -> String {
     if DEVICES.contains(&device.as_str()) || is_port(&device) {
         name.insert(0, '_');
     }
+    // Before anything looks at the ending, because a shorter name can have another one.
+    shorten(&mut name);
     let ending = ending(&name).map(str::to_owned);
     if let Some(ending) = &ending
         && READ_BY_WINDOWS.contains(&ending.to_ascii_lowercase().as_str())
     {
         name.push_str(".download");
-    }
-    if name.len() > LONGEST_NAME {
-        let end = match self::ending(&name) {
-            Some(ending) => format!(".{ending}"),
-            None => String::new(),
-        };
-        name.truncate(name.floor_char_boundary(LONGEST_NAME - end.len()));
-        name.push_str(&end);
+        shorten(&mut name);
     }
     name
+}
+
+/// Cuts a name that is too long, but keeps its ending.
+fn shorten(name: &mut String) {
+    if name.len() <= LONGEST_NAME {
+        return;
+    }
+    let end = ending(name).map(|ending| format!(".{ending}")).unwrap_or_default();
+    name.truncate(name.floor_char_boundary(LONGEST_NAME - end.len()));
+    if end.is_empty() {
+        name.truncate(name.trim_end_matches([' ', '.']).len());
+    }
+    name.push_str(&end);
 }
 
 /// The part after the last dot, which decides what opens the file.
@@ -523,6 +533,25 @@ mod tests {
         let name = safe(&format!("{}.lnk", "ü".repeat(500)));
         assert!(name.len() <= LONGEST_NAME && name.ends_with("ü.download"), "{name}");
         assert!(safe(&format!("a.{}", "b".repeat(500))).len() <= LONGEST_NAME);
+    }
+
+    #[test]
+    fn a_name_that_gets_shorter_hides_nothing() {
+        // The first part ends exactly where a long name is cut.
+        let cut = |ending: &str, rest: &str| {
+            safe(&format!("{}{ending}{rest}{}", "a".repeat(LONGEST_NAME - 5), "b".repeat(50)))
+        };
+        assert!(cut(".lnk", "b").ends_with(".lnkb"));
+        for rest in [" ", "."] {
+            assert!(cut(".lnk", rest).ends_with(".download"), "{rest:?}");
+            let program = cut(".exe", rest);
+            assert!(program.ends_with(".exe") && is_program(&program), "{program}");
+        }
+        let address = Url::parse("https://example.com/a").unwrap();
+        for (name, to) in [("a.lnk.php", "a.lnk.download"), ("a.exe .php", "a.exe")] {
+            let name = file_name(&address, None, Some(name), Some("text/html"));
+            assert_eq!(name, to);
+        }
     }
 
     #[test]

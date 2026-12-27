@@ -23,7 +23,7 @@ In this order, if two of them get in each other's way:
 | **A tracker on many websites** | A part in many pages, and names that hide it | It isn't asked. If no list knows it, it can't connect the visits by cookies, storage, cache or connections. |
 | **The owner of the network** | Everything on the way: Wi-Fi, internet provider, a false service for names | They can't read or change anything. They see which computers we connect to. |
 | **The owner of a proxy or relay** | Every connection that goes through it | The same, and nothing goes around it. |
-| **Whoever gets into our GitHub** | New lists for ads, and the files of a new version | They can't bring in a program: that needs the key on the maker's computer. Lists can only block and hide. |
+| **Whoever gets into our GitHub** | New lists for ads, and the files of a new version | Lists can only block and hide. For a new version, nothing holds: see below. |
 | **A page that speaks to an AI agent** | Text that the agent reads | The agent can't leave its tab, and the person sees and stops it. |
 | **Someone who gets the disk** | The files, without the Windows account | They can't read them. |
 
@@ -31,6 +31,7 @@ In this order, if two of them get in each other's way:
 
 - **A harmful program that runs in the same Windows account.** It can do whatever the person can.
 - **Somebody who buys unknown holes** in the drawing or the fonts and aims at one person. The browser process has no sandbox yet.
+- **Whoever gets into our GitHub.** New versions aren't signed, so they could give a program of their own to every copy that updates itself.
 - **A website that you give something to.** It can pass it on by itself.
 - **Someone who recognises you by looking alike to nobody.** Few people use this browser. See [You are not anonymous](LIMITS.md#you-are-not-anonymous).
 
@@ -65,8 +66,8 @@ Everything that arrives is made by someone else: answers about names, headers, c
 
 ### From our GitHub to the computer
 
-- **Holds:** a new version needs a signature from a key that isn't on GitHub, must be newer, and is checked again right before it starts. Lists can't bring code ([how](LISTS.md)). Every package that we use is checked for known holes on every change.
-- **Missing:** a certificate for Windows, and an end date, so that nobody can keep someone on an old version by saying nothing.
+- **Holds:** a new version comes only over HTTPS from the place that the browser was built with, must be newer and fit its note, and is checked again right before it starts. Lists can't bring code ([how](LISTS.md)). Every package that we use is checked for known holes on every change.
+- **Missing:** a signature from a key that isn't on GitHub, because the note comes from the same place as the program. A certificate for Windows, and an end date, so that nobody can keep someone on an old version by saying nothing.
 
 ### From other programs to the window
 
@@ -106,8 +107,8 @@ Most of these are in the engine. "Ours" means that a test in this repository fai
 | Names over HTTPS | there, off at first | |
 | Memory safety | Rust. `unsafe` is forbidden except in four crates of ours. | the script engine and the drawing library are C++ |
 | ASLR, DEP, Control Flow Guard, shadow stack | there, and checked in the finished program | |
-| Fuzzing | eight programs send broken input to our own code ([`fuzz`](../fuzz/README.md)) | the parts of Servo, such as its scripts and layout |
+| Fuzzing | eight programs send broken input to our own code, on every change ([`fuzz`](../fuzz/README.md)) | the parts of Servo, such as its scripts and layout |
 | Static analysis | clippy, on every change | |
 | Known holes in packages | checked on every change | most packages were never read by anyone we trust |
-| Updates | signed, checked twice | an end date, a second key |
+| Updates | over HTTPS, newer, and checked twice against their note | a signature, an end date |
 | Code signing for Windows | missing | needs a certificate that the owner has to buy |

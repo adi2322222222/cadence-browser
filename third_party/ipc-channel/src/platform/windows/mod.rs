@@ -226,10 +226,14 @@ impl<'data> Message<'data> {
         &self.bytes[(mem::size_of::<MessageHeader>() + self.data_len)..]
     }
 
-    fn oob_data(&self) -> Option<OutOfBandMessage> {
-        (self.oob_len > 0).then(|| {
-            postcard::from_bytes(self.oob_bytes()).expect("Failed to deserialize OOB data")
-        })
+    /// Hedgewren patch 6: a page process can write anything here. That ended the thread that reads.
+    fn oob_data(&self) -> Result<Option<OutOfBandMessage>, WinIpcError> {
+        if self.oob_len == 0 {
+            return Ok(None);
+        }
+        postcard::from_bytes(self.oob_bytes())
+            .map(Some)
+            .map_err(|_| WinIpcError::ChannelClosed)
     }
 
     fn size(&self) -> usize {
@@ -870,7 +874,7 @@ impl MessageReader {
             let mut shmems: Vec<OsIpcSharedMemory> = vec![];
             let mut big_data = None;
 
-            if let Some(oob) = message.oob_data() {
+            if let Some(oob) = message.oob_data()? {
                 win32_trace!("[$ {:?}] msg with total {} bytes: {:?}", self.handle, message.data_len, oob);
                 let mut handles = oob.collect()?;
 
@@ -950,7 +954,9 @@ impl MessageReader {
     fn read_raw_sized(mut self, size: usize) -> Result<Vec<u8>, WinIpcError> {
         assert!(self.read_buf.is_empty());
 
-        self.read_buf.reserve(size);
+        // Hedgewren patch 6: the size comes from the other side, and one that is too big would end
+        // this thread. The buffer grows by itself if there really is that much.
+        self.read_buf.reserve(size.min(64 << 20));
         while self.read_buf.len() < size {
             // Because our handle is asynchronous, we have to do a two-part read --
             // first issue the operation, then wait for its completion.
@@ -1503,15 +1509,16 @@ impl OsIpcReceiverSet {
         while selection_results.is_empty() {
             let (mut reader, result) = self.fetch_iocp_result(INFINITE)?;
 
-            let mut closed = match result {
-                Ok(()) => false,
-                Err(WinIpcError::ChannelClosed) => true,
-                Err(err) => return Err(err),
-            };
+            // Hedgewren patch 6: whatever goes wrong here has to do with this one pipe, and a page
+            // process at the other end can bring it about. An error would end the reading of all.
+            let mut closed = result.is_err();
 
             if !closed {
                 // Drain as many messages as we can.
-                while let Some(ipc_message) = reader.get_message()? {
+                while let Some(ipc_message) = reader.get_message().unwrap_or_else(|_| {
+                    closed = true;
+                    None
+                }) {
                     win32_trace!(
                         "[# {:?}] receiver {:?} ({}) got a message",
                         self.iocp.as_raw(),
@@ -1532,19 +1539,19 @@ impl OsIpcReceiverSet {
 
                 // Now that we are done frobbing the buffer,
                 // we can safely initiate the next async read operation.
-                closed = match reader.start_read() {
-                    Ok(()) => {
-                        // We just successfully reinstated it as an active reader --
-                        // so add it back to the list.
-                        //
-                        // Note: `take()` is a workaround for the compiler not seeing
-                        // that we won't actually be using it anymore after this...
-                        self.readers.push(reader.take());
-                        false
-                    },
-                    Err(WinIpcError::ChannelClosed) => true,
-                    Err(err) => return Err(err),
-                };
+                if !closed {
+                    match reader.start_read() {
+                        Ok(()) => {
+                            // We just successfully reinstated it as an active reader --
+                            // so add it back to the list.
+                            //
+                            // Note: `take()` is a workaround for the compiler not seeing
+                            // that we won't actually be using it anymore after this...
+                            self.readers.push(reader.take());
+                        },
+                        Err(_) => closed = true,
+                    }
+                }
             }
 
             // If we got a "sender closed" notification --
@@ -1642,15 +1649,16 @@ impl OsIpcReceiverSet {
                 r.unwrap()
             };
 
-            let mut closed = match result {
-                Ok(()) => false,
-                Err(WinIpcError::ChannelClosed) => true,
-                Err(e) => return Err(e.into()),
-            };
+            // Hedgewren patch 6: whatever goes wrong here has to do with this one pipe, and a page
+            // process at the other end can bring it about. An error would end the reading of all.
+            let mut closed = result.is_err();
 
             if !closed {
                 // Drain as many messages as we can.
-                while let Some(ipc_message) = reader.get_message()? {
+                while let Some(ipc_message) = reader.get_message().unwrap_or_else(|_| {
+                    closed = true;
+                    None
+                }) {
                     win32_trace!(
                         "[# {:?}] receiver {:?} ({}) got a message",
                         self.iocp.as_raw(),
@@ -1671,19 +1679,19 @@ impl OsIpcReceiverSet {
 
                 // Now that we are done frobbing the buffer,
                 // we can safely initiate the next async read operation.
-                closed = match reader.start_read() {
-                    Ok(()) => {
-                        // We just successfully reinstated it as an active reader --
-                        // so add it back to the list.
-                        //
-                        // Note: `take()` is a workaround for the compiler not seeing
-                        // that we won't actually be using it anymore after this...
-                        self.readers.push(reader.take());
-                        false
-                    },
-                    Err(WinIpcError::ChannelClosed) => true,
-                    Err(e) => return Err(e.into()),
-                };
+                if !closed {
+                    match reader.start_read() {
+                        Ok(()) => {
+                            // We just successfully reinstated it as an active reader --
+                            // so add it back to the list.
+                            //
+                            // Note: `take()` is a workaround for the compiler not seeing
+                            // that we won't actually be using it anymore after this...
+                            self.readers.push(reader.take());
+                        },
+                        Err(_) => closed = true,
+                    }
+                }
             }
 
             // If we got a "sender closed" notification --
@@ -1888,20 +1896,16 @@ pub struct OsOpaqueIpcChannel {
     handle: WinHandle,
 }
 
-impl Drop for OsOpaqueIpcChannel {
-    fn drop(&mut self) {
-        // Make sure we don't leak!
-        //
-        // The `OsOpaqueIpcChannel` objects should always be used,
-        // i.e. converted with `to_sender()` or `to_receiver()` --
-        // so the value should already be unset before the object gets dropped.
-        debug_assert!(!self.handle.is_valid());
-    }
-}
+// Hedgewren patch 6: a page process can send more channels than its message uses, so it is no mistake
+// of ours if one is left. The handle closes itself.
 
 impl OsOpaqueIpcChannel {
     fn new(handle: WinHandle) -> OsOpaqueIpcChannel {
         OsOpaqueIpcChannel { handle }
+    }
+
+    pub(crate) fn is_used(&self) -> bool {
+        !self.handle.is_valid()
     }
 
     pub fn to_receiver(&mut self) -> OsIpcReceiver {

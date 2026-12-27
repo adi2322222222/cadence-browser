@@ -3,4 +3,6 @@
 
 use libfuzzer_sys::fuzz_target;
 
-fuzz_target!(|bytes: &[u8]| hedgewren_gate::fuzz::storage(bytes));
+fuzz_target!(init: hedgewren_gate::fuzz::write_first("storage"), |bytes: &[u8]| {
+    hedgewren_gate::fuzz::storage(bytes)
+});

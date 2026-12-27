@@ -26,6 +26,27 @@ jobs:
       # Says no to every new package version until someone wrote down why it is fine.
       - run: cargo install --locked cargo-vet@0.10.5 && cargo vet --locked && cargo vet --locked --manifest-path relay/Cargo.toml
 
+  # Sends broken input to everything that reads what strangers send, for a minute each. See
+  # fuzz/README.md.
+  fuzz:
+    name: Broken input
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly-2026-12-15 --profile minimal --component rust-src
+      - run: cargo install --locked cargo-fuzz@0.13.2
+      - run: fuzz/run.sh
+      # What to send to the program again if one of them failed.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure()
+        with:
+          name: broken-input
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+
   # Doesn't need Servo, so it finishes in minutes.
   sandbox:
     name: Sandbox, encrypted file and updates (${{ matrix.windows }})

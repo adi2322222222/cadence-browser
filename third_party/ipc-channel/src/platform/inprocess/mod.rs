@@ -371,6 +371,10 @@ impl OsOpaqueIpcChannel {
         }
     }
 
+    pub(crate) fn is_used(&self) -> bool {
+        self.channel.borrow().is_none()
+    }
+
     pub fn to_receiver(&self) -> OsIpcReceiver {
         match self.channel.borrow_mut().take().unwrap() {
             OsIpcChannel::Sender(_) => panic!("Opaque channel is not a receiver!"),

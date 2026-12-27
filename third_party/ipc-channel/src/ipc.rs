@@ -1021,10 +1021,21 @@ where
     D: Deserializer<'de>,
 {
     let index: usize = Deserialize::deserialize(deserializer)?;
-    OS_IPC_CHANNELS_FOR_DESERIALIZATION.with(|os_ipc_channels_for_deserialization| {
-        // FIXME(pcwalton): This could panic if the data was corrupt and the index was out of
-        // bounds. We should return an `Err` result instead.
-        Ok(os_ipc_channels_for_deserialization.borrow_mut()[index].to_sender())
+    use_channel(index, OsOpaqueIpcChannel::to_sender)
+}
+
+/// Hedgewren patch 6: a page process can name a channel that didn't come along, or the same one twice.
+/// That ended the thread that read the message.
+fn use_channel<T, E: Error>(
+    index: usize,
+    into: impl FnOnce(&mut OsOpaqueIpcChannel) -> T,
+) -> Result<T, E> {
+    OS_IPC_CHANNELS_FOR_DESERIALIZATION.with(|channels| {
+        let mut channels = channels.borrow_mut();
+        match channels.get_mut(index) {
+            Some(channel) if !channel.is_used() => Ok(into(channel)),
+            _ => Err(E::custom(format!("There is no channel {index} in this message"))),
+        }
     })
 }
 
@@ -1049,10 +1060,5 @@ where
     D: Deserializer<'de>,
 {
     let index: usize = Deserialize::deserialize(deserializer)?;
-
-    OS_IPC_CHANNELS_FOR_DESERIALIZATION.with(|os_ipc_channels_for_deserialization| {
-        // FIXME(pcwalton): This could panic if the data was corrupt and the index was out
-        // of bounds. We should return an `Err` result instead.
-        Ok(os_ipc_channels_for_deserialization.borrow_mut()[index].to_receiver())
-    })
+    use_channel(index, |channel| channel.to_receiver())
 }

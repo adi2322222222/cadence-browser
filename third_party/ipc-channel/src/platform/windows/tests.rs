@@ -58,3 +58,31 @@ fn shared_memory_is_as_long_as_it_says() {
     assert!(claim(4097).is_err());
     assert!(claim(usize::MAX).is_err());
 }
+
+/// Before the fix, each of these ended the thread that reads the messages of all page processes.
+#[test]
+fn a_broken_message_ends_only_its_own_pipe() {
+    // A list that never ends, and tickets that nobody has.
+    let tickets = |tickets: &[Ticket], big: Option<(Ticket, u64)>| {
+        postcard::to_allocvec(&(tickets, Vec::<(Ticket, u64)>::new(), big)).unwrap()
+    };
+    for oob in [vec![0xff; 3], tickets(&[1], None), tickets(&[], Some((1, u64::MAX)))] {
+        let mut set = OsIpcReceiverSet::new().unwrap();
+        let (hacked, receiver) = channel().unwrap();
+        let hacked_id = set.add(receiver).unwrap();
+        let (honest, receiver) = channel().unwrap();
+        set.add(receiver).unwrap();
+
+        let mut message = 0u32.to_ne_bytes().to_vec();
+        message.extend((oob.len() as u32).to_ne_bytes());
+        message.extend(oob);
+        write_all(&hacked.handle, &message, None).unwrap();
+        let OsIpcSelectionResult::ChannelClosed(id) = set.select().unwrap().remove(0) else {
+            panic!("the browser took it");
+        };
+        assert_eq!(id, hacked_id);
+
+        send(&honest, b"still here");
+        assert_eq!(next(&mut set), b"still here");
+    }
+}

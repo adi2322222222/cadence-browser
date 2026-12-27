@@ -26,4 +26,4 @@ fuzz/run.sh            # each one for a minute
 fuzz/run.sh network 3600
 ```
 
-`fuzz/start` has the inputs that they begin with. If one fails, cargo-fuzz writes the input to `fuzz/artifacts` and says how to run it again. Fix the code, and add a usual test with a readable version of that input.
+`fuzz/start` has the inputs that they begin with. `network` and `storage` make theirs from Servo's own messages. What they find on the way goes to `fuzz/corpus`, so the next run goes on from there. If one fails, cargo-fuzz writes the input to `fuzz/artifacts` and says how to run it again. Fix the code, and add a usual test with a readable version of that input.

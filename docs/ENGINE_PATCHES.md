@@ -80,17 +80,20 @@ If Servo no longer compiles against the new source, the engine's interface chang
 ## 6. Safe pipes
 
 - **Where:** `third_party/ipc-channel`, switched on by `[patch.crates-io]` in `Cargo.toml`. Changed places are marked "Hedgewren patch 6".
-- **Why:** the browser and its page processes talk through `ipc-channel`. Version 0.23.2 has five faults:
+- **Why:** the browser and its page processes talk through `ipc-channel`. Version 0.23.2 has seven faults:
   - On Windows, every process opens the others with the right to copy handles. With that right, a hacked page can [take over the browser](https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights).
   - On Windows it believes the size that a message gives for shared memory. A hacked page could give a bigger one, and the browser then read and wrote in its own memory behind it.
   - On Windows a page can keep a copy of a receiver that it sends to the browser. What it did with that copy looked like a finished read of the browser. Windows could then write into memory that the browser had already given back.
   - On Windows it ends the whole program with an error if it closes while a message has arrived that nobody has read yet. Servo's own tests [run into this too](https://github.com/servo/servo/issues/37187).
   - A process that sends a big message, such as a drawn page, waits forever if the other side closes without reading it. The browser then waits forever for that process.
+  - A message can name a channel that isn't in it, or bring a list that nobody can read. Both ended the thread that reads the messages of all page processes, and with it the browser. The machine in `fuzz` found this.
+  - On Linux, channels that come along with a message and aren't used in it stay open for ever, so a hacked page could use up all that the browser may have.
 - **What changed:**
   - Only the browser copies handles now. `cloakroom.rs` explains how. It also closes handles in messages that nobody can read any more, and one page process can't leave more than 16,384 at a time.
   - `from_handle` asks Windows for the real size of shared memory, and `fetch_iocp_result` accepts only reports about its own reads.
   - An `if` in `issue_async_cancel` ends the crash.
-  - `write_all` on Windows checks ten times a second whether the other side still listens. On Linux, `send` closes its own copy of the receiving end.
+  - A message that nobody can read is left out, and one that breaks the pipe ends only its own page process's connection.
+  - `write_all` on Windows checks ten times a second whether the other side still listens. On Linux, `send` closes its own copy of the receiving end, and unused channels are closed.
   - The macOS part, benchmarks and tests are left out. Our own tests are in `crates/sandbox/tests` and `src/platform/windows/tests.rs`.
 - **Delete it when:** those tests pass on Windows with the published version.
 
