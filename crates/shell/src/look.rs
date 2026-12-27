@@ -54,6 +54,11 @@ pub fn faded() -> Color32 {
     colours().faded
 }
 
+/// A button that can't be used now, and the dots of the other folios.
+pub fn resting() -> Color32 {
+    colours().resting()
+}
+
 /// Behind selected text, and the front of a folio.
 pub fn picked() -> Color32 {
     colours().picked

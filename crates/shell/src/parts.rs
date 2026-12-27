@@ -11,7 +11,7 @@ use egui::{
 use hedgewren_engine::copied_text;
 
 use crate::dots::{self, Icon};
-use crate::look::{self, CARD, CONTROL, LINE, faded, ground, ink, paper, picked, shade};
+use crate::look::{self, CARD, CONTROL, LINE, faded, ground, ink, paper, picked, resting, shade};
 use crate::scenery::SMALL;
 
 pub const ROW_HEIGHT: f32 = 32.0;
@@ -58,7 +58,7 @@ pub fn icon_button(ui: &mut Ui, name: &str, enabled: bool, icon: Icon) -> Respon
         ui.painter().rect_filled(rect, CONTROL, fill);
     }
     focus_ring(ui, &response, rect);
-    let color = if enabled { ink() } else { faded().gamma_multiply(0.45) };
+    let color = if enabled { ink() } else { resting() };
     dots::draw(ui.painter(), rect.center(), color, icon);
     response.on_hover_text(name)
 }

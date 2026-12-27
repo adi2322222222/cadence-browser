@@ -37,6 +37,9 @@ audit-as-crates-io = true
 [policy.servo-fonts-traits]
 audit-as-crates-io = true
 
+[policy.servo-layout]
+audit-as-crates-io = true
+
 [policy.servo-net]
 audit-as-crates-io = true
 
