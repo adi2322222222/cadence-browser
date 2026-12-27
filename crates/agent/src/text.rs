@@ -39,11 +39,29 @@ impl Outline {
         Self(lines)
     }
 
+    /// As many lines from a line on, counted from 1, as fit into `most` letters, and the number of
+    /// the last one.
+    pub fn part(&self, from: usize, most: usize) -> (String, usize) {
+        let first = from.saturating_sub(1).min(self.0.len());
+        let (text, count) = join(&self.0[first..], most);
+        (text, first + count)
+    }
+
+    /// How many lines there are.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// How many letters there are.
+    pub fn letters(&self) -> usize {
+        self.0.iter().map(|line| line.chars().count() + 1).sum()
+    }
+
     /// The page from a line on, counted from 1, and a note if that isn't all of it.
     pub fn portion(&self, from: usize) -> (String, Option<String>) {
         let first = from.saturating_sub(1).min(self.0.len());
-        let (text, count) = join(&self.0[first..], PORTION);
-        let (end, total) = (first + count, self.0.len());
+        let (text, end) = self.part(from, PORTION);
+        let total = self.0.len();
         let note = if end < total {
             Some(format!(
                 "Lines {} to {end} of {total}. Go on with read_page and from_line {}, or use \
@@ -103,10 +121,8 @@ impl Outline {
     /// The lines with `wanted` and those around them, with their numbers, and a note about how many
     /// there are. It starts at the line `from`, counted from 1.
     pub fn find(&self, wanted: &str, from: usize) -> (String, String) {
-        let lines = self.lines_with(wanted).filter(|index| index + 1 >= from);
-        let lines: Vec<usize> = lines.collect();
-        let (mut found, mut letters, mut shown) = (String::new(), 0, 0);
-        let mut note = match lines.len() {
+        let (found, total, next) = self.matches(wanted, from, PORTION);
+        let mut note = match total {
             0 => "No line has this text.".to_owned(),
             1 => "1 line has this text.".to_owned(),
             total => format!("{total} lines have this text."),
@@ -114,6 +130,25 @@ impl Outline {
         if from > 1 {
             note.push_str(&format!(" Lines before {from} don't count here."));
         }
+        if let Some((count, next)) = next {
+            note.push_str(&format!(
+                " Only the first {count} are here. Go on with find_in_page and from_line {next}."
+            ));
+        }
+        (found, note)
+    }
+
+    /// The same with at most `most` letters. Returns the lines, how many have the text, and if there
+    /// are more, how many of them are here and the line to go on with.
+    pub fn matches(
+        &self,
+        wanted: &str,
+        from: usize,
+        most: usize,
+    ) -> (String, usize, Option<(usize, usize)>) {
+        let lines = self.lines_with(wanted).filter(|index| index + 1 >= from);
+        let lines: Vec<usize> = lines.collect();
+        let (mut found, mut letters, mut shown, mut next) = (String::new(), 0, 0, None);
         for (count, &index) in lines.iter().enumerate() {
             let first = index.saturating_sub(1).max(shown);
             let last = (index + 2).min(self.0.len());
@@ -127,17 +162,14 @@ impl Outline {
                 }
             }
             letters += part.chars().count();
-            if count == MOST_MATCHES || count > 0 && letters > PORTION {
-                note.push_str(&format!(
-                    " Only the first {count} are here. Go on with find_in_page and from_line {}.",
-                    index + 1
-                ));
+            if count == MOST_MATCHES || count > 0 && letters > most {
+                next = Some((count, index + 1));
                 break;
             }
             found.push_str(&part);
             shown = shown.max(last);
         }
-        (found.trim_end().to_owned(), note)
+        (found.trim_end().to_owned(), lines.len(), next)
     }
 
     pub fn contains(&self, wanted: &str) -> bool {

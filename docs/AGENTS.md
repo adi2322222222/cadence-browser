@@ -99,6 +99,20 @@ After a click, the agent gets only the lines that changed. Long pages come in pa
 
 The answer comes as soon as the page is quiet: it took in the click, has the answers to its requests, draws nothing new, and no script keeps it busy. If nothing changed at all, the agent waits 0.4 seconds in all, because some pages take a moment. A page that is never quiet gets four seconds.
 
+### Many pages with one call
+
+`read_pages` takes up to 20 addresses and brings the text, the links or the tables of all of them. It reads on the clean side, so nobody is signed in there, your tab stays as it is, and nothing gets into your history.
+
+- **The quick way:** most pages have their text in their file. Hedgewren asks only for that file and runs no script. Twenty small pages from websites on our build computer itself take 0.2 seconds.
+- **The thorough way:** a page that is empty without its scripts opens in the engine, without pictures and fonts, and closes at once. Twelve of them take 1.3 seconds there.
+- **Memory:** at most eight pages are open like this, and fewer if the agent also has clean pages. In our trial they took up to 330 MB more, and gave it back within seconds.
+- **Good manners:** a website gets at most two questions at the same time. Hedgewren reads its `robots.txt`, leaves out what programs shouldn't read, and waits as long as a website asks for. It names itself as it does in your tabs, and it doesn't get around riddles for people.
+- **Long pages:** the answer has room for about 12,000 words, shared fairly between the pages. The agent goes on with a line number, or looks for a text in all of them, and the website isn't asked again for that.
+
+The card says how far it is, and so does the AI program if it can. After 45 seconds the agent gets what is there and learns which pages are missing.
+
+### Several steps with one call
+
 An agent that knows several things to do sends them together with `do_steps`, up to 20. That can be a whole form and the button that sends it. The card shows each step, and you can stop it between two of them. If one doesn't work, the ones after it don't happen. The same goes if a message box comes up, if another page opens, or if a field changes the text that was typed into it. The agent hears how far it got.
 
 | Tool | What it does |
@@ -106,6 +120,7 @@ An agent that knows several things to do sends them together with `do_steps`, up
 | `open_page` | Opens an address, or searches the web, in the tab that you have in front, or in a clean page |
 | `read_open_page` | Goes on with the page that you have in front |
 | `read_page`, `find_in_page` | Reads the page, or looks for text in it |
+| `read_pages` | Reads up to 20 pages at once, as text, links or tables, and opens none of them for you to see |
 | `click`, `type_text`, `choose_option`, `press_key` | Uses the page. `click` also takes a place in a screenshot |
 | `do_steps` | Does up to 20 things in one go: click, type, choose, press a key, scroll and wait |
 | `scroll`, `wait_for`, `go_to` | Scrolls, waits for a text, goes back, forward or loads again |
@@ -151,6 +166,6 @@ An update of Hedgewren goes in when the window is closed, also while an AI progr
 
 The AI program starts `hedgewren --agent`. That is only a bridge ([`bridge.rs`](../crates/shell/src/bridge.rs)): it opens the door to the window and carries lines back and forth. Behind the door, [`agent.rs`](../crates/shell/src/agent.rs) does the work, [`guest.rs`](../crates/shell/src/guest.rs) knows which tab belongs to the agent, [`aside.rs`](../crates/shell/src/aside.rs) keeps the clean pages, and [`agent_card.rs`](../crates/shell/src/agent_card.rs) draws the card. `rights.rs` has your choices, and `programs.rs` knows the files of other programs.
 
-`crates/agent` knows the protocol, the tools and how a page becomes short text, and `crates/engine/src/reader.js` reads the page. Clicks and keys take the same way as yours, so the rules about new tabs hold for them too.
+`crates/agent` knows the protocol, the tools and how a page becomes short text, and `crates/engine/src/reader.js` reads the page. For `read_pages`, [`many.rs`](../crates/shell/src/agent/many.rs) reads several pages side by side, `queue.rs` next to it decides which one is next, and `crates/reader` makes text, links and tables out of a file. Clicks and keys take the same way as yours, so the rules about new tabs hold for them too.
 
 It speaks the protocol of 28 July 2026 and the four versions before it.

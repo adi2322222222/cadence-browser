@@ -152,7 +152,11 @@ fn listen(input: impl BufRead, waiting: &Waiting) {
     for line in input.lines().map_while(Result::ok) {
         let answer: Value = serde_json::from_str(&line).unwrap_or_default();
         // The program may not wait for it any more.
-        if lock(waiting).remove(&answer["id"].to_string()).is_some() {
+        let is_wanted = match hedgewren_agent::token(&answer) {
+            Some(token) => lock(waiting).values().any(|call| call.progress.as_ref() == Some(token)),
+            None => lock(waiting).remove(&answer["id"].to_string()).is_some(),
+        };
+        if is_wanted {
             say(&line);
         }
     }

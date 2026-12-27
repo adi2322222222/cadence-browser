@@ -44,6 +44,24 @@ pub enum Failure {
     Harmful,
 }
 
+impl Failure {
+    /// Why a page doesn't open that the rules are against.
+    pub fn of(why: Unwanted) -> Self {
+        if why == Unwanted::Harmful { Self::Harmful } else { Self::Blocked }
+    }
+
+    /// What this answer says about it, if the network couldn't get the page.
+    pub(crate) fn in_answer(response: &Response) -> Option<Self> {
+        Some(match response.get_network_error()? {
+            // The browser cancels requests itself, and Servo reports crashes in another way.
+            NetworkError::LoadCancelled | NetworkError::Crash(_) => return None,
+            NetworkError::SslValidation(..) => Self::Certificate,
+            NetworkError::TooManyRedirects | NetworkError::RedirectError => Self::Circles,
+            _ => Self::NoAnswer,
+        })
+    }
+}
+
 /// What the network needs to reach the browser.
 struct Browser {
     /// Where files stay until the person decides about them.
@@ -227,12 +245,6 @@ pub fn report_failure(request: &Request, response: &Response) {
     else {
         return;
     };
-    let why = match response.get_network_error() {
-        // The browser cancels requests itself, and Servo reports crashes in another way.
-        None | Some(NetworkError::LoadCancelled | NetworkError::Crash(_)) => return,
-        Some(NetworkError::SslValidation(..)) => Failure::Certificate,
-        Some(NetworkError::TooManyRedirects | NetworkError::RedirectError) => Failure::Circles,
-        Some(_) => Failure::NoAnswer,
-    };
+    let Some(why) = Failure::in_answer(response) else { return };
     tell(tab, News::Failed { address: request.current_url(), why });
 }

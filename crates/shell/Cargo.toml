@@ -15,6 +15,7 @@ hedgewren-blocker.workspace = true
 hedgewren-core.workspace = true
 hedgewren-engine.workspace = true
 hedgewren-lists.workspace = true
+hedgewren-reader.workspace = true
 hedgewren-sandbox.workspace = true
 hedgewren-updater.workspace = true
 hedgewren-vault.workspace = true

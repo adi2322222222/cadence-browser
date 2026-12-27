@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 use std::{env, thread};
 
 use hedgewren_core::{Request, Url, Verdict};
-use hedgewren_engine::{Engine, EventLoopWaker, Page, PageEvent, SiteStore, Surface, gather};
+use hedgewren_engine::{
+    Engine, EventLoopWaker, Page, PageEvent, Purpose, SiteStore, Surface, gather,
+};
 use winit::dpi::PhysicalSize;
 
 const TIME_LIMIT: Duration = Duration::from_secs(50);
@@ -129,7 +131,7 @@ impl Test {
         let address = self.address.join(&format!("?{who}")).unwrap();
         let surface = self.surface.another().unwrap();
         let page = if clean {
-            self.engine.open_clean(address, &surface, 1.0, true)
+            self.engine.open_clean(address, &surface, 1.0, true, Purpose::Use)
         } else {
             self.engine.open(address, &surface, 1.0)
         };

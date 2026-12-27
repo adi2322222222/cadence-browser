@@ -27,7 +27,8 @@ pub use clipboard::{CopiedPicture, copied_text};
 pub use find::Found;
 use hedgewren_core::{Route, Url};
 pub use hedgewren_gate::{
-    Download, Errand, Failure, Progress, Rules, SiteName, SiteStore, gather, leads_home,
+    Contents, Download, Errand, Failure, PageFile, Progress, Purpose, Rules, SiteName, SiteStore,
+    Stay, gather, leads_home, read_file,
 };
 pub use icon::ICON_SIZE;
 pub use page::{Control, ControlId, Page, PageEvent, Pulse};
@@ -134,8 +135,15 @@ impl Engine {
     /// store, and once the last one is closed, it is gone.
     ///
     /// A clean page opens nothing on the person's own computer and in their home network, unless
-    /// `may_go_home`.
-    pub fn open_clean(&self, url: Url, surface: &Surface, scale: f32, may_go_home: bool) -> Page {
-        page::clean(may_go_home, || self.open(url, surface, scale))
+    /// `may_go_home`. If it is only there to [`Read`](Purpose::Read), it loads no pictures.
+    pub fn open_clean(
+        &self,
+        url: Url,
+        surface: &Surface,
+        scale: f32,
+        may_go_home: bool,
+        purpose: Purpose,
+    ) -> Page {
+        page::clean(may_go_home, purpose, || self.open(url, surface, scale))
     }
 }

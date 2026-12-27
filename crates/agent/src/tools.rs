@@ -22,6 +22,9 @@ returns its name, such as t3fa91c07be. If the person means the page that they ha
 such as \"this page\", start with read_open_page instead. You see no other tabs, bookmarks or \
 history. There is only one such tab, so do things there one after the other.
 
+If you only want to read, read_pages is the quickest way: it reads up to 20 addresses with one call, \
+and opens and closes nothing that you have to look after.
+
 Pass the name as tab to every other tool. open_page with a tab uses that one again. Everything you can use has a reference such as \
 e12, as in [e12 button: Save]. Pass it to click, type_text or choose_option. After each of them you \
 get only what changed. If you know several of them already, such as all the fields of a form, send \
@@ -130,6 +133,58 @@ pub struct Scroll {
     pub reference: Option<Reference>,
 }
 
+/// What an agent wants from pages that it only reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    #[default]
+    Text,
+    Links,
+    Tables,
+}
+
+/// Reads several pages at once.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadPages {
+    pub addresses: Addresses,
+    #[serde(default)]
+    pub get: Kind,
+    /// Only the lines around this text count.
+    #[serde(default)]
+    pub find: Option<String>,
+    #[serde(default)]
+    pub from_line: Option<usize>,
+    /// Whether to run the scripts of all pages, even if they seem to do without.
+    #[serde(default)]
+    pub scripts: bool,
+}
+
+/// The addresses of several pages, each of them once.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(try_from = "Vec<String>")]
+pub struct Addresses(pub Vec<String>);
+
+const MOST_ADDRESSES: usize = 20;
+
+impl TryFrom<Vec<String>> for Addresses {
+    type Error = String;
+
+    fn try_from(addresses: Vec<String>) -> Result<Self, String> {
+        let mut known: Vec<String> = Vec::new();
+        for address in addresses {
+            let address = address.trim();
+            if !known.iter().any(|other| other == address) {
+                known.push(address.to_owned());
+            }
+        }
+        if !(1..=MOST_ADDRESSES).contains(&known.len()) {
+            return Err(format!("there have to be 1 to {MOST_ADDRESSES} addresses"));
+        }
+        Ok(Self(known))
+    }
+}
+
 /// Something an agent wants the browser to do, and in which tab. Only the tools that begin with a
 /// page work without one.
 #[derive(Clone, Debug, PartialEq)]
@@ -212,6 +267,7 @@ pub enum Tool {
     DoSteps {
         steps: Steps,
     },
+    ReadPages(ReadPages),
 }
 
 /// What can be a step of `do_steps`. Everything else returns a page, which the agent has to read
@@ -278,6 +334,7 @@ impl Tool {
             | Self::GoTo { .. }
             | Self::WaitFor { .. }
             | Self::TakeScreenshot {}
+            | Self::ReadPages(_)
             | Self::CloseTab {} => false,
         }
     }
@@ -344,6 +401,10 @@ impl Tool {
             Self::AnswerMessage { accept: true, .. } => "Saying OK to the message".to_owned(),
             Self::AnswerMessage { accept: false, .. } => "Closing the message".to_owned(),
             Self::DoSteps { steps } => format!("Doing {} steps", steps.0.len()),
+            Self::ReadPages(ReadPages { addresses: Addresses(all), .. }) => match &all[..] {
+                [one] => with(Some(one), "Reading", ""),
+                all => format!("Reading {} pages", all.len()),
+            },
         }
     }
 }
@@ -370,11 +431,15 @@ impl Order {
         let call = json!({ "name": name, "arguments": arguments });
         let order = tab.and_then(|tab| {
             let tool = serde_json::from_value(call).map_err(|error| error.to_string())?;
-            if tab.is_none() && !matches!(tool, Tool::OpenPage { .. } | Tool::ReadOpenPage {}) {
+            let needs_no_tab =
+                matches!(tool, Tool::OpenPage { .. } | Tool::ReadOpenPage {} | Tool::ReadPages(_));
+            if tab.is_none() && !needs_no_tab {
                 return Err("tab is missing. open_page and read_open_page return it, such as \
                             t3fa91c07be"
                     .to_owned());
             }
+            // What only reads has nothing to do with a tab.
+            let tab = tab.filter(|_| !matches!(tool, Tool::ReadPages(_)));
             Ok(Self { tab, tool })
         });
         Some(order.map_err(|error| {
@@ -428,6 +493,23 @@ pub fn list() -> Vec<Value> {
              about \"this page\" or something they are looking at.",
             json!({}),
             &[],
+        ),
+        tool(
+            "read_pages",
+            Visits,
+            "Read up to 20 pages with one call, when you only want to know what they say. The quickest \
+             way for research. Example: {\"addresses\": [\"example.com\", \"example.org/docs\"], \
+             \"find\": \"price\"}. Returns the main part of each page without menus, shorter the more \
+             pages there are. They are signed in nowhere and closed at once. Most are read without \
+             running their scripts.",
+            json!({
+                "addresses": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": MOST_ADDRESSES, "description": "Addresses such as example.com/docs" },
+                "get": { "type": "string", "enum": ["text", "links", "tables"], "description": "text if you leave it out. links are the names and addresses of all links" },
+                "find": { "type": "string", "description": "Return only the lines around this text. Capital letters don't matter" },
+                "from_line": { "type": "integer", "minimum": 1, "description": "Go on from this line, if a page was longer than its part of the answer" },
+                "scripts": { "type": "boolean", "description": "Run the scripts of the pages first. Slower. Only if something is missing without" },
+            }),
+            &["addresses"],
         ),
         tool(
             "read_page",
@@ -589,8 +671,8 @@ fn step_properties(tools: &[Value]) -> Value {
 
 fn tool(name: &str, effect: Effect, about: &str, properties: Value, required: &[&str]) -> Value {
     let (mut properties, mut required) = (properties, required.to_vec());
-    // This one finds out which tab it is.
-    if properties.get("tab").is_none() && name != "read_open_page" {
+    // These find out which tab it is, or need none.
+    if properties.get("tab").is_none() && !["read_open_page", "read_pages"].contains(&name) {
         properties["tab"] = json!({ "type": "string", "description": "The tab from open_page or read_open_page, such as t3fa91c07be" });
         required.push("tab");
     }
@@ -670,6 +752,29 @@ mod tests {
             let error = read("read_page", wrong).unwrap_err();
             assert!(error.contains("t3fa91c07be") || error.contains("invalid type"), "{error}");
         }
+    }
+
+    #[test]
+    fn several_pages_need_no_tab() {
+        let read = |arguments: Value| -> Result<ReadPages, String> {
+            match read("read_pages", arguments)?.tool {
+                Tool::ReadPages(wanted) => Ok(wanted),
+                other => panic!("{other:?}"),
+            }
+        };
+        let wanted =
+            read(json!({ "addresses": ["a.example", " a.example ", "b.example"] })).unwrap();
+        assert_eq!(wanted.addresses.0, ["a.example", "b.example"]);
+        assert_eq!((wanted.get, wanted.find, wanted.scripts), (Kind::Text, None, false));
+        let wanted = read(json!({ "addresses": ["a.example"], "get": "links" })).unwrap();
+        assert_eq!(wanted.get, Kind::Links);
+        let many: Vec<_> = (0..=MOST_ADDRESSES).map(|page| format!("a.example/{page}")).collect();
+        for wrong in [json!([]), json!(many)] {
+            let error = read(json!({ "addresses": wrong })).unwrap_err();
+            assert!(error.contains("1 to 20 addresses"), "{error}");
+        }
+        let tool = Tool::ReadPages(read(json!({ "addresses": many[..3] })).unwrap());
+        assert_eq!(tool.doing(None), "Reading 3 pages");
     }
 
     #[test]

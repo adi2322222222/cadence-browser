@@ -2,13 +2,16 @@
 //! side of its own. Nothing gets from there to the tabs of the person, or the other way round.
 //!
 //! All clean pages that are open at the same time share one side, so whoever signs in on one page
-//! can go on in another. Once the last one is closed, the side is gone with everything on it.
+//! can go on in another. Once the last one is closed, the side is gone with everything on it. The
+//! browser can also read files there without a page, see [`read_file`](crate::read_file).
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
+use net_traits::request::Destination;
 use net_traits::{CoreResourceMsg, ResourceThreads};
 use servo_base::generic_channel::GenericSend;
 use servo_base::id::WebViewId;
@@ -26,6 +29,11 @@ const GONE: u64 = 0;
 /// name is here.
 static CLEAN: LazyLock<Mutex<Clean>> = LazyLock::new(Mutex::default);
 
+/// How to reach what the clean side knows, once the engine has started.
+static THREADS: Mutex<Option<(ResourceThreads, StorageThreads)>> = Mutex::new(None);
+/// How long the engine may take for that.
+const STARTING: Duration = Duration::from_secs(5);
+
 thread_local! {
     static IS_OPENING: Cell<bool> = const { Cell::new(false) };
 }
@@ -36,14 +44,24 @@ struct Clean {
     /// closed. Then it must not count as a page of the person.
     sides: HashMap<WebViewId, u64>,
     open: HashSet<WebViewId>,
+    /// The pages that load neither pictures nor fonts.
+    light: HashSet<WebViewId>,
+    /// How many others need the side.
+    stays: usize,
     /// How many sides are gone.
     gone: u64,
-    /// How to reach what this side knows, if one of its pages has a process.
-    threads: Option<(ResourceThreads, StorageThreads)>,
+}
+
+/// What a clean page is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Use,
+    /// Only its text counts, so it loads neither pictures nor fonts.
+    Read,
 }
 
 /// Opens a page on the clean side. `open` starts it and returns its name with it.
-pub fn open_clean<T>(open: impl FnOnce() -> (WebViewId, T)) -> T {
+pub fn open_clean<T>(purpose: Purpose, open: impl FnOnce() -> (WebViewId, T)) -> T {
     let mut clean = lock();
     IS_OPENING.set(true);
     let (tab, page) = open();
@@ -51,19 +69,59 @@ pub fn open_clean<T>(open: impl FnOnce() -> (WebViewId, T)) -> T {
     let side = clean.gone + 1;
     clean.sides.insert(tab, side);
     clean.open.insert(tab);
+    if purpose == Purpose::Read {
+        clean.light.insert(tab);
+    }
     page
 }
 
 /// Announces that a page is closed. If it was the last clean one, everything on its side goes.
 pub fn close_clean(tab: WebViewId) {
     let mut clean = lock();
-    if !clean.open.remove(&tab) || !clean.open.is_empty() {
+    clean.light.remove(&tab);
+    if clean.open.remove(&tab) {
+        leave(clean);
+    }
+}
+
+/// Keeps the clean side as it is until this is dropped, as an open page does.
+pub struct Stay(());
+
+impl Stay {
+    #[expect(clippy::new_without_default, reason = "it is not only a value")]
+    pub fn new() -> Self {
+        lock().stays += 1;
+        Self(())
+    }
+
+    /// Asks the network of this side for something.
+    pub(crate) fn send(&self, message: CoreResourceMsg) -> Option<()> {
+        let start = Instant::now();
+        while threads().is_none() && start.elapsed() < STARTING {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let (network, _) = threads()?;
+        network.send(message).ok()
+    }
+}
+
+impl Drop for Stay {
+    fn drop(&mut self) {
+        let mut clean = lock();
+        clean.stays -= 1;
+        leave(clean);
+    }
+}
+
+/// Lets everything on the clean side go, unless someone still needs it.
+fn leave(mut clean: MutexGuard<'_, Clean>) {
+    if clean.stays > 0 || !clean.open.is_empty() {
         return;
     }
     // From now on, no gate of this side lets anything through.
     clean.gone += 1;
     let side = clean.gone;
-    let Some((network, storage)) = clean.threads.take() else { return };
+    let Some((network, storage)) = threads() else { return };
     // The network starts anew when it hears this on the clean side. Whatever the pages asked for
     // came before it, and whatever the next side asks for comes after it.
     let _ = network.send(CoreResourceMsg::ClearCache(None));
@@ -89,12 +147,28 @@ pub fn clean_side(tab: WebViewId) -> u64 {
     lock().sides.get(&tab).copied().unwrap_or(GONE)
 }
 
+/// Whether a page has no use for something of this kind.
+pub(crate) fn does_without(tab: WebViewId, kind: Destination) -> bool {
+    matches!(
+        kind,
+        Destination::Image
+            | Destination::Font
+            | Destination::Audio
+            | Destination::Video
+            | Destination::Track
+            | Destination::Embed
+            | Destination::Object
+    ) && lock().light.contains(&tab)
+}
+
 /// Remembers how to reach what this side knows.
-pub(crate) fn use_threads(side: u64, network: &ResourceThreads, storage: &StorageThreads) {
-    let mut clean = lock();
-    if clean.gone + 1 == side {
-        clean.threads.get_or_insert_with(|| (network.clone(), storage.clone()));
-    }
+pub(crate) fn use_threads(network: &ResourceThreads, storage: &StorageThreads) {
+    let threads = Some((network.clone(), storage.clone()));
+    *THREADS.lock().unwrap_or_else(PoisonError::into_inner) = threads;
+}
+
+fn threads() -> Option<(ResourceThreads, StorageThreads)> {
+    THREADS.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 /// Passes on what a page says, unless it was a clean one and its side is gone.
@@ -197,16 +271,37 @@ mod tests {
         assert!(HOSTS.iter().all(|host| !names.contains(&*format!("https://{host}"))));
     }
 
+    // Everything is in one test, because there is one clean side at a time.
     #[test]
-    fn nothing_passes_once_its_side_is_gone() {
+    fn a_side_goes_with_the_last_one_who_needs_it() {
+        use servo_base::id::TEST_WEBVIEW_ID as TAB;
         let is_heard = |side| {
             let mut is_heard = false;
             pass_on(side, || is_heard = true);
             is_heard
         };
-        // Other tests don't open clean pages, so this is the side that is open.
-        let side = lock().gone + 1;
+        open_clean(Purpose::Use, || (TAB, ()));
+        let side = clean_side(TAB);
         assert!(is_heard(None) && is_heard(Some(side)));
         assert!(!is_heard(Some(side + 1)) && !is_heard(Some(side - 1)));
+        assert!(!does_without(TAB, Destination::Image));
+
+        let stay = Stay::new();
+        close_clean(TAB);
+        assert!(is_heard(Some(side)));
+        drop(stay);
+        assert!(!is_heard(Some(side)) && is_heard(Some(side + 1)));
+
+        open_clean(Purpose::Read, || (TAB, ()));
+        assert_eq!(clean_side(TAB), side + 1);
+        assert!(does_without(TAB, Destination::Image) && does_without(TAB, Destination::Font));
+        assert!(!does_without(TAB, Destination::Script) && !does_without(TAB, Destination::Style));
+        drop(Stay::new());
+        assert!(is_heard(Some(side + 1)));
+        close_clean(TAB);
+        assert!(!is_heard(Some(side + 1)));
+        // Closing twice changes nothing.
+        close_clean(TAB);
+        assert!(is_heard(Some(side + 2)));
     }
 }
