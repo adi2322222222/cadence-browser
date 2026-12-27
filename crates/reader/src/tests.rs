@@ -139,6 +139,8 @@ fn letters_of_every_kind_arrive() {
 #[test]
 fn nasty_files_take_no_time() {
     let many = 400_000;
+    // A build for looking at mistakes is several times slower.
+    let most = if cfg!(debug_assertions) { 40 } else { 6 };
     for (name, file) in [
         ("deep", "<div>".repeat(many)),
         ("deep and crooked", "<b><p>".repeat(many)),
@@ -160,7 +162,7 @@ fn nasty_files_take_no_time() {
         let _ = (lists.iter().map(List::rows).collect::<Vec<_>>(), page.next_page());
         let all = start.elapsed();
         println!("{name}: {read:?} {all:?}");
-        assert!(all.as_secs_f32() < 6.0, "{name} takes {all:?}");
+        assert!(all.as_secs() < most, "{name} takes {all:?}");
     }
 }
 
