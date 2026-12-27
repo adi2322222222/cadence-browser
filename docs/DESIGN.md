@@ -23,6 +23,7 @@ A person chooses one of six sets, by day or by night. Each set is one row of ink
 | paper | What can be written in, menus, and the one thing in front, such as the open tab. |
 | ink | Text and icons. A button that is chosen is filled with it. |
 | faded | Quiet text, and the lines around fields. |
+| resting | Buttons that can't be used now, and the dots of the other folios: 70% of faded. |
 | picked | Behind selected text, a button that is being pressed, and the front of a folio. |
 | accent | Blocked requests. |
 
