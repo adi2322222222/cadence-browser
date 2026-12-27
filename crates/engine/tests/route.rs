@@ -43,6 +43,8 @@ fn main() {
         hedgewren_sandbox::enter_page_process(|| hedgewren_engine::run_page_process(token));
     }
 
+    // The threads below couldn't stop the test if something were wrong with the certificates.
+    drop(identity("x.example", 1));
     let (greeted, asked, website) = website();
     let (names, resolver) = resolver();
     let (through_socks, socks) = proxy(socks);
@@ -182,8 +184,14 @@ fn identity(name: &str, port: u16) -> ServerConfig {
     const SEQUENCE: u8 = 0x30;
     fn item(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
         let content = parts.concat();
-        let length = u16::try_from(content.len()).unwrap().to_be_bytes();
-        [&[kind, 0x82], &length[..], &content].concat()
+        let [high, low] = u16::try_from(content.len()).unwrap().to_be_bytes();
+        // Nobody accepts a longer way to write a length than it needs.
+        let length: &[u8] = match (high, low) {
+            (0, 0..0x80) => &[low],
+            (0, _) => &[0x81, low],
+            _ => &[0x82, high, low],
+        };
+        [&[kind], length, &content].concat()
     }
     let named = |name: &str| {
         let name = item(SEQUENCE, &[b"\x06\x03\x55\x04\x03", &item(0x0c, &[name.as_bytes()])]);
