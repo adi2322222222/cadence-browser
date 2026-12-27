@@ -12,6 +12,8 @@ publish.workspace = true
 hedgewren-core.workspace = true
 cookie = "0.18"
 crossbeam-channel = "0.5"
+# With the same parts as in servo-fonts, which cleans the fonts first.
+fontsan = { version = "0.7", features = ["libz-sys", "wuff"], default-features = false }
 http.workspace = true
 log.workspace = true
 mime = "0.3"

@@ -47,7 +47,7 @@ impl Note {
     /// Describes the setup program at `path`.
     pub fn new(dev: bool, version: Version, path: &Path) -> io::Result<Self> {
         let mut file = File::open(path)?;
-        let (size, sha256) = copy(&mut file, &mut io::sink())?;
+        let (size, sha256) = copy(&mut file, &mut io::sink(), || true)?;
         Ok(Self { dev, version, size, sha256 })
     }
 }
@@ -81,8 +81,10 @@ impl Updates {
 
     /// Asks the server for a newer version and loads it.
     ///
-    /// Returns nothing if there is none, or if another Hedgewren is taking care of it.
-    pub fn check(&self) -> Result<Option<Update>, Error> {
+    /// Returns nothing if there is none, if another Hedgewren is taking care of it, or once `may_go_on`
+    /// says no. Loading can take minutes, and in between someone can turn updates off or go behind a
+    /// proxy.
+    pub fn check(&self, may_go_on: impl Fn() -> bool) -> Result<Option<Update>, Error> {
         fs::create_dir_all(&self.folder)?;
         let turn = File::create(self.folder.join("turn"))?;
         if turn.try_lock().is_err() {
@@ -107,12 +109,18 @@ impl Updates {
         let mut body = self.ask(&agent, SETUP)?;
         // One more byte than it should have shows that it is too long.
         let mut body = body.as_reader().take(note.size + 1);
-        let found = copy(&mut body, &mut File::create(&setup)?)?;
-        if found != (note.size, note.sha256) {
+        let found = match copy(&mut body, &mut File::create(&setup)?, may_go_on) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                fs::remove_file(&setup)?;
+                return Ok(None);
+            }
+            found => found?,
+        };
+        if found != (note.size, note.sha256.clone()) {
             fs::remove_file(&setup)?;
             return Err(Error::Setup);
         }
-        Ok(Some(Update { version: note.version, setup, _turn: turn }))
+        Ok(Some(Update { version: note.version, setup, sha256: note.sha256, _turn: turn }))
     }
 
     /// Reads and checks a release note.
@@ -158,6 +166,7 @@ pub fn last_check(folder: &Path) -> Option<SystemTime> {
 pub struct Update {
     pub version: Version,
     setup: PathBuf,
+    sha256: String,
     /// Keeps other browsers from replacing the file.
     _turn: File,
 }
@@ -167,6 +176,12 @@ impl Update {
     ///
     /// With `start_again`, it opens the new version when it is done.
     pub fn install(&self, start_again: bool) -> io::Result<()> {
+        // The file can have been there for days. Nobody can change it from here on.
+        let mut file = open_alone(&self.setup)?;
+        let (_, sha256) = copy(&mut file, &mut io::sink(), || true)?;
+        if sha256 != self.sha256 {
+            return Err(io::Error::other("somebody changed the setup program"));
+        }
         let mut setup = Command::new(&self.setup);
         setup.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]);
         if start_again {
@@ -176,8 +191,27 @@ impl Update {
     }
 }
 
-/// Copies everything, and returns its size and SHA-256.
-fn copy(from: &mut impl Read, to: &mut impl Write) -> io::Result<(u64, String)> {
+/// Opens a file for reading. On Windows, nobody can write to it or put another one in its place
+/// as long as it is open.
+fn open_alone(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        options.share_mode(FILE_SHARE_READ);
+    }
+    options.open(path)
+}
+
+/// Copies everything, and returns its size and SHA-256. The error is `Interrupted` once `may_go_on`
+/// says no.
+fn copy(
+    from: &mut impl Read,
+    to: &mut impl Write,
+    may_go_on: impl Fn() -> bool,
+) -> io::Result<(u64, String)> {
     let mut hash = Context::new(&SHA256);
     let mut size = 0;
     let mut part = vec![0; 64 * 1024];
@@ -185,6 +219,9 @@ fn copy(from: &mut impl Read, to: &mut impl Write) -> io::Result<(u64, String)> 
         let length = from.read(&mut part)?;
         if length == 0 {
             break;
+        }
+        if !may_go_on() {
+            return Err(io::ErrorKind::Interrupted.into());
         }
         hash.update(&part[..length]);
         to.write_all(&part[..length])?;
@@ -271,7 +308,7 @@ mod tests {
             let (address, requests) =
                 serve([(NOTE, self.note.clone()), (SETUP, self.setup.clone())]);
             let updates = Updates::new(&address, false, "0.2.0", self.saved()).unwrap();
-            (updates.check(), requests.try_iter().collect())
+            (updates.check(|| true), requests.try_iter().collect())
         }
 
         fn saved(&self) -> PathBuf {
@@ -310,6 +347,25 @@ mod tests {
         // Another browser leaves it alone.
         assert!(release.check().0.unwrap().is_none());
         assert!(update.setup.exists());
+    }
+
+    #[test]
+    fn someone_can_stop_it() {
+        let release = Release::new("0.3.0");
+        let (address, _requests) =
+            serve([(NOTE, release.note.clone()), (SETUP, release.setup.clone())]);
+        let updates = Updates::new(&address, false, "0.2.0", release.saved()).unwrap();
+        assert!(updates.check(|| false).unwrap().is_none());
+        assert!(!release.saved().join(SETUP).exists());
+    }
+
+    #[test]
+    fn a_setup_program_that_changed_later_never_starts() {
+        let release = Release::new("0.3.0");
+        let update = release.check().0.unwrap().unwrap();
+        fs::write(&update.setup, b"something else").unwrap();
+        let error = update.install(false).unwrap_err();
+        assert_eq!(error.to_string(), "somebody changed the setup program");
     }
 
     #[test]

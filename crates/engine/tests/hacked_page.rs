@@ -13,6 +13,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, SyncSender, channel, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,6 +22,7 @@ use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use embedder_traits::{
     EmbedderControlId, EmbedderMsg, JSValue, JavaScriptEvaluationId, SimpleDialogRequest,
 };
+use fonts_traits::SystemFontServiceMessage;
 use hedgewren_core::{Request, Url, Verdict};
 use http::HeaderMap;
 use ipc_channel::ipc::{self, IpcSender};
@@ -85,6 +87,7 @@ const LOGO: &str = "<img style='position: absolute; left: 200px; top: 100px; wid
 const LOGO_COLOR: [u8; 4] = [0x33, 0x66, 0x99, 0xff];
 /// What `look` finds as long as nobody touched the page.
 const UNTOUCHED: &str = "18,52,86,255,400,0,false";
+const FONT: &[u8] = include_bytes!("../../shell/fonts/Redaction35-Bold.ttf");
 
 /// The bank's page talks to a hidden frame with another page of the bank, and to one with a page of
 /// another website, which has a process of its own. That one also gets a second channel through the
@@ -124,7 +127,28 @@ fn main() {
     })
 }
 
+/// Counts the fonts that the browser refuses.
+struct RefusedFonts(AtomicUsize);
+
+impl log::Log for RefusedFonts {
+    fn enabled(&self, about: &log::Metadata) -> bool {
+        about.level() <= log::Level::Warn
+    }
+
+    fn log(&self, line: &log::Record) {
+        if line.args().to_string() == "Refused a font of a page" {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+static REFUSED_FONTS: RefusedFonts = RefusedFonts(AtomicUsize::new(0));
+
 fn run_browser() {
+    log::set_logger(&REFUSED_FONTS).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
     // The hacked process ignores the request to end, so never wait for it.
     let show = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
@@ -255,6 +279,7 @@ fn run_browser() {
     assert_eq!(color(300, 200), [255; 4], "the bank's page is white");
     assert_eq!(color(225, 125), LOGO_COLOR, "the bank's logo is another one");
     assert_eq!(window.dialogs.take(), [""; 0], "the hacked frame spoke for the bank");
+    assert_eq!(REFUSED_FONTS.0.load(Ordering::Relaxed), 2, "Windows got a broken font");
     let look = Rc::new(RefCell::new(None));
     let seen = look.clone();
     tab.evaluate_javascript("look()", move |result| _ = seen.replace(Some(result)));
@@ -368,6 +393,7 @@ fn attack(state: &InitialScriptState, page: &NewPipelineInfo, bank: &ServoUrl, t
 
     let heard = listen_in(state, own_tab, page.new_pipeline_id, own);
     swap_logo(state, tab);
+    send_fonts(state, own_tab);
     let pictures = look_at_pictures(state, own_tab, page.new_pipeline_id);
     let named = asks_for_addresses(state, bank);
     disturb(state, page, tab);
@@ -516,6 +542,21 @@ fn swap_logo(state: &InitialScriptState, tab: WebViewId) {
     let fonts = (0..500).map(|number| FontKey::new(namespace, number)).collect();
     let sizes = (0..500).map(|number| FontInstanceKey::new(namespace, number)).collect();
     painter.remove_unused_font_resources(tab.into(), fonts, sizes);
+}
+
+/// Sends a font as an honest page would, one with a table that ends far behind the font, and a packed
+/// one. An honest page process never sends the last two.
+fn send_fonts(state: &InitialScriptState, tab: WebViewId) {
+    let painter = &state.cross_process_paint_api;
+    let mut broken = FONT.to_vec();
+    broken[24..28].copy_from_slice(&[0x7f, 0xff, 0xff, 0xf0]);
+    let packed = [b"wOF2", &FONT[4..]].concat();
+    for font in [FONT, &broken, &packed] {
+        let (reply, key) = new_channel().unwrap();
+        let ask = SystemFontServiceMessage::GetFontKey(tab.into(), reply);
+        state.system_font_service.0.send(ask).unwrap();
+        painter.add_font(key.recv().unwrap(), Arc::new(GenericSharedMemory::from_bytes(font)), 0);
+    }
 }
 
 /// Asks how much memory everything takes. Servo's answer has the addresses of all open pages.

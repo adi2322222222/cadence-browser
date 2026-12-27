@@ -16,6 +16,7 @@ pub mod drawing;
 mod errand;
 pub mod fence;
 mod files;
+mod font;
 mod gate;
 mod home;
 mod kept;
@@ -36,6 +37,7 @@ pub use cookies::Cookies;
 pub use download::{Arriving, Download, Progress, show_text};
 pub use errand::{Errand, fetch, is_errand, read_file, use_networks};
 pub use files::{FileCache, SiteName, forget_files_except, site_name, use_cache};
+pub use font::clean_font;
 pub use gate::{Gate, Load, Move, Next, Tab, Way, after, allow_fast_scripts};
 pub use hedgewren_core::{Dressing, Proxy, ProxyKind, Resolver, StandIn};
 pub use home::{close_home, is_home_closed, leads_home, learn, outdated_name, unknown_name};
@@ -45,7 +47,10 @@ pub use news::{
     underway,
 };
 pub use page_file::{Contents, PageFile};
-pub use route::{has_alias, proxy_to, remember, remembered, resolver_of, route_number, use_route};
+pub use route::{
+    has_alias, has_proxy, is_never_asked, proxy_to, remember, remembered, resolver_of,
+    route_number, use_route,
+};
 pub use rules::{Decision, Reply, Rules, check_part, decide, dress, kind, shorten_referrer};
 
 /// The part of an origin that belongs to one owner: `example.co.uk` for

@@ -244,6 +244,9 @@ features = [
 ]
 default-features = false
 
+[dependencies.rustls-native-certs]
+version = "0.8"
+
 [dependencies.rustls-pki-types]
 version = "1.14"
 

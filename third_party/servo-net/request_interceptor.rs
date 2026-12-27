@@ -33,6 +33,11 @@ impl RequestInterceptor {
         response: &mut Option<Response>,
         timing_info: &ResourceFetchTimingContainer,
     ) -> bool {
+        // Hedgewren patch 4: a rule of the web already forbids this, such as the policy of the page.
+        // Nothing here may allow it again.
+        if response.is_some() && request.destination != Destination::Document {
+            return false;
+        }
         // Hedgewren patch 4: the window can be busy, and a page has many parts, so only pages wait
         // for it.
         if let Some(reply) = hedgewren_gate::check_part(request) {

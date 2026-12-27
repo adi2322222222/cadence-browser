@@ -14,7 +14,9 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use hedgewren_gate::dns::{Found, Kind, answer, question};
-use hedgewren_gate::{Resolver, remember, remembered, resolver_of, route_number};
+use hedgewren_gate::{
+    Resolver, is_never_asked, remember, remembered, resolver_of, route_number,
+};
 use http::header::{ACCEPT, CONTENT_TYPE};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Bytes;
@@ -96,6 +98,9 @@ fn asker(resolver: &Arc<Resolver>, number: u64) -> Asker {
 /// Finds a name. IPv4 comes first, because the browser tries the addresses in order, and IPv6 is
 /// broken in many homes.
 pub(crate) async fn find(name: &str) -> io::Result<Vec<SocketAddr>> {
+    if is_never_asked(name) {
+        return Err(io::Error::other("this name isn't part of the domain name system"));
+    }
     let number = route_number();
     let Some(resolver) = resolver_of(name) else {
         return Ok(tokio::net::lookup_host((name, 0)).await?.collect());

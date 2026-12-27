@@ -3,9 +3,9 @@
 //! A job on GitHub takes the lists from the makers of uBlock Origin every day, checks that they work
 //! and publishes two files: the lists (`lists.json.gz`) and a note about them (`lists.json`). The
 //! browser takes them when they are newer than the ones it has, checks them again, and keeps them.
-//! Unlike new versions of the browser, they aren't signed with the key on the maker's computer,
-//! because that can't happen every day. So the browser leaves out every rule that could run code of its
-//! own or send something away, and takes lists only from the address it was built with, over HTTPS.
+//! Nobody signs them or reads them before that. So the browser leaves out every rule that could run
+//! code of its own or send something away, and takes lists only from the address it was built with,
+//! over HTTPS.
 //! The requests say nothing about the person or the computer.
 
 mod store;
