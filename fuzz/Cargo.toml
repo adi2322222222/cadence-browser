@@ -17,6 +17,7 @@ hedgewren-blocker = { path = "../crates/blocker" }
 hedgewren-core = { path = "../crates/core" }
 hedgewren-gate = { path = "../crates/gate" }
 hedgewren-reader = { path = "../crates/reader" }
+hedgewren-transparency = { path = "../crates/transparency" }
 libfuzzer-sys = "0.4.13"
 # Without this, Servo would think that everything runs in one process.
 servo-base = { version = "=0.9.0", features = ["multiprocess"] }
@@ -31,6 +32,13 @@ ipc-channel = { path = "../third_party/ipc-channel" }
 [[bin]]
 name = "address"
 path = "fuzz_targets/address.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "certificate"
+path = "fuzz_targets/certificate.rs"
 test = false
 doc = false
 bench = false

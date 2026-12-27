@@ -10,11 +10,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{env, fs};
 
 use hedgewren_blocker::pack::PASSING;
-use hedgewren_lists::{BUNDLE, Lists, NOTE, Note, bundle, ready, upstream};
+use hedgewren_lists::{BUNDLE, LOGS, Lists, NOTE, Note, bundle, ready, upstream};
+use hedgewren_transparency::Logs;
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig};
 
 const FROM: &str = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master";
+/// The list of public logs for certificates, in the source of Chrome.
+const LOGS_FROM: &str = "https://raw.githubusercontent.com/chromium/chromium/main/components/\
+                         certificate_transparency/data/log_list.json";
 /// The copies in the repository, to notice a list that shrank or grew out of all proportion.
 const COPIES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../blocker/lists");
 /// The size of the list of websites that are harmful right now, in bytes, on an ordinary day.
@@ -56,6 +60,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         lists.insert(name.to_owned(), text);
     }
     ready(&lists)?;
+    // The browser has one of its own, and the block lists are worth more than this one.
+    let logs = agent.get(LOGS_FROM).call().and_then(|answer| answer.into_body().read_to_string());
+    match logs {
+        Ok(logs) if Logs::read(&logs).is_some_and(|logs| logs.is_complete()) => {
+            lists.insert(LOGS.to_owned(), logs);
+        }
+        _ => println!("{LOGS} is left out today."),
+    }
 
     let made = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let (note, bytes) = bundle(&lists, made)?;

@@ -7,7 +7,7 @@ use ureq::tls::{RootCerts, TlsConfig};
 use ureq::{Agent, Body};
 
 use crate::store::now;
-use crate::{BUNDLE, Error, LARGEST_BUNDLE, NOTE, Note, Store, ready, unbundle};
+use crate::{BUNDLE, Error, LARGEST_BUNDLE, LOGS, NOTE, Note, Store, ready, unbundle};
 
 const LONGEST_NOTE: u64 = 4 * 1024;
 const TIME_TO_CONNECT: Duration = Duration::from_secs(30);
@@ -66,8 +66,9 @@ pub fn check(source: &Source, store: &Store) -> Result<Option<Blocker>, Error> {
         return Err(Error::Damaged);
     }
     let bundle = source.read(&agent, BUNDLE, note.size + 1)?;
-    let (packed, blocker) = ready(&unbundle(&note, &bundle)?)?;
-    store.keep(&note, &bundle, &packed)?;
+    let lists = unbundle(&note, &bundle)?;
+    let (packed, blocker) = ready(&lists)?;
+    store.keep(&note, &bundle, &packed, lists.get(LOGS).map(String::as_str))?;
     store.has_checked()?;
     Ok(Some(blocker))
 }

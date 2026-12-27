@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hedgewren_blocker::{Blocker, Packed};
 
-use crate::{BUNDLE, Error, NOTE, Note, ready, unbundle};
+use crate::{BUNDLE, Error, LOGS, NOTE, Note, ready, unbundle};
 
 /// An empty file from the last check.
 const CHECKED: &str = "checked";
@@ -48,6 +48,11 @@ impl Store {
 
     fn note(&self) -> Option<Note> {
         serde_json::from_slice(&fs::read(self.folder.join(NOTE)).ok()?).ok()
+    }
+
+    /// The newest list of logs for certificates that came with the block lists.
+    pub fn logs(&self) -> Option<String> {
+        fs::read_to_string(self.folder.join(LOGS)).ok()
     }
 
     /// The finished rules, if they are there, made by this version and newer than the browser's own.
@@ -104,7 +109,16 @@ impl Store {
     }
 
     /// Keeps lists that work. The note comes last, so a crash in between leaves the old ones.
-    pub(crate) fn keep(&self, note: &Note, bundle: &[u8], packed: &Packed) -> io::Result<()> {
+    pub(crate) fn keep(
+        &self,
+        note: &Note,
+        bundle: &[u8],
+        packed: &Packed,
+        logs: Option<&str>,
+    ) -> io::Result<()> {
+        if let Some(logs) = logs {
+            write(&self.folder.join(LOGS), logs.as_bytes())?;
+        }
         write(&self.folder.join(BUNDLE), bundle)?;
         self.keep_packed(packed)?;
         write(&self.folder.join(NOTE), &serde_json::to_vec(note)?)

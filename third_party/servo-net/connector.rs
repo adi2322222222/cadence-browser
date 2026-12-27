@@ -33,7 +33,9 @@ use parking_lot::Mutex;
 use rustls::client::danger::ServerCertVerifier;
 use rustls::client::{ClientConnection, EchStatus, Resumption, WebPkiServerVerifier};
 use rustls::crypto::CryptoProvider;
-use rustls::{CipherSuite, ClientConfig, NamedGroup, ProtocolVersion};
+use rustls::{
+    CertificateError, CipherSuite, ClientConfig, NamedGroup, OtherError, ProtocolVersion,
+};
 use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
 use servo_config::pref;
 use servo_url::Host;
@@ -636,13 +638,19 @@ impl rustls::client::danger::ServerCertVerifier for CertificateVerificationOverr
         let is_quiet = self.asks_around && hedgewren_gate::has_proxy();
         let verifier: &dyn ServerCertVerifier =
             if is_quiet { &**QUIET_VERIFIER } else { &*self.main_verifier };
-        let error = match verifier.verify_server_cert(
+        let verified = verifier.verify_server_cert(
             end_entity,
             intermediates,
             server_name,
             ocsp_response,
             now,
-        ) {
+        );
+        // Hedgewren patch 20: the authority may have made it in secret.
+        let error = match verified.and_then(|result| {
+            hedgewren_transparency::check(end_entity, intermediates, now, !is_quiet)
+                .map(|()| result)
+                .map_err(|why| CertificateError::Other(OtherError(Arc::new(why))).into())
+        }) {
             Ok(result) => return Ok(result),
             Err(error) => error,
         };

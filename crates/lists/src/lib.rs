@@ -6,6 +6,9 @@
 //! Nobody signs them or reads them before that. So the browser leaves out every rule that could run
 //! code of its own or send something away, and takes lists only from the address it was built with,
 //! over HTTPS.
+//!
+//! The list of public logs for certificates comes the same way (`hedgewren-transparency`).
+//!
 //! The requests say nothing about the person or the computer.
 
 mod store;
@@ -27,6 +30,10 @@ pub use web::{Source, check};
 
 pub const NOTE: &str = "lists.json";
 pub const BUNDLE: &str = "lists.json.gz";
+
+/// The name of the list of logs for certificates, which comes along with the block lists. It is the
+/// one of Chrome.
+pub const LOGS: &str = "certificate-logs";
 
 /// Our own list isn't taken from anyone else.
 const OWN: &str = include_str!("../../blocker/lists/hedgewren.txt");

@@ -87,10 +87,13 @@ fn newer_lists_are_taken_and_kept() {
     assert!(store.load().is_none());
     assert_eq!(store.made(), built_in_made());
 
-    let (note, bytes) = release(&lists(EXTRA), built_in_made() + 1);
+    let mut lists = lists(EXTRA);
+    lists.insert(LOGS.to_owned(), "the logs".to_owned());
+    let (note, bytes) = release(&lists, built_in_made() + 1);
     let (answer, requests) = ask(&store, note, bytes);
     assert!(blocks(&answer.unwrap().unwrap(), FRESH));
     assert_eq!(requests, 2);
+    assert_eq!(store.logs().as_deref(), Some("the logs"));
     assert_eq!(store.made(), built_in_made() + 1);
     assert!(store.last_check().is_some());
 

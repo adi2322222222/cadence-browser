@@ -7,6 +7,7 @@ Each program here takes some bytes, gives them to code that reads what strangers
 | `network` | what a hacked page process asks the network for | It gets only what its own website may have ([`fuzz.rs`](../crates/gate/src/fuzz.rs)) |
 | `storage` | what a hacked page process asks the storage for | the same |
 | `font` | a font from a website | What comes out is a good font |
+| `certificate` | the certificate of a website | It counts only with real receipts of public logs |
 | `names` | an answer about a name | It ends, and reads nothing beyond the answer |
 | `page` | a page that the browser reads without the engine | Links lead only to websites |
 | `filter_rule` | a block list whose owner turned bad | It can only hide and block |

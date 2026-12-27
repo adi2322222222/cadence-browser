@@ -1231,9 +1231,9 @@ impl Trouble {
             // There is no way around this one, because people take it when they are in a hurry.
             Self::Failed(Failure::Certificate) => (
                 format!("{site} can't prove who it is"),
-                "Someone could be pretending to be this site to read what you type, or its owner \
-                 let its certificate run out. Hedgewren can't tell which, so it doesn't open the \
-                 page. Try again later, or from another network."
+                "Someone could be pretending to be this site to read what you type, or its \
+                 certificate ran out or was never made public. Hedgewren can't tell which, so it \
+                 doesn't open the page. Try again later, or from another network."
                     .to_owned(),
             ),
             Self::Failed(Failure::Circles) => (

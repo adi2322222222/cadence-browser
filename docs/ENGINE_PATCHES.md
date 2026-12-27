@@ -250,6 +250,19 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/engine/tests/same_everywhere.rs` compares a drawing with a number that has to be the same on every test computer, and tries every installed font. `crates/typeface/tests/everywhere.rs` looks at the fonts of Windows itself.
 - **Delete it when:** Vello draws the same with all instructions, and Servo has a list of allowed fonts.
 
+## 20. Certificates have to be public
+
+- **Where:** `verify_server_cert` in `connector.rs` in `third_party/servo-net`, marked "Hedgewren patch 20". The check itself is in `crates/transparency`.
+- **Why:** dozens of authorities can make a certificate for any website. If one of them is broken into or forced, someone else can pretend to be your bank, and nothing looks wrong. So Chrome, Safari, Firefox and Edge want every certificate to be in public logs, where the owner of the website can find it. Servo doesn't look.
+- **What changed:**
+  - A certificate brings receipts of the logs. The browser checks their signatures, and wants [as many as Chrome does](https://googlechrome.github.io/CertificateTransparency/ct_policy.html): two, or three if the certificate is valid for more than 180 days, from two operators at least. Otherwise the website doesn't open.
+  - That goes for the authorities that Mozilla or Microsoft trusts. Those that a company or a virus scanner added to this computer make certificates that nobody else ever sees, so they need no logs.
+  - The list of the logs is the one of Chrome. It comes with the browser, and newer ones come with [the block lists](LISTS.md). When it is older than 70 days, nothing is checked, because it doesn't know the new logs then. Chrome does the same.
+- **Measured:** 7,102 certificates that websites got in December 2026, taken from three logs, all pass. Checking one takes about 1 ms.
+- **What it can't do:** a certificate that was made in secret *and* put into the logs opens. But then the owner of the website can find it.
+- **Tests:** `crates/transparency/src/tests.rs` has logs of its own, and a real certificate. `fuzz/fuzz_targets/certificate.rs` sends broken ones.
+- **Delete it when:** Servo or rustls checks this.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
@@ -258,7 +271,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4 and 8 to 19 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 20 to a new Servo release
 
 1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-canvas`, which patch 17 changes, it is "Copy servo-canvas 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.

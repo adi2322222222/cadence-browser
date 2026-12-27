@@ -3056,6 +3056,7 @@ dependencies = [
  "hedgewren-lists",
  "hedgewren-reader",
  "hedgewren-sandbox",
+ "hedgewren-transparency",
  "hedgewren-updater",
  "hedgewren-vault",
  "image",
@@ -3187,6 +3188,7 @@ dependencies = [
  "flate2",
  "hedgewren-blocker",
  "hedgewren-core",
+ "hedgewren-transparency",
  "serde",
  "serde_json",
  "tempfile",
@@ -3219,6 +3221,20 @@ dependencies = [
  "libc",
  "serde",
  "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "hedgewren-transparency"
+version = "0.0.8"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "webpki-roots",
  "windows-sys 0.61.2",
 ]
 
@@ -7898,6 +7914,7 @@ dependencies = [
  "futures-util",
  "headers",
  "hedgewren-gate",
+ "hedgewren-transparency",
  "http",
  "http-body-util",
  "hyper",

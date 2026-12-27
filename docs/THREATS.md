@@ -55,8 +55,8 @@ The most important one. A page process has no files, no network and no window. I
 
 Everything that arrives is made by someone else: answers about names, headers, certificates, pictures, fonts, lists, updates.
 
-- **Holds:** only encrypted websites, certificates that Windows trusts, Rust for nearly all code that reads these things, numbers that stop the program if they get too big.
-- **Missing:** nobody notices a certificate that an authority made in secret (Certificate Transparency). The first name of a connection isn't encrypted (ECH).
+- **Holds:** only encrypted websites, certificates that Windows trusts and that are [in public logs](ENGINE_PATCHES.md#20-certificates-have-to-be-public), Rust for nearly all code that reads these things, numbers that stop the program if they get too big.
+- **Missing:** the first name of a connection isn't encrypted (ECH).
 
 ### From the browser to the internet
 
@@ -107,7 +107,7 @@ Most of these are in the engine. "Ours" means that a test in this repository fai
 | Names over HTTPS | there, off at first | |
 | Memory safety | Rust. `unsafe` is forbidden except in four crates of ours. | the script engine and the drawing library are C++ |
 | ASLR, DEP, Control Flow Guard, shadow stack | there, and checked in the finished program | |
-| Fuzzing | eight programs send broken input to our own code, on every change ([`fuzz`](../fuzz/README.md)) | the parts of Servo, such as its scripts and layout |
+| Fuzzing | nine programs send broken input to our own code, on every change ([`fuzz`](../fuzz/README.md)) | the parts of Servo, such as its scripts and layout |
 | Static analysis | clippy, on every change | |
 | Known holes in packages | checked on every change | most packages were never read by anyone we trust |
 | Updates | over HTTPS, newer, and checked twice against their note | a signature, an end date |

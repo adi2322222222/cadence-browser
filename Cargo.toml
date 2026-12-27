@@ -28,6 +28,7 @@ hedgewren-lists = { path = "crates/lists" }
 hedgewren-names = { path = "crates/names" }
 hedgewren-reader = { path = "crates/reader" }
 hedgewren-sandbox = { path = "crates/sandbox" }
+hedgewren-transparency = { path = "crates/transparency" }
 hedgewren-typeface = { path = "crates/typeface" }
 hedgewren-updater = { path = "crates/updater" }
 hedgewren-vault = { path = "crates/vault" }
@@ -101,6 +102,9 @@ overflow-checks = true
 overflow-checks = true
 
 [profile.release.package.hedgewren-sandbox]
+overflow-checks = true
+
+[profile.release.package.hedgewren-transparency]
 overflow-checks = true
 
 [profile.release.package.hedgewren-updater]
