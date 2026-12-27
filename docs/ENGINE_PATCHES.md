@@ -133,7 +133,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 9. The JIT is a setting of each page process
 
-- **Where:** `constellation.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, marked "Hedgewren patch 9". Which sites get it is decided in `crates/gate`.
+- **Where:** `constellation.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, marked "Hedgewren patch 9". Which sites get it is decided in `crates/gate`. (`pipeline.rs` and `constellation.rs` also keep a hidden tab's script thread unthrottled until its initial load finishes, while keeping painting throttled.)
 - **Why:** Servo has one JIT setting for the whole browser. We keep the JIT off for websites that the person doesn't know, but heavy pages need it.
 - **What changed:**
   - A page process gets the JIT and WebAssembly only if the person allowed them for its website or uses it often, and only if that website is the one in the tab. Another website inside the page never gets them.
@@ -141,8 +141,8 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - Servo uses one process for all pages of a website that belong together. Now it starts a new one if the setting has changed since. An open page keeps what it had until it loads again, so the browser loads the pages of a site again when the site loses the JIT.
   - Going back to a page that has the JIT and may no longer have it loads the page again, without sending a form for a second time. Servo would show the old page with its old process.
 - **What it is worth:** on the Linux build computer, a page that only calculates went from 947 to 38 ms, one that makes many objects from 104 to 37 ms, and one that changes its own content from 9 to 6 ms. These are single runs of a small test and not a benchmark.
-- **Tests:** `crates/engine/tests/fast_scripts.rs`, and `crates/sandbox/tests/escape.rs`, which checks that a process with the JIT can still do nothing else.
-- **Delete it when:** Servo lets its host choose this for each website.
+- **Tests:** `crates/engine/tests/fast_scripts.rs`, `crates/engine/tests/background_load.rs`, and `crates/sandbox/tests/escape.rs`, which checks that a process with the JIT can still do nothing else.
+- **Delete it when:** Servo lets its host choose this for each website and unthrottles hidden tabs while they are still loading.
 
 ## 10. Cached files and connections are separate for every website
 
@@ -159,7 +159,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Where:** `third_party/servo-paint`, a copy of the published `servo-paint` 0.9.0: `renew_sheets` in `lib.rs` and `painter.rs`, and its call in `paint.rs`. Changed places are marked "Hedgewren patch 11". The window decides when, in `crates/shell/src/tidy.rs`.
 - **Why:** the engine keeps small pictures, letters and shadows of all tabs in big sheets. The sheets grow with every page and stay that big until the last tab closes. On Windows, the browser had 348 MB after five real websites were closed and a small page was left, and 252 MB with this patch. If a big page is left, it is only about 15 MB.
 - **What changed:** Servo has no way to tell WebRender that memory is short. Now the browser can. WebRender then empties the sheets, and the page in front draws itself again at once. The browser waits until WebRender has the new picture, usually a few milliseconds and about 50 on a page full of large text. Without that, a page that moves could go blank for a moment.
-- **Tests:** `crates/engine/tests/sheets.rs` looks for a blank picture, and fails without the waiting. `picture_sheets_shrink_after_a_tab_closes` in `crates/shell/tests/agent.rs` measures the memory of the browser.
+- **Tests:** `crates/engine/tests/sheets.rs` looks for a blank picture, and fails without the waiting. It also asks for a picture of the page afterwards, because Servo counts the pictures that it waits for, and this one has to count too. `picture_sheets_shrink_after_a_tab_closes` in `crates/shell/tests/agent.rs` measures the memory of the browser.
 - **Delete it when:** Servo lets its host do this.
 
 ## 12. The browser dresses each page

@@ -1,4 +1,6 @@
 use std::io::Error;
+use std::thread;
+use std::time::Duration;
 
 use crate::{cannot_start, work_and_end};
 
@@ -15,3 +17,19 @@ pub fn enter_page_process(work: impl FnOnce() + Send + 'static) -> ! {
 
 /// Windows needs this. Linux is there for development.
 pub fn enter_browser() {}
+
+/// Sleeps with high resolution. Linux's `thread::sleep` already uses high-resolution timers.
+#[derive(Default)]
+pub struct PreciseTimer;
+
+impl PreciseTimer {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn sleep(&self, duration: Duration) {
+        if !duration.is_zero() {
+            thread::sleep(duration);
+        }
+    }
+}

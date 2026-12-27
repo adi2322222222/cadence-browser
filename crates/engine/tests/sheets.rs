@@ -95,6 +95,18 @@ fn main() {
     }
     assert!(pictures > 10, "the page made only {pictures} pictures");
     println!("test a_page_never_goes_blank ... ok");
+
+    // Whoever asks for a picture gets one only when the painter waits for nothing any more.
+    let picture = Rc::new(Cell::new(None));
+    let answer = picture.clone();
+    page.take_screenshot(None, move |result| answer.set(Some(result.is_ok())));
+    let end = Instant::now() + Duration::from_secs(10);
+    while picture.get().is_none() {
+        assert!(Instant::now() < end, "nobody gets a picture of the page any more");
+        draw(false);
+    }
+    assert_eq!(picture.get(), Some(true));
+    println!("test an_agent_still_gets_a_picture ... ok");
 }
 
 #[derive(Default)]
