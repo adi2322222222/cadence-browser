@@ -1,7 +1,6 @@
 //! What the browser does with every request and every page.
 
 use std::collections::HashSet;
-use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 
 use hedgewren_blocker::Blocker;
@@ -19,9 +18,6 @@ pub struct Shield {
     /// The newest lists. They can change while the browser runs.
     blocker: RwLock<Arc<Blocker>>,
     state: RwLock<State>,
-    /// Another one at each start. Websites see a number that comes from it, and can't connect that
-    /// to what they saw the day before.
-    secret: RandomState,
 }
 
 #[derive(Default)]
@@ -104,11 +100,8 @@ impl Judge for Shield {
         let tab = tab.unwrap_or(address);
         let Some(preset) = self.preset(Some(tab)) else { return Dressing::default() };
         let Dressing { style, script } = self.blocker().dress(address, preset);
-        // JavaScript has whole numbers only up to here without another kind of number.
-        let seed = self.secret.hash_one(site(tab)) as u32;
         let is_strict = preset == Preset::Strict;
-        let disguise =
-            format!("{}({{ isStrict: {is_strict}, seed: {seed} }});\n", DISGUISE.trim_end());
+        let disguise = format!("{}({is_strict});\n", DISGUISE.trim_end());
         Dressing { style, script: (disguise + &script).into() }
     }
 
@@ -162,13 +155,13 @@ mod tests {
     fn the_person_decides_where_it_is_off() {
         let shield = Shield::default();
         assert_eq!(why(&shield, RequestKind::Script, TRACKER), Some(Unwanted::Tracker));
-        assert!(shield.dress(&url(NEWS), None).script.contains("isStrict: false"));
+        assert!(shield.dress(&url(NEWS), None).script.contains(")(false);"));
         assert!(!shield.hides_referrer());
 
         assert!(shield.set(Preset::Strict, &[]) && !shield.set(Preset::Strict, &[]));
         let button = "https://platform.twitter.com/widgets.js";
         assert_eq!(why(&shield, RequestKind::Script, button), Some(Unwanted::Social));
-        assert!(shield.dress(&url(NEWS), None).script.contains("isStrict: true"));
+        assert!(shield.dress(&url(NEWS), None).script.contains(")(true);"));
         assert!(shield.hides_referrer());
 
         assert!(shield.set(Preset::Strict, &["news.example".to_owned()]));
@@ -186,14 +179,5 @@ mod tests {
         assert_eq!(why(&shield, RequestKind::Page, page), Some(Unwanted::Harmful));
         shield.trust(&url(page));
         assert_eq!(why(&shield, RequestKind::Page, page), None);
-    }
-
-    #[test]
-    fn no_two_websites_get_the_same_number() {
-        let shield = Shield::default();
-        let script = |page: &str| shield.dress(&url(page), None).script;
-        assert_ne!(script(NEWS), script("https://other.example/"));
-        assert_eq!(script(NEWS), script("https://www.news.example/story"));
-        assert_ne!(script(NEWS), Shield::default().dress(&url(NEWS), None).script);
     }
 }

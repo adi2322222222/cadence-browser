@@ -1,6 +1,6 @@
 # Changes we carry on top of Servo
 
-Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, and number 16 closes two holes. Delete an entry as soon as Servo ships the same fix.
+Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 16 closes two holes, and number 17 makes computers look alike. Delete an entry as soon as Servo ships the same fix.
 
 The numbers are the ones in the plan. Servo doesn't accept AI-written code, so never send any of these upstream.
 
@@ -218,6 +218,17 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/engine/tests/hacked_page.rs` sends a broken and a packed font. `crates/engine/tests/route.rs` has websites whose certificates say where to ask. Windows does ask there without a proxy, and must not with one.
 - **Delete it when:** Servo draws fonts outside of the browser process, and lets its host check certificates.
 
+## 17. Computers look alike
+
+- **Where:** `same_level_everywhere` in `vello_cpu_backend.rs` in `third_party/servo-canvas`, a copy of the published `servo-canvas` 0.9.0, and `font_list.rs` in `third_party/servo-fonts`, marked "Hedgewren patch 17". The list of fonts is `everywhere.rs` in `crates/typeface`.
+- **Why:** a website recognises a computer by what is special about it. The two things that tell the most are a hidden drawing that a script reads back, and which fonts are installed.
+- **What changed:**
+  - Vello draws with the newest instructions that the processor has, and AVX2 rounds differently: 37 of 40 test drawings came out different by up to 2 of 256 steps in a few places. Now every processor uses SSE4.2, which gives the same bits as plain code. It isn't slower: 0.77 ms for a drawing, and 0.78 ms with AVX2.
+  - Pages find only the 71 families that Windows 10 and Windows 11 both have in every language. Some characters came from fonts that aren't on the list, so others from the list step in for them.
+- **What it replaces:** Strict used to change a few points of each drawing. Drawings that are the same for everyone say less than drawings with noise, which a website can take out again by drawing the same thing several times.
+- **Tests:** `crates/engine/tests/same_everywhere.rs` compares a drawing with a number that has to be the same on every test computer, and tries every installed font. `crates/typeface/tests/everywhere.rs` looks at the fonts of Windows itself.
+- **Delete it when:** Vello draws the same with all instructions, and Servo has a list of allowed fonts.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
@@ -226,9 +237,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4 and 8 to 16 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 17 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project".
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-canvas`, which patch 17 changes, it is "Copy servo-canvas 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 

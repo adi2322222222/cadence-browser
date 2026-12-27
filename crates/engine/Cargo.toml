@@ -42,6 +42,7 @@ libc = "0.2"
 # `tests/hacked_page.rs` talks to the browser the way a page process does.
 [dev-dependencies]
 hedgewren-sandbox.workspace = true
+hedgewren-typeface.workspace = true
 aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
 content-security-policy = { version = "0.9", features = ["serde"] }
 embedder_traits = { package = "servo-embedder-traits", version = "=0.9.0" }
@@ -59,6 +60,13 @@ servo-constellation-traits = "=0.9.0"
 servo-url = "=0.9.0"
 storage_traits = { package = "servo-storage-traits", version = "=0.9.0" }
 webrender_api = "0.70"
+
+[target.'cfg(windows)'.dev-dependencies]
+dwrote = "0.11.5"
+
+[[test]]
+name = "same_everywhere"
+harness = false
 
 [[test]]
 name = "hacked_page"

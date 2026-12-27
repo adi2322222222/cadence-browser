@@ -23,16 +23,16 @@ const PAGE: &str = "<!DOCTYPE html><title>news</title>
         onerror='failed.push(`miner`)'></script>
     <img id=pixel src='https://www.facebook.com/tr?id=1&ev=PageView'>
     <script>
-        const canvas = document.createElement('canvas');
-        [canvas.width, canvas.height] = [64, 64];
-        const context = canvas.getContext('2d');
-        context.fillStyle = '#336699';
-        context.fillRect(0, 0, 64, 64);
-        const { data } = context.getImageData(0, 0, 64, 64);
-        let changed = 0;
-        for (let i = 0; i < data.length; i += 4) {
-            changed += data[i] !== 0x33 || data[i + 1] !== 0x66 || data[i + 2] !== 0x99;
-        }
+        // A page can try to see behind the disguise. It puts its own functions in the place of the
+        // ones that the disguise needs, and waits for the real one to come by.
+        let caught = 0;
+        const { apply } = Reflect;
+        Reflect.apply = (real, ...rest) => (caught += 1, apply(real, ...rest));
+        Object.prototype.get = real => { caught += 1; };
+        const { get } = Object.getOwnPropertyDescriptor(Navigator.prototype, 'hardwareConcurrency');
+        const cores = navigator.hardwareConcurrency + 0 * get.length;
+        delete Object.prototype.get;
+        Reflect.apply = apply;
         const seen = {
             ad: ad.offsetHeight, share: share.offsetHeight, text: text.offsetHeight,
             // A page that waits for its counter would stop here.
@@ -42,10 +42,7 @@ const PAGE: &str = "<!DOCTYPE html><title>news</title>
             // This is how websites find out that somebody changed the browser.
             native: /native code/.test(Function.prototype.toString.call(
                 Object.getOwnPropertyDescriptor(Navigator.prototype, 'hardwareConcurrency').get)),
-            cores: navigator.hardwareConcurrency,
-            changed: changed > 200 ? 'many' : changed > 0,
-            same: canvas.toDataURL() === canvas.toDataURL(),
-            drawing: canvas.toDataURL().length > 100,
+            cores, caught,
         };
         const say = () => {
             // One dot, and not the sign for a broken picture.
@@ -88,7 +85,7 @@ fn standard_removes_ads_and_keeps_the_rest() {
     is("counter", "function");
     is("gpc", "true");
     is("native", "true");
-    is("changed", "false");
+    is("caught", "0");
     is("pixel", "1");
     // There is nothing that could stand in for this one.
     is("failed", "miner");
@@ -96,14 +93,12 @@ fn standard_removes_ads_and_keeps_the_rest() {
 }
 
 #[test]
-fn strict_removes_more_and_changes_drawings() {
+fn strict_removes_more() {
     let seen = seen(&["--strict"], PAGE);
     let is = |name: &str, value: &str| assert_eq!(seen[name], value, "{name} in {seen:?}");
     is("ad", "0");
     is("share", "0");
     is("text", "20");
     is("cores", "4");
-    is("changed", "true");
-    is("same", "true");
-    is("drawing", "true");
+    is("caught", "0");
 }

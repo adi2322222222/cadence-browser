@@ -25,6 +25,7 @@ hedgewren-gate = { path = "crates/gate" }
 hedgewren-lists = { path = "crates/lists" }
 hedgewren-reader = { path = "crates/reader" }
 hedgewren-sandbox = { path = "crates/sandbox" }
+hedgewren-typeface = { path = "crates/typeface" }
 hedgewren-updater = { path = "crates/updater" }
 hedgewren-vault = { path = "crates/vault" }
 dirs = "6"

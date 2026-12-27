@@ -155,7 +155,7 @@ Finish each exit test before starting the next phase. Sizes compare the phases w
 
 **Pass:** a forged request for another site's cookies is refused, the Phase 2 tracker test also passes through the cache, the speed targets below are met, and the review has no open serious findings. Without a paid review, don't say "audited".
 
-**After 1.0:** hiding more device details (processor count, canvas drawing), encrypted DNS, proxy support (fix WebSockets first), video in its own process, a separate graphics process, Linux and macOS.
+**After 1.0:** video in its own process, a separate graphics process, Linux and macOS.
 
 ## Speed: win on blocking, measure everything else
 

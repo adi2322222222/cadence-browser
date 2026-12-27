@@ -19,7 +19,7 @@ use servo_canvas_traits::canvas::{
     LineOptions, Path, ShadowOptions, TextRun,
 };
 use servo_config::pref;
-use vello_cpu::{RenderSettings, kurbo, peniko};
+use vello_cpu::{Level, RenderSettings, kurbo, peniko};
 use webrender_api::{ImageDescriptor, ImageDescriptorFlags};
 
 use crate::backend::{CanvasStoreSizesPerType, Convert, GenericDrawTarget};
@@ -160,14 +160,28 @@ fn worker_thread_count(size: &Size2D<u16>) -> u16 {
     }
 }
 
+/// Hedgewren patch 17: how the processor does the maths of a drawing.
+///
+/// Vello takes the newest instructions that a processor has. Those with AVX2 round a few numbers in
+/// another way, so the same drawing came out a little different, and a website could recognise a
+/// computer by that. Without them, the drawing is the same to the last bit on every processor, and
+/// takes as long.
+fn same_level_everywhere() -> Level {
+    let newest = Level::try_detect().unwrap_or(Level::baseline());
+    #[cfg(target_arch = "x86_64")]
+    let newest = newest.as_sse4_2().map_or(newest, Level::Sse4_2);
+    newest
+}
+
 impl GenericDrawTarget for VelloCPUDrawTarget {
     type SourceSurface = Arc<vello_cpu::Pixmap>;
 
     fn new(size: Size2D<u32>) -> Self {
         let size = size.cast();
         let settings = RenderSettings {
+            // Hedgewren patch 17
+            level: same_level_everywhere(),
             num_threads: worker_thread_count(&size),
-            ..Default::default()
         };
         let ctx = vello_cpu::RenderContext::new_with(size.width, size.height, settings);
         Self {

@@ -1,4 +1,5 @@
-//! Measures fonts the way Windows does, without using Windows.
+//! Measures fonts the way Windows does, without using Windows. It also knows which fonts every Windows
+//! has.
 //!
 //! Engine patch 7 needs this. Servo asks DirectWrite, the part of Windows that knows fonts. In the
 //! container of a page process, DirectWrite needs up to half a second for each new font, because it
@@ -7,9 +8,13 @@
 //!
 //! All lengths are in the units of the font.
 
+mod everywhere;
+
 use skrifa::GlyphId;
 use skrifa::font::Font;
 use skrifa::raw::model::glyph::GlyphSourceOrder;
+
+pub use everywhere::{is_added, is_everywhere};
 
 /// The numbers that are the same for the whole font.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
