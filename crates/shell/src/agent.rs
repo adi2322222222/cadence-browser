@@ -13,6 +13,7 @@ mod fetch;
 mod files;
 mod many;
 mod queue;
+mod script;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -619,6 +620,8 @@ impl Session {
             }
             Tool::DoSteps { steps } => self.do_steps(steps.0),
             Tool::CollectRows(wanted) => self.collect_here(&wanted),
+            Tool::RunScript(wanted) => self.run_script(wanted),
+            Tool::PageLog(wanted) => self.page_log(wanted),
             Tool::GoTo { place } => self.go_to(place),
             Tool::WaitFor { text, seconds } => {
                 let is_there = self.wait(text.as_deref(), seconds, MOST_WAITING)?;
@@ -1166,8 +1169,17 @@ impl Session {
     }
 
     fn wait_for<T: 'static>(&mut self, later: &Later<T>, most: Duration) -> Done<T> {
-        let end = Instant::now() + most;
-        while Instant::now() < end {
+        let mut end = Instant::now() + most;
+        let mut has_stopped = false;
+        loop {
+            if Instant::now() >= end {
+                if std::mem::replace(&mut has_stopped, true) {
+                    break;
+                }
+                // The script of an agent may keep the page busy, for example in a timer.
+                self.page(Page::stop_script)?;
+                end = Instant::now() + REST;
+            }
             match later.wait(TICK) {
                 Some(Ok(answer)) => {
                     self.known().is_stuck = false;
@@ -1364,6 +1376,10 @@ fn explain(address: &Url, why: Failure) -> String {
             "This website is known to cheat people or to spread harmful programs, so it stays closed."
         }
         Failure::Blocked => "This page is on the lists of ads and trackers, so it stays closed.",
+        Failure::Escape => {
+            "A page in which an agent ran a script can only go to websites that it already used. If \
+             you need this one, use open_page with its address."
+        }
     };
     format!("This address didn't open. {what}")
 }

@@ -10,7 +10,8 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::marker::PhantomData;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 
 use background_hang_monitor_api::{BackgroundHangMonitorControlMsg, HangAlert};
 use crossbeam_channel::Sender;
@@ -231,12 +232,17 @@ impl EventLoop {
         let (lifeline_sender, lifeline_receiver) =
             servo_base::generic_channel::channel().expect("Failed to create lifeline channel");
 
+        // Hedgewren patch 16
+        let (stop, stop_receiver) = servo_base::generic_channel::channel().expect("Stop chan");
+        gate.use_stop(stop);
+
         let process = crate::sandboxing::spawn_multiprocess(
             crate::UnprivilegedContent::ScriptEventLoop(NewScriptEventLoopProcessInfo {
                 initial_script_state,
                 constellation_to_bhm_receiver: backgrond_hand_monitor_receiver,
                 bhm_to_constellation_sender: constellation.background_hang_monitor_sender.clone(),
                 lifeline_sender,
+                stop: Mutex::new(Some(stop_receiver)),
                 opts: (*opts::get()).clone(),
                 // Hedgewren patch 9
                 prefs: Box::new(Preferences {
@@ -339,8 +345,30 @@ pub struct NewScriptEventLoopProcessInfo {
     pub constellation_to_bhm_receiver: GenericReceiver<BackgroundHangMonitorControlMsg>,
     pub bhm_to_constellation_sender: GenericSender<HangAlert>,
     pub lifeline_sender: GenericSender<()>,
+    /// Hedgewren patch 16: tells the process to end the script that is running.
+    pub stop: Mutex<Option<GenericReceiver<()>>>,
     pub opts: Opts,
     pub prefs: Box<Preferences>,
     /// The broken image icon data that is used to create an image to show in place of broken images.
     pub broken_image_icon_data: ResourceBytes,
+}
+
+impl NewScriptEventLoopProcessInfo {
+    /// Hedgewren patch 16: ends the script that is running whenever the browser says so. The thread of
+    /// the pages is busy with it then, so another one listens. It does that only once.
+    pub(crate) fn listen_for_stop(&self) {
+        let stop = self.stop.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let Some(stop) = stop else {
+            return;
+        };
+        let listen = move || {
+            while stop.recv().is_ok() {
+                mozjs::rust::stop_script();
+            }
+        };
+        thread::Builder::new()
+            .name("Stop".into())
+            .spawn(listen)
+            .expect("can start a thread");
+    }
 }

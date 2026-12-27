@@ -63,6 +63,7 @@ This is on the same page of the settings. A change counts within a moment, also 
 |---|---|
 | Let agents use Hedgewren | If you turn this off, no agent can start, and one that is at work has to stop. |
 | Read, click and type, or Only read | With "Only read", the tools that click, type, choose, press keys or say OK to a message box do nothing. |
+| Let them run scripts | It is on at first. In clean pages, a script just runs. In your tabs, you see it first and decide for each website. "Only read" runs none. |
 | Ask me before one starts | It is on at first. Without it, every program that you connected can start at any time. |
 | Let them open this computer and the home network | For a website that you are building, such as one at `localhost:3000`. It is off at first. |
 | Keep the files that agents get | Without it, they are deleted when the agent is done. It is off at first. If there are any, a button below opens their folder. |
@@ -75,7 +76,7 @@ These choices are in a small file of their own, `%LOCALAPPDATA%\Hedgewren\agent`
 |---|---|
 | open every website, and use it as you wherever you are signed in | see or use your other tabs |
 | read the page that is in front when it starts | see your bookmarks, history, settings or saved files |
-| click, type, and send forms in your name, unless you chose "Only read" | read the passwords in a page, or your clipboard |
+| click, type, and send forms in your name, unless you chose "Only read" | read the passwords in a page, unless you allow it a script there, or read your clipboard |
 | use the tabs that its own page opens | upload a file, or save one without you |
 | open up to eight clean pages, and sign in there if you give it a password | get from a clean page to anything that your tabs know |
 | | open your computer or home network, unless you allow it |
@@ -124,6 +125,19 @@ The card says how far it is, and so does the AI program if it can. After 45 seco
 
 It never presses a button that sends a form away, and with "Only read" it presses none. In a tab, it leaves the page where the list ended.
 
+### Scripts, and what a page loaded
+
+For what the other tools can't do, `run_script` runs JavaScript in the page and brings back its value: a text, or anything else as JSON. The script can wait for things with `await`, and it knows the references from `read_page`. If something is wrong, the agent reads what, and in which line. `page_log` shows what the page wrote to its console and which files it loaded, with kind, size, time and what Hedgewren blocked.
+
+A script can do whatever the website itself can do. So there are four limits, and [a test](../crates/shell/tests/run_script.rs) tries to get around each of them:
+
+- **You decide in your tabs.** The card shows the whole script and the name of the website. Nothing happens until you press **Allow**, and your answer counts for this website until the agent is done. Clean pages don't ask, because nothing there is yours.
+- **Nothing gets to a new website.** From the moment of the first script until the page closes, the page, its frames and the tabs it opened only reach websites that they already used. That holds for requests, pictures, forms, sockets, frames, other addresses and every way around that we could think of, also long after the script. The agent learns what was stopped. A click still leads anywhere, as you expect from a link.
+- **Every script ends.** After 10 seconds, or up to 30 if the agent asks for them, Hedgewren stops a script that keeps the page busy, even in the middle of an endless loop. The page goes on.
+- **A click doesn't count for a script.** It can't open tabs or use the clipboard with a click that came before.
+
+What the website itself can already reach, a script can reach too. A website that wants to harm you could name another website in its own page first. That is one more reason to look things up in clean pages.
+
 ### Files for agents
 
 What is too big for an answer goes into a file in `%LOCALAPPDATA%\Hedgewren\agent-files`. Hedgewren chooses the name, so neither the agent nor a website decides where something is saved. The files are deleted when the agent is done, unless you choose otherwise. In a CSV file, a text that a program such as Excel would run as a formula has an apostrophe in front.
@@ -143,6 +157,8 @@ An agent that knows several things to do sends them together with `do_steps`, up
 | `do_steps` | Does up to 20 things in one go: click, type, choose, press a key, scroll and wait |
 | `scroll`, `wait_for`, `go_to` | Scrolls, waits for a text, goes back, forward or loads again |
 | `take_screenshot` | Takes a picture of the page, at most 1280 by 800 pixels |
+| `run_script` | Runs JavaScript in the page and returns its value |
+| `page_log` | Shows the console of the page, and what it loaded |
 | `close_tab` | Closes its tab or a clean page |
 | `answer_message` | Answers a message box of the page |
 
@@ -155,7 +171,7 @@ An agent that knows several things to do sends them together with `do_steps`, up
 - **A website can't pretend to be Hedgewren.** Its text comes between two marks with a number that it can't guess. A message box can't write into the answers either: [a test](../crates/shell/tests/agent.rs) tries it.
 - **Your computer and home network stay closed**, unless you open them in the settings.
 - **The rules of the browser hold for it too:** the sandbox, the blocked trackers, HTTPS only, and no way around a wrong certificate.
-- **Passwords stay in the page.** The agent only learns whether a password field is filled in.
+- **Passwords stay in the page.** The agent only learns whether a password field is filled in. Only a script could read one, as the website itself can. So look at the script before you allow it, and don't allow one on a page where your password is filled in.
 
 ## What it can't prevent
 
@@ -184,6 +200,6 @@ An update of Hedgewren goes in when the window is closed, also while an AI progr
 
 The AI program starts `hedgewren --agent`. That is only a bridge ([`bridge.rs`](../crates/shell/src/bridge.rs)): it opens the door to the window and carries lines back and forth. Behind the door, [`agent.rs`](../crates/shell/src/agent.rs) does the work, [`guest.rs`](../crates/shell/src/guest.rs) knows which tab belongs to the agent, [`aside.rs`](../crates/shell/src/aside.rs) keeps the clean pages, and [`agent_card.rs`](../crates/shell/src/agent_card.rs) draws the card. `rights.rs` has your choices, and `programs.rs` knows the files of other programs.
 
-`crates/agent` knows the protocol, the tools and how a page becomes short text, and `crates/engine/src/reader.js` reads the page. For `read_pages`, [`many.rs`](../crates/shell/src/agent/many.rs) reads several pages side by side, `queue.rs` next to it decides which one is next, `fetch.rs` brings it, and `crates/reader` makes text, links and tables out of a file. It also finds the lists for `collect_rows`, and [`collect.rs`](../crates/shell/src/agent/collect.rs) goes from page to page. Clicks and keys take the same way as yours, so the rules about new tabs hold for them too.
+`crates/agent` knows the protocol, the tools and how a page becomes short text, and `crates/engine/src/reader.js` reads the page. For `read_pages`, [`many.rs`](../crates/shell/src/agent/many.rs) reads several pages side by side, `queue.rs` next to it decides which one is next, `fetch.rs` brings it, and `crates/reader` makes text, links and tables out of a file. It also finds the lists for `collect_rows`, and [`collect.rs`](../crates/shell/src/agent/collect.rs) goes from page to page. [`script.rs`](../crates/shell/src/agent/script.rs) runs scripts, `crates/engine/src/script.js` turns what they return into text, and `fence.rs` in `crates/gate` keeps them on the websites that the page already used. Clicks and keys take the same way as yours, so the rules about new tabs hold for them too.
 
 It speaks the protocol of 28 July 2026 and the four versions before it.

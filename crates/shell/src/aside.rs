@@ -189,6 +189,7 @@ impl Browser {
                     let page =
                         self.engine.open_clean(url.clone(), &surface, 1.0, opens_home, use_it);
                     page.show();
+                    page.keep_logs(true);
                     tab.page = Some(page);
                 }
             }

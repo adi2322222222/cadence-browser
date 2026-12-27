@@ -263,6 +263,10 @@ impl Tab {
             && let Some(page) = &self.page
         {
             page.close_home(false);
+            page.keep_logs(false);
+            if page.is_running_script() {
+                page.stop_script();
+            }
         }
     }
 

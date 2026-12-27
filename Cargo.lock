@@ -7264,6 +7264,7 @@ dependencies = [
  "ipc-channel",
  "keyboard-types",
  "log",
+ "mozjs",
  "parking_lot",
  "rand 0.10.5",
  "rustc-hash",
