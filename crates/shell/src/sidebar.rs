@@ -16,7 +16,7 @@ use crate::chrome::{
 };
 use crate::dots::{self, draw};
 use crate::icon::Icon;
-use crate::look::{self, CARD, CONTROL, LINE, faded, ground, ink, paper, picked, shade};
+use crate::look::{self, CARD, CONTROL, LINE, faded, ground, ink, paper, picked, resting, shade};
 use crate::memory::{Bookmark, Contents, Folder, Kept, Memory, Side, Space};
 use crate::mode::Mode;
 use crate::parts::{
@@ -757,7 +757,7 @@ fn space_dots(
         dot.widget_info(|| {
             WidgetInfo::selected(WidgetType::RadioButton, true, is_current, &space.name)
         });
-        let color = if is_current { ink() } else { faded().gamma_multiply(0.45) };
+        let color = if is_current { ink() } else { resting() };
         let radius = if dot.hovered() { 4.5 } else { 3.5 };
         ui.painter().circle_filled(place.center(), radius, color);
         focus_ring(ui, &dot, place);

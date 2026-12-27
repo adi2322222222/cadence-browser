@@ -100,7 +100,10 @@ fn browse(folder: &Path, address: &str, titles: &[String]) {
         }
     }
     // The page changes everything before it changes its title.
-    for (site, times) in std::mem::take(&mut *store.changes.lock().unwrap()) {
+    // In the head of the loop, the list would stay locked until its end. But whoever changes a cookie
+    // waits for the list, and `gather` waits for the cookies.
+    let changes = std::mem::take(&mut *store.changes.lock().unwrap());
+    for (site, times) in changes {
         println!("{site} changed something {times} times");
         fs::write(folder.join(&site), gather(&site).unwrap()).unwrap();
     }
