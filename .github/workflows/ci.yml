@@ -68,6 +68,11 @@ jobs:
           # A cold build takes a long time, so keep what finished even if a later step fails.
           cache-on-failure: true
       - name: Build
+        # The JavaScript engine arrives already built. GitHub says whether Servo's own build made that
+        # file. Without this, nobody checks it.
+        env:
+          MOZJS_ATTESTATION: strict
+          GH_TOKEN: ${{ github.token }}
         run: cargo build --release --locked --workspace --all-targets
       # For the test about devices at home that have a name on the internet.
       - name: Give this computer a name
