@@ -7,3 +7,6 @@ CXX_x86_64_pc_windows_msvc = "clang-cl.exe"
 
 [target.x86_64-pc-windows-msvc]
 linker = "lld-link.exe"
+# Control Flow Guard: a call through a changed address ends the program. C and C++ parts get it from
+# this too. clang doesn't list the places where `longjmp` may land, so those stay out.
+rustflags = ["-Ccontrol-flow-guard=yes", "-Clink-arg=/guard:nolongjmp"]

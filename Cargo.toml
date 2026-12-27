@@ -72,6 +72,35 @@ unsafe_code = "deny"
 [profile.release]
 debug = false
 
+# Numbers from pages and from the internet end up here. One that gets too big must stop the program
+# and not turn into a small one.
+[profile.release.package.hedgewren-blocker]
+overflow-checks = true
+
+[profile.release.package.hedgewren-core]
+overflow-checks = true
+
+[profile.release.package.hedgewren-gate]
+overflow-checks = true
+
+[profile.release.package.hedgewren-lists]
+overflow-checks = true
+
+[profile.release.package.hedgewren-reader]
+overflow-checks = true
+
+[profile.release.package.hedgewren-sandbox]
+overflow-checks = true
+
+[profile.release.package.hedgewren-updater]
+overflow-checks = true
+
+[profile.release.package.hedgewren-vault]
+overflow-checks = true
+
+[profile.release.package.ipc-channel]
+overflow-checks = true
+
 [profile.dev]
 debug = "line-tables-only"
 

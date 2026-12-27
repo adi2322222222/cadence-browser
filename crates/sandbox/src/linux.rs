@@ -12,3 +12,6 @@ pub fn enter_page_process(work: impl FnOnce() + Send + 'static) -> ! {
     }
     work_and_end(work)
 }
+
+/// Windows needs this. Linux is there for development.
+pub fn enter_browser() {}

@@ -7,7 +7,7 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 use std::{env, process, thread};
 
@@ -27,6 +27,7 @@ use windows_sys::Win32::System::JobObjects::{
     JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, SetInformationJobObject,
     TerminateJobObject,
 };
+use windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW;
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, ExitThread, GetCurrentProcess, GetCurrentThread,
@@ -35,8 +36,9 @@ use windows_sys::Win32::System::Threading::{
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, PROCESS_NAME_WIN32,
-    ProcessSystemCallDisablePolicy, QueryFullProcessImageNameW, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, SetProcessMitigationPolicy, UpdateProcThreadAttribute, WaitForSingleObject,
+    ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy, ProcessSystemCallDisablePolicy,
+    QueryFullProcessImageNameW, STARTF_USESTDHANDLES, STARTUPINFOEXW, SetProcessMitigationPolicy,
+    UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows_sys::Win32::System::WindowsProgramming::{
     PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT, PROCESS_CREATION_CHILD_PROCESS_RESTRICTED,
@@ -68,6 +70,27 @@ const MITIGATIONS: u64 = always_on(8) // FORCE_RELOCATE_IMAGES
 
 /// PROHIBIT_DYNAMIC_CODE
 const NO_NEW_MACHINE_CODE: u64 = always_on(36);
+
+/// More of them, for the second number that Windows takes. The names are those of the
+/// `PROCESS_CREATION_MITIGATION_POLICY2_*` constants.
+const MORE_MITIGATIONS: u64 = always_on(12) // MODULE_TAMPERING_PROTECTION
+    | always_on(16); // RESTRICT_INDIRECT_BRANCH_PREDICTION: other programs can't steer its guesses
+
+/// CET_USER_SHADOW_STACKS_STRICT_MODE: the processor keeps a second list of where each function has to
+/// return to. Attackers like to change the first one. The JIT can't work with this.
+const SHADOW_STACKS: u64 = 3 << 28;
+
+/// FSCTL_SYSTEM_CALL_DISABLE: a large part of the Windows kernel for file systems.
+const NO_FILE_SYSTEM_CALLS: u64 = always_on(56);
+
+/// What to ask for in the second number, the best one first. Windows refuses the whole number if it is
+/// too old for a part of it.
+const LEVELS: [u64; 4] = [
+    MORE_MITIGATIONS | SHADOW_STACKS | NO_FILE_SYSTEM_CALLS,
+    MORE_MITIGATIONS | SHADOW_STACKS,
+    MORE_MITIGATIONS,
+    0,
+];
 
 const fn always_on(position: u32) -> u64 {
     1 << position
@@ -102,7 +125,7 @@ impl PageProcess {
     pub fn start(arguments: &[&str], token: &str, code: MachineCode) -> io::Result<Self> {
         let (desk, counter) = cloakroom::open_desk()?;
         let job = make_job()?;
-        let (process, id) = start(arguments, code, &desk, &job, &Container::new()?)?;
+        let (process, id) = start_with_best_level(arguments, code, &desk, &job)?;
         counter.serve(process.try_clone()?, token)?;
         Ok(Self { process, id, job })
     }
@@ -200,6 +223,33 @@ fn give_up_windows() -> io::Result<()> {
     })
 }
 
+/// Closes the doors of the browser itself that it doesn't need. Has to run first.
+///
+/// Much less is possible here than for pages, because Windows and the graphics driver bring their own
+/// libraries into the browser.
+pub fn enter_browser() {
+    /// `DisableExtensionPoints`: other programs can't put old kinds of hooks into the browser.
+    const NO_HOOKS: u32 = 1;
+    /// `NoRemoteImages`, `NoLowMandatoryLabelImages` and `PreferSystem32Images`: no libraries from other
+    /// computers or from closed off programs, and the one from Windows if there are two.
+    const ONLY_GOOD_LIBRARIES: u32 = 0b111;
+    let policies = [
+        (ProcessExtensionPointDisablePolicy, NO_HOOKS),
+        (ProcessImageLoadPolicy, ONLY_GOOD_LIBRARIES),
+    ];
+    for (policy, flags) in policies {
+        // The browser also works without these, so an error is no reason to stop.
+        // SAFETY: the structures for both policies are one number, and the size is the one of `flags`.
+        unsafe {
+            SetProcessMitigationPolicy(policy, (&raw const flags).cast(), size_of_val(&flags))
+        };
+    }
+    // Someone who opens a file starts the browser in the folder of that file. A library that lies
+    // there must not get in.
+    // SAFETY: the string ends with a zero.
+    unsafe { SetDllDirectoryW([0].as_ptr()) };
+}
+
 fn check(ok: i32) -> io::Result<()> {
     if ok != 0 { Ok(()) } else { Err(Error::last_os_error()) }
 }
@@ -258,9 +308,32 @@ fn this_program() -> io::Result<PathBuf> {
     Ok(OsString::from_wide(&path[..length as usize]).into())
 }
 
+/// Starts the process with the first of `LEVELS` that this Windows knows.
+fn start_with_best_level(
+    arguments: &[&str],
+    code: MachineCode,
+    desk: &OwnedHandle,
+    job: &OwnedHandle,
+) -> io::Result<(OwnedHandle, u32)> {
+    static BEST: AtomicUsize = AtomicUsize::new(0);
+    let mut level = BEST.load(Ordering::Relaxed);
+    loop {
+        let more = LEVELS[level];
+        match start(arguments, code, more, desk, job, &Container::new()?) {
+            Ok(started) => {
+                BEST.store(level, Ordering::Relaxed);
+                return Ok(started);
+            }
+            Err(error) if level + 1 == LEVELS.len() => return Err(error),
+            Err(_) => level += 1,
+        }
+    }
+}
+
 fn start(
     arguments: &[&str],
     code: MachineCode,
+    more: u64,
     desk: &OwnedHandle,
     job: &OwnedHandle,
     container: &Container,
@@ -285,8 +358,8 @@ fn start(
     let children = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
     let job = raw(job);
     let mitigations = match code {
-        MachineCode::OnlyFromFiles => MITIGATIONS | NO_NEW_MACHINE_CODE,
-        MachineCode::New => MITIGATIONS,
+        MachineCode::OnlyFromFiles => [MITIGATIONS | NO_NEW_MACHINE_CODE, more],
+        MachineCode::New => [MITIGATIONS, more & !SHADOW_STACKS],
     };
 
     let mut attributes = Attributes::new(6)?;

@@ -77,6 +77,7 @@ fn main() -> ExitCode {
             hedgewren_engine::run_page_process(token);
         });
     }
+    hedgewren_sandbox::enter_browser();
 
     match run(std::env::args().skip(1).collect()) {
         Ok(code) => code,
