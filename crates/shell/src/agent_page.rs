@@ -3,6 +3,7 @@
 
 use egui::{Align, Layout, Ui, WidgetInfo, WidgetType, vec2};
 
+use crate::downloads::open_file;
 use crate::look;
 use crate::mode;
 use crate::parts::{check, option};
@@ -17,6 +18,8 @@ pub struct AgentPage {
     answer: Option<(&'static str, String)>,
     /// Why the last change of the rights isn't saved.
     problem: Option<String>,
+    /// Whether there are files of agents.
+    has_files: bool,
 }
 
 impl Default for AgentPage {
@@ -26,6 +29,7 @@ impl Default for AgentPage {
             programs: programs::find(),
             answer: None,
             problem: None,
+            has_files: mode::folder().join(mode::AGENT_FILES).exists(),
         }
     }
 }
@@ -103,6 +107,22 @@ impl AgentPage {
             "You need this only for websites that you build yourself. It also lets agents open \
              your router and other devices at home.",
         );
+        explained(
+            ui,
+            &mut self.rights.keeps_files,
+            "Keep the files that agents get",
+            "Long lists and other big results go into a file on this computer, where the agent can \
+             read them. They are deleted when it is done, unless you turn this on. Clean slate \
+             deletes them anyway.",
+        );
+        if self.has_files {
+            let what = "Each agent has a folder of its own in there.";
+            if offer(ui, "Files of agents", what, "Open folder")
+                && let Err(error) = open_file(&mode::folder().join(mode::AGENT_FILES))
+            {
+                self.problem = Some(format!("The folder didn't open. {error}"));
+            }
+        }
         if self.rights != before {
             let result = self.rights.write(&mode::folder());
             self.problem = result.err().map(|error| {

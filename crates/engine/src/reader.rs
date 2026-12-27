@@ -137,6 +137,12 @@ impl Page {
         }
     }
 
+    /// Presses a button that is in the [file](Self::file) with this number, by a script. So the page
+    /// doesn't have to be in sight.
+    pub fn press_button(&self, number: u32) -> Later<Reply> {
+        self.ask(format!("press({number})"), reply)
+    }
+
     pub fn scroll_to(&self, element: u32) -> Later<Reply> {
         self.ask(format!("scrollTo({element})"), reply)
     }

@@ -156,8 +156,209 @@ fn nasty_files_take_no_time() {
         let page = page(&file);
         let read = start.elapsed();
         let _ = (page.text(), page.links(), page.tables(), page.needs_engine(), page.title());
+        let lists = page.lists();
+        let _ = (lists.iter().map(List::rows).collect::<Vec<_>>(), page.next_page());
         let all = start.elapsed();
         println!("{name}: {read:?} {all:?}");
         assert!(all.as_secs_f32() < 6.0, "{name} takes {all:?}");
+    }
+}
+
+/// The best list of a page, as text.
+fn rows(file: &str) -> String {
+    let lists = page(file).lists();
+    lists.first().map(|list| shown(&list.rows())).unwrap_or_default()
+}
+
+fn shown(rows: &Rows) -> String {
+    let lines = std::iter::once(&rows.columns).chain(&rows.rows);
+    lines.map(|line| line.join(" | ") + "\n").collect()
+}
+
+const MENU: &str = "<header><nav><ul><li><a href=/>Start</a><li><a href=/shop>Shop</a>\
+                    <li><a href=/help>Help and contact</a></ul></nav></header>";
+
+#[test]
+fn a_shop_with_a_grid_becomes_rows() {
+    // Three to a row, some with an old price, and one place in between is an ad.
+    let card = |number: usize| {
+        let old = if number == 2 { "<del>$9.00</del>" } else { "" };
+        format!(
+            "<div class=col><div class='product-card card-{number}'><a href='/owl/{number}'>\
+             <img src=/{number}.jpg alt='Owl {number}'></a><h3 class=product-card__title>\
+             <a href='/owl/{number}'>Owl {number}</a></h3><span class=product-card__price>{old}\
+             ${number}.50</span><p class='stars rating-{number}' title='{number} of 5 stars'></p>\
+             <button>Add to cart</button><a class=more href='/cart?add={number}'>Buy now</a></div></div>"
+        )
+    };
+    let ad = "<div class=col><aside>Read our letter</aside></div>";
+    let row = |from: usize| {
+        let cards = (from..from + 3).filter(|number| *number < 8).map(card);
+        format!("<div class=row>{}</div>", cards.collect::<String>())
+    };
+    let file = format!(
+        "{MENU}<h1>Shop</h1><h2>All owls</h2><div class=grid>{}{}<div class=row>{ad}</div>{}</div>\
+         <footer><a href=/a>About us</a><a href=/b>Imprint</a><a href=/c>Privacy</a></footer>",
+        row(1),
+        row(4),
+        row(7)
+    );
+    let lists = page(&file).lists();
+    assert_eq!((lists.len(), lists[0].name.as_str(), lists[0].len()), (1, "All owls", 7));
+    assert!(!lists[0].is_menu && lists[0].has("owl 7") && !lists[0].has("owl 8"));
+    let rows = lists[0].rows();
+    assert_eq!(rows.columns, ["title", "price", "stars", "link", "picture"]);
+    let picture = "https://birds.example/1.jpg";
+    assert_eq!(
+        rows.rows[0],
+        ["Owl 1", "$1.50", "1 of 5 stars", "https://birds.example/owl/1", picture]
+    );
+    assert_eq!(rows.rows[1][1], "$9.00 $2.50");
+    assert_eq!(rows.rows[6][0], "Owl 7");
+    assert_eq!(rows.always, ["Buy now"]);
+}
+
+#[test]
+fn records_without_a_box_of_their_own_become_rows() {
+    let titles: String = (1..=5)
+        .map(|number| format!("<h3>Owl {number}</h3><p>It weighs {number}0 grams.<p>{number} lei"))
+        .collect();
+    let expected = "title | text | price\nOwl 1 | It weighs 10 grams. | 1 lei\n";
+    let file = format!("{MENU}<main><h2>Owls</h2>{titles}<hr><p>All prices with tax.</main>");
+    let text = rows(&file);
+    assert!(text.starts_with(expected), "{text}");
+    assert!(text.ends_with("Owl 5 | It weighs 50 grams. | 5 lei\n"), "{text}");
+    // Three rows of a table for each of them, and another table around it all.
+    let threes: String = (1..=4)
+        .map(|number| {
+            format!(
+                "<tr class=athing><td>{number}.<td><a href=/{number}>News about owl {number}</a>\
+                 <tr><td colspan=1><td class=subtext><span class=score>{number}0 points</span> by \
+                 <a href=/u/{number}>ann{number}</a><tr class=spacer>"
+            )
+        })
+        .collect();
+    let file = format!(
+        "<table><tr><td>{MENU}<tr><td><table>{threes}<tr class=more><td><td>\
+                        <a href='/news?p=2' rel=next>More</a></table></table>"
+    );
+    let text = rows(&file);
+    let first = "1. | News about owl 1 | 10 points | ann1 | https://birds.example/1 | \
+                 https://birds.example/u/1\n";
+    assert!(text.lines().nth(1).is_some_and(|line| format!("{line}\n") == first), "{text}");
+    assert_eq!(text.lines().count(), 5, "{text}");
+    let next = page(&file).next_page().map(String::from);
+    assert_eq!(next.as_deref(), Some("https://birds.example/news?p=2"));
+}
+
+#[test]
+fn labels_name_their_columns() {
+    let of = |number: usize| {
+        // The second one has no colour, and "Weight" stands behind its value.
+        let colour = if number == 2 { "" } else { "<dt>Colour:<dd>brown" };
+        format!(
+            "<li><b>Owl {number}</b><dl>{colour}<dt>Food<dd>mice {number}</dl><p>Size: {number} cm</p>\
+             <div class=w><span>{number}00 g</span><small>Weight</small></div>\
+             <p>by <a href=/ann>Ann {number}</a> on <time>{number} May</time></p>\
+             <ul>{}</ul></li>",
+            "<li><a href=/tag>tag</a>".repeat(number)
+        )
+    };
+    let file = format!("<main><ul>{}</ul></main>", (1..=4).map(of).collect::<String>());
+    let lists = page(&file).lists();
+    let rows = lists[0].rows();
+    let expected = ["title", "Colour", "Food", "Size", "Weight", "text", "date"];
+    assert_eq!(rows.columns, expected);
+    assert_eq!(rows.rows[1], ["Owl 2", "", "mice 2", "2 cm", "200 g", "Ann 2", "2 May"]);
+}
+
+#[test]
+fn tables_and_pages_go_together() {
+    let table = |from: usize, next: &str| {
+        let rows: String = (from..from + 3)
+            .map(|row| format!("<tr><td><a href=/{row}>Owl {row}</a><td>{row} g"))
+            .collect();
+        format!("<table><caption>Owls</caption><tr><th>Name<th>Weight{rows}</table>{next}")
+    };
+    let mut lists = page(&table(1, "")).lists();
+    assert_eq!(
+        shown(&lists[0].rows()).lines().nth(1),
+        Some("Owl 1 | 1 g | https://birds.example/1")
+    );
+    let other = page(&table(3, "")).rest_of(&lists[0]).unwrap();
+    // The third one is in both of them.
+    assert_eq!(lists[0].add(other), 2);
+    assert_eq!(lists[0].rows().rows.len(), 5);
+    for (next, leads) in [
+        ("<a href='?page=2'>Next ›</a>", "?page=2"),
+        ("<a href='?page=2' aria-label='Next page'><svg></svg></a>", "?page=2"),
+        ("<a href=/p/2>Weiter</a>", "/p/2"),
+        ("<a href='?p=9'>»</a><a href='?p=2'>Nächste Seite</a>", "?p=2"),
+        ("<a href='?p=1' class=active>1</a><a href='?p=2'>2</a><a href='?p=3'>3</a>", "?p=2"),
+        ("<a href='?p=1'>1</a><b>2</b><a href='?p=3'>3</a><a href='?p=4'>4</a>", "?p=3"),
+        ("<link rel=next href='/list?after=7'>", "/list?after=7"),
+        ("<a class=disabled href='?page=2'>Next</a>", ""),
+        ("<a href='#more'>Next</a>", ""),
+        ("<a href='https://sea.example/'>Next</a>", ""),
+        ("<a href='/2024'>2024</a><a href='/2025'>2025</a>", ""),
+    ] {
+        let next = page(&table(1, next)).next_page().map(String::from);
+        let base = Url::parse("https://birds.example/owls/").unwrap();
+        let expected = (!leads.is_empty()).then(|| base.join(leads).unwrap().into());
+        assert_eq!(next, expected, "{leads}");
+    }
+}
+
+#[test]
+fn buttons_load_more() {
+    let numbers = |file: &str| page(file).buttons_for_more();
+    let file = "<button data-button=0>Show more</button><p>Owls<button data-button=1>Next</button>\
+                <button data-button=2>Load 24 more owls (120)</button><a data-button=3>Mehr</a>\
+                <button data-button=4>Show more</button><button data-button=5>Add to cart</button>\
+                <div role=button data-button=6 aria-label='もっと見る'>+</div>\
+                <button data-button=7 disabled>Load more</button>\
+                <a href=/more data-button=8>Load more</a><button>More about this owl</button>";
+    assert_eq!(numbers(file), [2, 4, 0, 6, 3, 1].map(Some));
+    assert_eq!(numbers("<input type=submit value='Load more'>"), [None]);
+    // A link does that too, if it leads to more of the same page.
+    let next = |file: &str| page(file).next_page().map(String::from);
+    let address = "https://birds.example/owls/?page=2";
+    assert_eq!(next("<a href='?page=2'>Show more</a>").as_deref(), Some(address));
+    assert_eq!(next("<a href=/terms>Show more</a>"), None);
+}
+
+#[test]
+fn the_last_page_can_have_one_record() {
+    // With a box for each, and without.
+    let boxes = |from: usize, count: usize| {
+        let card = |number| {
+            format!(
+                "<li class=card><a href=/{number}>Owl {number}</a><b class=price>{number} g</b>"
+            )
+        };
+        let cards: String = (from..from + count).map(card).collect();
+        let others = "<li class=card><a href=/x>Hawk</a><b class=price>9 g</b>".repeat(4);
+        format!(
+            "<body class='page-{from}'><main><ul class=shop>{cards}</ul></main>\
+                 <aside><ul class=others>{others}</ul></aside>"
+        )
+    };
+    let plain = |from: usize, count: usize| {
+        let owl = |number| format!("<h3>Owl {number}</h3><p>It weighs {number} g</p><p>Awake</p>");
+        let owls: String = (from..from + count).map(owl).collect();
+        format!("<main><h1>Owls</h1>{owls}<div class=pages>Page 2</div><p>All about owls</main>")
+    };
+    for file in [&boxes as &dyn Fn(usize, usize) -> String, &plain] {
+        let mut list = page(&file(1, 4)).lists().remove(0);
+        assert_eq!(list.len(), 4);
+        for (from, count) in [(5, 1), (6, 2), (8, 5)] {
+            let rest = page(&file(from, count)).rest_of(&list).unwrap();
+            assert_eq!(list.add(rest), count, "{from}");
+        }
+        let rows = list.rows();
+        let names: Vec<_> = rows.rows.iter().map(|row| row[0].clone()).collect();
+        assert_eq!(names, (1..=12).map(|number| format!("Owl {number}")).collect::<Vec<_>>());
+        assert!(rows.rows.iter().all(|row| row[1].ends_with(" g")), "{rows:?}");
+        assert!(page("<p>There are no more owls.").rest_of(&list).is_none());
     }
 }

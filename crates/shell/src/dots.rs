@@ -103,6 +103,7 @@ pub const WREN: Icon = &[
 ];
 
 /// What a bird sings.
+pub const ROWS: Icon = &["##.#####", "........", "##.#####", "........", "##.#####"];
 pub const NOTE: Icon = &["..##..", "..#.#.", "..#..#", "..#...", "###...", "###..."];
 
 /// The size of a dot in pixels. All dots have the same size on every screen.
@@ -376,6 +377,7 @@ mod tests {
             WREN,
             NOTE,
             MOON,
+            ROWS,
         ] {
             assert!(icon.iter().all(|row| row.len() == icon[0].len()), "{icon:?}");
         }

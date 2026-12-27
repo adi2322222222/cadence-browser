@@ -23,8 +23,9 @@
     // The numbers of the elements stay with the page for as long as it exists.
     const KEY = Symbol.for('hedgewren');
     if (!window[KEY]) Object.defineProperty(window, KEY,
-        { value: { elements: new Map(), numbers: new WeakMap(), wanted: '', last: '' } });
-    const { elements, numbers } = window[KEY];
+        { value: { elements: new Map(), numbers: new WeakMap(), wanted: '', last: '',
+            buttons: [], places: new WeakMap() } });
+    const { elements, numbers, buttons, places } = window[KEY];
 
     const plain = text => (text ?? '').slice(0, 20 * MOST_VALUE).replace(/\s+/g, ' ').trim();
     const short = (text, most) => text.length > most ? `${text.slice(0, most)}...` : text;
@@ -372,12 +373,13 @@
     // The page as it is now, in the form of a file. `crates/reader` reads it as it reads the files of
     // pages that never open. What nobody can see isn't in there.
     const file = () => {
-        const MOST_FILE = 3000000, MOST_VALUE = 2000;
+        const MOST_FILE = 3000000, MOST_VALUE = 2000, MOST_BUTTONS = 10000;
         const SILENT = ['audio', 'canvas', 'embed', 'head', 'math', 'noscript', 'object', 'script',
             'style', 'svg', 'template', 'video'];
         const EMPTY = ['br', 'hr', 'img', 'input', 'wbr'];
-        const KEPT = ['alt', 'aria-label', 'class', 'colspan', 'content', 'datetime', 'href', 'id',
-            'itemprop', 'itemscope', 'itemtype', 'rel', 'role', 'rowspan', 'src', 'title'];
+        const KEPT = ['alt', 'aria-current', 'aria-disabled', 'aria-label', 'class', 'colspan',
+            'content', 'data-src', 'datetime', 'disabled', 'href', 'id', 'itemprop', 'itemscope',
+            'itemtype', 'rel', 'role', 'rowspan', 'src', 'srcset', 'title'];
         // Elements that stand in a line with others, unless their style says something else.
         const INLINE = /-|^(a|abbr|b|button|cite|code|data|em|i|label|mark|q|s|small|span|strong|time|u)$/;
         let text = '';
@@ -414,6 +416,17 @@
                 const value = node.getAttribute(key);
                 if (value !== null) text += ` ${key}="${escaped(value.slice(0, MOST_VALUE))}"`;
             }
+            // What `press` can press. A page can make a button out of anything.
+            const isInput = localName === 'input' && BUTTONS.includes(node.type);
+            if (isInput) text += ` type="${node.type}" value="${escaped(short(node.value, MOST_NAME))}"`;
+            const isPlace = localName === 'a'
+                && !/^\s*(#|javascript:|$)/i.test(node.getAttribute('href') ?? '');
+            if (isInput || localName === 'button' || localName === 'a' && !isPlace
+                || node.getAttribute('role') === 'button') {
+                if (!places.has(node) && buttons.length < MOST_BUTTONS)
+                    places.set(node, buttons.push(new WeakRef(node)) - 1);
+                if (places.has(node)) text += ` data-button="${places.get(node)}"`;
+            }
             text += '>';
             if (EMPTY.includes(localName)) return;
             isFolded ||= localName === 'details' && !node.open;
@@ -422,6 +435,8 @@
                 look(child, opacity, isFolded);
             text += `</${name}>`;
         };
+        const next = document.head?.querySelector('link[rel~=next][href]');
+        if (next) text += `<link rel="next" href="${escaped(next.getAttribute('href'))}">`;
         if (document.body) look(document.body, 1, false);
         return [`<base href="${escaped(document.baseURI)}"><title>${escaped(document.title)}</title>`
             + text];
@@ -500,6 +515,20 @@
         for (let node = covered; node; node = node.parentElement)
             if (numbers.has(node)) return ['covered', `[e${numbers.get(node)} ${kindOf(node)}]`];
         return ['covered', `"${short(plain(textIn(covered)), 100)}"`];
+    };
+
+    // Presses a button that `file` found. This is not a click of a person, so the page can't open
+    // windows with it.
+    const press = number => {
+        const element = buttons[number]?.deref();
+        if (!element?.isConnected) return ['gone'];
+        if (isDisabled(element)) return ['disabled'];
+        // Whatever sends data away is no button that only shows more.
+        const { form, type } = element;
+        if (form && ['image', 'submit'].includes(type) && form.method !== 'get') return ['refused'];
+        element.scrollIntoView({ block: 'center', behavior: 'instant' });
+        element.click();
+        return ['ok'];
     };
 
     const scrollTo = number => {
@@ -607,5 +636,5 @@
         return ['ok', part.scrollTop, Math.max(part.scrollHeight - height, 0)];
     };
 
-    return { choose, file, locate, prepare, read, scroll, scrollTo, valueOf };
+    return { choose, file, locate, prepare, press, read, scroll, scrollTo, valueOf };
 })()
