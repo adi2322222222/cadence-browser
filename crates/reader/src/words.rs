@@ -89,11 +89,13 @@ pub fn line(tree: &Tree, id: Id, most: usize) -> String {
             Step::In(id) => match tree.what(id) {
                 What::Text(words) => text.extend(words.chars().take(4 * most)),
                 What::Element(element) if !shows(element) => walk.leave_out(id),
-                What::Element(element) if !is_inline(element) => text.push(' '),
+                What::Element(element) if !is_inline(element) || is_edit(element) => {
+                    text.push(' ');
+                }
                 _ => {}
             },
             Step::Out(id) => {
-                if tree.element(id).is_some_and(|element| !is_inline(element)) {
+                if tree.element(id).is_some_and(|it| !is_inline(it) || is_edit(it)) {
                     text.push(' ');
                 }
             }
@@ -173,6 +175,11 @@ fn is_in_article(tree: &Tree, id: Id) -> bool {
     let around = std::iter::successors(tree.parent(id), |id| tree.parent(*id));
     let names = around.take(MOST_AROUND).filter_map(|id| tree.element(id));
     names.into_iter().any(|element| matches!(element.name(), "article" | "main" | "section"))
+}
+
+/// Whether this is what someone took out or put in, such as an old price before the new one.
+fn is_edit(element: &Element) -> bool {
+    matches!(element.name(), "del" | "ins" | "s")
 }
 
 fn is_inline(element: &Element) -> bool {
@@ -257,6 +264,8 @@ impl Writer {
         }
         if !is_inline(element) {
             self.end();
+        } else if is_edit(element) {
+            self.say(" ");
         }
         if let Some(level) = level(element) {
             self.start = format!("{} ", "#".repeat(level));
@@ -283,6 +292,9 @@ impl Writer {
                 self.plain = self.plain.saturating_sub(1);
             }
             _ => {}
+        }
+        if is_edit(element) {
+            self.say(" ");
         }
         if !is_inline(element) {
             self.end();

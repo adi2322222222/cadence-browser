@@ -532,6 +532,35 @@ fn an_agent_gets_an_answer_once_the_page_is_quiet() {
     assert!(found.text.contains("found owl"), "{}", found.text);
 }
 
+/// A new tab has an empty page before it goes to its address. That one is loaded at once, so an agent
+/// could take it for the page that it waits for.
+#[test]
+fn an_agent_waits_for_the_page_of_a_new_tab() {
+    let start = "<button onclick='const tab = window.open(); fetch(`/slow`).then(() => {
+            tab.location = `/owls`; })'>Slowly</button>
+        <button onclick='window.open().document.body.textContent = `written by the page`'>Written</button>";
+    let site = Site::answering(move |request| match path(request) {
+        "/slow" => {
+            thread::sleep(Duration::from_millis(400));
+            page("")
+        }
+        "/owls" => page("a page about owls"),
+        _ => page(start),
+    });
+    let mut agent = agent!(&json!({}), None);
+    for clean in [false, true] {
+        let start = agent.call("open_page", json!({ "address": site.address(), "clean": clean }));
+        for (name, wanted) in [("Slowly", "a page about owls"), ("Written", "written by the page")]
+        {
+            let click = json!({ "ref": start.reference(name), "tab": start.tab() });
+            let opened = agent.call("click", click);
+            assert!(opened.text.contains(wanted), "{}", opened.text);
+            assert_ne!(opened.tab(), start.tab());
+            agent.call("close_tab", json!({ "tab": opened.tab() }));
+        }
+    }
+}
+
 /// Servo waits for ever until a closed page is done, so its process went on for as long as the
 /// browser was open, with a processor for itself.
 #[test]

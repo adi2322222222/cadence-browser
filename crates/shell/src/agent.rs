@@ -8,6 +8,9 @@
 //! Every clean page has a thread of its own, so an agent can do something in several at once. Pages
 //! that it only reads are in `many.rs`.
 
+mod collect;
+mod fetch;
+mod files;
 mod many;
 mod queue;
 
@@ -31,6 +34,8 @@ use hedgewren_engine::{Failure, Later, NoAnswer, Page, leads_home};
 use hedgewren_sandbox::Connection;
 use serde_json::Value;
 
+use self::collect::Collected;
+use self::files::Files;
 use self::many::Memory;
 use crate::aside::MOST_PAGES;
 use crate::guest::{Entry, Gone, Handle, Look, NoPage, Opening, Seat, State};
@@ -102,12 +107,15 @@ pub fn serve(number: u64, connection: Connection, window: Handle) {
         let line = line.clone();
         move || line.listen(&mut input, |call| drop(sender.send(call)))
     });
+    let settings = mode::folder();
     let agent = Agent {
         number,
         program,
         window,
         line,
-        settings: mode::folder(),
+        files: Mutex::new(Files::new(&settings)),
+        collected: Mutex::default(),
+        settings,
         next: AtomicU32::new(1),
         has_worked: AtomicBool::new(false),
         desks: Mutex::default(),
@@ -134,6 +142,9 @@ struct Agent {
     desks: Mutex<Desks>,
     /// What it read lately, without the tabs and clean pages.
     memory: Mutex<Memory>,
+    /// The rows that it collected last.
+    collected: Mutex<Option<Collected>>,
+    files: Mutex<Files>,
 }
 
 /// The threads for clean pages.
@@ -174,7 +185,7 @@ impl Agent {
         let desk = match &call.order {
             Ok(Order { tab: Some(tab), .. }) => desks.pages.get(tab).copied(),
             Ok(Order { tab: None, tool }) => {
-                let reads = matches!(tool, Tool::ReadPages(_));
+                let reads = tool.reads_aside();
                 let known = desks.reading.filter(|desk| reads && desks.calls.contains_key(desk));
                 if !reads && !matches!(tool, Tool::OpenPage { clean: true, .. }) {
                     None
@@ -314,6 +325,8 @@ struct Session {
     looked: Instant,
     /// How long a page may take to load. After that, the agent gets what is there.
     opening: Duration,
+    /// Whether it only reads, so that nobody draws its pages and nothing has to stand still.
+    only_reads: bool,
 }
 
 /// What an agent knows about a tab.
@@ -369,6 +382,7 @@ impl Session {
             rights: Rights::default(),
             looked: Instant::now(),
             opening: LOADING,
+            only_reads: false,
         }
     }
 
@@ -545,8 +559,12 @@ impl Session {
         if let Tool::OpenPage { address, .. } = tool {
             return self.open(&address);
         }
-        if let Tool::ReadPages(wanted) = tool {
-            return self.read_pages(wanted);
+        match tool {
+            Tool::ReadPages(wanted) => return self.read_pages(wanted),
+            Tool::CollectRows(ref wanted) if wanted.address.is_some() => {
+                return self.collect_aside(wanted);
+            }
+            _ => {}
         }
         if let Tool::ReadOpenPage {} = tool {
             return self.read_open_page();
@@ -600,6 +618,7 @@ impl Session {
                 self.changes()
             }
             Tool::DoSteps { steps } => self.do_steps(steps.0),
+            Tool::CollectRows(wanted) => self.collect_here(&wanted),
             Tool::GoTo { place } => self.go_to(place),
             Tool::WaitFor { text, seconds } => {
                 let is_there = self.wait(text.as_deref(), seconds, MOST_WAITING)?;
@@ -757,7 +776,7 @@ impl Session {
         if let Tool::DoSteps { steps } = tool {
             return steps.0.first().map_or(Ok(String::new()), |first| self.step(&first.tool));
         }
-        if let Tool::ReadPages(_) = tool {
+        if matches!(tool, Tool::ReadPages(_) | Tool::CollectRows(_)) {
             return Ok(tool.doing(None));
         }
         if let Tool::OpenPage { address, .. } = tool {
@@ -791,6 +810,12 @@ impl Session {
         if !self.rights.home && leads_home(&url) {
             return Err(AT_HOME.into());
         }
+        self.visit(&url)?;
+        self.whole_page()
+    }
+
+    /// Opens an address and waits until the page is there.
+    fn visit(&mut self, url: &Url) -> Done<()> {
         let is_stuck = std::mem::take(&mut self.known().is_stuck);
         let end = Instant::now() + PATIENCE;
         loop {
@@ -816,8 +841,7 @@ impl Session {
             thread::sleep(TICK * 6);
         }
         self.acts(REACTING);
-        self.settle(QUIET)?;
-        self.whole_page()
+        self.settle(QUIET)
     }
 
     fn read_open_page(&mut self) -> Done {
@@ -1130,7 +1154,7 @@ impl Session {
                 return Ok(());
             }
             answers.retain(|since| *since > active);
-            let moves = loaded < MOVING && state.draws(quiet.min(STILL));
+            let moves = !self.only_reads && loaded < MOVING && state.draws(quiet.min(STILL));
             if answers.len() < 2 {
                 if call.is_none() {
                     call = Some((self.page(Page::call)?, Instant::now()));
@@ -1245,9 +1269,9 @@ impl Session {
             inside.push(format!("Address: {place}"));
             known.place = place;
         }
-        let title: String = title.chars().take(MOST_TITLE).collect();
+        let title = shorten(&title);
         if failure.is_none() && text.is_some() && known.title != title {
-            inside.push(format!("Title: {}", clean(&title)));
+            inside.push(format!("Title: {title}"));
             known.title = title;
         }
         let failed = failure.is_some() || has_crashed;
@@ -1309,6 +1333,11 @@ const FILE_ASIDE: &str = "The website sent a file, but clean pages save none. If
 /// A text of a website without hidden letters, and not endless.
 fn clean(text: &str) -> String {
     Outline::new(text).portion(1).0
+}
+
+/// A title, but not a whole book.
+fn shorten(title: &str) -> String {
+    clean(&title.chars().take(MOST_TITLE).collect::<String>())
 }
 
 /// An address, but not a whole picture or page inside one.

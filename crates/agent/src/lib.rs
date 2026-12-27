@@ -11,6 +11,6 @@ mod tools;
 pub use protocol::{Answer, Call, Incoming, answer, program, progress, read, token};
 pub use text::{Outline, page_block};
 pub use tools::{
-    Action, Addresses, Direction, Kind, Move, Order, ReadPages, Reference, Scroll, Step, TabId,
-    Tool,
+    Action, Addresses, CollectRows, Count, Direction, Format, Kind, Move, Order, ReadPages,
+    Reference, Scroll, Step, TabId, Tool, Which,
 };

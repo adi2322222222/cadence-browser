@@ -79,6 +79,15 @@ impl<T> Queue<T> {
         Self { state: Mutex::new(state), changed: Condvar::new(), end, most_open }
     }
 
+    /// Adds a page that nobody knew before.
+    pub fn add(&self, url: Url) {
+        let mut state = self.lock();
+        let index = state.results.len();
+        state.results.push(None);
+        state.waiting.push(Job { index, url, asks_robots: false, is_second: false });
+        self.changed.notify_all();
+    }
+
     /// The next page to read. This waits until a website is ready for it, and returns nothing if there
     /// are no more pages or no more time.
     pub fn next(&self) -> Option<Job> {
