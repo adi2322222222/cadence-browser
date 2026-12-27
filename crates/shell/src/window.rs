@@ -1390,9 +1390,8 @@ impl Browser {
 
         // Paint the active page on its offscreen context before activating the window context,
         // avoiding an extra EGL/OpenGL context switch during steady-state layout frames.
-        if let Some(page) = self.page() {
-            page.paint();
-        }
+        // The window has to know that this picture is new, or it would keep showing the old one.
+        self.chrome.is_page_new |= self.page().is_some_and(Page::paint);
         self.surface.activate();
         let mut actions = Vec::new();
         let sources = Sources {

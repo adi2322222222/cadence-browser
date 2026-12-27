@@ -43,7 +43,7 @@ fn this_windows_has_what_every_windows_has() {
     }
 }
 
-/// The fonts that engine patch 17 names for these scripts. The ones that Servo names are not on every
+/// The fonts that engine patch 19 names for these scripts. The ones that Servo names are not on every
 /// Windows.
 #[test]
 fn rare_scripts_have_a_font() {

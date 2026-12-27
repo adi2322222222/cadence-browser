@@ -1,6 +1,7 @@
 //! Stands between a page process and the network and storage.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
@@ -24,7 +25,7 @@ use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
 
 use crate::home::is_at_home;
-use crate::{clean, early, kept, site};
+use crate::{clean, early, fence, kept, site};
 
 /// Servo's limit for how often an address may lead to another one.
 const MOST_REDIRECTS: u32 = 20;
@@ -67,7 +68,11 @@ impl Tab {
 /// All pages in a process belong to the same site. So whatever the process says about itself, it
 /// gets only what belongs to that site.
 #[derive(Clone)]
-pub struct Gate(Arc<Mutex<Pages>>);
+pub struct Gate {
+    /// The number of the page process. No other one ever has it.
+    pub(crate) number: u64,
+    pages: Arc<Mutex<Pages>>,
+}
 
 /// The pages in one page process.
 struct Pages {
@@ -86,6 +91,8 @@ struct Pages {
     /// be copied.
     opened: HashMap<WebViewId, WebViewId>,
     loading: HashMap<PipelineId, Loading>,
+    /// Ends the script that is running in the process.
+    stop: Option<GenericSender<()>>,
     /// Runs when a page that is loading turns out to belong to another site.
     on_move: Arc<dyn Fn(Move) + Send + Sync>,
 }
@@ -150,9 +157,10 @@ impl Gate {
         clean: Option<u64>,
         on_move: impl Fn(Move) + Send + Sync + 'static,
     ) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let own = site(&address.origin());
         let nameless = Host::Domain(Uuid::new_v4().simple().to_string());
-        Self(Arc::new(Mutex::new(Pages {
+        let pages = Pages {
             tab: tab.unwrap_or_else(|| Tab::new(own.clone().unwrap_or_else(|| nameless.clone()))),
             own,
             nameless,
@@ -160,8 +168,11 @@ impl Gate {
             tab_names: HashSet::new(),
             opened: HashMap::new(),
             loading: HashMap::new(),
+            stop: None,
             on_move: Arc::new(on_move),
-        })))
+        };
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        Self { number, pages: Arc::new(Mutex::new(pages)) }
     }
 
     /// Announces that a page in this process belongs to a tab. The browser shows what comes of
@@ -197,7 +208,7 @@ impl Gate {
     /// Whether this process may draw a page. The browser may not have heard of a new page yet,
     /// so this refuses only pages that run in another process.
     pub fn may_draw(&self, page: PipelineId) -> bool {
-        lock(&PAGES).get(&page).is_none_or(|owner| Arc::ptr_eq(&owner.0, &self.0))
+        lock(&PAGES).get(&page).is_none_or(|owner| owner.number == self.number)
     }
 
     /// Announces a page that will load in this process. The process may ask only for pages that
@@ -310,7 +321,7 @@ impl Gate {
                     },
                 }
             }
-            let mine = |_: &PipelineId, other: &mut Gate| !Arc::ptr_eq(&other.0, &gate.0);
+            let mine = |_: &PipelineId, other: &mut Gate| other.number != gate.number;
             lock(&LOADING).retain(mine);
             lock(&PAGES).retain(mine);
         };
@@ -327,13 +338,12 @@ impl Gate {
             Fetch(request, channels) => {
                 let address = request.url.url();
                 let is_early = matches!(channels, FetchChannels::Prefetch);
-                self.pages().note_tab(request, &address)
-                    && (!is_early || early::add_policies(request))
+                self.note(request, &address) && (!is_early || early::add_policies(request))
             }
             FetchRedirect(request, answer, _) => match &answer.location_url {
                 Some(Ok(address)) => {
                     // Only the network says that one address leads to another.
-                    request.mode == RequestMode::Navigate && self.pages().note_tab(request, address)
+                    request.mode == RequestMode::Navigate && self.note(request, address)
                 }
                 _ => false,
             },
@@ -456,8 +466,19 @@ impl Gate {
         Some(message)
     }
 
+    /// Writes on the request what the rest of the browser needs to know. Returns whether the request
+    /// makes sense.
+    fn note(&self, request: &mut RequestBuilder, address: &ServoUrl) -> bool {
+        fence::may_ask(self.number, request.pipeline_id) && self.pages().note_tab(request, address)
+    }
+
+    /// Uses this to end a script that runs in the process.
+    pub fn use_stop(&self, stop: GenericSender<()>) {
+        self.pages().stop = Some(stop);
+    }
+
     fn pages(&self) -> MutexGuard<'_, Pages> {
-        lock(&self.0)
+        lock(&self.pages)
     }
 }
 
@@ -488,6 +509,7 @@ pub fn after(request: &Request, response: &Response) -> Next {
         _ => {
             pages.loading.remove(&page);
             lock(&LOADING).remove(&page);
+            fence::uses(request);
             return Next::Show;
         }
     };
@@ -519,6 +541,14 @@ pub fn after(request: &Request, response: &Response) -> Next {
         referrer_policy: answer.referrer_policy,
     });
     Next::Move
+}
+
+/// Ends the script that is running in the process with this number. The pages stay.
+pub(crate) fn stop_script(process: u64) {
+    let gate = lock(&PAGES).values().find(|gate| gate.number == process).cloned();
+    if let Some(stop) = gate.and_then(|gate| gate.pages().stop.clone()) {
+        let _ = stop.send(());
+    }
 }
 
 /// Whether an address on the internet led to the page that `request` asks for.
@@ -695,8 +725,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-    use std::sync::atomic::{AtomicU32, Ordering};
+
     use std::sync::mpsc::{Receiver as Moves, channel as moves};
 
     use embedder_traits::{EmbedderControlId, FilePickerRequest};
@@ -704,25 +733,16 @@ mod tests {
     use net_traits::response::ResponseInit;
     use net_traits::{FetchChannels, ResourceTimingType};
     use servo_base::generic_channel::GenericCallback;
-    use servo_base::id::{PainterId, PipelineNamespace, PipelineNamespaceId, TEST_WEBVIEW_ID};
+    use servo_base::id::{PainterId, TEST_WEBVIEW_ID};
     use storage_traits::webstorage_thread::WebStorageType;
 
     use super::*;
-    use crate::test_requests::{origin, request, site as noted, url};
+    use crate::test_requests::{allow_names, origin, request, site as noted, url};
     use crate::{Asker, Cookies, headers_with_asker, is_stranger, learn};
 
     const NEWS: &str = "https://www.news.example/";
     const SHOP: &str = "https://shop.example/";
     const WIDGET: &str = "https://widget.example/";
-
-    /// Lets this test make up names that no other test uses.
-    fn allow_names() {
-        static NEXT: AtomicU32 = AtomicU32::new(1);
-        thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
-        if !DONE.replace(true) {
-            PipelineNamespace::install(PipelineNamespaceId(NEXT.fetch_add(1, Ordering::Relaxed)));
-        }
-    }
 
     /// A page process, and the pages that moved away from it.
     struct Process {

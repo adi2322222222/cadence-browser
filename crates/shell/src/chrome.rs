@@ -1257,6 +1257,15 @@ impl Trouble {
                      program, open it."
                 ),
             ),
+            Self::Failed(Failure::Escape) => (
+                "Hedgewren stopped this page".to_owned(),
+                format!(
+                    "An AI agent ran a script in the page before, and that page now wanted to take \
+                     you to {site}, where it had never been. Somebody may have tricked the agent \
+                     into sending something along. Nothing was sent there. If you were on your way \
+                     there yourself, open it."
+                ),
+            ),
             Self::Failed(Failure::Harmful) => (
                 format!("{site} is known to do harm"),
                 "It is on a list of websites that cheat people, or that spread harmful programs. \
@@ -1280,7 +1289,11 @@ impl Trouble {
                         offers =
                             vec![("Open a hidden window", Action::OpenHidden(address.clone()))];
                     }
-                    if matches!(self, Self::Failed(Failure::Blocked | Failure::Harmful)) {
+                    let is_stopped = matches!(
+                        self,
+                        Self::Failed(Failure::Blocked | Failure::Harmful | Failure::Escape)
+                    );
+                    if is_stopped {
                         offers = vec![("Open anyway", Action::OpenAnyway)];
                     }
                     if tab.page.as_ref().is_some_and(|page| page.can_go_back()) {

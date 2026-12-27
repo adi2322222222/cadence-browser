@@ -2,13 +2,14 @@
 //! starts, the card asks whether it may.
 
 use egui::{
-    Align, Button, Color32, Frame, Id, Layout, Margin, Rect, Stroke, StrokeKind, Ui, pos2, vec2,
+    Align, Button, Color32, Frame, Id, Layout, Margin, Rect, RichText, ScrollArea, Stroke,
+    StrokeKind, Ui, pos2, vec2,
 };
 
 use crate::aside::{COLUMNS, Print, ROWS};
 use crate::chrome::{Action, TIME_TO_READ};
 use crate::dots;
-use crate::guest::{Guest, MOST_STEPS, Question, Sight};
+use crate::guest::{Guest, MOST_STEPS, Question, Sight, Wish};
 use crate::look::{self, CARD, LINE, faded, ground, ink};
 use crate::parts::{self, BUTTON};
 
@@ -21,6 +22,8 @@ const STEP: f32 = 21.0;
 const LEFT: f32 = 28.0;
 /// How many small pictures of clean pages are next to each other.
 const PRINTS: usize = 4;
+/// How high the text of a script can be. Longer ones scroll.
+const CODE: f32 = 150.0;
 /// The space between them, and above them.
 const GAP: f32 = 8.0;
 
@@ -89,7 +92,7 @@ impl AgentCard {
     }
 }
 
-/// Asks whether an agent may start.
+/// Asks whether an agent may start, or run a script.
 fn ask(
     ui: &mut Ui,
     question: &Question,
@@ -101,14 +104,31 @@ fn ask(
     if !wait.is_zero() {
         ui.ctx().request_repaint_after(wait);
     }
-    letters.load_for(ui.ctx(), &question.program);
-    title(ui, &format!("{} wants to use Hedgewren", question.program), |_| {});
-    ui.add_space(4.0);
-    ui.label(
-        "It can use the tab you have open, where websites know it as you wherever you are signed in. \
-         It can also open clean pages of its own, which are signed in nowhere. You can watch every \
-         step. What it reads usually goes to the company behind the AI.",
-    );
+    let program = &question.program;
+    letters.load_for(ui.ctx(), program);
+    match &question.wish {
+        Wish::Start => {
+            title(ui, &format!("{program} wants to use Hedgewren"), |_| {});
+            ui.add_space(4.0);
+            ui.label(
+                "It can use the tab you have open, where websites know it as you wherever you are \
+                 signed in. It can also open clean pages of its own, which are signed in nowhere. You \
+                 can watch every step. What it reads usually goes to the company behind the AI.",
+            );
+        }
+        Wish::Script { site, code } => {
+            title(ui, &format!("{program} wants to run a script on {site}"), |_| {});
+            ui.add_space(4.0);
+            ui.label(format!(
+                "The script can read and change everything in this page, in your name if you are \
+                 signed in. The page can't send anything to websites that it hasn't used already. If \
+                 you allow it, this counts for {site} until the agent is done."
+            ));
+            ui.add_space(8.0);
+            letters.load_for(ui.ctx(), code);
+            show_code(ui, code);
+        }
+    }
     ui.add_space(10.0);
     ui.add_enabled_ui(wait.is_zero(), |ui| {
         ui.horizontal(|ui| {
@@ -121,6 +141,24 @@ fn ask(
             }
         });
     });
+}
+
+/// The script that an agent wants to run, all of it.
+fn show_code(ui: &mut Ui, code: &str) {
+    let frame = Frame::new().stroke(Stroke::new(LINE, faded())).inner_margin(Margin::same(8));
+    let height = frame.show(ui, |ui| {
+        let area = ScrollArea::vertical().id_salt("script").max_height(CODE);
+        let text = RichText::new(code).font(look::small()).color(ink());
+        area.auto_shrink([false, true]).show(ui, |ui| ui.label(text)).content_size.y
+    });
+    // Nobody should allow something without knowing that there is more.
+    if height.inner > CODE {
+        ui.add_space(4.0);
+        let count = code.lines().count();
+        let lines = if count == 1 { "one long line".to_owned() } else { format!("{count} lines") };
+        let hint = format!("This is more than you see here: {lines}. Scroll to read all of it.");
+        ui.label(RichText::new(hint).font(look::small()));
+    }
 }
 
 /// Says what the agent does.

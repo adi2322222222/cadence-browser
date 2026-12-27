@@ -80,6 +80,9 @@ jobs:
       # Use the assembler output that ships with aws-lc-sys instead of installing NASM.
       AWS_LC_SYS_PREBUILT_NASM: "1"
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      # A release goes through all of its code once more to make it faster. Here that would happen
+      # for each of the 50 test programs and take hours. The release workflow does it.
+      CARGO_PROFILE_RELEASE_LTO: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

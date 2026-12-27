@@ -22,7 +22,7 @@ where
 {
     let system_fc = FontCollection::system();
     for family in system_fc.families_iter() {
-        // Hedgewren patch 17: a website could recognise a computer by the fonts that someone added.
+        // Hedgewren patch 19: a website could recognise a computer by the fonts that someone added.
         if let Ok(family_name) = family.family_name() &&
             hedgewren_typeface::is_everywhere(&family_name)
         {
@@ -66,7 +66,7 @@ fn local_font_identifier(font: &Font) -> Option<LocalFontIdentifier> {
         (result == S_OK && !face.is_null()).then(|| FontFace::take(ComPtr::from_raw(face)))?
     };
     let path = face.files().ok()?.first()?.font_file_path().ok()?;
-    // Hedgewren patch 17: another program can add more to a family that Windows has.
+    // Hedgewren patch 19: another program can add more to a family that Windows has.
     if path.file_name()?.to_str().is_none_or(hedgewren_typeface::is_added) {
         return None;
     }
@@ -98,7 +98,7 @@ pub fn fallback_font_families(options: FallbackFontSelectionOptions) -> Vec<&'st
                     },
 
                     UnicodeBlock::Syriac => {
-                        // Hedgewren patch 17: every Windows has this one, and not the one that Servo
+                        // Hedgewren patch 19: every Windows has this one, and not the one that Servo
                         // names. The same goes for the four below that are marked with 17.
                         families.push("Segoe UI Historic");
                     },
@@ -138,7 +138,7 @@ pub fn fallback_font_families(options: FallbackFontSelectionOptions) -> Vec<&'st
                     },
 
                     UnicodeBlock::Lao => {
-                        families.push("Leelawadee UI"); // Hedgewren patch 17
+                        families.push("Leelawadee UI"); // Hedgewren patch 19
                     },
 
                     UnicodeBlock::Myanmar |
@@ -159,16 +159,16 @@ pub fn fallback_font_families(options: FallbackFontSelectionOptions) -> Vec<&'st
                     UnicodeBlock::EthiopicSupplement |
                     UnicodeBlock::EthiopicExtended |
                     UnicodeBlock::EthiopicExtendedA => {
-                        families.push("Ebrima"); // Hedgewren patch 17
+                        families.push("Ebrima"); // Hedgewren patch 19
                     },
 
                     UnicodeBlock::Cherokee => {
-                        families.push("Gadugi"); // Hedgewren patch 17
+                        families.push("Gadugi"); // Hedgewren patch 19
                     },
 
                     UnicodeBlock::UnifiedCanadianAboriginalSyllabics |
                     UnicodeBlock::UnifiedCanadianAboriginalSyllabicsExtended => {
-                        families.push("Gadugi"); // Hedgewren patch 17
+                        families.push("Gadugi"); // Hedgewren patch 19
                         families.push("Segoe UI");
                     },
 

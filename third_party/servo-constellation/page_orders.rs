@@ -456,7 +456,7 @@ impl Belongings {
                 });
                 !updates.is_empty()
             },
-            // Hedgewren patch 16: the browser cleans every font itself.
+            // Hedgewren patch 17: the browser cleans every font itself.
             PaintMessage::AddFont(_, key, data, index) => {
                 let Some(clean) = clean_font(data) else {
                     warn!("Refused a font of a page");

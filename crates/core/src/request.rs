@@ -66,10 +66,13 @@ pub enum Unwanted {
     Nuisance,
     /// Something on this computer or in this home, which is no business of a website.
     AtHome,
+    /// A new website, after an agent ran a script in the page. The script could take along what the
+    /// page shows.
+    Escape,
 }
 
 impl Unwanted {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Ad,
         Self::Tracker,
         Self::Content,
@@ -79,6 +82,7 @@ impl Unwanted {
         Self::Harmful,
         Self::Nuisance,
         Self::AtHome,
+        Self::Escape,
     ];
 }
 

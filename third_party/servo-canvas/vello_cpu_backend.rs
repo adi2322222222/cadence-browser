@@ -160,7 +160,7 @@ fn worker_thread_count(size: &Size2D<u16>) -> u16 {
     }
 }
 
-/// Hedgewren patch 17: how the processor does the maths of a drawing.
+/// Hedgewren patch 19: how the processor does the maths of a drawing.
 ///
 /// Vello takes the newest instructions that a processor has. Those with AVX2 round a few numbers in
 /// another way, so the same drawing came out a little different, and a website could recognise a
@@ -179,7 +179,7 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
     fn new(size: Size2D<u32>) -> Self {
         let size = size.cast();
         let settings = RenderSettings {
-            // Hedgewren patch 17
+            // Hedgewren patch 19
             level: same_level_everywhere(),
             num_threads: worker_thread_count(&size),
         };

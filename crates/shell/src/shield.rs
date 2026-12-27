@@ -33,6 +33,7 @@ pub fn name(why: Unwanted) -> &'static str {
         Unwanted::Harmful => "Harmful websites",
         Unwanted::Nuisance => "Banners and chats",
         Unwanted::AtHome => "Visits to your own network",
+        Unwanted::Escape => "New sites after a script of an agent",
     }
 }
 

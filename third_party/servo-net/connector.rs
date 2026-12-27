@@ -483,7 +483,7 @@ static RUSTLS_PLATFORM_VERIFIER_CACHE: LazyLock<Arc<rustls_platform_verifier::Ve
         )
     });
 
-/// Hedgewren patch 16: checks certificates without asking anyone.
+/// Hedgewren patch 17: checks certificates without asking anyone.
 ///
 /// Windows can load missing certificates and lists of revoked ones from addresses that are in the
 /// certificate. It doesn't know our proxy, so it goes around it. A website could put an address of
@@ -529,7 +529,7 @@ pub fn prewarm_tls() {
 #[derive(Debug)]
 struct CertificateVerificationOverrideVerifier {
     main_verifier: Arc<dyn ServerCertVerifier>,
-    /// Hedgewren patch 16: whether `main_verifier` may ask the internet about a certificate.
+    /// Hedgewren patch 17: whether `main_verifier` may ask the internet about a certificate.
     asks_around: bool,
     ignore_certificate_errors: bool,
     override_manager: CertificateErrorOverrideManager,
@@ -632,7 +632,7 @@ impl rustls::client::danger::ServerCertVerifier for CertificateVerificationOverr
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        // Hedgewren patch 16
+        // Hedgewren patch 17
         let is_quiet = self.asks_around && hedgewren_gate::has_proxy();
         let verifier: &dyn ServerCertVerifier =
             if is_quiet { &**QUIET_VERIFIER } else { &*self.main_verifier };

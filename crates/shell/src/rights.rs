@@ -22,6 +22,8 @@ pub struct Rights {
     pub allowed: bool,
     /// Whether they may also click and type.
     pub acts: bool,
+    /// Whether they may also run scripts in pages, if they may click.
+    pub scripts: bool,
     /// Whether each one has to ask before it starts.
     pub asks: bool,
     /// Whether they may open pages of this computer and the home network.
@@ -33,15 +35,28 @@ pub struct Rights {
 impl Default for Rights {
     fn default() -> Self {
         // Nobody but the person can answer the question, so this is no risk.
-        Self { allowed: true, acts: true, asks: true, home: false, keeps_files: false }
+        Self {
+            allowed: true,
+            acts: true,
+            scripts: true,
+            asks: true,
+            home: false,
+            keeps_files: false,
+        }
     }
 }
 
 impl Rights {
     /// Reads the file. If nobody can tell what the person chose, agents may do nothing.
     pub fn read(folder: &Path) -> Self {
-        let nothing =
-            Self { allowed: false, acts: false, asks: true, home: false, keeps_files: false };
+        let nothing = Self {
+            allowed: false,
+            acts: false,
+            scripts: false,
+            asks: true,
+            home: false,
+            keeps_files: false,
+        };
         // On Windows, a file can be out of reach for a moment, for example while it is replaced. An
         // agent at work shouldn't lose its tabs because of that.
         for _ in 0..TRIES {
@@ -70,8 +85,14 @@ mod tests {
         let place = tempfile::tempdir().unwrap();
         let folder = place.path().join("Hedgewren");
         assert_eq!(Rights::read(&folder), Rights::default());
-        let rights =
-            Rights { allowed: true, acts: false, asks: false, home: true, keeps_files: true };
+        let rights = Rights {
+            allowed: true,
+            acts: false,
+            scripts: false,
+            asks: false,
+            home: true,
+            keeps_files: true,
+        };
         rights.write(&folder).unwrap();
         assert_eq!(Rights::read(&folder), rights);
         for text in ["", "{", r#"{"allowed":"yes"}"#] {

@@ -12,15 +12,17 @@
 //! It can also open clean pages, which are signed in nowhere and in no tab. `aside.rs` keeps them.
 //! An agent can work in several of them at once, so each has a seat of its own.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::time::{Duration, Instant};
 use std::{fs, io, thread};
 
 use hedgewren_agent::TabId;
-use hedgewren_core::{Search, Url};
-use hedgewren_engine::{Control, Failure, Page, PageEvent, Pulse, SimpleDialog, leads_home};
+use hedgewren_core::{Search, Url, site};
+use hedgewren_engine::{
+    Control, Failure, Form, Later, Page, PageEvent, Pulse, Script, SimpleDialog, Start, leads_home,
+};
 use hedgewren_sandbox::Door;
 use winit::event_loop::EventLoopProxy;
 use winit::window::UserAttentionType;
@@ -101,11 +103,19 @@ pub struct Guests {
     touched: Option<Instant>,
 }
 
-/// An agent that wants to start.
+/// An agent that wants something for which the person has to say yes.
 pub struct Question {
     session: u64,
     pub program: String,
+    pub wish: Wish,
     pub since: Instant,
+}
+
+pub enum Wish {
+    /// To start.
+    Start,
+    /// To run this script, and others on the same website.
+    Script { site: String, code: String },
 }
 
 /// One of the places in which an agent does one thing after the other. What it does in two of them
@@ -129,6 +139,10 @@ pub struct Guest {
     pub main: Desk,
     /// What it does in clean pages.
     pub clean: HashMap<u32, Desk>,
+    /// The websites on which the person let it run scripts in their tabs.
+    script_sites: HashSet<String>,
+    /// The ones where they didn't, and when.
+    refused_sites: HashMap<String, Instant>,
 }
 
 /// What an agent does in one place.
@@ -165,6 +179,8 @@ impl Guest {
             opens_home: false,
             main: Desk::new(),
             clean: HashMap::new(),
+            script_sites: HashSet::new(),
+            refused_sites: HashMap::new(),
         }
     }
 
@@ -240,6 +256,9 @@ pub struct Held {
 
 impl Held {
     pub fn new(seat: Seat, opener: Option<TabId>, tab: &Tab) -> Self {
+        if let Some(page) = &tab.page {
+            page.keep_logs(true);
+        }
         Self {
             id: TabId::random(seat.desk.is_some()),
             seat,
@@ -392,6 +411,16 @@ pub enum Gone {
     /// The person stopped the agent.
     Stopped,
     Closed,
+}
+
+/// Whether an agent may run a script.
+pub enum Permit {
+    /// It is on its way.
+    Runs(Script, Later<Start>),
+    /// The person has to decide first.
+    Asking,
+    /// They said no for this website.
+    Refused(String),
 }
 
 /// Whether an agent may start.
@@ -599,18 +628,14 @@ impl Browser {
         if !guests.is_allowed(session, Instant::now()) {
             // Whoever stopped an agent wants to know when it starts again.
             if asks || refused.is_some() {
-                match &guests.question {
-                    Some(question) if question.session == session => {}
-                    Some(question) => return Entry::Taken(question.program.clone()),
+                return match &guests.question {
+                    Some(question) if question.session == session => Entry::Asking,
+                    Some(question) => Entry::Taken(question.program.clone()),
                     None => {
-                        let program = program.to_owned();
-                        let since = Instant::now();
-                        guests.question = Some(Question { session, program, since });
-                        self.window.request_user_attention(Some(UserAttentionType::Informational));
-                        self.request_redraw();
+                        self.ask_person(session, program.to_owned(), Wish::Start);
+                        Entry::Asking
                     }
-                }
-                return Entry::Asking;
+                };
             }
             guests.allowed.insert(session, Instant::now());
         }
@@ -625,9 +650,69 @@ impl Browser {
         Entry::Open
     }
 
+    /// Shows a question on the card of the agent.
+    fn ask_person(&mut self, session: u64, program: String, wish: Wish) {
+        let since = Instant::now();
+        self.guests.question = Some(Question { session, program, wish, since });
+        self.window.request_user_attention(Some(UserAttentionType::Informational));
+        self.request_redraw();
+    }
+
+    /// Runs a script in the page of the agent. In a tab of the person, they have to allow it first, for
+    /// each website.
+    pub fn agent_scripts(&mut self, seat: Seat, code: &str, form: Form) -> Result<Permit, Gone> {
+        let tab = self.agent_tab(seat)?;
+        let address = tab.page.as_ref().ok_or(Gone::Closed)?.address();
+        let place = match &address {
+            Some(address) => site(address).unwrap_or(address.scheme()).to_owned(),
+            None => String::new(),
+        };
+        let guest = self.guests.guest(seat.session).ok_or(Gone::Closed)?;
+        if seat.desk.is_some() || guest.script_sites.contains(&place) {
+            let start = |page: &Page| page.run_script(code, form);
+            let (script, later) = self.with_agent_page(seat, start)?;
+            return Ok(Permit::Runs(script, later));
+        }
+        if guest.refused_sites.get(&place).is_some_and(|since| since.elapsed() < QUIET) {
+            return Ok(Permit::Refused(place));
+        }
+        let program = guest.program.clone();
+        let is_asked = self.guests.question.as_ref().is_some_and(|question| {
+            let is_same = matches!(&question.wish, Wish::Script { site, code: shown }
+                if *site == place && shown == code);
+            // Another agent comes first.
+            question.session != seat.session || is_same
+        });
+        if !is_asked {
+            let wish = Wish::Script { site: place, code: code.to_owned() };
+            self.ask_person(seat.session, program, wish);
+        }
+        Ok(Permit::Asking)
+    }
+
+    /// Takes back the question about a script, because it doesn't matter any more.
+    pub fn agent_asks_no_more(&mut self, session: u64) {
+        let is_its = |question: &mut Question| {
+            question.session == session && matches!(question.wish, Wish::Script { .. })
+        };
+        if self.guests.question.take_if(is_its).is_some() {
+            self.request_redraw();
+        }
+    }
+
     /// The person answers the question.
     pub fn answer_agent(&mut self, allows: bool) {
         let Some(question) = self.guests.question.take() else { return };
+        if let Wish::Script { site, .. } = question.wish {
+            let Some(guest) = self.guests.guest(question.session) else { return };
+            if allows {
+                guest.script_sites.insert(site);
+                self.guests.touched = None;
+            } else {
+                guest.refused_sites.insert(site, Instant::now());
+            }
+            return;
+        }
         self.guests.refused.remove(&question.session);
         if allows {
             self.guests.allowed.insert(question.session, Instant::now());
@@ -643,6 +728,7 @@ impl Browser {
     pub fn stop_agent(&mut self) {
         let Some(guest) = self.guests.guest.take() else { return };
         self.take_tabs(guest.session);
+        self.guests.question.take_if(|question| question.session == guest.session);
         self.guests.allowed.remove(&guest.session);
         self.guests.refused.insert(guest.session, Instant::now());
     }
@@ -660,6 +746,7 @@ impl Browser {
 
     /// Takes all tabs away from an agent, and closes its clean pages.
     pub fn take_tabs(&mut self, session: u64) {
+        self.agent_asks_no_more(session);
         let is_its = |held: &Held| held.seat.session == session;
         for tab in self.tabs.iter_mut().filter(|tab| tab.agent.as_ref().is_some_and(is_its)) {
             tab.take_back();
@@ -859,6 +946,7 @@ impl Browser {
         let tab = self.tabs.get_mut(index)?;
         if let Some(page) = &tab.page {
             page.close_home(!opens_home);
+            page.keep_logs(true);
         }
         tab.agent.as_mut()?.goes_on(!stays);
         if index == self.tabs.front_index() {
