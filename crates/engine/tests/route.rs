@@ -95,7 +95,7 @@ fn main() {
     };
     let at = |kind, port| Proxy::parse(kind, &format!("127.0.0.1:{port}")).unwrap();
     let service = |port| Names::parse(&format!("http://127.0.0.1:{port}")).unwrap();
-    let use_names = |port| engine.use_route(&Route { names: service(port), proxy: None });
+    let use_names = |port| engine.use_route(&Route { names: service(port), ..Route::default() });
     let use_proxy = |proxy| engine.use_route(&Route { proxy: Some(proxy), ..Route::default() });
 
     // The computer knows none of the names.

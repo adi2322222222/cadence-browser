@@ -1,4 +1,4 @@
-# Makes hedgewren-setup.exe from a finished build in target/release:
+# Makes hedgewren-setup.exe from finished builds in target/release and relay/target/release:
 #
 #   installer/build.ps1 -Version 0.1.0 -Out release
 #
@@ -12,6 +12,7 @@ $program = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "h
 # There can be older ones, from before the last change of the compiler's settings.
 $graphics = (Get-Item "$built/build/mozangle-*/out" | Sort-Object LastWriteTime)[-1]
 Copy-Item "$built/hedgewren.exe", "$graphics/libEGL.dll", "$graphics/libGLESv2.dll" $program
+Copy-Item "$PSScriptRoot/../relay/target/release/hedgewren-relay.exe" $program
 
 # A new PC doesn't have Microsoft's C++ runtime, and installing it for everyone needs administrator
 # rights. Microsoft lets programs bring their own copy.

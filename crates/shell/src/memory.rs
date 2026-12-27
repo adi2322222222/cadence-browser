@@ -289,6 +289,15 @@ impl Contents {
         &self.open_sites
     }
 
+    /// Takes back what a hidden window must not have.
+    fn stay_hidden(&mut self) {
+        self.preset = Preset::Strict;
+        self.fast_scripts = Some(false);
+        self.fast_sites.clear();
+        self.updates = false;
+        self.route = Route { is_hidden: true, ..Route::default() };
+    }
+
     /// Whether sites that the person uses often get faster scripts.
     pub fn has_fast_scripts(&self) -> bool {
         self.fast_scripts.unwrap_or(self.preset == Preset::Standard)
@@ -318,6 +327,8 @@ pub struct Memory {
     problem: Option<Error>,
     /// Why something that should be gone is still there.
     leftover: Option<io::Error>,
+    /// Whether this is for a hidden window. Then some settings are always the same.
+    is_hidden: bool,
 }
 
 impl Memory {
@@ -338,6 +349,7 @@ impl Memory {
             written: Instant::now(),
             problem: None,
             folder,
+            is_hidden: false,
         };
         if memory.choice.mode == Mode::CleanSlate {
             memory.vault = Some(Vault::new(&memory.folder.join(VAULT)));
@@ -348,6 +360,39 @@ impl Memory {
             memory.load(None);
         }
         memory
+    }
+
+    /// For a hidden window. It knows nothing of what the other windows remember, and forgets
+    /// everything. `folder` is a temporary one.
+    pub fn hidden(folder: PathBuf) -> Self {
+        let choice = Choice { mode: Mode::CleanSlate, ..Choice::default() };
+        let look = Look {
+            // Nobody should mix it up with another window.
+            picture: Picture::Nothing,
+            inks: Some(Inks::Sloe),
+            light: Light::Night,
+            birds: Flock::Nobody,
+            hides_strip: true,
+            ..Look::default()
+        };
+        let mut contents = Contents { look, ..Contents::default() };
+        contents.stay_hidden();
+        Self {
+            vault: Some(Vault::new(&folder.join(VAULT))),
+            folder,
+            choice,
+            contents,
+            familiar: Vec::new(),
+            fresh: Tally::default(),
+            written: Instant::now(),
+            problem: None,
+            leftover: None,
+            is_hidden: true,
+        }
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.is_hidden
     }
 
     fn load(&mut self, passphrase: Option<&str>) {
@@ -396,7 +441,7 @@ impl Memory {
     /// Changes what stays the next time. Nothing is deleted before the browser closes, so the
     /// person can still change their mind.
     pub fn set_mode(&mut self, mode: Mode) {
-        if !self.is_open() || mode == self.mode() {
+        if !self.is_open() || mode == self.mode() || self.is_hidden {
             return;
         }
         let was = self.mode();
@@ -782,6 +827,11 @@ impl Memory {
         if !self.is_open() {
             return;
         }
+        if self.is_hidden {
+            change(&mut self.contents);
+            self.contents.stay_hidden();
+            return;
+        }
         // Another window may have chosen to forget everything, and may have done it already.
         self.choice.mode = Choice::read(&self.folder).mode;
         if self.mode() != Mode::CleanSlate {
@@ -898,6 +948,31 @@ mod tests {
         memory.start_over();
         assert!(memory.is_open());
         assert_eq!(memory.contents(), &Contents::default());
+    }
+
+    #[test]
+    fn a_hidden_window_stays_strict_and_writes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut memory = Memory::hidden(folder.path().to_owned());
+        assert!(memory.is_open() && !memory.lasts() && memory.place().is_none());
+        let before = memory.contents().clone();
+        memory.set_preset(Preset::Standard);
+        memory.set_fast_scripts_often(true);
+        memory.set_fast_scripts("example.org", true);
+        memory.set_familiar(vec!["example.org".to_owned()]);
+        memory.set_updates(true);
+        memory.set_mode(Mode::Everyday);
+        memory.set_route(Route::default());
+        assert!(memory.contents().route.is_hidden && memory.fast_sites().is_empty());
+        assert_eq!(memory.contents(), &before);
+        // This changes nothing for anyone else.
+        memory.set_search(Search::Mojeek);
+        memory.set_open("example.org", true);
+        memory.toggle_bookmark(0, "Zero", &address(0), None);
+        assert!(memory.contents().has_bookmark(0, &address(0)));
+        memory.write_tally();
+        memory.end();
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
     }
 
     /// What someone sees who starts the browser again.
@@ -1067,7 +1142,7 @@ mod tests {
         let mut memory = open();
         memory.set_passphrase(Some(PASSPHRASE)).unwrap();
         let proxy = Proxy::parse(ProxyKind::Socks5, "me:secret@proxy.example:1080").unwrap();
-        let route = Route { names: Names::Quad9, proxy: Some(proxy) };
+        let route = Route { names: Names::Quad9, proxy: Some(proxy), ..Route::default() };
         memory.set_route(route.clone());
         let public = mode::without_password(&route);
 

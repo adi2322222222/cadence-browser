@@ -1,7 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["third_party", "tools"]
+# The relay is a program of its own. Its libraries turn parts of ours on that Servo doesn't build with, and
+# they have no place in the browser anyway.
+exclude = ["relay", "third_party", "tools"]
 
 [workspace.package]
 version = "0.0.8"

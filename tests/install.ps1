@@ -49,6 +49,10 @@ try {
     foreach ($icon in $icons) { if (-not (Test-Path $icon)) { throw "There is no $icon." } }
     "ok: there is an icon on the desktop and in the Start menu"
 
+    $relay = Join-Path (Split-Path $installed) hedgewren-relay.exe
+    if (-not (Test-Path $relay)) { throw "There is no $relay." }
+    "ok: the program for hidden windows is there"
+
     $page = Start-Process $installed "--check", "https://www.rust-lang.org/" -Wait -PassThru
     if ($page.ExitCode -ne 0) { throw "The installed browser can't open a page." }
     "ok: it opens a page without Microsoft's runtime in Windows"

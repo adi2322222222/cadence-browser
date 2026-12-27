@@ -59,6 +59,7 @@ SelectTasksLabel2={#Name} goes into your own folder and opens as soon as it is i
 [Files]
 ; The program comes first. If that is still running, nothing changes.
 Source: "{#Program}\hedgewren.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Program}\hedgewren-relay.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Program}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 

@@ -405,32 +405,37 @@ pub enum Entry {
 }
 
 impl Guests {
-    /// Opens the door of the window. Its socket is in `folder`, where it needs one.
-    pub fn new(proxy: EventLoopProxy<Signal>, folder: &std::path::Path) -> Self {
+    /// Opens the door of the window. Its socket is in `folder`, where it needs one. A window without
+    /// a door is one that no agent can find.
+    pub fn new(proxy: EventLoopProxy<Signal>, folder: Option<&std::path::Path>) -> Self {
         let (sender, jobs) = channel();
         let handle = Handle { jobs: sender, proxy };
-        let door = Door::open(folder).map(|mut door| {
-            let place = door.place().to_owned();
-            thread::spawn(move || {
-                for number in 1.. {
-                    let handle = handle.clone();
-                    match door.accept() {
-                        Ok(connection) => {
-                            thread::spawn(move || agent::serve(number, connection, handle));
-                        }
-                        Err(error) => {
-                            eprintln!("hedgewren: agents can't get in any more: {error}");
-                            return;
+        let door = folder.map(|folder| {
+            Door::open(folder).map(|mut door| {
+                let place = door.place().to_owned();
+                thread::spawn(move || {
+                    for number in 1.. {
+                        let handle = handle.clone();
+                        match door.accept() {
+                            Ok(connection) => {
+                                thread::spawn(move || agent::serve(number, connection, handle));
+                            }
+                            Err(error) => {
+                                eprintln!("hedgewren: agents can't get in any more: {error}");
+                                return;
+                            }
                         }
                     }
-                }
-            });
-            (place, mode::folder().join(DOOR))
+                });
+                (place, mode::folder().join(DOOR))
+            })
         });
-        let door = door.inspect_err(|error| eprintln!("hedgewren: agents can't get in: {error}"));
+        let door = door.and_then(|door| {
+            door.inspect_err(|error| eprintln!("hedgewren: agents can't get in: {error}")).ok()
+        });
         let guests = Self {
             jobs,
-            door: door.ok(),
+            door,
             allowed: HashMap::new(),
             refused: HashMap::new(),
             question: None,

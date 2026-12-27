@@ -14,7 +14,7 @@ use std::{fmt, io};
 use futures::task::{Context, Poll};
 use futures::{Future, TryFutureExt};
 use headers::{Authorization, HeaderMapExt};
-use hedgewren_gate::{Proxy, ProxyKind};
+use hedgewren_gate::{Proxy, ProxyKind, WayOut};
 use http::uri::{Authority, Uri as Destination};
 use http_body_util::combinators::BoxBody;
 use hyper::body::Bytes;
@@ -140,6 +140,11 @@ impl Service<Destination> for ServoHttpConnector {
                     new_dest = dest
                 }
             }
+        }
+
+        // Hedgewren patch 13: whoever forgot to ask for the way finds a closed door here.
+        if !hedgewren_gate::may_connect(new_dest.host().unwrap_or_default(), new_dest.port_u16()) {
+            return Box::pin(async { Err(nowhere()) });
         }
 
         Box::pin(
@@ -695,6 +700,13 @@ pub struct ProxyConnector {
     client: ServoHttpConnector,
     /// Matcher to see if we should forward to the proxy or not.
     matcher: std::sync::Arc<hyper_util::client::proxy::matcher::Matcher>,
+    /// Hedgewren patch 13: the website in the tab that these connections are for.
+    tab: Option<Host>,
+}
+
+/// Hedgewren patch 13
+fn nowhere() -> ConnectionError {
+    ConnectionError::ProxyError("a hidden window has no way there".into())
 }
 
 fn proxy_matcher() -> hyper_util::client::proxy::matcher::Matcher {
@@ -706,8 +718,9 @@ fn proxy_matcher() -> hyper_util::client::proxy::matcher::Matcher {
 }
 
 impl ProxyConnector {
-    fn new() -> Self {
+    fn new(tab: Option<Host>) -> Self {
         ProxyConnector {
+            tab,
             client: ServoHttpConnector::new(),
             matcher: std::sync::Arc::new(proxy_matcher()),
         }
@@ -731,8 +744,12 @@ impl Service<Destination> for ProxyConnector {
         // Hedgewren patch 13: the proxy that the person chose. If it doesn't answer, nothing goes
         // around it.
         let host = req.host().and_then(|host| Host::parse(host).ok());
-        if let Some(proxy) = host.and_then(|host| hedgewren_gate::proxy_to(&host)) {
-            return Box::pin(through(proxy, req, self.client.clone()));
+        match host.map(|host| hedgewren_gate::way_to(&host, self.tab.as_ref())) {
+            Some(WayOut::Through(proxy)) => {
+                return Box::pin(through(proxy, req, self.client.clone()));
+            },
+            Some(WayOut::Nowhere) => return Box::pin(async { Err(nowhere()) }),
+            Some(WayOut::Direct) | None => {},
         }
         match self.matcher.intercept(&req) {
             Some(intercept) => {
@@ -792,9 +809,13 @@ async fn through(
 }
 
 /// Hedgewren patch 13: opens a connection for a WebSocket.
-pub(crate) async fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
+pub(crate) async fn connect(host: &str, port: u16, tab: Option<Host>) -> io::Result<TcpStream> {
     let host = Host::parse(host).map_err(io::Error::other)?;
-    if let Some(proxy) = hedgewren_gate::proxy_to(&host) {
+    let way = hedgewren_gate::way_to(&host, tab.as_ref());
+    if way == WayOut::Nowhere {
+        return Err(io::Error::other(nowhere()));
+    }
+    if let WayOut::Through(proxy) = way {
         let address = Destination::builder()
             .scheme("https")
             .authority(format!("{host}:{port}"))
@@ -805,12 +826,15 @@ pub(crate) async fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
         return Ok(stream.map_err(io::Error::other)?.into_inner());
     }
     // Hedgewren patch 4: the same rules about names as for any other connection.
-    let mut addresses = match host {
-        Host::Domain(name) => look_up(&name).await?,
-        Host::Ipv4(address) => vec![(address, port).into()],
-        Host::Ipv6(address) => vec![(address, port).into()],
+    let mut addresses = match &host {
+        Host::Domain(name) => look_up(name).await?,
+        Host::Ipv4(address) => vec![(*address, port).into()],
+        Host::Ipv6(address) => vec![(*address, port).into()],
     };
     addresses.iter_mut().for_each(|address| address.set_port(port));
+    if !hedgewren_gate::may_connect(&host.to_string(), Some(port)) {
+        return Err(io::Error::other(nowhere()));
+    }
     TcpStream::connect(&*addresses).await
 }
 
@@ -867,7 +891,7 @@ impl Clients {
                 let mut tls = self.tls.clone();
                 // A copy of the settings would share the tickets of the original.
                 tls.resumption = Resumption::in_memory_sessions(MOST_TICKETS);
-                (tab, create_http_client(tls))
+                (tab.clone(), create_http_client(tls, tab))
             },
         };
         let client = entry.1.clone();
@@ -889,13 +913,13 @@ impl Clients {
 
 pub type ServoClient = Client<InstrumentedConnector<ProxyConnector>, BoxedBody>;
 
-pub fn create_http_client(tls_config: TlsConfig) -> ServoClient {
+pub fn create_http_client(tls_config: TlsConfig, tab: Option<Host>) -> ServoClient {
     let connector = hyper_rustls::HttpsConnectorBuilder::new()
         .with_tls_config(tls_config)
         .https_or_http()
         .enable_http1()
         .enable_http2()
-        .wrap_connector(ProxyConnector::new());
+        .wrap_connector(ProxyConnector::new(tab));
 
     Client::builder(TokioExecutor {})
         .http1_title_case_headers(true)

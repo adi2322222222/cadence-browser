@@ -12,6 +12,7 @@ use crate::memory::Memory;
 use crate::parts::{BUTTON, check, focus_ring, option, popup, segments, touched};
 use crate::tab::{RequestLog, Tab};
 
+const ALWAYS_STRICT: &str = "In a hidden window, Thornwall is always strict.";
 const PRESETS: [(Preset, &str); 2] = [(Preset::Standard, "Standard"), (Preset::Strict, "Strict")];
 
 const STANDARD: &str = "Blocks ads, trackers and tracking pixels, trackers of social networks, \
@@ -114,12 +115,16 @@ fn choices(ui: &mut Ui, site: Option<&str>, tab: &Tab, memory: &Memory, actions:
     let Some(site) = site else { return };
     if !is_off {
         ui.add_space(6.0);
-        let mut preset = memory.contents().preset;
-        segments(ui, &mut preset, &PRESETS);
-        if preset != memory.contents().preset {
-            actions.push(Action::Protect(preset));
+        if memory.is_hidden() {
+            ui.label(RichText::new(ALWAYS_STRICT).font(look::small()));
+        } else {
+            let mut preset = memory.contents().preset;
+            segments(ui, &mut preset, &PRESETS);
+            if preset != memory.contents().preset {
+                actions.push(Action::Protect(preset));
+            }
+            ui.label(RichText::new("This counts for all websites.").font(look::small()));
         }
-        ui.label(RichText::new("This counts for all websites.").font(look::small()));
     }
     ui.add_space(6.0);
     let text = if is_off { "Turn on and reload" } else { "Turn off here and reload" };
@@ -164,9 +169,14 @@ fn reasons(ui: &mut Ui, requests: &RequestLog) {
 
 /// The page in the settings. Returns whether someone wants to see what was blocked.
 pub fn settings(ui: &mut Ui, memory: &mut Memory) -> bool {
-    for ((preset, name), meaning) in PRESETS.into_iter().zip([STANDARD, STRICT]) {
-        if option(ui, preset == memory.contents().preset, name, meaning) {
-            memory.set_preset(preset);
+    if memory.is_hidden() {
+        ui.label(ALWAYS_STRICT);
+        ui.label(STRICT);
+    } else {
+        for ((preset, name), meaning) in PRESETS.into_iter().zip([STANDARD, STRICT]) {
+            if option(ui, preset == memory.contents().preset, name, meaning) {
+                memory.set_preset(preset);
+            }
         }
     }
     ui.label("Pages that are open change once they load again.");
@@ -189,6 +199,9 @@ pub fn settings(ui: &mut Ui, memory: &mut Memory) -> bool {
         }
     }
 
+    if memory.is_hidden() {
+        return wants_page;
+    }
     ui.add_space(8.0);
     ui.label(look::heading("Faster scripts"));
     ui.label(

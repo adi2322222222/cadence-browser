@@ -217,6 +217,7 @@ mod tests {
                 downloads: &downloads,
                 updates: &updates,
                 keeper: &keeper,
+                hidden: None,
                 sight: Sight::default(),
                 copy_page: &|| None,
             };

@@ -10,7 +10,7 @@ use http::header::{CONTENT_SECURITY_POLICY, HeaderValue};
 use net_traits::request::{self, Destination, RequestMode};
 use net_traits::response::Response;
 use servo_base::id::WebViewId;
-use servo_url::ServoUrl;
+use servo_url::{Host, ImmutableOrigin, ServoUrl};
 
 use crate::news::{self, Failure, News, Page};
 use crate::route::aliases;
@@ -142,7 +142,19 @@ fn decide_part(rules: &Rules, request: &request::Request, page: Option<Page>) ->
 /// What a website hears about the page that someone comes from. Another website only hears the name of
 /// the first one, or nothing at all.
 pub fn shorten_referrer(referrer: ServoUrl, address: &ServoUrl) -> Option<ServoUrl> {
-    shorten(referrer, address, news::rules().is_none_or(|rules| rules.hides_referrer()))
+    let hides =
+        is_onion(&referrer.origin()) || news::rules().is_none_or(|rules| rules.hides_referrer());
+    shorten(referrer, address, hides)
+}
+
+/// Whether the website at `address` must not hear who asks. The name of an onion site is often a
+/// secret, and others don't need to know that someone just came from there.
+pub fn hides_origin(origin: &ImmutableOrigin, address: &ServoUrl) -> bool {
+    is_onion(origin) && site(origin) != site(&address.origin())
+}
+
+fn is_onion(origin: &ImmutableOrigin) -> bool {
+    matches!(origin.host(), Some(Host::Domain(name)) if hedgewren_core::is_onion(name))
 }
 
 fn shorten(mut referrer: ServoUrl, address: &ServoUrl, hides: bool) -> Option<ServoUrl> {
@@ -308,6 +320,23 @@ mod tests {
         let name = url("https://www.news.example/");
         assert_eq!(shorten(page.clone(), &url(ADS), false), Some(name));
         assert_eq!(shorten(page, &url(ADS), true), None);
+    }
+
+    #[test]
+    fn nobody_hears_the_name_of_an_onion_site() {
+        let secret = url("http://www.secret.onion/page");
+        for (address, hides) in [
+            ("http://secret.onion/", false),
+            ("https://cdn.secret.onion/a.js", false),
+            (NEWS, true),
+            ("http://other.onion/", true),
+        ] {
+            assert_eq!(hides_origin(&secret.origin(), &url(address)), hides, "{address}");
+            let referrer = shorten_referrer(secret.clone(), &url(address));
+            assert_eq!(referrer.is_none(), hides, "{address}");
+        }
+        assert!(!hides_origin(&url(NEWS).origin(), &url(ADS)));
+        assert!(!hides_origin(&url("https://myonion/").origin(), &url(ADS)));
     }
 
     #[test]

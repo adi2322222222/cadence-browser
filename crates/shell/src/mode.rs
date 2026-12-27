@@ -21,6 +21,9 @@ pub const SITES: &str = "sites";
 pub const HISTORY: &str = "history";
 /// The folder with the files that AI agents got.
 pub const AGENT_FILES: &str = "agent-files";
+/// The folder with what the relay of a hidden window knows about the network. It has to stay in every
+/// mode: whoever chooses new relays all the time meets a bad one sooner.
+pub const RELAY: &str = "relay";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
@@ -57,7 +60,8 @@ impl Mode {
             Self::CleanSlate => {
                 "Deletes everything every time: your history, sign-ins, bookmarks, spaces and \
                  settings. Only this choice, your protection level, your connection, what AI \
-                 agents may do and whether to look for updates stay."
+                 agents may do, whether to look for updates and which relays a hidden window uses \
+                 stay."
             }
         }
     }
@@ -171,10 +175,11 @@ mod tests {
     use super::*;
 
     /// Everything that can be in the folder.
-    const FILES: [&str; 10] = [
+    const FILES: [&str; 11] = [
         "agent-files/a",
         "history/a",
         "mode",
+        "relay/state",
         "sites/a",
         "sites/lock",
         "update/last",
@@ -203,7 +208,7 @@ mod tests {
         assert_eq!(left(Mode::Everyday), FILES);
         let others: Vec<_> = FILES.into_iter().filter(|file| *file != "history/a").collect();
         assert_eq!(left(Mode::ShortMemory), others);
-        assert_eq!(left(Mode::CleanSlate), ["mode", "update/last", "vault.lock"]);
+        assert_eq!(left(Mode::CleanSlate), ["mode", "relay/state", "update/last", "vault.lock"]);
     }
 
     #[test]
@@ -216,7 +221,7 @@ mod tests {
             preset: Preset::Strict,
             updates: false,
             fast_scripts: Some(false),
-            route: Route { names: Names::Quad9, proxy: None },
+            route: Route { names: Names::Quad9, ..Route::default() },
         };
         choice.write(&folder).unwrap();
         assert_eq!(Choice::read(&folder), choice);

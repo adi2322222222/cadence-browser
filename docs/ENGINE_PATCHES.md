@@ -180,6 +180,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - If a name of a website is only another name for a tracker, the rules look at the request again with that name. A service with DNS over HTTPS says so by itself. If the computer finds the names, `crates/names` asks it for the names behind each one. The computer still remembers them from finding the address, so this is no second question to the internet.
   - Every connection to the internet, also of a WebSocket, can go through a SOCKS5 or HTTP proxy. The proxy finds the name. Addresses at home never go there.
   - After a change, no connection from before is used again.
+  - A hidden window has no other way than its proxy (`Route::is_hidden`). Whoever wants to connect asks for the way first. If someone forgets that, the last step before the connection refuses every place but the proxy, and nobody can look up a name. The website in the tab is the user name for the proxy, which keeps websites apart by it.
   - Names that end in `.onion` or `.alt` lead nowhere, and nobody is asked for them ([RFC 7686](https://www.rfc-editor.org/rfc/rfc7686.html)). The question would tell others which hidden website someone wants to visit.
 - **Tests:** `crates/engine/tests/route.rs` has a service for names and both kinds of proxies, and `crates/gate` reads broken answers about names.
 - **Delete it when:** Servo lets its host open the connections.

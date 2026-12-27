@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use hedgewren_gate::dns::{Found, Kind, answer, question};
 use hedgewren_gate::{
-    Resolver, is_never_asked, names_behind, remember, remembered, resolver_of, route_number,
+    Resolver, is_hidden, is_never_asked, names_behind, remember, remembered, resolver_of, route_number,
 };
 use http::header::{ACCEPT, CONTENT_TYPE};
 use http_body_util::{BodyExt, Full, Limited};
@@ -98,6 +98,10 @@ fn asker(resolver: &Arc<Resolver>, number: u64) -> Asker {
 /// Finds a name. IPv4 comes first, because the browser tries the addresses in order, and IPv6 is
 /// broken in many homes.
 pub(crate) async fn find(name: &str) -> io::Result<Vec<SocketAddr>> {
+    if is_hidden() {
+        // Only the proxy finds names, and it is on this computer.
+        return Err(io::Error::other("a hidden window asks nobody for names"));
+    }
     if is_never_asked(name) {
         return Err(io::Error::other("this name isn't part of the domain name system"));
     }

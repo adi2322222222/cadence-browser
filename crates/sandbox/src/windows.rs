@@ -51,8 +51,16 @@ const DESK: &str = "HEDGEWREN_DESK";
 ///
 /// Windows insists on `LOCALAPPDATA` and changes it to the folder of the container, which is gone
 /// by the time the process runs. The name of the person is part of it.
-const VARIABLES: [&str; 5] =
-    ["SystemRoot", "LOCALAPPDATA", "RUST_LOG", "RUST_BACKTRACE", "HEDGEWREN_REPORT_PROCESSES"];
+///
+/// A hidden window sets `TZ`, so that its pages don't know the time zone.
+const VARIABLES: [&str; 6] = [
+    "SystemRoot",
+    "LOCALAPPDATA",
+    "RUST_LOG",
+    "RUST_BACKTRACE",
+    "HEDGEWREN_REPORT_PROCESSES",
+    "TZ",
+];
 
 /// Windows' protections against programs that get taken over. The names are those of the
 /// `PROCESS_CREATION_MITIGATION_POLICY_*` constants in `winbase.h`.

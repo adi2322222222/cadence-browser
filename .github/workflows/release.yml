@@ -61,6 +61,7 @@ jobs:
           MOZJS_ATTESTATION: strict
           GH_TOKEN: ${{ github.token }}
         run: cargo build --release --locked --workspace
+      - run: cargo build --release --locked --manifest-path relay/Cargo.toml
       # For the test about devices at home that have a name on the internet.
       - run: Add-Content C:\Windows\System32\drivers\etc\hosts "`n127.0.0.1 nas.hedgewren.example"
       - run: cargo test --release --locked --workspace
@@ -77,6 +78,8 @@ jobs:
           cargo install --locked cargo-cyclonedx@0.5.10
           cargo cyclonedx --manifest-path crates/shell/Cargo.toml --format json --target x86_64-pc-windows-msvc --override-filename hedgewren-parts.cdx
           Copy-Item crates/shell/hedgewren-parts.cdx.json release/
+          cargo cyclonedx --manifest-path relay/Cargo.toml --format json --target x86_64-pc-windows-msvc --override-filename hedgewren-relay-parts.cdx
+          Copy-Item relay/hedgewren-relay-parts.cdx.json release/
           Get-ChildItem release
           tests/install.ps1 -Setup release/hedgewren-setup.exe -Name $env:NAME
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

@@ -47,6 +47,13 @@ pub fn site_name(address: &Url) -> Option<SiteName> {
     hedgewren_gate::site_name(&address.clone().into())
 }
 
+/// From now on, this whole program is a hidden window: until [`Engine::use_route`] gets a proxy,
+/// nothing reaches the internet, and every page hears the same language. Call this before
+/// [`Engine::start`].
+pub fn hide() {
+    hedgewren_gate::use_route(&Route { is_hidden: true, ..Route::default() });
+}
+
 /// The running web engine. There is one per browser.
 pub struct Engine {
     servo: Servo,

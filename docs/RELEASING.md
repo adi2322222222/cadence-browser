@@ -41,6 +41,8 @@ Hedgewren is built from about 930 packages by other people. Every pull request c
 - `cargo deny check` looks for known security holes, licences that don't fit, and packages from unknown places.
 - `cargo vet` wants to know for every version who has read it. 172 were read by Mozilla, Google and others whose lists we use. The other 755 were already here when we began to count, and stand in `supply-chain/config.toml` as not read.
 
+The relay for hidden windows, in the folder `relay`, is a program with packages of its own, because one of them doesn't get along with Servo. Of its about 500 packages, nobody whose lists we use has read 421. Both checks run there too: `cargo deny --manifest-path relay/Cargo.toml check` and `cargo vet --manifest-path relay/Cargo.toml`. The Tor Project publishes a new Arti about once a month, often with fixes for security holes. Take it within days, because an old one can put people at risk.
+
 For a new version, `cargo vet` prints the command that shows what changed. If you have read that, write it down with `cargo vet certify`. If you haven't, `cargo vet add-exemption` says so honestly.
 
 ## Not solved yet

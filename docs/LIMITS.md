@@ -10,7 +10,7 @@ Don't use Hedgewren for banking or important accounts for now.
 
 ## You are not anonymous
 
-- **Internet address:** every website sees it. Use [Tor Browser](https://www.torproject.org) if your safety depends on being anonymous, or a VPN or a proxy if you only want to hide the address from websites. Tor also works as a proxy in Hedgewren, but that hides only your address: websites can still tell that it is the same browser.
+- **Internet address:** every website sees it. Use [Tor Browser](https://www.torproject.org) if your safety depends on being anonymous, or a VPN or a proxy if you only want to hide the address from websites. A [hidden window](#a-hidden-window) also hides only your address: websites can still tell that it is the same browser.
 - **Names of websites:** Windows looks them up, usually without encryption, unless you choose a service under Connection in the settings. Even then, your internet provider or the owner of the network sees the addresses of the computers that you connect to, and mostly also the name at the start of an encrypted connection. They don't see what you read there.
 - **Your device looks special:** a website can ask for the time zone, the language, the scaling of the screen, and the size of the page. Together they can point to you. Strict rounds the size of the page. Hedgewren also tells websites that it runs on Servo, and few people use that.
 - **Fonts:** websites find only the ones that every Windows has, and your own fonts don't show up on pages. A few characters of rare languages can still be missing or look different, which tells a website what kind of Windows you have.
@@ -40,6 +40,19 @@ If a page doesn't work, turn the shield off for it: click the shield next to the
 - **Updates wait** while a proxy is on, because the question about them would go around it. Turn it off now and then, or security holes stay open.
 - **What is open stays open:** after a change, a connection that a page keeps open goes on until the page loads again.
 - **Revoked certificates:** if a website lost its certificate to a thief, its owner can revoke it. Behind a proxy, Hedgewren doesn't notice that. Windows could find out, but it would ask around the proxy.
+
+## A hidden window
+
+A hidden window connects through the [Tor network](https://www.torproject.org) with [Arti](https://arti.torproject.org), the library that the Tor Project writes in Rust. It is an experiment. Hedgewren isn't made or endorsed by the Tor Project, and "Tor" is a trademark of The Tor Project.
+
+- **It doesn't make you anonymous.** Tor Browser hides you among many people whose browsers all look the same. Few people use Hedgewren, so a website can recognise it again, also in a new hidden window. If your safety depends on not being recognised, use [Tor Browser](https://www.torproject.org).
+- **Your internet provider can see that you use Tor**, but not which websites you open. There is no way around a network that blocks Tor yet.
+- **The last relay on the way can read what isn't encrypted.** So every website still has to encrypt its connection, apart from `.onion` addresses, which Tor encrypts itself.
+- **Which relays it uses stays on your disk**, in the folder `relay`, whatever you chose under Privacy. That is safer than new ones every time, but it shows that somebody used a hidden window. The websites are not in there.
+- **A widget of another website inside of an `.onion` page** can find out the name of that page.
+- **Files that you save stay.** If another program opens them, that one goes to the internet directly. So a hidden window only shows where they are.
+- **The program that connects isn't locked in like a page is.** It is small and written in Rust, it knows no pages, and nobody can use it without a password that is new every time.
+- **Only a stand-in was tested so far.** [A test](../crates/shell/tests/hidden.rs) puts itself in the place of the Tor network and checks that nothing goes around it. Nobody has recorded yet what leaves a real PC.
 
 ## How fast is Strict
 

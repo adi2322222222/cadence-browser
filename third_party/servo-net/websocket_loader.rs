@@ -338,7 +338,7 @@ pub(crate) async fn start_websocket(
     // cancellation, so a stalled handshake cannot retain the DOM callback.
     let connection = async {
         // Hedgewren patches 4 and 13
-        let try_socket = connect(domain, port).await;
+        let try_socket = connect(domain, port, hedgewren_gate::tab(client)).await;
         let socket = try_socket.map_err(Error::Io)?;
         let connector = TlsConnector::from(Arc::new(tls_config));
 

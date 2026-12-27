@@ -25,6 +25,9 @@ pub(crate) fn preferences() -> Preferences {
         // gets another value (`Engine::allow_fast_scripts`).
         js_disable_jit: true,
 
+        // Websites hear the language of the computer, which says a lot about where someone is.
+        intl_locale_override: if hedgewren_gate::is_hidden() { "en-US" } else { "" }.to_owned(),
+
         // Every address opens over HTTPS, apart from programs on this computer.
         network_enforce_tls_enabled: true,
         network_enforce_tls_localhost: false,

@@ -50,6 +50,7 @@ const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["Ctrl", "T"], "New tab"),
     (&["Ctrl", "W"], "Close the tab"),
     (&["Ctrl", "Shift", "T"], "Reopen the closed tab"),
+    (&["Ctrl", "Shift", "N"], "New hidden window"),
     (&["Ctrl", "Tab"], "Next tab"),
     (&["Ctrl", "Shift", "Tab"], "Tab before"),
     (&["Ctrl", "1"], "First tab, and so on up to 8"),
@@ -101,6 +102,20 @@ impl Subject {
         (Self::Shortcuts, "Shortcuts", dots::KEYBOARD),
         (Self::About, "About", dots::WREN),
     ];
+
+    /// Whether there is something to choose about this in a hidden window. The rest is fixed there, or
+    /// belongs to the other windows.
+    fn is_for_hidden(self) -> bool {
+        matches!(
+            self,
+            Self::Look
+                | Self::Search
+                | Self::Files
+                | Self::Protection
+                | Self::Shortcuts
+                | Self::About
+        )
+    }
 }
 
 /// What the person wants after they saw the settings.
@@ -165,7 +180,7 @@ impl Settings {
                 ui.horizontal(|ui| {
                     ui.add_space(side);
                     ui.allocate_ui(vec2(width, 0.0), |ui| {
-                        ui.horizontal_wrapped(|ui| self.subjects(ui, false));
+                        ui.horizontal_wrapped(|ui| self.subjects(ui, false, memory.is_hidden()));
                     });
                 });
             }
@@ -184,7 +199,7 @@ impl Settings {
                         ui.add_space(side);
                         ui.vertical(|ui| {
                             ui.set_max_width(LIST);
-                            self.subjects(ui, true);
+                            self.subjects(ui, true, memory.is_hidden());
                         });
                     });
                 });
@@ -218,9 +233,12 @@ impl Settings {
     }
 
     /// The subjects, below each other or next to each other.
-    fn subjects(&mut self, ui: &mut Ui, is_list: bool) {
+    fn subjects(&mut self, ui: &mut Ui, is_list: bool, is_hidden: bool) {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         for (subject, name, icon) in Subject::ALL {
+            if is_hidden && !subject.is_for_hidden() {
+                continue;
+            }
             let is_front = subject == self.subject;
             let width =
                 if is_list { LIST } else { 36.0 + parts::width(ui, name, look::row()) + 12.0 };

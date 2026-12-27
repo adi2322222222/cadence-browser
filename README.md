@@ -35,6 +35,7 @@ These are goals. The list below is what works today, and each line has a test.
 - You choose between two settings. **Standard** blocks what follows you, and pages work as usual. **Strict** also removes social buttons, cookie banners, chats and newsletters, tells websites less, and loads faster: [our test page](docs/LIMITS.md#how-fast-is-strict) like the one of a newspaper takes 0.67 seconds without the shield, 0.26 on Standard and 0.10 on Strict.
 - You can choose [who finds websites](crates/engine/tests/route.rs) for you, over an encrypted connection: Quad9, Cloudflare, AdGuard or any other service with DNS over HTTPS. Then your internet provider doesn't get the names. Whoever finds them, a tracker can't hide behind a name of the website that you visit.
 - Everything can go through a SOCKS5 or HTTP proxy. The proxy also finds the names. If it doesn't answer, nothing opens, instead of going around it. [Windows doesn't ask the internet about certificates](crates/engine/tests/route.rs) then either.
+- A [hidden window](docs/LIMITS.md#a-hidden-window) connects through the Tor network, as an experiment. Websites see the address of a relay in place of yours, and `.onion` addresses open there. It knows nothing of your other windows, forgets everything when it closes, and every website gets a way of its own. [A test](crates/shell/tests/hidden.rs) checks that nothing goes around the relay. It doesn't make you anonymous.
 - Websites hear that you don't want your data sold ([Global Privacy Control](https://globalprivacycontrol.org)). Another website that you go to hears at most the name of the one that you come from. All websites see the same number of processor cores and the same graphics card for almost everyone.
 - Tracking codes such as `fbclid` and `utm_source` are cut out of the links you open.
 - A link that goes through a counter first [opens the real page](crates/blocker/src/skip.rs) right away, if its address is inside of the link.
@@ -75,7 +76,7 @@ These are goals. The list below is what works today, and each line has a test.
 
 It can't protect your bookmarks from a harmful program that you run on your own computer, because Windows opens the file for that program too.
 
-It won't make you anonymous. If your safety depends on anonymity, use [Tor Browser](https://www.torproject.org).
+It won't make you anonymous, and a hidden window doesn't either. If your safety depends on anonymity, use [Tor Browser](https://www.torproject.org).
 
 ## Plan
 
@@ -92,7 +93,7 @@ Read the [build plan](docs/PLAN.md) for the decisions, the phases, the test each
    cargo run --release -- https://www.rust-lang.org
    ```
 
-To run the tests, use `cargo test --release --workspace`. The program in `target\release` needs `libEGL.dll` and `libGLESv2.dll` next to it if you move it. The [build server's steps](.github/workflows/ci.yml) show where they are.
+To run the tests, use `cargo test --release --workspace`. The program in `target\release` needs `libEGL.dll` and `libGLESv2.dll` next to it if you move it, and `hedgewren-relay.exe` for hidden windows. That one is a build of its own: `cargo build --release --manifest-path relay/Cargo.toml`. The [build server's steps](.github/workflows/ci.yml) show where they are.
 
 The setup program and the updates are described in [How to make a release](docs/RELEASING.md). A copy that you build yourself doesn't look for updates.
 

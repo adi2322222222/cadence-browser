@@ -45,3 +45,8 @@ winresource = "0.1"
 
 [lints]
 workspace = true
+
+# It is also the relay that the browser starts, so it decides itself what to do.
+[[test]]
+name = "hidden"
+harness = false

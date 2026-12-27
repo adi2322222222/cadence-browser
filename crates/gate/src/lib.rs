@@ -45,11 +45,12 @@ pub use kept::{CookieJar, SiteStore, cookies_changed, forget_sites, gather, keep
 pub use news::{Failure, Mailbox, News, Traffic, Underway, listen, report_failure, underway};
 pub use page_file::{Contents, PageFile};
 pub use route::{
-    has_alias, has_proxy, is_never_asked, proxy_to, remember, remembered, resolver_of,
-    route_number, use_route,
+    WayOut, has_alias, has_proxy, is_hidden, is_never_asked, may_connect, remember, remembered,
+    resolver_of, route_number, use_route, way_to,
 };
 pub use rules::{
-    Decision, Reply, Rules, add_policy, check_part, decide, dress, kind, shorten_referrer,
+    Decision, Reply, Rules, add_policy, check_part, decide, dress, hides_origin, kind,
+    shorten_referrer,
 };
 
 /// The part of an origin that belongs to one owner: `example.co.uk` for

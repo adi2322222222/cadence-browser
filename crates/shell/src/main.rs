@@ -3,6 +3,7 @@
 //! `hedgewren [address]` opens a window, with the start page if there is no address.
 //! `hedgewren --check <address>...` opens each address without a window and reports whether it
 //! loaded, which is what the automatic tests use.
+//! `hedgewren --hidden [address]` opens a window that connects through the Tor network.
 //! `hedgewren --agent` connects an AI program to the open window. See `docs/AGENTS.md`.
 
 // Without this, Windows opens an empty console next to the browser.
@@ -31,6 +32,7 @@ mod errands;
 mod familiar;
 mod fresh;
 mod guest;
+mod hidden;
 mod history;
 mod history_page;
 mod icon;
@@ -46,6 +48,7 @@ mod parts;
 mod pointer;
 mod programs;
 mod recent;
+mod relay;
 mod rights;
 mod rules;
 mod scenery;
@@ -109,6 +112,11 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 _ => (Preset::Standard, addresses),
             };
             check::run(&parse(addresses)?, preset, profile.folder())
+        }
+        Some((flag, others)) if flag == hidden::FLAG => {
+            #[cfg(windows)]
+            let _open = show_that_a_window_is_open();
+            hidden::run(others, profile.folder())
         }
         address => {
             let memory = Memory::open();

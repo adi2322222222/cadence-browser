@@ -12,7 +12,7 @@ use egui::{
     Shape, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_glow::CallbackFn;
-use hedgewren_core::{AddressError, Preset, Tabs, Url, parse_address, site};
+use hedgewren_core::{AddressError, Preset, Tabs, Url, is_onion, parse_address, site};
 use hedgewren_engine::{CopyPage, Failure, Found, Page};
 use winit::dpi::PhysicalSize;
 
@@ -22,6 +22,7 @@ use crate::dots;
 use crate::downloads::Downloads;
 use crate::downloads_page::{file_row, show_file, show_offer};
 use crate::guest::Sight;
+use crate::hidden::Hidden;
 use crate::history::History;
 use crate::keeper::Keeper;
 use crate::look::{self, CARD, CONTROL, LARGE, LINE, accent, faded, ground, ink, paper, shade};
@@ -94,6 +95,12 @@ pub enum Action {
     /// Opens the page that Hedgewren stopped.
     OpenAnyway,
     OpenInSystemBrowser,
+    /// Opens a hidden window, with this page.
+    OpenHidden(Option<Url>),
+    /// Closes this hidden window and opens a new one, which no website has seen.
+    StartAfresh,
+    /// Connects a hidden window once more.
+    JoinAgain,
     /// Adds the page to the bookmarks, or removes it.
     Bookmark,
     Zoom(Zoom),
@@ -162,6 +169,8 @@ pub struct Sources<'a> {
     pub downloads: &'a Downloads,
     pub updates: &'a Updates,
     pub keeper: &'a Keeper,
+    /// The connection, if this is a hidden window.
+    pub hidden: Option<&'a Hidden>,
     /// The agent that uses the browser.
     pub sight: Sight<'a>,
     /// Returns a function that copies the last picture of the page into the window.
@@ -442,16 +451,14 @@ impl Chrome {
                         let more = icon_button(ui, "More", current.is_some(), dots::MORE);
                         if let Some(address) = &current {
                             menu(Popup::from_toggle_button_response(&more), ui)
-                                .show(|ui| more_choices(ui, address, page, actions));
+                                .show(|ui| more_choices(ui, address, page, memory, actions));
                         }
-                        let leave = icon_button(
-                            ui,
-                            "Open in system browser",
-                            tab.address().is_some(),
-                            dots::LEAVE,
-                        );
-                        if leave.clicked() {
-                            actions.push(Action::OpenInSystemBrowser);
+                        if !memory.is_hidden() {
+                            let name = "Open in system browser";
+                            let leave = icon_button(ui, name, current.is_some(), dots::LEAVE);
+                            if leave.clicked() {
+                                actions.push(Action::OpenInSystemBrowser);
+                            }
                         }
                         zoomed(ui, page, actions);
                         if tab.page.is_some() {
@@ -461,7 +468,7 @@ impl Chrome {
                         ui.add_space(8.0);
                         if let Some(address) = tab.address() {
                             ribbon(ui, &address, space, memory, actions);
-                            if let Some(site) = site(&address) {
+                            if let Some(site) = site(&address).filter(|_| !memory.is_hidden()) {
                                 fast_scripts(ui, site, memory, actions);
                             }
                             ui.add_space(2.0);
@@ -548,7 +555,7 @@ impl Chrome {
         let is_strict = memory.contents().preset == Preset::Strict;
         self.page_area = if is_strict { rounded(all, scale) } else { all };
         if let Some(trouble) = Trouble::with(tab) {
-            trouble.show(root, tab, actions);
+            trouble.show(root, tab, memory.is_hidden(), actions);
             return;
         }
         let Some(page) = &tab.page else {
@@ -1002,8 +1009,8 @@ pub fn side_controls(
                 let more = icon_button(ui, "More", current.is_some(), dots::MORE);
                 if let Some(address) = &current {
                     menu(Popup::from_toggle_button_response(&more), ui).width(320.0).show(|ui| {
-                        more_choices(ui, address, page, actions);
-                        if let Some(site) = site(address) {
+                        more_choices(ui, address, page, memory, actions);
+                        if let Some(site) = site(address).filter(|_| !memory.is_hidden()) {
                             ui.separator();
                             fast_scripts_choice(ui, site, memory, actions);
                         }
@@ -1056,8 +1063,17 @@ fn ribbon(ui: &mut Ui, address: &Url, space: u32, memory: &Memory, actions: &mut
 }
 
 /// What someone can do with a page and that they don't need all the time.
-fn more_choices(ui: &mut Ui, address: &Url, page: Option<&Page>, actions: &mut Vec<Action>) {
+fn more_choices(
+    ui: &mut Ui,
+    address: &Url,
+    page: Option<&Page>,
+    memory: &Memory,
+    actions: &mut Vec<Action>,
+) {
     ui.spacing_mut().item_spacing.y = 1.0;
+    if menu_item(ui, "Hidden window", "Ctrl+Shift+N", true) {
+        actions.push(Action::OpenHidden(None));
+    }
     for (name, keys, action) in [
         ("Find in the page", "Ctrl+F", Action::StartFinding),
         ("Save the page", "Ctrl+S", Action::SavePage),
@@ -1066,7 +1082,9 @@ fn more_choices(ui: &mut Ui, address: &Url, page: Option<&Page>, actions: &mut V
         ("Downloads", "Ctrl+J", Action::Downloads),
         ("Open in system browser", "", Action::OpenInSystemBrowser),
     ] {
-        if menu_item(ui, name, keys, page.is_some()) {
+        // From a hidden window, no way leads to a program that goes to the internet directly.
+        let is_out = memory.is_hidden() && matches!(action, Action::OpenInSystemBrowser);
+        if !is_out && menu_item(ui, name, keys, page.is_some()) {
             actions.push(action);
         }
     }
@@ -1175,6 +1193,8 @@ fn ticks(painter: &Painter, row: Rect, requests: &[bool], spacing: f32) {
 enum Trouble {
     Crashed,
     Failed(Failure),
+    /// The address exists only inside the Tor network, and this isn't a hidden window.
+    Elsewhere,
 }
 
 impl Trouble {
@@ -1182,10 +1202,24 @@ impl Trouble {
         if tab.crashed { Some(Self::Crashed) } else { tab.failure().map(Self::Failed) }
     }
 
-    fn show(&self, root: &mut Ui, tab: &Tab, actions: &mut Vec<Action>) {
+    fn show(&self, root: &mut Ui, tab: &Tab, is_hidden: bool, actions: &mut Vec<Action>) {
         let address = tab.address();
         let site = address.as_ref().and_then(site).unwrap_or("The site");
-        let (title, text) = match self {
+        let is_elsewhere = !is_hidden && !matches!(self, Self::Crashed) && is_onion(site);
+        let (title, text) = match if is_elsewhere { &Self::Elsewhere } else { self } {
+            Self::Elsewhere => (
+                "This address opens in a hidden window".to_owned(),
+                format!(
+                    "{site} exists only inside the Tor network, and this window goes to the \
+                     internet directly. Nobody was asked for the address."
+                ),
+            ),
+            Self::Failed(Failure::NoAnswer) if is_hidden => (
+                format!("{site} didn't answer"),
+                "The site may be down, or it refuses visitors from the Tor network, or a relay on \
+                 the way was too slow. Reload to try again."
+                    .to_owned(),
+            ),
             Self::Crashed => (
                 "This page crashed".to_owned(),
                 "Your other tabs still work. Reload to try again, or open the page in another \
@@ -1240,6 +1274,10 @@ impl Trouble {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     let mut offers = vec![("Reload", Action::Reload)];
+                    if is_elsewhere {
+                        offers =
+                            vec![("Open a hidden window", Action::OpenHidden(address.clone()))];
+                    }
                     if matches!(self, Self::Failed(Failure::Blocked | Failure::Harmful)) {
                         offers = vec![("Open anyway", Action::OpenAnyway)];
                     }
@@ -1256,6 +1294,7 @@ impl Trouble {
                         }
                     }
                     if matches!(self, Self::Crashed)
+                        && !is_hidden
                         && ui.button("Open in system browser").clicked()
                     {
                         actions.push(Action::OpenInSystemBrowser);
@@ -1367,6 +1406,7 @@ mod tests {
                 downloads: &Downloads::new(Box::new(Waker)),
                 updates: &Updates::new(Box::new(Waker)),
                 keeper: &Keeper::new(),
+                hidden: None,
                 sight: Sight::default(),
                 copy_page: &|| None,
             };

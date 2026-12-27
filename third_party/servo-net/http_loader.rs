@@ -2847,6 +2847,11 @@ fn serialize_request_origin(request: &Request) -> headers::Origin {
         return headers::Origin::NULL;
     }
 
+    // Hedgewren patch 14: nobody else hears the name of an onion site.
+    if hedgewren_gate::hides_origin(origin, &request.current_url()) {
+        return headers::Origin::NULL;
+    }
+
     // Step 3. Return request’s origin, serialized.
     serialize_origin(origin)
 }

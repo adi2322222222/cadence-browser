@@ -35,7 +35,7 @@
 
 **6. Sites that don't work: an "Open in system browser" button.** Don't embed Microsoft's WebView2 as a fallback, because it [always sends some diagnostic data](https://github.com/MicrosoftDocs/edge-developer/blob/main/microsoft-edge/webview2/concepts/data-privacy.md). Expect to need the button. [Cloudflare's "are you human" check does not pass yet](https://servo.org/blog/2026/12/11/servo-0.9.0-release/), and [passkeys, DRM video and the streaming feature most video players rely on are missing](https://github.com/servo/servo/tree/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/script_bindings/webidls).
 
-**7. Tor: not in version 1.** Servo's WebSockets (live connections used by chat and similar apps) [ignore the proxy setting and connect directly](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/net/websocket_loader.rs#L341), which would reveal the user's real address. Offer "Open in Tor Browser" instead.
+**7. Tor: not in version 1.** Servo's WebSockets (live connections used by chat and similar apps) [ignore the proxy setting and connect directly](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/net/websocket_loader.rs#L341), which would reveal the user's real address. Offer "Open in Tor Browser" instead. *Changed on 27 December 2026: patch 13 sends WebSockets through the proxy too, so there is a [hidden window](LIMITS.md#a-hidden-window) as an experiment. It is a process of its own, which refuses every connection that would go around the Tor network.*
 
 **8. Licence: MPL-2.0 for the whole project.** It matches Servo and the ad-blocking library, and it means publishing changes to MPL files, which a public repository already does.
 
