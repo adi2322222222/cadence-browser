@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use hedgewren_gate::dns::{Found, Kind, answer, question};
 use hedgewren_gate::{
-    Resolver, is_hidden, is_never_asked, names_behind, remember, remembered, resolver_of, route_number,
+    Resolver, is_hidden, is_never_asked, names_behind, remember, remember_key, remembered,
+    remembered_key, resolver_of, route_number,
 };
 use http::header::{ACCEPT, CONTENT_TYPE};
 use http_body_util::{BodyExt, Full, Limited};
@@ -34,6 +35,8 @@ use crate::connector::{
 const TYPE: &str = "application/dns-message";
 /// How long a service may take. A page waits for the name, and so does the person.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// How much longer than for the name itself a page waits for the key of the website.
+const PATIENCE_FOR_KEY: Duration = Duration::from_millis(300);
 /// No answer is longer than this.
 const MOST: usize = 65_535;
 
@@ -85,7 +88,7 @@ fn asker(resolver: &Arc<Resolver>, number: u64) -> Asker {
         CertificateErrorOverrideManager::new(),
     );
     let connector = HttpsConnectorBuilder::new()
-        .with_tls_config(tls)
+        .with_tls_config(tls.plain)
         .https_or_http()
         .enable_http1()
         .enable_http2()
@@ -121,7 +124,20 @@ pub(crate) async fn find(name: &str) -> io::Result<Vec<SocketAddr>> {
             let asker = asker(&resolver, number);
             let ask = |kind| ask(&asker, &resolver, name, kind);
             let both = async { tokio::join!(ask(Kind::V4), ask(Kind::V6)) };
-            let found = match tokio::time::timeout(PATIENCE, both).await {
+            // Hedgewren patch 22: the key comes along, so it is there when the connection starts.
+            let (both, key) = (tokio::time::timeout(PATIENCE, both), ask(Kind::Https));
+            tokio::pin!(both, key);
+            let (both, key) = tokio::select! {
+                both = &mut both => {
+                    let key = tokio::time::timeout(PATIENCE_FOR_KEY, key).await;
+                    (both, key.ok().flatten())
+                },
+                key = &mut key => (both.await, key),
+            };
+            if let Some(found) = key {
+                remember_key(name, found.key, found.fresh, number);
+            }
+            let found = match both {
                 Ok((Some(mut v4), Some(v6))) => {
                     v4.addresses.extend(v6.addresses);
                     v4.fresh = v4.fresh.min(v6.fresh);
@@ -137,6 +153,31 @@ pub(crate) async fn find(name: &str) -> io::Result<Vec<SocketAddr>> {
         },
     };
     Ok(addresses.into_iter().map(|address| (address, 0).into()).collect())
+}
+
+/// Hedgewren patch 22: the key that hides the name of a website when a connection starts. Without it,
+/// the website opens anyway. Nobody knows it if the computer finds the names.
+pub(crate) async fn key(name: &str, port: u16) -> Option<Vec<u8>> {
+    let resolver = resolver_of(name)?;
+    if is_hidden() || is_never_asked(name) {
+        return None;
+    }
+    // This is how RFC 9460 asks about another port.
+    let is_usual = port == 443;
+    let place = if is_usual { name.to_owned() } else { format!("_{port}._https.{name}") };
+    if let Some(key) = remembered_key(&place) {
+        return Some(key);
+    }
+    if is_usual && remembered(name).is_none() {
+        find(name).await.ok()?;
+        return remembered_key(&place);
+    }
+    let number = route_number();
+    let asker = asker(&resolver, number);
+    let answer = ask(&asker, &resolver, &place, Kind::Https);
+    let found = tokio::time::timeout(PATIENCE_FOR_KEY, answer).await.ok()??;
+    remember_key(&place, found.key.clone(), found.fresh, number);
+    Some(found.key)
 }
 
 async fn ask(asker: &Asker, resolver: &Resolver, name: &str, kind: Kind) -> Option<Found> {

@@ -21,7 +21,7 @@ In this order, if two of them get in each other's way:
 | **A website or an ad** | Scripts, and everything that the web allows | It learns nothing of other websites, and as little as possible about the computer. It can't imitate the window. |
 | **A hacked page process** | Any machine code in the process of its website, and any message to the browser | It stays in the sandbox and gets only what belongs to its own website. |
 | **A tracker on many websites** | A part in many pages, and names that hide it | It isn't asked. If no list knows it, it can't connect the visits by cookies, storage, cache or connections. |
-| **The owner of the network** | Everything on the way: Wi-Fi, internet provider, a false service for names | They can't read or change anything. They see which computers we connect to. |
+| **The owner of the network** | Everything on the way: Wi-Fi, internet provider, a false service for names | They can't read or change anything. They see which computers we connect to, and mostly the name of the website. |
 | **The owner of a proxy or relay** | Every connection that goes through it | The same, and nothing goes around it. |
 | **Whoever gets into our GitHub** | New lists for ads, and the files of a new version | Lists can only block and hide. For a new version, nothing holds: see below. |
 | **A page that speaks to an AI agent** | Text that the agent reads | The agent can't leave its tab, and the person sees and stops it. |
@@ -56,7 +56,7 @@ The most important one. A page process has no files, no network and no window. I
 Everything that arrives is made by someone else: answers about names, headers, certificates, pictures, fonts, lists, updates.
 
 - **Holds:** only encrypted websites, certificates that Windows trusts and that are [in public logs](ENGINE_PATCHES.md#20-certificates-have-to-be-public), Rust for nearly all code that reads these things, numbers that stop the program if they get too big.
-- **Missing:** the first name of a connection isn't encrypted (ECH).
+- **Missing:** the name of the website at the start of a connection is hidden only if the website offers that, and only if the person chose a service for names (ECH).
 
 ### From the browser to the internet
 
@@ -101,8 +101,9 @@ Most of these are in the engine. "Ours" means that a test in this repository fai
 
 | What | State | What is missing |
 |---|---|---|
-| TLS 1.3 | there, and 1.2 for older websites. Nothing weaker exists in the program. | the name of the website is readable (ECH) |
-| Certificates | Windows and its list of authorities check them. There is no way to go on in spite of an error. | proof that a certificate is public |
+| TLS 1.3 | there, and 1.2 for older websites. Nothing weaker exists in the program. | |
+| The name of the website at the start of a connection (ECH) | hidden if the website has a key for it, and if a service with DNS over HTTPS finds the names | most websites have no key |
+| Certificates | Windows and its list of authorities check them, and they have to be in public logs (Certificate Transparency). There is no way to go on in spite of an error. | |
 | HTTPS only, HSTS | there, for every website | |
 | Names over HTTPS | there, off at first | |
 | Memory safety | Rust. `unsafe` is forbidden except in four crates of ours. | the script engine and the drawing library are C++ |

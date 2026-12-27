@@ -275,6 +275,15 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/engine/tests/web_rules.rs`, and the web platform tests in `content-security-policy/form-action` and `content-security-policy/inheritance`.
 - **Delete it when:** Servo does all three. Then the copy of `servo-script` can go, too, unless another patch needs it.
 
+## 22. The name of the website is hidden
+
+- **Where:** `Hidden` in `connector.rs`, `key` in `names.rs`, and `websocket_loader.rs` in `third_party/servo-net`, marked "Hedgewren patch 22". The answers are read in `dns.rs` and remembered in `route.rs` of `crates/gate`.
+- **Why:** nearly everything in a connection is encrypted, but it starts with the name of the website for everyone to read. Internet providers use that to see where people go, and some networks to stop them.
+- **What changed:** if the person chose a service with DNS over HTTPS, the browser also asks it for the key of the website. With the key, only a name that many websites share is readable (Encrypted Client Hello, [RFC 9849](https://www.rfc-editor.org/rfc/rfc9849.html)). If the key is too old, the server shows its certificate and gives a new one, which counts for one connection. If it says that it has none any more, the name is readable as before. If anybody else interferes, the website doesn't open.
+- **When it isn't used:** if the computer finds the names, because then they are readable anyway. Behind a proxy, because the proxy finds the names. If the service takes 0.3 seconds longer for the key than for the name.
+- **Tests:** `crates/engine/tests/route.rs` looks at what a server sees of a website with a key, also for a WebSocket. `crates/gate` reads broken answers. Tried by hand with the server of OpenSSL 4.1.1: a right key, an old one, and a server without one.
+- **Delete it when:** Servo does this.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
@@ -283,7 +292,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4 and 8 to 21 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 22 to a new Servo release
 
 1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-canvas`, which patch 17 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patch 21 changes, it is "Copy servo-script 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.

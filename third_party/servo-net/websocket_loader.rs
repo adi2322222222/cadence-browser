@@ -39,7 +39,7 @@ use tungstenite::{ClientRequestBuilder, Message};
 use hedgewren_gate::Cookies;
 
 use crate::async_runtime::spawn_task;
-use crate::connector::{TlsConfig, connect};
+use crate::connector::{Hidden, TlsConfig, connect};
 use crate::cookie::ServoCookie;
 use crate::hosts::replace_host;
 use crate::http_loader::HttpState;
@@ -334,31 +334,50 @@ pub(crate) async fn start_websocket(
         .port_or_known_default()
         .ok_or_else(|| Error::Url(UrlError::UnableToConnect("Unknown port".into())))?;
 
+    let tab = hedgewren_gate::tab(client);
+    let way = net_url.as_str().parse::<http::Uri>();
+    let way = way.map_err(|error| Error::Url(UrlError::UnableToConnect(error.to_string())))?;
+
     // Race the entire connection attempt (including DNS, TCP and TLS) against
     // cancellation, so a stalled handshake cannot retain the DOM callback.
     let connection = async {
-        // Hedgewren patches 4 and 13
-        let try_socket = connect(domain, port, hedgewren_gate::tab(client)).await;
-        let socket = try_socket.map_err(Error::Io)?;
-        let connector = TlsConnector::from(Arc::new(tls_config));
+        // Hedgewren patch 22
+        let mut hidden = Hidden::new(Arc::new(tls_config.clone()), &way, tab.as_ref()).await;
+        loop {
+            // Hedgewren patches 4 and 13
+            let try_socket = connect(domain, port, tab.clone()).await;
+            let socket = try_socket.map_err(Error::Io)?;
+            let config = hidden.config().map(|mut config| {
+                config.alpn_protocols = tls_config.plain.alpn_protocols.clone();
+                config
+            });
+            let is_hidden = config.is_some();
+            let config = config.unwrap_or_else(|| tls_config.plain.clone());
+            let connector = Some(TlsConnector::from(Arc::new(config)));
 
-        // TODO(pylbrecht): move request conversion to a separate function
-        let mut original_url = client.original_url();
-        if original_url.scheme() == "ws" && url.scheme() == "https" {
-            original_url.as_mut_url().set_scheme("wss").unwrap();
-        }
-        let mut builder =
-            ClientRequestBuilder::new(original_url.as_str().parse().expect("unable to parse URI"));
-        for (key, value) in client.headers.iter() {
-            builder = builder.with_header(
-                key.as_str(),
-                value
-                    .to_str()
-                    .expect("unable to convert header value to string"),
+            // TODO(pylbrecht): move request conversion to a separate function
+            let mut original_url = client.original_url();
+            if original_url.scheme() == "ws" && url.scheme() == "https" {
+                original_url.as_mut_url().set_scheme("wss").unwrap();
+            }
+            let mut builder = ClientRequestBuilder::new(
+                original_url.as_str().parse().expect("unable to parse URI"),
             );
-        }
+            for (key, value) in client.headers.iter() {
+                builder = builder.with_header(
+                    key.as_str(),
+                    value
+                        .to_str()
+                        .expect("unable to convert header value to string"),
+                );
+            }
 
-        client_async_tls_with_connector_and_config(builder, socket, Some(connector), None).await
+            match client_async_tls_with_connector_and_config(builder, socket, connector, None).await
+            {
+                Err(error) if is_hidden && hidden.may_try_again(&error) => {},
+                result => break result,
+            }
+        }
     };
     let (stream, response) = select! {
         biased;

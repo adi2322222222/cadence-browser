@@ -1,5 +1,6 @@
 //! Writes and reads the messages of the domain name system, for services that find names over an
-//! encrypted connection. RFC 1035 has their format, and RFC 8484 how they travel over HTTPS.
+//! encrypted connection. RFC 1035 has their format, and RFC 8484 how they travel over HTTPS. The key
+//! that hides the name of a website is in RFC 9460 and 9848.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
@@ -9,6 +10,8 @@ use std::time::Duration;
 pub enum Kind {
     V4 = 1,
     V6 = 28,
+    /// How to connect over HTTPS.
+    Https = 65,
 }
 
 const ALIAS: u16 = 5;
@@ -16,6 +19,13 @@ const INTERNET: u16 = 1;
 /// The part of a message that can hold options.
 const OPTIONS: u16 = 41;
 const PADDING: u16 = 12;
+/// What an answer about HTTPS can say: which things in it matter so much that whoever doesn't know
+/// them has to ignore it all, that the website has another port, and the key.
+const MUST_KNOW: u16 = 0;
+const PORT: u16 = 3;
+const KEY: u16 = 5;
+/// The last thing that this file knows about.
+const LAST: u16 = 6;
 /// All questions are this long, so that nobody can guess the name from the size.
 const SIZE: usize = 128;
 /// No name has more letters, or needs more steps to read.
@@ -28,6 +38,9 @@ pub struct Found {
     /// The names that this one stands for, in order. Some trackers hide behind a name of the
     /// website that they are on.
     pub aliases: Vec<String>,
+    /// With this, a connection can start without showing the name to everyone on the way (Encrypted
+    /// Client Hello). It is empty if the website has none.
+    pub key: Vec<u8>,
     /// How long that is true.
     pub fresh: Duration,
 }
@@ -80,6 +93,7 @@ pub fn answer(message: &[u8], name: &str) -> Option<Found> {
     }
     let mut aliases = Vec::new();
     let mut addresses = Vec::new();
+    let mut keys = Vec::new();
     let mut fresh = u32::MAX;
     for _ in 0..answers {
         let owner = reader.name()?;
@@ -94,6 +108,10 @@ pub fn answer(message: &[u8], name: &str) -> Option<Found> {
                 28 => <[u8; 16]>::try_from(data).ok().map(|data| Ipv6Addr::from(data).into()),
                 ALIAS => {
                     aliases.push((owner.clone(), reader.name()?));
+                    None
+                }
+                kind if kind == Kind::Https as u16 => {
+                    keys.extend(key(&mut reader, start + length, &owner)?);
                     None
                 }
                 _ => None,
@@ -115,7 +133,45 @@ pub fn answer(message: &[u8], name: &str) -> Option<Found> {
     }
     let is_current = |(owner, address): (String, IpAddr)| (owner == current).then_some(address);
     found.addresses = addresses.into_iter().filter_map(is_current).collect();
+    // The smallest number is the one that the website likes most.
+    let mine = keys.into_iter().filter(|key| key.owner == current);
+    found.key = mine.min_by_key(|key| key.place).map(|key| key.key).unwrap_or_default();
     Some(found)
+}
+
+struct Key {
+    owner: String,
+    place: u16,
+    key: Vec<u8>,
+}
+
+/// Reads one way to connect over HTTPS, which ends at `end`. The outer nothing means that this is no
+/// answer, and the inner one that this way is not for this browser: it leads to another name or port,
+/// or needs something that the browser doesn't know.
+fn key(reader: &mut Reader, end: usize, owner: &str) -> Option<Option<Key>> {
+    let place = reader.number()?;
+    let target = reader.name()?;
+    let mut known = Key { owner: owner.to_owned(), place, key: Vec::new() };
+    // For another port than the usual one, the owner has it in front of the name.
+    let is_owner = |rest: &str| rest.is_empty() || rest.ends_with("._https.");
+    let is_same = target.is_empty() || owner.strip_suffix(&target).is_some_and(is_owner);
+    let mut is_mine = place != 0 && is_same;
+    while reader.at < end {
+        let (kind, length) = (reader.number()?, usize::from(reader.number()?));
+        let start = reader.at;
+        reader.skip(length)?;
+        let value = &reader.message[start..reader.at];
+        match kind {
+            MUST_KNOW => {
+                let mut kinds = value.chunks(2);
+                is_mine &= kinds.all(|kind| matches!(kind, [0, low] if u16::from(*low) <= LAST));
+            }
+            PORT => is_mine = false,
+            KEY => known.key = value.to_owned(),
+            _ => {}
+        }
+    }
+    (reader.at == end).then_some(is_mine.then_some(known))
 }
 
 struct Reader<'a> {
@@ -222,6 +278,61 @@ mod tests {
         let mut circle = whole;
         circle[42..44].copy_from_slice(b"\xc0\x2a");
         assert_eq!(answer(&circle, "shop.example"), None);
+    }
+
+    /// An answer about HTTPS. Each part has a place, a target, and what it says.
+    fn ways(parts: &[(u8, &[u8], &[&[u8]])]) -> Vec<u8> {
+        let mut message = vec![0, 0, 0x81, 0x80, 0, 1, 0, parts.len() as u8, 0, 0, 0, 0];
+        message.extend(b"\x04shop\x07example\x00\x00\x41\x00\x01");
+        for (place, target, says) in parts {
+            let data = [&[0, *place], *target, &says.concat()].concat();
+            message.extend(b"\xc0\x0c\x00\x41\x00\x01\x00\x00\x00\x3c\x00");
+            message.push(data.len() as u8);
+            message.extend(data);
+        }
+        message
+    }
+
+    #[test]
+    fn a_website_can_have_a_key() {
+        let key = |parts: &[(u8, &[u8], &[&[u8]])]| {
+            answer(&ways(parts), "shop.example").map(|found| found.key)
+        };
+        let (first, second): (&[u8], &[u8]) = (b"\0\x05\0\x03one", b"\0\x05\0\x03two");
+        let protocols: &[u8] = b"\0\x01\0\x03\x02h2";
+        assert_eq!(key(&[(1, b"\0", &[protocols, first])]).unwrap(), b"one");
+        // The target can be the name itself, and the smallest number comes first.
+        assert_eq!(key(&[(2, b"\0", &[first]), (1, b"\xc0\x0c", &[second])]).unwrap(), b"two");
+        assert_eq!(key(&[(1, b"\0", &[protocols]), (2, b"\0", &[first])]).unwrap(), b"");
+        // It leads to another name or another port, or needs something that nobody here knows.
+        assert_eq!(key(&[(0, b"\0", &[first])]).unwrap(), b"");
+        assert_eq!(key(&[(1, b"\x03www\xc0\x0c", &[first])]).unwrap(), b"");
+        assert_eq!(key(&[(1, b"\0", &[b"\0\x03\0\x02\x01\xbb", first])]).unwrap(), b"");
+        assert_eq!(key(&[(1, b"\0", &[b"\0\0\0\x02\0\x05", first])]).unwrap(), b"one");
+        for unknown in [&b"\0\0\0\x02\0\x07"[..], b"\0\0\0\x02\x01\x05", b"\0\0\0\x01\0"] {
+            assert_eq!(key(&[(1, b"\0", &[unknown, first])]).unwrap(), b"", "{unknown:?}");
+        }
+        for (target, is_mine) in [("shop.example", true), ("example", false), ("", true)] {
+            let labels = target.split('.').filter(|label| !label.is_empty());
+            let target = labels.flat_map(|label| [&[label.len() as u8], label.as_bytes()].concat());
+            let data = [0, 1].into_iter().chain(target).chain([0]).collect::<Vec<_>>();
+            let mut reader = Reader { message: &data, at: 0 };
+            let read = super::key(&mut reader, data.len(), "_1._https.shop.example").unwrap();
+            assert_eq!(read.is_some(), is_mine);
+        }
+        // It is longer than the answer.
+        assert_eq!(key(&[(1, b"\0", &[b"\0\x05\0\x04one"])]), None);
+        let whole = ways(&[(1, b"\0", &[protocols, first])]);
+        for length in 0..whole.len() {
+            assert_eq!(answer(&whole[..length], "shop.example"), None, "{length}");
+        }
+        for at in 0..whole.len() {
+            for value in 0..=255 {
+                let mut changed = whole.clone();
+                changed[at] = value;
+                let _ = answer(&changed, "shop.example");
+            }
+        }
     }
 
     #[test]

@@ -52,8 +52,8 @@ pub use news::{
 };
 pub use page_file::{Contents, PageFile};
 pub use route::{
-    WayOut, has_alias, has_proxy, is_hidden, is_never_asked, may_connect, remember, remembered,
-    resolver_of, route_number, use_route, way_to,
+    WayOut, has_alias, has_proxy, is_hidden, is_never_asked, may_connect, remember, remember_key,
+    remembered, remembered_key, resolver_of, route_number, use_route, way_to,
 };
 pub use rules::{
     Decision, Reply, Rules, add_policy, check_part, decide, dress, hides_origin, kind,

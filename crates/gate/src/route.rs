@@ -48,6 +48,8 @@ struct Current {
     proxy: Option<Arc<Proxy>>,
     resolver: Option<Arc<Resolver>>,
     found: HashMap<String, (Found, Instant)>,
+    /// The keys that hide names of websites.
+    keys: HashMap<String, (Vec<u8>, Instant)>,
 }
 
 fn way() -> MutexGuard<'static, Current> {
@@ -61,6 +63,7 @@ pub fn use_route(route: &Route) {
     way.proxy = route.proxy.clone().map(Arc::new);
     way.resolver = route.names.resolver().map(Arc::new);
     way.found.clear();
+    way.keys.clear();
     NUMBER.fetch_add(1, Ordering::Release);
 }
 
@@ -133,18 +136,37 @@ pub fn is_never_asked(name: &str) -> bool {
 /// Remembers where a name leads. `number` is the way on which the browser found it.
 pub fn remember(name: &str, found: Found, number: u64) {
     let mut way = way();
-    if number != route_number() {
-        return;
+    if number == route_number() {
+        let fresh = found.fresh;
+        keep(&mut way.found, name, found, fresh);
     }
+}
+
+/// Remembers the key that hides the name of a website, or that there is none. `place` is what the
+/// browser asked for, and `number` the way on which it asked.
+pub fn remember_key(place: &str, key: Vec<u8>, fresh: Duration, number: u64) {
+    let mut way = way();
+    if number == route_number() {
+        keep(&mut way.keys, place, key, fresh);
+    }
+}
+
+/// The key for a place, if the browser asked a moment ago. It is empty if there is none.
+pub fn remembered_key(place: &str) -> Option<Vec<u8>> {
+    let way = way();
+    let (key, until) = way.keys.get(place)?;
+    (*until > Instant::now()).then(|| key.clone())
+}
+
+fn keep<T>(all: &mut HashMap<String, (T, Instant)>, name: &str, what: T, fresh: Duration) {
     let now = Instant::now();
-    if way.found.len() >= MOST_NAMES {
-        way.found.retain(|_, (_, until)| *until > now);
-        if way.found.len() >= MOST_NAMES {
-            way.found.clear();
+    if all.len() >= MOST_NAMES {
+        all.retain(|_, (_, until)| *until > now);
+        if all.len() >= MOST_NAMES {
+            all.clear();
         }
     }
-    let until = now + found.fresh.clamp(SHORTEST, LONGEST);
-    way.found.insert(name.to_owned(), (found, until));
+    all.insert(name.to_owned(), (what, now + fresh.clamp(SHORTEST, LONGEST)));
 }
 
 /// Where a name leads, if the browser asked a moment ago.
@@ -218,9 +240,12 @@ mod tests {
         assert_eq!(aliases_of("a.news.example"), ["x.tracker.example"]);
         assert_eq!(remembered("a.news.example"), Some(vec![]));
         assert_eq!(remembered("news.example"), None);
+        remember_key("a.news.example", vec![1], Duration::ZERO, number);
+        assert_eq!(remembered_key("a.news.example"), Some(vec![1]));
 
         use_route(&Route::default());
         assert!(aliases_of("a.news.example").is_empty());
+        assert_eq!(remembered_key("a.news.example"), None);
         // The answer to a question from before the change comes too late.
         remember("a.news.example", found, number);
         assert_eq!(remembered("a.news.example"), None);
