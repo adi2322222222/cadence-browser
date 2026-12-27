@@ -119,6 +119,13 @@ pub const VERSIONS: &[Version] = &[
                       short film of what moves. You get both as files too.",
                 offers_look: false,
             },
+            Change {
+                icon: dots::ROBOT,
+                what: "Connect Claude Code and Codex",
+                how: "One press under Agent is enough now, and they get a short guide. There are \
+                      also commands for a terminal, such as hedgewren do read example.com.",
+                offers_look: false,
+            },
         ],
     },
     Version {

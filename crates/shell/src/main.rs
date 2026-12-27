@@ -4,6 +4,8 @@
 //! `hedgewren --check <address>...` opens each address without a window and reports whether it
 //! loaded, which is what the automatic tests use.
 //! `hedgewren --agent` connects an AI program to the open window. See `docs/AGENTS.md`.
+//! `hedgewren do read <address>` and others like it do one thing in the open window.
+//! `hedgewren --disconnect` takes the browser out of all AI programs, before someone removes it.
 
 // Without this, Windows opens an empty console next to the browser.
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -18,6 +20,7 @@ mod canvas;
 mod changes;
 mod check;
 mod chrome;
+mod command;
 mod connection;
 mod controls;
 mod customise;
@@ -96,6 +99,15 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
             return Err("--agent takes nothing else. What agents may do is in the settings.".into());
         }
         return Ok(bridge::run());
+    }
+    if let Some((word, others)) = args.split_first()
+        && word == command::DO
+    {
+        return Ok(command::run(others));
+    }
+    if args == ["--disconnect"] {
+        programs::disconnect_all();
+        return Ok(ExitCode::SUCCESS);
     }
     // Everything the engine writes goes in here. It is deleted at the end of this function.
     let profile = TemporaryProfile::create(&std::env::temp_dir().join(NAME))?;

@@ -41,7 +41,7 @@ use self::files::Files;
 use self::film::Film;
 use self::many::Memory;
 use crate::aside::MOST_PAGES;
-use crate::guest::{Entry, Gone, Handle, Look, NoPage, Opening, Seat, State};
+use crate::guest::{COMMANDS, Entry, Gone, Handle, Look, NoPage, Opening, Seat, State};
 use crate::mode;
 use crate::rights::Rights;
 use crate::window::Browser;
@@ -79,6 +79,11 @@ const MOST_WAITING: Duration = Duration::from_secs(30);
 /// How long the person gets to decide whether an agent may start. Most programs wait a minute for an
 /// answer, and the page has to load in that time too.
 const DECIDING: Duration = Duration::from_secs(30);
+/// The same for a command in a terminal, where nothing but the person waits.
+const DECIDING_ON_COMMANDS: Duration = Duration::from_secs(120);
+/// How long a command waits until another agent is done. An agent that does nothing for a minute has to
+/// make way, so this is always enough then.
+const QUEUING: Duration = Duration::from_secs(90);
 /// How long an agent waits for the person to be done with something else.
 const PATIENCE: Duration = Duration::from_secs(20);
 /// How often to look whether the person changed what agents may do, while one is at work.
@@ -86,8 +91,11 @@ const LOOKING: Duration = Duration::from_millis(500);
 /// How often to look what the page does.
 const TICK: Duration = Duration::from_millis(16);
 
-/// Works for one AI program until that closes the line. `number` is one that no other has.
+/// Works for one AI program, or for one command in a terminal, until that closes the line. `number` is
+/// one that no other has.
 pub fn serve(number: u64, connection: Connection, window: Handle) {
+    /// One command after the other works here, because they are all the same guest for the window.
+    static COMMAND: Mutex<()> = Mutex::new(());
     let mut input = BufReader::new(connection.input);
     let mut hello = String::new();
     if !matches!(input.read_line(&mut hello), Ok(1..)) {
@@ -96,6 +104,9 @@ pub fn serve(number: u64, connection: Connection, window: Handle) {
     let hello: Value = serde_json::from_str(&hello).unwrap_or_default();
     let program = hello["program"].as_str().unwrap_or("An AI program");
     let program = clean(program).chars().take(MOST_NAME).collect();
+    let is_command = hello["command"] == true;
+    let number = if is_command { COMMANDS } else { number };
+    let _turn = is_command.then(|| COMMAND.lock().unwrap_or_else(PoisonError::into_inner));
     let line = Arc::new(Line {
         output: Mutex::new(connection.output),
         waiting: Mutex::default(),
@@ -109,6 +120,7 @@ pub fn serve(number: u64, connection: Connection, window: Handle) {
     let settings = mode::folder();
     let agent = Agent {
         number,
+        is_command,
         program,
         window,
         line,
@@ -122,12 +134,17 @@ pub fn serve(number: u64, connection: Connection, window: Handle) {
     };
     let agent = Arc::new(agent);
     agent.work(calls);
-    agent.window.ask(move |browser| browser.forget(number));
+    agent.window.ask(move |browser| match is_command {
+        true => browser.command_ends(),
+        false => browser.forget(number),
+    });
 }
 
 /// What all threads of an agent share.
 struct Agent {
     number: u64,
+    /// Whether this is a command in a terminal. Those only work in clean pages.
+    is_command: bool,
     program: String,
     window: Handle,
     line: Arc<Line>,
@@ -417,7 +434,10 @@ impl Session {
         self.call = None;
         let answer = match result {
             Ok(answer) => answer,
-            Err(Stop::Because(text)) => Answer { text, picture: None, failed: true },
+            Err(Stop::Because(text)) => {
+                let text = if self.agent.is_command { for_command(text) } else { text };
+                Answer { text, failed: true, ..Answer::default() }
+            }
             Err(Stop::Look | Stop::Unwanted) => return,
         };
         if self.agent.line.stop_waiting(&id) {
@@ -498,7 +518,9 @@ impl Session {
 
     /// Waits until the agent may start.
     fn come_in(&mut self) -> Done<()> {
-        let start = Instant::now();
+        let is_command = self.agent.is_command;
+        let deciding = if is_command { DECIDING_ON_COMMANDS } else { DECIDING };
+        let (start, mut is_said) = (Instant::now(), false);
         loop {
             let (program, asks) = (self.agent.program.clone(), self.rights.asks);
             match self.ask(move |browser, seat| browser.let_in(seat.session, &program, asks))? {
@@ -510,6 +532,7 @@ impl Session {
                     return Err(STOPPED.into());
                 }
                 Entry::Refused => return Err(REFUSED.into()),
+                Entry::Taken(_) if is_command && start.elapsed() < QUEUING => {}
                 Entry::Taken(other) => {
                     return Err(format!(
                         "{other} is using the browser at the moment, and only one agent can do that \
@@ -517,8 +540,13 @@ impl Session {
                     )
                     .into());
                 }
-                Entry::Asking if start.elapsed() > DECIDING => return Err(UNDECIDED.into()),
-                Entry::Asking => {}
+                Entry::Asking if start.elapsed() > deciding => return Err(UNDECIDED.into()),
+                Entry::Asking => {
+                    if let Some(token) = self.progress.as_ref().filter(|_| !is_said) {
+                        self.agent.line.send(&hedgewren_agent::progress(token, 0, 1, PRESS_ALLOW));
+                        is_said = true;
+                    }
+                }
             }
             self.still_wanted()?;
             thread::sleep(TICK * 6);
@@ -537,6 +565,9 @@ impl Session {
 
     fn obey(&mut self, Order { tab, tool }: Order) -> Done {
         self.look_at_rights()?;
+        if self.agent.is_command && self.seat.desk.is_none() {
+            return Err(ONLY_CLEAN.into());
+        }
         if tool.acts() && !self.rights.acts {
             return Err(ONLY_READS.into());
         }
@@ -1251,7 +1282,7 @@ impl Session {
             parts.push(page_block(&inside.join("\n")));
         }
         parts.extend(notes);
-        Ok(Answer { text: parts.join("\n"), picture: None, failed })
+        Ok(Answer { text: parts.join("\n"), failed, ..Answer::default() })
     }
 }
 
@@ -1285,6 +1316,27 @@ const WAITS: &str = "The page asked its website for something and has no answer 
 const FILE: &str = "The website sent a file. Hedgewren asks the person whether to save it.";
 const FILE_ASIDE: &str = "The website sent a file, but clean pages save none. If the person wants it, \
                           open its address in their tab.";
+
+const ONLY_CLEAN: &str = "Commands only work in clean pages, and not in the tabs of the person.";
+const PRESS_ALLOW: &str = "Waiting for someone to press Allow in the window of Hedgewren";
+
+/// The same for a person or a script at a terminal, if it is meant for an agent.
+fn for_command(text: String) -> String {
+    let other = match text.as_str() {
+        UNDECIDED => {
+            "Nobody pressed Allow in the window of Hedgewren. Try again, and press it there."
+        }
+        REFUSED | STOPPED | STOPPED_ASIDE => {
+            "Someone said no to commands in the window of Hedgewren, or stopped this one. Hedgewren \
+             asks again after a minute."
+        }
+        TURNED_OFF => {
+            "Agents and commands are turned off in the settings of Hedgewren, under Agent."
+        }
+        _ => return text,
+    };
+    other.to_owned()
+}
 
 /// A text of a website without hidden letters, and not endless.
 fn clean(text: &str) -> String {
