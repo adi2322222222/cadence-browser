@@ -19,9 +19,8 @@ pub const VERSION: &str = match option_env!("HEDGEWREN_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
 };
-/// Only a build for a release has these two. Every other build looks for nothing.
+/// Only a build for a release has this. Every other build looks for nothing.
 const ADDRESS: Option<&str> = option_env!("HEDGEWREN_UPDATE_ADDRESS");
-const KEY: Option<&str> = option_env!("HEDGEWREN_UPDATE_KEY");
 
 /// Every start checks, but only once the first page had its turn.
 const FIRST_WAIT: Duration = Duration::from_secs(5);
@@ -44,12 +43,11 @@ pub struct Updates {
 #[derive(Clone, Copy)]
 struct Source {
     address: &'static str,
-    key: &'static str,
 }
 
 impl Source {
     fn updates(self, folder: PathBuf) -> Result<hedgewren_updater::Updates, Error> {
-        hedgewren_updater::Updates::new(self.address, self.key, IS_DEV, VERSION, folder)
+        hedgewren_updater::Updates::new(self.address, IS_DEV, VERSION, folder)
     }
 }
 
@@ -63,8 +61,7 @@ struct Worker {
 
 impl Updates {
     pub fn new(waker: Box<dyn EventLoopWaker>) -> Self {
-        let source = ADDRESS.zip(KEY).filter(|_| is_installed());
-        let source = source.map(|(address, key)| Source { address, key });
+        let source = ADDRESS.filter(|_| is_installed()).map(|address| Source { address });
         let last_check = source.and_then(|_| hedgewren_updater::last_check(&folder()));
         Self { source, waker, worker: None, last_check, ready: None, problem: None, lists: None }
     }
@@ -224,8 +221,7 @@ mod tests {
 
     /// Nobody listens at this address.
     fn updates(folder: &tempfile::TempDir) -> hedgewren_updater::Updates {
-        let key = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
-        let source = Source { address: "http://127.0.0.1:9", key };
+        let source = Source { address: "http://127.0.0.1:9" };
         source.updates(folder.path().to_owned()).unwrap()
     }
 

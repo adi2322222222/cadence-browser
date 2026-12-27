@@ -64,7 +64,7 @@ These are goals. The list below is what works today, and each line has a test.
 ## What is missing
 
 - An independent check. The sandbox and the rules around it have only our own tests.
-- Signed updates. They are built and tested, but the first test version comes without them. It says so on its start page.
+- Signed updates. Hedgewren takes new versions from its own GitHub page over HTTPS and checks their size and SHA-256. Someone who got into that GitHub account could send every installed copy a changed one.
 - Complete protection against websites that recognise your device. They still see details such as fonts, screen scaling and time zone.
 - Video and sound, printing, PDF files, and screen reader support for page content.
 

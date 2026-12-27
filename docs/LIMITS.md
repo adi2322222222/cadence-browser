@@ -16,11 +16,12 @@ Don't use Hedgewren for banking or important accounts for now.
 - **What pages see instead of the truth**, such as the number of processor cores, comes from a script that runs before the ones of the page. A page that looks closely can find out that there is something, and an empty frame or a background worker still tells the truth.
 - **Forms:** a new cookie without a `SameSite` rule goes along for two minutes when another website sends you to its owner with a form. The web standard allows that, and some sign-ins need it.
 - **Updates:** an installed copy asks GitHub for a newer version and newer block lists at every start and once a day, so GitHub sees your internet address and that you use Hedgewren. You can turn that off, but then security holes stay open until you update by hand, and the lists stay as they are.
+- **New versions aren't signed.** Hedgewren takes them only from its own GitHub page over HTTPS, and only if their size and SHA-256 fit the note next to them. That doesn't help if someone gets into Hedgewren's GitHub, because they could change both, and every copy that updates itself would install their program.
 - **Trackers that no list knows:** Hedgewren blocks what is on [its lists](../crates/blocker/lists/README.md), and they are a day old at best, and as old as your version of Hedgewren if it doesn't ask for new ones. A website can also pass on by itself what you do there.
 
 ## Ads that can still show up
 
-Fresh lists aren't signed with the key on the maker's computer, which only signs new versions, because that can't happen every day. So someone who got into Hedgewren's GitHub could block websites you need, hide or move parts of pages, or stop them from working. They couldn't run a program or a script of their own, write something on a page, or learn what is on it ([LISTS.md](LISTS.md)). New rules that need more than that work only from the next version of Hedgewren on.
+Fresh lists come every day, and nobody signs them. With a changed list, someone could block websites you need, hide or move parts of pages, or stop them from working. They couldn't run a program or a script of their own, write something on a page, or learn what is on it ([LISTS.md](LISTS.md)). New rules that need more than that work only from the next version of Hedgewren on.
 
 Hedgewren has the lists of uBlock Origin, but not everything that uBlock Origin does with them:
 
