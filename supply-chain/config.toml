@@ -551,6 +551,10 @@ criteria = "safe-to-deploy"
 version = "0.2.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.ct-codecs]]
+version = "1.1.8"
+criteria = "safe-to-run"
+
 [[exemptions.ctr]]
 version = "0.10.1"
 criteria = "safe-to-deploy"
@@ -1363,6 +1367,14 @@ criteria = "safe-to-deploy"
 version = "0.2.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.minisign]]
+version = "0.11.0"
+criteria = "safe-to-run"
+
+[[exemptions.minisign-verify]]
+version = "0.3.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.miniz_oxide]]
 version = "0.9.1"
 criteria = "safe-to-deploy"
@@ -2003,6 +2015,10 @@ criteria = "safe-to-deploy"
 version = "0.21.3"
 criteria = "safe-to-deploy"
 
+[[exemptions.rpassword]]
+version = "7.5.5"
+criteria = "safe-to-run"
+
 [[exemptions.rsa]]
 version = "0.10.0"
 criteria = "safe-to-deploy"
@@ -2010,6 +2026,10 @@ criteria = "safe-to-deploy"
 [[exemptions.rsqlite-vfs]]
 version = "0.1.1"
 criteria = "safe-to-deploy"
+
+[[exemptions.rtoolbox]]
+version = "0.0.7"
+criteria = "safe-to-run"
 
 [[exemptions.rtsan-standalone]]
 version = "0.3.0"
@@ -2079,6 +2099,10 @@ criteria = "safe-to-deploy"
 version = "1.0.23"
 criteria = "safe-to-deploy"
 
+[[exemptions.salsa20]]
+version = "0.11.0"
+criteria = "safe-to-run"
+
 [[exemptions.same-file]]
 version = "1.0.6"
 criteria = "safe-to-deploy"
@@ -2098,6 +2122,10 @@ criteria = "safe-to-deploy"
 [[exemptions.scopeguard]]
 version = "1.2.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.scrypt]]
+version = "0.12.0"
+criteria = "safe-to-run"
 
 [[exemptions.sctk-adwaita]]
 version = "0.10.1"

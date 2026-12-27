@@ -11,6 +11,7 @@ $state = "$env:LOCALAPPDATA\Hedgewren\update"
 $release = Resolve-Path target/release/examples/release.exe
 
 $env:HEDGEWREN_UPDATE_ADDRESS = "http://127.0.0.1:8123"
+$env:HEDGEWREN_UPDATE_KEY = & $release test-key $work
 
 function New-Setup([string]$Version) {
     $env:HEDGEWREN_VERSION = $Version
@@ -24,9 +25,10 @@ function New-Setup([string]$Version) {
 function Publish([string]$Version, [string]$Setup) {
     Copy-Item "$work/$Setup/hedgewren-setup.exe" $offered
     & $release note $Version $offered
+    & $release test-sign $work $offered
 }
 
-function Get-Questions { @(Select-String "update.json" "$work/server.log").Count }
+function Get-Questions { @(Select-String "update.json.minisig2" "$work/server.log").Count }
 
 # Starts the installed browser, waits until it had time to ask, and closes it like a person does.
 function Use-Browser {
@@ -77,13 +79,14 @@ try {
     Use-Browser
     Assert-Version 0.1.0 "a changed setup program is refused"
 
-    Set-Content "$offered/update.json" "not json"
+    Publish 0.0.9 0.2.0
+    (Get-Content "$offered/update.json") -replace "0\.0\.9", "0.2.0" | Set-Content "$offered/update.json"
     Use-Browser
-    Assert-Version 0.1.0 "an unreadable note is refused"
+    Assert-Version 0.1.0 "a changed note is refused"
 
     Publish 0.2.0 0.2.0
     Use-Browser
-    Assert-Version 0.2.0 "a newer version is installed"
+    Assert-Version 0.2.0 "a genuine newer version is installed"
     Use-Browser
     Assert-Version 0.2.0 "the new version starts"
 

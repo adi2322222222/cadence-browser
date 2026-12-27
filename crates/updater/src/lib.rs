@@ -1,7 +1,9 @@
-//! Finds new versions of Hedgewren over HTTPS and checks their size and SHA-256.
+//! Finds new versions of Hedgewren and checks that they are genuine.
 //!
-//! Every release has two files at the same address: the setup program (`hedgewren-setup.exe`) and
-//! a note about it (`update.json`).
+//! Every release has three files at the same address: the setup program, a note about it
+//! (`update.json`) and the signature of the note (`update.json.minisig2`). The key for the
+//! signature is kept away from the server that builds and offers the files. So someone who
+//! breaks into that server can keep a new version from people, but can't give them a false one.
 //!
 //! The requests say nothing about the person or the computer, not even which version runs here.
 
@@ -12,12 +14,14 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use aws_lc_rs::digest::{Context, SHA256};
+use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use ureq::tls::{RootCerts, TlsConfig};
 use ureq::{Agent, Body};
 
 pub const NOTE: &str = "update.json";
+pub const SIGNATURE: &str = "update.json.minisig2";
 pub const SETUP: &str = "hedgewren-setup.exe";
 /// An empty file from the last check that found nothing.
 const CHECKED: &str = "checked";
@@ -26,6 +30,7 @@ const CHECKED: &str = "checked";
 /// Hedgewren is in use.
 pub const BETWEEN_CHECKS: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// A signature of the kind that a quantum computer can't forge has about 10,700 characters.
 const LONGEST_TEXT: u64 = 32 * 1024;
 const LARGEST_SETUP: u64 = 500_000_000;
 const TIME_TO_CONNECT: Duration = Duration::from_secs(30);
@@ -34,7 +39,7 @@ const TIME_TO_LOAD: Duration = Duration::from_secs(60 * 60);
 /// What a release says about itself.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Note {
-    /// Whether it is Hedgewren Dev, so neither build turns into the other.
+    /// Whether it is Hedgewren Dev. The same key signs both, and neither may turn into the other.
     #[serde(default)]
     pub dev: bool,
     pub version: Version,
@@ -55,6 +60,7 @@ impl Note {
 /// Where new versions come from, and what they have to be newer than.
 pub struct Updates {
     address: String,
+    key: PublicKey,
     dev: bool,
     version: Version,
     /// Keeps a new version until it is installed, and the time of the last check.
@@ -62,9 +68,17 @@ pub struct Updates {
 }
 
 impl Updates {
-    pub fn new(address: &str, dev: bool, version: &str, folder: PathBuf) -> Result<Self, Error> {
+    /// `key` is a minisign key in base64.
+    pub fn new(
+        address: &str,
+        key: &str,
+        dev: bool,
+        version: &str,
+        folder: PathBuf,
+    ) -> Result<Self, Error> {
         Ok(Self {
             address: address.trim_end_matches('/').to_owned(),
+            key: PublicKey::from_base64(key).map_err(|_| Error::Signature)?,
             dev,
             version: Version::parse(version).map_err(|_| Error::Note)?,
             folder,
@@ -97,7 +111,8 @@ impl Updates {
 
         let agent = self.agent();
         let note = self.read(&agent, NOTE)?;
-        let note = self.understand(&note)?;
+        let signature = self.read(&agent, SIGNATURE)?;
+        let note = self.understand(&note, &signature)?;
         if note.version <= self.version {
             // After finding a new one, the next check comes at once if this one isn't installed.
             File::create(self.folder.join(CHECKED))?;
@@ -115,8 +130,11 @@ impl Updates {
         Ok(Some(Update { version: note.version, setup, _turn: turn }))
     }
 
-    /// Reads and checks a release note.
-    fn understand(&self, note: &[u8]) -> Result<Note, Error> {
+    /// Reads a note, but only if the right key signed it.
+    fn understand(&self, note: &[u8], signature: &[u8]) -> Result<Note, Error> {
+        let signature = str::from_utf8(signature).map_err(|_| Error::Signature)?;
+        let signature = Signature::decode(signature).map_err(|_| Error::Signature)?;
+        self.key.verify(note, &signature, false).map_err(|_| Error::Signature)?;
         let note: Note = serde_json::from_slice(note).map_err(|_| Error::Note)?;
         if note.size > LARGEST_SETUP || note.dev != self.dev {
             return Err(Error::Note);
@@ -153,7 +171,7 @@ pub fn last_check(folder: &Path) -> Option<SystemTime> {
     fs::metadata(folder.join(CHECKED)).and_then(|file| file.modified()).ok()
 }
 
-/// A newer version that is on this computer and verified against its release note.
+/// A newer version that is on this computer and genuine.
 #[derive(Debug)]
 pub struct Update {
     pub version: Version,
@@ -199,7 +217,9 @@ fn copy(from: &mut impl Read, to: &mut impl Write) -> io::Result<(u64, String)> 
 pub enum Error {
     Network(Box<ureq::Error>),
     File(io::Error),
-    /// This version doesn't understand the release note.
+    /// The note about the new version isn't signed with our key.
+    Signature,
+    /// The note is genuine, but this version doesn't understand it.
     Note,
     /// The setup program isn't the one that the note is about.
     Setup,
@@ -212,6 +232,9 @@ impl std::fmt::Display for Error {
                 write!(formatter, "The update server can't be reached: {error}")
             }
             Self::File(error) => write!(formatter, "The update can't be saved: {error}"),
+            Self::Signature => {
+                formatter.write_str("The update isn't from the makers of Hedgewren.")
+            }
             Self::Note => formatter.write_str("This version can't read the update."),
             Self::Setup => formatter.write_str("The update is damaged or was changed."),
         }
@@ -239,6 +262,7 @@ mod tests {
     use std::sync::mpsc::{Receiver, channel};
     use std::thread;
 
+    use minisign::{KeyAlgorithm, KeyPair};
     use tempfile::TempDir;
 
     use super::*;
@@ -249,28 +273,44 @@ mod tests {
         Version::parse(text).unwrap()
     }
 
-    /// A server with a release of `version`, and a Hedgewren 0.2.0.
+    fn sign(note: &[u8], keys: &KeyPair) -> Vec<u8> {
+        minisign::sign(Some(&keys.pk), &keys.sk, note, None, None).unwrap().to_bytes()
+    }
+
+    /// A server with a release of `version`, and a Hedgewren 0.2.0 that trusts its key.
     struct Release {
+        keys: KeyPair,
         note: Vec<u8>,
+        signature: Vec<u8>,
         setup: Vec<u8>,
         folder: TempDir,
     }
 
     impl Release {
         fn new(number: &str) -> Self {
+            Self::signed_with(KeyAlgorithm::Ed25519, number)
+        }
+
+        fn signed_with(kind: KeyAlgorithm, number: &str) -> Self {
             let folder = tempfile::tempdir().unwrap();
             let program = folder.path().join("program");
             fs::write(&program, PROGRAM).unwrap();
             let note =
                 serde_json::to_vec(&Note::new(false, version(number), &program).unwrap()).unwrap();
-            Self { note, setup: PROGRAM.to_vec(), folder }
+            let keys = KeyPair::generate_unencrypted_keypair(kind).unwrap();
+            let signature = sign(&note, &keys);
+            Self { keys, note, signature, setup: PROGRAM.to_vec(), folder }
         }
 
         /// Returns what the check says, and the requests that it sent.
         fn check(&self) -> (Result<Option<Update>, Error>, Vec<String>) {
-            let (address, requests) =
-                serve([(NOTE, self.note.clone()), (SETUP, self.setup.clone())]);
-            let updates = Updates::new(&address, false, "0.2.0", self.saved()).unwrap();
+            let (address, requests) = serve([
+                (NOTE, self.note.clone()),
+                (SIGNATURE, self.signature.clone()),
+                (SETUP, self.setup.clone()),
+            ]);
+            let key = self.keys.pk.to_base64();
+            let updates = Updates::new(&address, &key, false, "0.2.0", self.saved()).unwrap();
             (updates.check(), requests.try_iter().collect())
         }
 
@@ -279,7 +319,7 @@ mod tests {
         }
     }
 
-    fn serve(files: [(&'static str, Vec<u8>); 2]) -> (String, Receiver<String>) {
+    fn serve(files: [(&'static str, Vec<u8>); 3]) -> (String, Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let (sender, requests) = channel();
@@ -313,12 +353,18 @@ mod tests {
     }
 
     #[test]
+    fn a_key_can_be_safe_from_quantum_computers() {
+        let release = Release::signed_with(KeyAlgorithm::SlhDsa, "0.3.0");
+        assert!(release.check().0.unwrap().is_some());
+    }
+
+    #[test]
     fn the_same_or_an_older_version_is_not_loaded() {
         for number in ["0.2.0", "0.1.9", "0.2.0-preview.1"] {
             let release = Release::new(number);
             let (answer, requests) = release.check();
             assert!(answer.unwrap().is_none(), "{number}");
-            assert_eq!(requests.len(), 1, "it doesn't need the setup program");
+            assert_eq!(requests.len(), 2, "it doesn't need the setup program");
             assert!(!release.saved().join(SETUP).exists());
         }
     }
@@ -328,10 +374,12 @@ mod tests {
         let mut release = Release::new("0.3.0");
         let note = String::from_utf8(release.note).unwrap();
         release.note = note.replace(r#""dev":false"#, r#""dev":true"#).into();
+        release.signature = sign(&release.note, &release.keys);
         assert!(matches!(release.check().0, Err(Error::Note)));
         assert!(!release.saved().join(SETUP).exists());
         // The first versions wrote notes that say nothing about it.
         release.note = note.replace(r#""dev":false,"#, "").into();
+        release.signature = sign(&release.note, &release.keys);
         assert!(release.check().0.unwrap().is_some());
     }
 
@@ -348,24 +396,36 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_note_is_refused() {
+    fn a_changed_note_is_refused() {
+        let mut release = Release::new("0.1.0");
+        release.note = String::from_utf8(release.note).unwrap().replace("0.1.0", "0.3.0").into();
+        assert!(matches!(release.check().0, Err(Error::Signature)));
+
         let mut release = Release::new("0.3.0");
-        release.note = b"not json".to_vec();
-        assert!(matches!(release.check().0, Err(Error::Note)));
+        release.signature = Vec::new();
+        assert!(matches!(release.check().0, Err(Error::Signature)));
+
+        let mut release = Release::new("0.3.0");
+        release.signature = sign(
+            &release.note,
+            &KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap(),
+        );
+        assert!(matches!(release.check().0, Err(Error::Signature)), "another key signed it");
     }
 
     #[test]
     fn an_endless_note_is_refused() {
         let mut release = Release::new("0.3.0");
         release.note.resize(1_000_000, b' ');
+        release.signature = sign(&release.note, &release.keys);
         assert!(matches!(release.check().0, Err(Error::Network(_))));
     }
 
     #[test]
     fn requests_say_nothing_about_the_person() {
         let (_, requests) = Release::new("0.3.0").check();
-        assert_eq!(requests.len(), 2);
-        for (request, file) in requests.iter().zip([NOTE, SETUP]) {
+        assert_eq!(requests.len(), 3);
+        for (request, file) in requests.iter().zip([NOTE, SIGNATURE, SETUP]) {
             let mut lines: Vec<_> =
                 request.lines().filter(|line| !line.starts_with("host: 127.0.0.1:")).collect();
             lines.sort();
@@ -377,7 +437,9 @@ mod tests {
     #[test]
     fn one_check_a_day() {
         let release = Release::new("0.2.0");
-        let updates = Updates::new("http://localhost", false, "0.2.0", release.saved()).unwrap();
+        let key = release.keys.pk.to_base64();
+        let updates =
+            Updates::new("http://localhost", &key, false, "0.2.0", release.saved()).unwrap();
         assert_eq!(updates.wait(), Duration::ZERO);
         release.check().0.unwrap();
         assert!(updates.wait() > BETWEEN_CHECKS - Duration::from_secs(60));
