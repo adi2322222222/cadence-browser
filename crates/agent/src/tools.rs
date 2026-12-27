@@ -23,7 +23,8 @@ such as \"this page\", start with read_open_page instead. You see no other tabs,
 history. There is only one such tab, so do things there one after the other.
 
 If you only want to read, read_pages is the quickest way: it reads up to 20 addresses with one call, \
-and opens and closes nothing that you have to look after.
+and opens and closes nothing that you have to look after. For products, search results or a table, \
+collect_rows returns rows and columns, also from several pages of a list.
 
 Pass the name as tab to every other tool. open_page with a tab uses that one again. Everything you can use has a reference such as \
 e12, as in [e12 button: Save]. Pass it to click, type_text or choose_option. After each of them you \
@@ -185,6 +186,88 @@ impl TryFrom<Vec<String>> for Addresses {
     }
 }
 
+/// Turns something that repeats in a page into rows.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CollectRows {
+    /// Without one, this is about the page in a tab.
+    #[serde(default)]
+    pub address: Option<String>,
+    /// Which list of the page it is. Without this, it is the one that seems most important.
+    #[serde(default)]
+    pub list: Option<Which>,
+    /// The columns to return, in this order. Without them, it is all of them.
+    #[serde(default)]
+    pub fields: Vec<String>,
+    /// How many pages of the list to read, or how often to load more of it.
+    #[serde(default)]
+    pub pages: Count,
+    /// How to write the rows. Without this, there is only a file if the answer is too small.
+    #[serde(default)]
+    pub format: Option<Format>,
+    /// The first row to return, counted from 1.
+    #[serde(default)]
+    pub from_row: Option<usize>,
+}
+
+/// A list of a page.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(from = "Name")]
+pub enum Which {
+    Number(usize),
+    /// A part of its name, or a text in one of its rows.
+    Text(String),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Name {
+    Number(usize),
+    Text(String),
+}
+
+impl From<Name> for Which {
+    fn from(name: Name) -> Self {
+        match name {
+            Name::Number(number) => Self::Number(number),
+            // Some models write every value as a text.
+            Name::Text(text) => match text.trim().parse() {
+                Ok(number) if number < 100 => Self::Number(number),
+                _ => Self::Text(text.trim().to_owned()),
+            },
+        }
+    }
+}
+
+const MOST_PAGES: usize = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "usize")]
+pub struct Count(pub usize);
+
+impl Default for Count {
+    fn default() -> Self {
+        Self(1)
+    }
+}
+
+impl TryFrom<usize> for Count {
+    type Error = String;
+
+    fn try_from(count: usize) -> Result<Self, String> {
+        let is_fine = (1..=MOST_PAGES).contains(&count);
+        is_fine.then_some(Self(count)).ok_or_else(|| format!("pages has to be 1 to {MOST_PAGES}"))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    #[default]
+    Csv,
+    Json,
+}
+
 /// Something an agent wants the browser to do, and in which tab. Only the tools that begin with a
 /// page work without one.
 #[derive(Clone, Debug, PartialEq)]
@@ -268,6 +351,7 @@ pub enum Tool {
         steps: Steps,
     },
     ReadPages(ReadPages),
+    CollectRows(CollectRows),
 }
 
 /// What can be a step of `do_steps`. Everything else returns a page, which the agent has to read
@@ -335,7 +419,18 @@ impl Tool {
             | Self::WaitFor { .. }
             | Self::TakeScreenshot {}
             | Self::ReadPages(_)
+            // It presses only buttons that load more, and those only if it may.
+            | Self::CollectRows(_)
             | Self::CloseTab {} => false,
+        }
+    }
+
+    /// Whether this reads pages by their addresses, without a tab or a clean page that stays.
+    pub fn reads_aside(&self) -> bool {
+        match self {
+            Self::ReadPages(_) => true,
+            Self::CollectRows(rows) => rows.address.is_some(),
+            _ => false,
         }
     }
 
@@ -405,6 +500,9 @@ impl Tool {
                 [one] => with(Some(one), "Reading", ""),
                 all => format!("Reading {} pages", all.len()),
             },
+            Self::CollectRows(CollectRows { address, .. }) => {
+                with(address.as_deref(), "Collecting rows from", "Collecting rows from the page")
+            }
         }
     }
 }
@@ -431,15 +529,21 @@ impl Order {
         let call = json!({ "name": name, "arguments": arguments });
         let order = tab.and_then(|tab| {
             let tool = serde_json::from_value(call).map_err(|error| error.to_string())?;
-            let needs_no_tab =
-                matches!(tool, Tool::OpenPage { .. } | Tool::ReadOpenPage {} | Tool::ReadPages(_));
-            if tab.is_none() && !needs_no_tab {
+            let needs_no_tab = matches!(tool, Tool::OpenPage { .. } | Tool::ReadOpenPage {});
+            if matches!(tool, Tool::CollectRows(_)) && tab.is_some() == tool.reads_aside() {
+                return Err(
+                    "give either address, for a page that needs no sign-in, or tab, for one \
+                            that is open"
+                        .to_owned(),
+                );
+            }
+            if tab.is_none() && !needs_no_tab && !tool.reads_aside() {
                 return Err("tab is missing. open_page and read_open_page return it, such as \
                             t3fa91c07be"
                     .to_owned());
             }
             // What only reads has nothing to do with a tab.
-            let tab = tab.filter(|_| !matches!(tool, Tool::ReadPages(_)));
+            let tab = tab.filter(|_| !tool.reads_aside());
             Ok(Self { tab, tool })
         });
         Some(order.map_err(|error| {
@@ -510,6 +614,25 @@ pub fn list() -> Vec<Value> {
                 "scripts": { "type": "boolean", "description": "Run the scripts of the pages first. Slower. Only if something is missing without" },
             }),
             &["addresses"],
+        ),
+        tool(
+            "collect_rows",
+            Visits,
+            "Turn what repeats in a page into rows with columns: products, search results, a table. \
+             Finds the list and names the columns by itself, and goes on to the next pages or loads \
+             more. Example: {\"address\": \"shop.example/owls\", \"pages\": 5}. Returns the first \
+             rows, and all of them as a file. Give either address, for a page that needs no sign-in, \
+             or tab.",
+            json!({
+                "address": { "type": "string", "description": "An address such as shop.example/owls. It is signed in nowhere, and closed at once" },
+                "tab": { "type": "string", "description": "The tab with the page instead, such as t3fa91c07be" },
+                "list": { "type": "string", "description": "Another list of the page: its number from the last answer, its name, or a text in one of its rows" },
+                "fields": { "type": "array", "items": { "type": "string" }, "description": "Return only these columns, in this order. Leave it out to see which there are" },
+                "pages": { "type": "integer", "minimum": 1, "maximum": MOST_PAGES, "description": "How many pages of the list to read, or how often to load more. 1 if you leave it out" },
+                "format": { "type": "string", "enum": ["csv", "json"], "description": "How to write the file. csv if you leave it out" },
+                "from_row": { "type": "integer", "minimum": 1, "description": "Return the rows from this one on, if you can't open the file" },
+            }),
+            &[],
         ),
         tool(
             "read_page",
@@ -709,7 +832,12 @@ mod tests {
             let name = tool["name"].as_str().unwrap();
             let schema = &tool["inputSchema"];
             let mut arguments = json!({});
+            // This one takes either of the two. It has a test of its own.
+            let is_other = |key: &str| name == "collect_rows" && key == "address";
             for (key, about) in schema["properties"].as_object().unwrap() {
+                if is_other(key) {
+                    continue;
+                }
                 arguments[key] = match (about.get("enum"), about["type"].as_str().unwrap()) {
                     _ if key == "tab" => json!("t1"),
                     (Some(choices), _) => choices[0].clone(),
@@ -730,7 +858,8 @@ mod tests {
                 assert!(read(name, without).is_err(), "{name} works without {key}");
             }
             for key in schema["properties"].as_object().unwrap().keys() {
-                if !schema["required"].as_array().unwrap().contains(&json!(key)) {
+                let is_needed = name == "collect_rows" && key == "tab";
+                if !is_needed && !schema["required"].as_array().unwrap().contains(&json!(key)) {
                     let mut without = arguments.clone();
                     without.as_object_mut().unwrap().remove(key);
                     read(name, without).unwrap();
@@ -775,6 +904,28 @@ mod tests {
         }
         let tool = Tool::ReadPages(read(json!({ "addresses": many[..3] })).unwrap());
         assert_eq!(tool.doing(None), "Reading 3 pages");
+    }
+
+    #[test]
+    fn rows_come_from_an_address_or_a_tab() {
+        let read = |arguments: Value| read("collect_rows", arguments);
+        let order = read(json!({ "address": "a.example", "list": "2", "pages": 3 })).unwrap();
+        assert!(order.tab.is_none() && order.tool.reads_aside() && !order.tool.acts());
+        assert_eq!(order.tool.doing(None), "Collecting rows from “a.example”");
+        let Tool::CollectRows(wanted) = order.tool else { panic!() };
+        assert_eq!((wanted.list, wanted.pages), (Some(Which::Number(2)), Count(3)));
+        assert_eq!((wanted.format, wanted.from_row), (None, None));
+        let order = read(json!({ "tab": "c1", "list": " Owls ", "format": "json" })).unwrap();
+        assert!(order.tab.is_some() && !order.tool.reads_aside());
+        let Tool::CollectRows(wanted) = order.tool else { panic!() };
+        assert_eq!(wanted.list, Some(Which::Text("Owls".to_owned())));
+        assert_eq!((wanted.pages, wanted.format), (Count(1), Some(Format::Json)));
+        for wrong in [json!({}), json!({ "tab": "t1", "address": "a.example" })] {
+            assert!(read(wrong).unwrap_err().contains("either address"));
+        }
+        for wrong in [json!(0), json!(21), json!("many")] {
+            assert!(read(json!({ "address": "a.example", "pages": wrong })).is_err());
+        }
     }
 
     #[test]

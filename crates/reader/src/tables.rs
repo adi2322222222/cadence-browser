@@ -16,6 +16,30 @@ pub struct Table {
     pub rows: Vec<Vec<String>>,
 }
 
+/// A table with everything that its cells have.
+#[derive(Clone, Debug, Default)]
+pub struct Grid {
+    pub name: String,
+    pub rows: Vec<Vec<Cell>>,
+    /// How many cells with a name the first row has.
+    heads: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Cell {
+    pub text: String,
+    /// There is none if the row has too few cells.
+    pub id: Option<Id>,
+    is_head: bool,
+}
+
+impl Grid {
+    /// Whether the first row says what is in the columns.
+    pub fn has_head(&self) -> bool {
+        self.rows.len() > 1 && self.heads > 1 && 3 * self.heads >= 2 * self.rows[0].len()
+    }
+}
+
 /// All tables in a part of the page.
 pub fn tables(tree: &Tree, root: Id) -> Vec<Table> {
     let mut found = Vec::new();
@@ -30,8 +54,9 @@ pub fn tables(tree: &Tree, root: Id) -> Vec<Table> {
             title = words::line(tree, id, MOST_IN_CELL);
         } else if element.name() == "table"
             && !["presentation", "none"].iter().any(|role| element.has("role", role))
-            && let Some(mut table) = table(tree, id)
+            && let Some(table) = grid(tree, id)
         {
+            let mut table = Table::from(table);
             if table.name.is_empty() {
                 table.name.clone_from(&title);
             }
@@ -44,10 +69,10 @@ pub fn tables(tree: &Tree, root: Id) -> Vec<Table> {
 
 /// Reads a table. A cell that goes over several rows or columns counts in each of them. There is
 /// nothing if this is no real table.
-fn table(tree: &Tree, id: Id) -> Option<Table> {
-    let mut table = Table::default();
+pub fn grid(tree: &Tree, id: Id) -> Option<Grid> {
+    let mut table = Grid::default();
     // How many more rows each column has the same cell for.
-    let mut held: Vec<(usize, String)> = Vec::new();
+    let mut held: Vec<(usize, Cell)> = Vec::new();
     let mut walk = tree.walk(id);
     walk.next();
     while let Some(step) = walk.next() {
@@ -73,20 +98,24 @@ fn table(tree: &Tree, id: Id) -> Option<Table> {
     if columns < 2 {
         return None;
     }
-    table.rows.retain(|row| row.iter().any(|cell| !cell.is_empty()));
-    table.rows.iter_mut().for_each(|row| row.resize(columns, String::new()));
+    table.rows.retain(|row| row.iter().any(|cell| !cell.text.is_empty()));
+    table.rows.iter_mut().for_each(|row| row.resize(columns, Cell::default()));
+    let is_named = |cell: &&Cell| cell.is_head && !cell.text.is_empty();
+    table.heads = table.rows.first()?.iter().filter(is_named).count();
     (table.rows.len() > 1).then_some(table)
 }
 
 /// Reads a row, or returns nothing if there is another table in it.
-fn row(tree: &Tree, id: Id, held: &mut Vec<(usize, String)>) -> Option<Vec<String>> {
+fn row(tree: &Tree, id: Id, held: &mut Vec<(usize, Cell)>) -> Option<Vec<Cell>> {
     let mut row = Vec::new();
-    let take_held = |row: &mut Vec<String>, held: &mut Vec<(usize, String)>| {
+    let take_held = |row: &mut Vec<Cell>, held: &mut Vec<(usize, Cell)>| {
         while let Some((left, cell)) = held.get_mut(row.len()).filter(|(left, _)| *left > 0) {
             *left -= 1;
             row.push(cell.clone());
         }
     };
+    let head = tree.parent(id).and_then(|parent| tree.element(parent));
+    let in_head = head.is_some_and(|parent| parent.name() == "thead");
     for id in tree.children(id) {
         let Some(cell) = tree.element(id).filter(|cell| matches!(cell.name(), "td" | "th")) else {
             continue;
@@ -99,18 +128,20 @@ fn row(tree: &Tree, id: Id, held: &mut Vec<(usize, String)>) -> Option<Vec<Strin
             cell.get(name).and_then(|times| times.trim().parse().ok()).unwrap_or(1).clamp(1, most)
         };
         let (rows, columns) = (times("rowspan", MOST_ROWS), times("colspan", MOST_COLUMNS));
+        let is_head = cell.name() == "th" || in_head;
         let text = if shows(cell) { words::line(tree, id, MOST_IN_CELL) } else { String::new() };
+        let cell = Cell { text, id: Some(id), is_head };
         for _ in 0..columns {
             if row.len() == MOST_COLUMNS {
                 break;
             }
             if rows > 1 {
                 if held.len() <= row.len() {
-                    held.resize(row.len() + 1, (0, String::new()));
+                    held.resize(row.len() + 1, (0, Cell::default()));
                 }
-                held[row.len()] = (rows - 1, text.clone());
+                held[row.len()] = (rows - 1, cell.clone());
             }
-            row.push(text.clone());
+            row.push(cell.clone());
         }
     }
     take_held(&mut row, held);

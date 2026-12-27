@@ -56,6 +56,9 @@ const TOUCH: Duration = Duration::from_secs(2);
 const HANDLING: Duration = Duration::from_millis(300);
 /// How long to wait for the answer to the last request of a page.
 const FETCHING: Duration = Duration::from_secs(1);
+/// How long a tab that a page opened can take to go to its address. Until then it has an empty page,
+/// which is loaded at once. Some pages only open an empty one and write into it.
+const EMPTY: Duration = Duration::from_secs(1);
 
 /// Something that the thread of an agent wants from the window.
 type Job = Box<dyn FnOnce(&mut Browser) + Send>;
@@ -220,6 +223,8 @@ pub struct Held {
     /// opened it as a clean page.
     pub opener: Option<TabId>,
     pub is_loading: bool,
+    /// When a page opened this tab, until it goes to an address.
+    empty_since: Option<Instant>,
     /// How often the tab began to load a page.
     visits: usize,
     /// When the page last did something that its text may depend on.
@@ -240,6 +245,7 @@ impl Held {
             seat,
             opener,
             is_loading: tab.page.as_ref().is_none_or(Page::is_loading),
+            empty_since: opener.map(|_| Instant::now()),
             visits: 0,
             active: Instant::now(),
             failure: tab.failure().zip(tab.address()).map(|(why, address)| (address, why)),
@@ -269,6 +275,7 @@ impl Held {
         match event {
             PageEvent::Leaving(_) => {
                 self.is_loading = true;
+                self.empty_since = None;
                 self.visits += 1;
                 self.failure = None;
                 self.pointer = None;
@@ -977,9 +984,10 @@ impl Browser {
         let has_message = tab.controls.iter().any(|control| message(control).is_some());
         let has_crashed = tab.crashed;
         let held = tab.agent.as_ref().ok_or(Gone::Closed)?;
+        let is_empty = held.empty_since.is_some_and(|since| since.elapsed() < EMPTY);
         Ok(State {
             tab: held.id,
-            is_loading: held.is_loading,
+            is_loading: held.is_loading || is_empty,
             has_message,
             has_crashed,
             has_failed: held.failure.is_some(),

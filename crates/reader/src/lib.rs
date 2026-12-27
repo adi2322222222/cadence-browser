@@ -4,7 +4,10 @@
 //! This runs in the browser process, so everything here has a limit, and a file that someone wrote to
 //! do harm costs no more than two seconds.
 
+mod lists;
+mod next;
 mod robots;
+mod rows;
 mod tables;
 mod tree;
 mod words;
@@ -14,7 +17,9 @@ use std::collections::HashSet;
 use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
 use hedgewren_core::Url;
 
+pub use lists::List;
 pub use robots::Robots;
+pub use rows::Rows;
 pub use tables::Table;
 
 use crate::tree::{Element, Id, PAGE, Step, Tree};
@@ -129,10 +134,20 @@ impl Document {
         if tables.is_empty() { tables::tables(&self.tree, PAGE) } else { tables }
     }
 
+    /// What repeats in the page, such as the products of a shop. What someone probably wants comes
+    /// first.
+    pub fn lists(&self) -> Vec<List> {
+        lists::lists(self)
+    }
+
+    /// What comes next of a list from another page, or from this one before it loaded more.
+    pub fn rest_of(&self, list: &List) -> Option<List> {
+        lists::rest_of(self, list)
+    }
+
     /// Whether the page seems to show most of what it has only with scripts, or only leads to another
     /// one.
     pub fn needs_engine(&self) -> bool {
-        let has = |name: &str| self.tree.find(|element| element.name() == name).is_some();
         let moves_on = |element: &Element| {
             element.name() == "meta"
                 && element.has("http-equiv", "refresh")
@@ -141,7 +156,7 @@ impl Document {
         if self.tree.find(moves_on).is_some() {
             return true;
         }
-        if !has("script") {
+        if !self.has_scripts() {
             return false;
         }
         let text = self.text();
@@ -155,6 +170,11 @@ impl Document {
         // Links alone are often a menu that is there before everything else.
         let linked = self.links_in_main();
         text.len().saturating_sub(linked) < FEW
+    }
+
+    /// Whether the page could be different once it is open.
+    pub fn has_scripts(&self) -> bool {
+        self.tree.find(|element| element.name() == "script").is_some()
     }
 
     fn links_in_main(&self) -> usize {
