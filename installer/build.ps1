@@ -13,6 +13,9 @@ $program = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "h
 $graphics = (Get-Item "$built/build/mozangle-*/out" | Sort-Object LastWriteTime)[-1]
 Copy-Item "$built/hedgewren.exe", "$graphics/libEGL.dll", "$graphics/libGLESv2.dll" $program
 
+# Windows looks for this one first if someone types `hedgewren` in a terminal. See crates/console.
+Copy-Item "$built/hedgewren-console.exe" "$program/hedgewren.com"
+
 # A new PC doesn't have Microsoft's C++ runtime, and installing it for everyone needs administrator
 # rights. Microsoft lets programs bring their own copy.
 $studio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath

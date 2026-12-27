@@ -110,11 +110,15 @@ fn ask(
         Wish::Start => {
             title(ui, &format!("{program} wants to use Hedgewren"), |_| {});
             ui.add_space(4.0);
-            ui.label(
+            ui.label(if question.is_from_command() {
+                "It comes from a terminal or a script on this computer. It can open clean pages, which \
+                 are signed in nowhere, and save what it finds in a file. It can't use your tabs. If \
+                 you allow it, this counts for all commands until there was none for half an hour."
+            } else {
                 "It can use the tab you have open, where websites know it as you wherever you are \
                  signed in. It can also open clean pages of its own, which are signed in nowhere. You \
-                 can watch every step. What it reads usually goes to the company behind the AI.",
-            );
+                 can watch every step. What it reads usually goes to the company behind the AI."
+            });
         }
         Wish::Script { site, code } => {
             title(ui, &format!("{program} wants to run a script on {site}"), |_| {});
@@ -184,7 +188,8 @@ fn tell(
         (Some(_), _) => "another tab",
         (None, _) => hedgewren_core::NAME,
     };
-    title(ui, &format!("{program} is using {place}"), |ui| {
+    let uses = if guest.is_over { "used" } else { "is using" };
+    title(ui, &format!("{program} {uses} {place}"), |ui| {
         let what = if sight.prints.is_empty() {
             "Stops the agent. The page stays open."
         } else {
@@ -197,7 +202,7 @@ fn tell(
             actions.push(Action::GoToAgent);
         }
     });
-    let waits = format!("Waiting for {program}");
+    let waits = if guest.is_over { "Done".to_owned() } else { format!("Waiting for {program}") };
     let now = if guest.main.needs_front {
         Some("Waiting for you to go to its tab")
     } else if guest.is_at_work() {

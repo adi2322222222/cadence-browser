@@ -17,7 +17,7 @@ use hedgewren_agent::{Answer, Call, Incoming};
 use hedgewren_sandbox::{Connection, knock};
 use serde_json::{Value, json};
 
-use crate::mode;
+use crate::{mode, programs};
 
 /// The file in which a window says where its door is.
 pub const DOOR: &str = "door";
@@ -29,6 +29,15 @@ const RECENT: Duration = Duration::from_secs(120);
 
 /// Works for the AI program until that closes the line.
 pub fn run() -> ExitCode {
+    // The AI program starts this again after an update, so this is a good moment.
+    let guides = thread::spawn(programs::renew_guides);
+    pass_on_all();
+    // Otherwise, half a guide could stay.
+    let _ = guides.join();
+    ExitCode::SUCCESS
+}
+
+fn pass_on_all() {
     let mut bridge = Bridge {
         waiting: Arc::default(),
         program: "An AI program".to_owned(),
@@ -40,7 +49,7 @@ pub fn run() -> ExitCode {
     loop {
         bytes.clear();
         if !matches!(input.read_until(b'\n', &mut bytes), Ok(1..)) {
-            return ExitCode::SUCCESS;
+            return;
         }
         let line = String::from_utf8_lossy(&bytes);
         let line = line.trim();
@@ -58,7 +67,7 @@ pub fn run() -> ExitCode {
             Incoming::Nothing => true,
         };
         if !is_heard {
-            return ExitCode::SUCCESS;
+            return;
         }
     }
 }
@@ -70,7 +79,7 @@ fn say(line: &str) -> bool {
 }
 
 fn refuse(call: &Call, why: &str) -> bool {
-    let answer = Answer { text: why.to_owned(), picture: None, failed: true };
+    let answer = Answer { text: why.to_owned(), failed: true, ..Answer::default() };
     say(&hedgewren_agent::answer(call, answer))
 }
 
@@ -163,7 +172,7 @@ fn listen(input: impl BufRead, waiting: &Waiting) {
 }
 
 /// Goes to the window of the person, and opens one if there is none.
-fn find_window() -> io::Result<Connection> {
+pub fn find_window() -> io::Result<Connection> {
     let folder = mode::folder();
     if let Ok(connection) = knock_at(&folder) {
         return Ok(connection);
@@ -204,4 +213,5 @@ fn open_window() -> io::Result<()> {
 
 const CLOSED: &str = "The person closed the browser. Tell them how far you got, and don't go on \
                       unless they ask you to. Then open_page opens it again.";
-const NO_WINDOW: &str = "The browser didn't open. Ask the person to open Hedgewren, and try again.";
+pub const NO_WINDOW: &str =
+    "The browser didn't open. Ask the person to open Hedgewren, and try again.";

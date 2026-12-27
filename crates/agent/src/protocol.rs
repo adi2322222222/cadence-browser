@@ -16,6 +16,9 @@ const CAPABILITIES_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_KEY: &str = "io.modelcontextprotocol/serverInfo";
 const CLIENT_KEY: &str = "io.modelcontextprotocol/clientInfo";
 
+/// Where a line has the place of a file.
+const FILE_KEY: &str = "hedgewren/file";
+
 const NOT_JSON: i32 = -32700;
 const NOT_A_REQUEST: i32 = -32600;
 const NO_SUCH_METHOD: i32 = -32601;
@@ -54,6 +57,9 @@ pub struct Answer {
     pub text: String,
     pub picture: Option<Picture>,
     pub failed: bool,
+    /// Where the browser wrote what is too big for an answer. Agents read that in the text. A command
+    /// in a terminal gets it here.
+    pub file: Option<String>,
 }
 
 /// A picture for an agent.
@@ -180,8 +186,11 @@ pub fn answer(call: &Call, answer: Answer) -> String {
     if let Some(Picture { kind, data }) = answer.picture {
         content.push(json!({ "type": "image", "data": data, "mimeType": kind }));
     }
-    let answer = json!({ "content": content, "isError": answer.failed });
-    result_line(&call.id, answer, call.is_modern)
+    let mut result = json!({ "content": content, "isError": answer.failed });
+    if let Some(file) = answer.file {
+        result["_meta"] = json!({ FILE_KEY: file });
+    }
+    result_line(&call.id, result, call.is_modern)
 }
 
 /// How a line says how far a call is.
@@ -201,6 +210,11 @@ pub fn progress(token: &Value, done: usize, total: usize, message: &str) -> Stri
 /// The token in a line that says how far a call is.
 pub fn token(line: &Value) -> Option<&Value> {
     (line["method"] == PROGRESS).then(|| &line["params"]["progressToken"])
+}
+
+/// The place of the file that belongs to an answer.
+pub fn file(line: &Value) -> Option<&str> {
+    line["result"]["_meta"][FILE_KEY].as_str()
 }
 
 fn server() -> Value {
@@ -312,12 +326,17 @@ mod tests {
         assert!(call.order.is_ok());
         let text = "one\ntwo".to_owned();
         let picture = Picture { kind: "image/webp", data: "AA==".to_owned() };
-        let line = answer(&call, Answer { text, picture: Some(picture), failed: false });
+        let line = answer(&call, Answer { text, picture: Some(picture), ..Answer::default() });
         assert!(!line.contains('\n'));
         let line: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(file(&line), None);
         assert_eq!(line["id"], "x");
         assert_eq!(line["result"]["content"][0]["text"], "one\ntwo");
         assert_eq!(line["result"]["content"][1]["mimeType"], "image/webp");
+
+        let place = Answer { file: Some("/files/a.csv".to_owned()), ..Answer::default() };
+        let line = serde_json::from_str(&answer(&call, place)).unwrap();
+        assert_eq!(file(&line), Some("/files/a.csv"));
 
         assert_eq!(call.progress, None);
         let line = r#"{"id":1,"method":"tools/call","params":{"name":"read_page","_meta":{"progressToken":"p7"}}}"#;

@@ -1,7 +1,10 @@
 //! The page of the settings about AI: which programs may use the browser, and what their agents may
 //! do. Everything about AI belongs here.
 
-use egui::{Align, Layout, Ui, WidgetInfo, WidgetType, vec2};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+
+use egui::{Align, Button, Layout, Ui, WidgetInfo, WidgetType, vec2};
 
 use crate::downloads::open_file;
 use crate::look;
@@ -14,13 +17,19 @@ use crate::rights::Rights;
 pub struct AgentPage {
     rights: Rights,
     programs: Vec<Program>,
-    /// The program whose button someone pressed last, and what came of it.
-    answer: Option<(&'static str, String)>,
+    /// The line whose button someone pressed last, and what came of it.
+    answer: Option<(String, String)>,
     /// Why the last change of the rights isn't saved.
     problem: Option<String>,
     /// Whether there are files of agents.
     has_files: bool,
+    /// The program that gets connected or disconnected right now, and where the result arrives.
+    work: Option<(&'static str, Receiver<Outcome>)>,
+    /// The programs whose own command didn't work.
+    failed: Vec<&'static str>,
 }
+
+type Outcome = (Program, Result<(), Problem>);
 
 impl Default for AgentPage {
     fn default() -> Self {
@@ -30,6 +39,8 @@ impl Default for AgentPage {
             answer: None,
             problem: None,
             has_files: mode::folder().join(mode::AGENT_FILES).exists(),
+            work: None,
+            failed: Vec::new(),
         }
     }
 }
@@ -148,55 +159,96 @@ impl AgentPage {
     }
 
     fn connections(&mut self, ui: &mut Ui) {
-        let (mut answer, mut is_pressed) = (None, false);
+        if let Some((name, result)) = &self.work
+            && let Ok((program, result)) = result.try_recv()
+        {
+            if matches!(result, Err(Problem::Command)) {
+                self.failed.push(name);
+            }
+            let answer = result.err().map(|problem| explain(name, problem));
+            self.answer = answer.map(|answer| ((*name).to_owned(), answer));
+            let place = self.programs.iter_mut().find(|other| other.name == *name);
+            place.into_iter().for_each(|place| *place = program.clone());
+            self.work = None;
+        }
+        let mut wish = None;
         let said = |name: &str| {
-            let answer = self.answer.as_ref().filter(|(program, _)| *program == name);
+            let answer = self.answer.as_ref().filter(|(line, _)| *line == name);
             answer.map(|(_, answer)| answer.as_str())
         };
-        for program in &mut self.programs {
+        let at_work = self.work.as_ref().map(|(name, _)| *name);
+        for program in &self.programs {
             let (name, is_connected) = (program.name, program.is_connected);
-            let state = if is_connected {
-                format!("Connected. If it doesn't know Hedgewren yet, {}", program.then)
-            } else {
-                "It is on this computer.".to_owned()
+            let state = match (at_work == Some(name), is_connected) {
+                (true, false) => "Connecting. This can take some seconds.".to_owned(),
+                (true, true) => "Disconnecting. This can take some seconds.".to_owned(),
+                (_, true) => {
+                    format!("Connected. If it doesn't know Hedgewren yet, {}", program.then)
+                }
+                _ => "It is on this computer.".to_owned(),
             };
             let button = if is_connected { "Disconnect" } else { "Connect" };
-            if offer(ui, name, said(name).unwrap_or(&state), button) {
-                answer = match program.connect(!is_connected) {
-                    Ok(()) => None,
-                    Err(Problem::File(error)) => {
-                        Some((name, format!("Hedgewren couldn't change its file. {error}")))
-                    }
-                    Err(Problem::Strange(file)) => Some((
-                        name,
-                        format!(
-                            "Hedgewren doesn't understand {}, so it left the file as it is. Copy \
-                             the entry for other programs below, and add it there by hand.",
-                            file.display()
-                        ),
-                    )),
-                };
-                is_pressed = true;
+            // Two at once could get into each other's way.
+            if offer_if(ui, at_work.is_none(), name, said(name).unwrap_or(&state), button) {
+                wish = Some(program.clone());
             }
         }
         const COMMAND: &str = "Paste the command into a terminal and press Enter.";
         const ENTRY: &str = "Paste the entry where the program lists its MCP servers.";
+        const EXAMPLE: &str = "Read pages, collect rows and take pictures with commands. They only \
+                               work in clean pages. Paste the example into a terminal.";
+        let mut copied = None;
         for (name, what, button, text) in [
             ("Claude Code", COMMAND, "Copy command", programs::claude_code as fn() -> String),
             ("Codex", COMMAND, "Copy command", programs::codex),
             ("Other programs", ENTRY, "Copy entry", programs::entry),
+            ("Terminal and scripts", EXAMPLE, "Copy example", programs::example),
         ] {
-            if offer(ui, name, said(name).unwrap_or(what), button) {
+            // Its own button is above, unless that didn't work.
+            let is_above = self.programs.iter().any(|program| program.name == name);
+            let has_failed = self.failed.contains(&name);
+            if is_above && !has_failed {
+                continue;
+            }
+            let (label, what) = match has_failed {
+                true => (format!("{name}, by hand"), format!("{what} It says what is wrong.")),
+                false => (name.to_owned(), what.to_owned()),
+            };
+            if offer(ui, &label, said(&label).unwrap_or(&what), button) {
                 ui.ctx().copy_text(text());
-                answer = Some((name, format!("Copied. {what}")));
-                is_pressed = true;
+                copied = Some((label, format!("Copied. {what}")));
             }
         }
-        if is_pressed {
-            self.answer = answer;
+        if wish.is_some() || copied.is_some() {
+            self.answer = copied;
             // The answer takes the place of a line that is already drawn.
             ui.ctx().request_repaint();
         }
+        if let Some(mut program) = wish {
+            let (sender, result) = channel();
+            self.failed.retain(|name| *name != program.name);
+            self.work = Some((program.name, result));
+            let window = ui.ctx().clone();
+            // Some of them only take a command of their own, which needs a moment.
+            thread::spawn(move || {
+                let result = program.connect(!program.is_connected);
+                let _ = sender.send((program, result));
+                window.request_repaint();
+            });
+        }
+    }
+}
+
+/// Why a program isn't connected, or still is.
+fn explain(name: &str, problem: Problem) -> String {
+    match problem {
+        Problem::File(error) => format!("Hedgewren couldn't change its file. {error}"),
+        Problem::Strange(file) => format!(
+            "Hedgewren doesn't understand {}, so it left the file as it is. Copy the entry for other \
+             programs below, and add it there by hand.",
+            file.display()
+        ),
+        Problem::Command => format!("{name} didn't take it. You can do it by hand below."),
     }
 }
 
@@ -215,11 +267,16 @@ fn explained(ui: &mut Ui, value: &mut bool, name: &str, meaning: &str) {
 
 /// A program, what to know about it, and a button for it. Returns whether someone pressed that.
 fn offer(ui: &mut Ui, name: &str, what: &str, button: &str) -> bool {
+    offer_if(ui, true, name, what, button)
+}
+
+/// The same with a button that may do nothing at the moment.
+fn offer_if(ui: &mut Ui, works: bool, name: &str, what: &str, button: &str) -> bool {
     let size = vec2(ui.available_width(), 0.0);
     let row = ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
-        let response = ui.button(button);
+        let response = ui.add_enabled(works, Button::new(button));
         let label = format!("{button}: {name}");
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, works, &label));
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(look::heading(name));
