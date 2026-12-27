@@ -167,8 +167,10 @@ fn receipts_from_elsewhere_dont_count() {
     // For the certificate of another authority, or for another certificate.
     assert_eq!(logs.check(&certificate(SHORT, &real(NOW)), b"other", NOW), TOO_FEW(0, 2));
     assert_eq!(logs.check(&certificate(LONG, &real(NOW)), ISSUER, NOW), TOO_FEW(0, 3));
-    for at in 0..real(NOW)[0].len() {
-        let mut receipts = real(NOW);
+    // Each signature is a different one, and not even their length is the same.
+    let real = real(NOW);
+    for at in 0..real[0].len() {
+        let mut receipts = real.clone();
         receipts[0][at] ^= 1;
         assert_ne!(check(&receipts), Ok(()), "changed at {at}");
     }
