@@ -70,6 +70,13 @@ pub const VERSIONS: &[Version] = &[
                       in a whole form in one go. The card still shows every step.",
                 offers_look: false,
             },
+            Change {
+                icon: dots::FOLIO,
+                what: "Clean pages for agents",
+                how: "Your AI program can look things up in pages of its own, up to eight at once. \
+                      Nobody is signed in there, your tab stays yours, and the card shows them.",
+                offers_look: false,
+            },
         ],
     },
     Version {

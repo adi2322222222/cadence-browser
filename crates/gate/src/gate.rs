@@ -24,7 +24,7 @@ use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
 
 use crate::home::is_at_home;
-use crate::{errand, kept, site};
+use crate::{clean, errand, kept, site};
 
 /// Servo's limit for how often an address may lead to another one.
 const MOST_REDIRECTS: u32 = 20;
@@ -78,6 +78,8 @@ struct Pages {
     tab: Tab,
     /// Stands for a site that has no name. Every process has its own one.
     nameless: Host,
+    /// The side of these pages, if they are clean ones.
+    clean: Option<u64>,
     /// Servo's names for the tabs that these pages are in.
     tab_names: HashSet<WebViewId>,
     loading: HashMap<PipelineId, Loading>,
@@ -137,10 +139,12 @@ pub enum Next {
 
 impl Gate {
     /// For a new process with pages of the site of `address`. `tab` is what the tab shows, or
-    /// `None` if that is a page without an address in this process.
+    /// `None` if that is a page without an address in this process. `clean` is the side of the tab,
+    /// if it is a clean one.
     pub fn new(
         address: &ServoUrl,
         tab: Option<Tab>,
+        clean: Option<u64>,
         on_move: impl Fn(Move) + Send + Sync + 'static,
     ) -> Self {
         let own = site(&address.origin());
@@ -149,6 +153,7 @@ impl Gate {
             tab: tab.unwrap_or_else(|| Tab::new(own.clone().unwrap_or_else(|| nameless.clone()))),
             own,
             nameless,
+            clean,
             tab_names: HashSet::new(),
             loading: HashMap::new(),
             on_move: Arc::new(on_move),
@@ -204,10 +209,10 @@ impl Gate {
     }
 
     /// Whether scripts in this process may become machine code. Pages of another site inside the
-    /// tab never get this.
+    /// tab never get this, and clean pages don't either, because nobody watches them.
     pub fn has_fast_scripts(&self) -> bool {
         let pages = self.pages();
-        pages.tab.has_fast_scripts && pages.is_in_tab()
+        pages.tab.has_fast_scripts && pages.is_in_tab() && pages.clean.is_none()
     }
 
     /// Whether the person took the machine code back from this site after the process started.
@@ -249,8 +254,13 @@ impl Gate {
     where
         T: Send + 'static + serde::Serialize + for<'de> serde::Deserialize<'de>,
     {
-        errand::use_network(&network);
-        let own_tab = self.own_tab();
+        let clean = self.pages().clean;
+        // What the person's own tabs stored stays with them.
+        let own_tab = self.own_tab().filter(|_| clean.is_none());
+        match clean {
+            Some(side) => clean::use_threads(side, &network, &storage),
+            None => errand::use_network(&network),
+        }
         if let Some(site) = &own_tab {
             kept::bring_back(site, &storage);
         }
@@ -268,7 +278,9 @@ impl Gate {
                         if let Some(message) = read(message, &mut from_network, &mut open)
                             && let Some(message) = gate.check_network(message)
                         {
-                            let _ = network.send(message);
+                            clean::pass_on(clean, || {
+                                let _ = network.send(message);
+                            });
                         }
                     },
                     recv(from_storage) -> message => {
@@ -276,7 +288,9 @@ impl Gate {
                             && let Some(message) = gate.check_storage(message)
                         {
                             let changed = own_tab.as_ref().filter(|_| changes(&message));
-                            let _ = storage.send(message);
+                            clean::pass_on(clean, || {
+                                let _ = storage.send(message);
+                            });
                             if let Some(site) = changed {
                                 kept::storage_changed(site);
                             }
@@ -569,6 +583,20 @@ impl Pages {
 
     fn storage_origin(&self, origin: ImmutableOrigin) -> ImmutableOrigin {
         let is_own = self.owns(&origin);
+        if let Some(side) = self.clean {
+            return match origin {
+                ImmutableOrigin::Tuple(scheme, host, port) => {
+                    let (host, kind) = if is_own && self.is_in_tab() {
+                        (name(&host), "")
+                    } else {
+                        let host = format!("{}.in-tab.{}", name(&host), name(&self.tab.site));
+                        (host, if is_own { "-inside" } else { "-claimed" })
+                    };
+                    clean::origin(side, &host, kind, scheme, port)
+                }
+                origin => origin,
+            };
+        }
         match origin {
             ImmutableOrigin::Tuple(scheme, host, port) if !(is_own && self.is_in_tab()) => {
                 // Nobody can own a website with this scheme.
@@ -678,7 +706,7 @@ mod tests {
         fn new(own: &str, tab: Option<Tab>) -> Self {
             let (sender, moved) = moves();
             let on_move = move |page| sender.send(page).unwrap();
-            let gate = Gate::new(&url(own), tab, on_move);
+            let gate = Gate::new(&url(own), tab, None, on_move);
             gate.add_tab(TEST_WEBVIEW_ID);
             Self { gate, moved }
         }
@@ -786,7 +814,7 @@ mod tests {
 
     #[test]
     fn a_page_cant_ask_in_the_name_of_another_tab() {
-        let gate = Gate::new(&url(NEWS), None, |_| ());
+        let gate = Gate::new(&url(NEWS), None, None, |_| ());
         let process = Process { gate, moved: moves().1 };
         let page = process.open(NEWS, true, true);
         assert_eq!(process.note(navigate(page, NEWS, NEWS)), None);

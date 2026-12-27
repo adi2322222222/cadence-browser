@@ -1,8 +1,11 @@
 //! Shows what an agent does, on a card over the page, with a button that stops it. Before an agent
 //! starts, the card asks whether it may.
 
-use egui::{Align, Button, Frame, Id, Layout, Margin, Rect, Stroke, StrokeKind, Ui, vec2};
+use egui::{
+    Align, Button, Color32, Frame, Id, Layout, Margin, Rect, Stroke, StrokeKind, Ui, pos2, vec2,
+};
 
+use crate::aside::{COLUMNS, Print, ROWS};
 use crate::chrome::{Action, TIME_TO_READ};
 use crate::dots;
 use crate::guest::{Guest, MOST_STEPS, Question, Sight};
@@ -16,6 +19,10 @@ const EDGE: f32 = 16.0;
 const STEP: f32 = 21.0;
 /// Where the text begins, next to the robot.
 const LEFT: f32 = 28.0;
+/// How many small pictures of clean pages are next to each other.
+const PRINTS: usize = 4;
+/// The space between them, and above them.
+const GAP: f32 = 8.0;
 
 pub struct AgentCard {
     area: Rect,
@@ -69,7 +76,7 @@ impl AgentCard {
                 ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
                 match (sight.question, sight.guest) {
                     (Some(question), _) => ask(ui, question, letters, actions),
-                    (None, Some(guest)) => tell(ui, guest, sight.is_here, letters, actions),
+                    (None, Some(guest)) => tell(ui, guest, sight, letters, actions),
                     (None, None) => {}
                 }
             });
@@ -98,9 +105,9 @@ fn ask(
     title(ui, &format!("{} wants to use Hedgewren", question.program), |_| {});
     ui.add_space(4.0);
     ui.label(
-        "It will work here in your browser, starting with the tab you have open, and you can watch \
-         every step. Websites will know it as you wherever you are signed in. What it reads usually \
-         goes to the company behind the AI.",
+        "It can use the tab you have open, where websites know it as you wherever you are signed in. \
+         It can also open clean pages of its own, which are signed in nowhere. You can watch every \
+         step. What it reads usually goes to the company behind the AI.",
     );
     ui.add_space(10.0);
     ui.add_enabled_ui(wait.is_zero(), |ui| {
@@ -120,34 +127,42 @@ fn ask(
 fn tell(
     ui: &mut Ui,
     guest: &Guest,
-    is_here: bool,
+    sight: &Sight,
     letters: &mut look::MoreLetters,
     actions: &mut Vec<Action>,
 ) {
-    if let Some(time) = guest.shown_for().filter(|_| !guest.is_at_work) {
+    let is_here = sight.is_here;
+    if let Some(time) = guest.shown_for().filter(|_| !guest.is_at_work()) {
         // After that, there is nothing to show any more.
         ui.ctx().request_repaint_after(time);
     }
     let program = &guest.program;
     letters.load_for(ui.ctx(), program);
     // An agent that just started waits for a moment in which the person doesn't use the tab in front.
-    let place = match guest.tab {
+    let place = match (guest.main.tab, sight.prints.len()) {
+        (_, 1) if guest.is_aside() => "a clean page",
+        (_, 2..) if guest.is_aside() => "clean pages",
         _ if is_here => "this tab",
-        Some(_) => "another tab",
-        None => hedgewren_core::NAME,
+        (Some(_), _) => "another tab",
+        (None, _) => hedgewren_core::NAME,
     };
     title(ui, &format!("{program} is using {place}"), |ui| {
-        if ui.button("Stop").on_hover_text("Stops the agent. The page stays open.").clicked() {
+        let what = if sight.prints.is_empty() {
+            "Stops the agent. The page stays open."
+        } else {
+            "Stops the agent and closes its clean pages. Your tabs stay open."
+        };
+        if ui.button("Stop").on_hover_text(what).clicked() {
             actions.push(Action::AgentStop);
         }
-        if !is_here && guest.tab.is_some() && ui.button("Go there").clicked() {
+        if !is_here && guest.main.tab.is_some() && ui.button("Go there").clicked() {
             actions.push(Action::GoToAgent);
         }
     });
     let waits = format!("Waiting for {program}");
-    let now = if guest.needs_front {
+    let now = if guest.main.needs_front {
         Some("Waiting for you to go to its tab")
-    } else if guest.is_at_work {
+    } else if guest.is_at_work() {
         None
     } else {
         Some(waits.as_str())
@@ -162,6 +177,30 @@ fn tell(
         parts::text(ui, row.with_min_x(row.left() + LEFT), step, look::row(), color);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, *step));
     }
+    for row in sight.prints.chunks(PRINTS) {
+        ui.add_space(GAP);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            row.iter().for_each(|print| show_print(ui, print, letters));
+        });
+    }
+}
+
+/// A clean page as a small picture, with the name of its website below. The one in which something
+/// happens has a line in ink around it.
+fn show_print(ui: &mut Ui, print: &Print, letters: &mut look::MoreLetters) {
+    letters.load_for(ui.ctx(), &print.name);
+    let size = vec2(COLUMNS as f32, ROWS as f32) * dots::DOT;
+    let (rect, response) = ui.allocate_exact_size(size + vec2(0.0, STEP), egui::Sense::hover());
+    let picture = Rect::from_min_size(rect.min, size);
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    ui.painter().image(print.texture(ui.ctx()), picture, whole, Color32::WHITE);
+    let line = if print.is_at_work { ink() } else { faded() };
+    ui.painter().rect_stroke(picture, 0.0, Stroke::new(LINE, line), StrokeKind::Outside);
+    parts::text(ui, rect.with_min_y(picture.bottom()), &print.name, look::small(), line);
+    let about = format!("A clean page with {}. Nobody is signed in there.", print.name);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, &about));
+    response.on_hover_text(about);
 }
 
 /// The robot and one bold line, with buttons at the end.

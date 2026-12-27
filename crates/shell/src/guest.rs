@@ -8,6 +8,9 @@
 //! The agent works in the person's own browser, so websites know it as the person. That is why it
 //! has to ask before it starts, gets only the tab that is in front then, and why the person sees
 //! every step and can stop it.
+//!
+//! It can also open clean pages, which are signed in nowhere and in no tab. `aside.rs` keeps them.
+//! An agent can work in several of them at once, so each has a seat of its own.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -22,6 +25,7 @@ use hedgewren_sandbox::Door;
 use winit::event_loop::EventLoopProxy;
 use winit::window::UserAttentionType;
 
+use crate::aside::Print;
 use crate::bridge::DOOR;
 use crate::tab::Tab;
 use crate::window::{Browser, Signal};
@@ -101,22 +105,52 @@ pub struct Question {
     pub since: Instant,
 }
 
+/// One of the places in which an agent does one thing after the other. What it does in two of them
+/// happens at the same time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seat {
+    /// The number of the agent.
+    pub session: u64,
+    /// The number of a clean page with everything that it opened, or none for the person's tabs.
+    pub desk: Option<u32>,
+}
+
 pub struct Guest {
     session: u64,
     pub program: String,
-    /// The tab that its last call was about.
-    pub tab: Option<TabId>,
     /// What it did last, the newest at the end.
     pub steps: VecDeque<String>,
+    /// Whether it may open this computer and the home network.
+    pub opens_home: bool,
+    /// What it does in the person's tabs.
+    pub main: Desk,
+    /// What it does in clean pages.
+    pub clean: HashMap<u32, Desk>,
+}
+
+/// What an agent does in one place.
+pub struct Desk {
+    /// The tab that its last call was about.
+    pub tab: Option<TabId>,
     pub is_at_work: bool,
     /// Whether it can go on only once its tab is in front.
     pub needs_front: bool,
     /// Whether it points or types right now, so that nobody else should.
     has_hands: bool,
-    /// Whether it may open this computer and the home network.
-    opens_home: bool,
     /// When it last began or ended something.
-    used: Instant,
+    pub used: Instant,
+}
+
+impl Desk {
+    fn new() -> Self {
+        Self {
+            tab: None,
+            is_at_work: false,
+            needs_front: false,
+            has_hands: false,
+            used: Instant::now(),
+        }
+    }
 }
 
 impl Guest {
@@ -124,14 +158,30 @@ impl Guest {
         Self {
             session,
             program: program.to_owned(),
-            tab: None,
             steps: VecDeque::new(),
-            is_at_work: false,
-            needs_front: false,
-            has_hands: false,
             opens_home: false,
-            used: Instant::now(),
+            main: Desk::new(),
+            clean: HashMap::new(),
         }
+    }
+
+    fn desks(&self) -> impl Iterator<Item = &Desk> {
+        self.clean.values().chain([&self.main])
+    }
+
+    pub fn is_at_work(&self) -> bool {
+        self.desks().any(|desk| desk.is_at_work)
+    }
+
+    /// When it last began or ended something.
+    fn used(&self) -> Instant {
+        self.desks().map(|desk| desk.used).fold(self.main.used, Instant::max)
+    }
+
+    /// Whether it does everything in clean pages at the moment.
+    pub fn is_aside(&self) -> bool {
+        let last = self.clean.values().map(|desk| (desk.is_at_work, desk.used)).max();
+        last.is_some_and(|last| last > (self.main.is_at_work, self.main.used))
     }
 }
 
@@ -140,6 +190,8 @@ impl Guest {
 pub struct Sight<'a> {
     pub question: Option<&'a Question>,
     pub guest: Option<&'a Guest>,
+    /// Its clean pages.
+    pub prints: Vec<&'a Print>,
     /// Whether its page is the one in front.
     pub is_here: bool,
     /// Where it pointed last, in pixels of the page.
@@ -156,35 +208,36 @@ impl Guest {
 
     /// How much longer to show it.
     pub fn shown_for(&self) -> Option<Duration> {
-        if self.is_at_work { Some(SHOWN) } else { SHOWN.checked_sub(self.used.elapsed()) }
+        if self.is_at_work() { Some(SHOWN) } else { SHOWN.checked_sub(self.used().elapsed()) }
     }
 }
 
 /// What an agent and its window know about a tab that the agent uses.
 pub struct Held {
     pub id: TabId,
-    session: u64,
-    /// The tab whose page opened this one. Without it, the tab is one of the person's.
-    opener: Option<TabId>,
-    is_loading: bool,
+    pub seat: Seat,
+    /// The tab whose page opened this one. Without it, the tab is one of the person's, or the agent
+    /// opened it as a clean page.
+    pub opener: Option<TabId>,
+    pub is_loading: bool,
     /// How often the tab began to load a page.
     visits: usize,
     /// When the page last did something that its text may depend on.
-    active: Instant,
+    pub active: Instant,
     /// Why there is no page, if the last one couldn't be loaded.
-    failure: Option<(Url, Failure)>,
+    pub failure: Option<(Url, Failure)>,
     /// The names of files that the website sent.
     files: Vec<String>,
     /// What else the agent should know.
     notes: Vec<String>,
-    pointer: Option<(f32, f32)>,
+    pub pointer: Option<(f32, f32)>,
 }
 
 impl Held {
-    fn new(session: u64, opener: Option<TabId>, tab: &Tab) -> Self {
+    pub fn new(seat: Seat, opener: Option<TabId>, tab: &Tab) -> Self {
         Self {
-            id: TabId::random(),
-            session,
+            id: TabId::random(seat.desk.is_some()),
+            seat,
             opener,
             is_loading: tab.page.as_ref().is_none_or(Page::is_loading),
             visits: 0,
@@ -194,6 +247,14 @@ impl Held {
             notes: Vec::new(),
             pointer: None,
         }
+    }
+
+    /// The page goes to another address, or to another place in itself.
+    pub fn goes_on(&mut self, is_loading: bool) {
+        self.is_loading = is_loading;
+        self.failure = None;
+        self.pointer = None;
+        self.active = Instant::now();
     }
 
     pub fn note(&mut self, note: impl Into<String>) {
@@ -308,6 +369,16 @@ pub struct Look {
     pub notes: Vec<String>,
 }
 
+/// What came of opening an address.
+pub enum Opening {
+    Done,
+    /// The person is doing something in the tab at the moment.
+    Busy,
+    /// The agent has as many clean pages as it can have.
+    TooMany,
+    Failed,
+}
+
 /// Why an agent has no tab any more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gone {
@@ -385,7 +456,7 @@ impl Guests {
 
     /// The agent that uses the browser, if it did nothing for too long.
     fn idle(&self, now: Instant) -> Option<u64> {
-        let is_idle = |guest: &&Guest| !guest.is_at_work && now - guest.used >= KEPT;
+        let is_idle = |guest: &&Guest| !guest.is_at_work() && now - guest.used() >= KEPT;
         self.guest.as_ref().filter(is_idle).map(|guest| guest.session)
     }
 
@@ -396,23 +467,39 @@ impl Guests {
     }
 
     /// The agent of this program, if it is the one that uses the browser.
-    fn guest(&mut self, session: u64) -> Option<&mut Guest> {
+    pub fn guest(&mut self, session: u64) -> Option<&mut Guest> {
         self.guest.as_mut().filter(|guest| guest.session == session)
+    }
+
+    /// Where the agent does this, if it is the one that uses the browser.
+    pub fn desk(&mut self, seat: Seat) -> Option<&mut Desk> {
+        let guest = self.guest(seat.session)?;
+        Some(match seat.desk {
+            None => &mut guest.main,
+            Some(desk) => guest.clean.entry(desk).or_insert_with(Desk::new),
+        })
     }
 
     /// The tab in which something happens right now.
     pub fn works_in(&self) -> Option<TabId> {
-        self.guest.as_ref().filter(|guest| guest.is_at_work)?.tab
+        self.guest.as_ref().map(|guest| &guest.main).filter(|desk| desk.is_at_work)?.tab
     }
 
-    /// What to show of the agent. The tab in front may be the one that it uses.
-    pub fn sight(&self, front: Option<&Tab>) -> Sight<'_> {
+    /// What to show of the agent, unless it has been quiet for a while.
+    pub fn shown(&self) -> Option<&Guest> {
         let guest = self.guest.as_ref().filter(|guest| guest.shown_for().is_some());
-        let is_its = |held: &&Held| guest.is_some_and(|guest| guest.tab == Some(held.id));
+        guest.filter(|guest| guest.desks().any(|desk| desk.tab.is_some() || desk.is_at_work))
+    }
+
+    /// The same with its clean pages. The tab in front may be the one that it uses.
+    pub fn sight<'a>(&'a self, front: Option<&Tab>, prints: Vec<&'a Print>) -> Sight<'a> {
+        let guest = self.shown();
+        let is_its = |held: &&Held| guest.is_some_and(|guest| guest.main.tab == Some(held.id));
         let held = front.and_then(|tab| tab.agent.as_ref()).filter(is_its);
         Sight {
             question: self.question.as_ref(),
-            guest: guest.filter(|guest| guest.tab.is_some() || guest.is_at_work),
+            guest,
+            prints,
             is_here: held.is_some(),
             pointer: held.and_then(|held| held.pointer),
         }
@@ -452,30 +539,36 @@ impl Browser {
     /// Whether the page in front has to go on although nobody can see the window.
     pub fn agent_needs_front(&self) -> bool {
         let Some(guest) = &self.guests.guest else { return false };
-        (guest.is_at_work || guest.used.elapsed() < AWAKE)
-            && guest.tab.is_some()
-            && guest.tab == self.tabs.front().and_then(Tab::held_as)
+        let desk = &guest.main;
+        (desk.is_at_work || desk.used.elapsed() < AWAKE)
+            && desk.tab.is_some()
+            && desk.tab == self.tabs.front().and_then(Tab::held_as)
     }
 
     /// Whether the agent points or types in the page in front, so that the person can't do that.
     pub fn agent_has_hands(&self) -> bool {
-        self.guests.guest.as_ref().is_some_and(|guest| guest.has_hands) && self.agent_needs_front()
+        self.guests.guest.as_ref().is_some_and(|guest| guest.main.has_hands)
+            && self.agent_needs_front()
     }
 
     /// Where the tab with this name is, if it belongs to the agent.
     fn place_of(&self, session: u64, id: Option<TabId>) -> Option<usize> {
         self.find_tab(|tab| {
-            tab.agent.as_ref().is_some_and(|held| held.session == session && Some(held.id) == id)
+            let is_its = |held: &Held| held.seat.session == session && Some(held.id) == id;
+            tab.agent.as_ref().is_some_and(is_its)
         })
     }
 
-    /// The tab that the agent uses now.
-    fn agent_tab(&mut self, session: u64) -> Result<&mut Tab, Gone> {
-        if self.guests.refused.contains_key(&session) {
+    /// The tab or clean page that the agent uses now.
+    fn agent_tab(&mut self, seat: Seat) -> Result<&mut Tab, Gone> {
+        if self.guests.refused.contains_key(&seat.session) {
             return Err(Gone::Stopped);
         }
-        let id = self.guests.guest(session).and_then(|guest| guest.tab);
-        let place = self.place_of(session, id).ok_or(Gone::Closed)?;
+        let id = self.guests.desk(seat).and_then(|desk| desk.tab).ok_or(Gone::Closed)?;
+        if seat.desk.is_some() {
+            return self.aside.get_mut(seat, id).ok_or(Gone::Closed);
+        }
+        let place = self.place_of(seat.session, Some(id)).ok_or(Gone::Closed)?;
         self.tabs.get_mut(place).ok_or(Gone::Closed)
     }
 
@@ -483,7 +576,7 @@ impl Browser {
     pub fn let_in(&mut self, session: u64, program: &str, asks: bool) -> Entry {
         let guests = &mut self.guests;
         if let Some(other) = guests.guest.as_ref().filter(|guest| guest.session != session)
-            && (other.is_at_work || other.used.elapsed() < TAKEN)
+            && (other.is_at_work() || other.used().elapsed() < TAKEN)
         {
             return Entry::Taken(other.program.clone());
         }
@@ -512,7 +605,7 @@ impl Browser {
         guests.refused.remove(&session);
         if guests.guest(session).is_none() {
             if let Some(other) = guests.guest.take() {
-                guests.allowed.insert(other.session, other.used);
+                guests.allowed.insert(other.session, other.used());
                 self.take_tabs(other.session);
             }
             self.guests.guest = Some(Guest::new(session, program));
@@ -533,7 +626,8 @@ impl Browser {
         }
     }
 
-    /// The person stops the agent. Its tabs stay as they are, for the person.
+    /// The person stops the agent. Its tabs stay as they are, for the person, but its clean pages
+    /// close, because nobody sees them.
     pub fn stop_agent(&mut self) {
         let Some(guest) = self.guests.guest.take() else { return };
         self.take_tabs(guest.session);
@@ -552,14 +646,15 @@ impl Browser {
         self.request_redraw();
     }
 
-    /// Takes all tabs away from an agent.
+    /// Takes all tabs away from an agent, and closes its clean pages.
     pub fn take_tabs(&mut self, session: u64) {
-        let is_its = |held: &Held| held.session == session;
+        let is_its = |held: &Held| held.seat.session == session;
         for tab in self.tabs.iter_mut().filter(|tab| tab.agent.as_ref().is_some_and(is_its)) {
             tab.take_back();
         }
+        self.close_aside(|held| held.seat.session == session);
         if let Some(guest) = self.guests.guest(session) {
-            guest.tab = None;
+            guest.main.tab = None;
         }
         self.request_redraw();
     }
@@ -567,7 +662,7 @@ impl Browser {
     /// Goes to the tab that the agent uses.
     pub fn go_to_agent(&mut self) {
         let Some(guest) = &self.guests.guest else { return };
-        if let Some(index) = self.place_of(guest.session, guest.tab) {
+        if let Some(index) = self.place_of(guest.session, guest.main.tab) {
             self.select_tab(|tabs| tabs.select(index));
         }
     }
@@ -588,50 +683,66 @@ impl Browser {
     /// whether that has to come to the front.
     pub fn agent_begins(
         &mut self,
-        session: u64,
+        seat: Seat,
         tab: Option<TabId>,
         opens_home: bool,
         step: String,
         shows: bool,
     ) -> Result<(), Gone> {
-        if let Some(tab) = tab
-            && self.place_of(session, Some(tab)).is_none()
-        {
+        let is_there = |id| match seat.desk {
+            Some(_) => self.aside.has(seat, id),
+            None => self.place_of(seat.session, Some(id)).is_some(),
+        };
+        if !tab.is_none_or(is_there) {
             return Err(Gone::Closed);
         }
-        let Some(guest) = self.guests.guest(session) else { return Err(Gone::Closed) };
-        guest.is_at_work = true;
-        guest.used = Instant::now();
-        guest.tab = tab.or(guest.tab);
-        guest.shows(step);
-        self.close_home_to(session, !opens_home);
+        let desk = self.guests.desk(seat).ok_or(Gone::Closed)?;
+        desk.is_at_work = true;
+        desk.used = Instant::now();
+        desk.tab = tab.or(desk.tab);
+        if let Some(guest) = self.guests.guest(seat.session) {
+            guest.shows(step);
+        }
+        self.close_home_to(seat.session, !opens_home);
         if shows {
-            self.comes_in_sight(session);
+            self.comes_in_sight(seat);
         }
         self.rouse();
         self.request_redraw();
         Ok(())
     }
 
-    pub fn agent_ends(&mut self, session: u64) {
-        if let Some(guest) = self.guests.guest(session) {
-            guest.is_at_work = false;
-            guest.needs_front = false;
-            guest.has_hands = false;
-            guest.used = Instant::now();
+    pub fn agent_ends(&mut self, seat: Seat) {
+        if let Some(desk) = self.guests.desk(seat) {
+            desk.is_at_work = false;
+            desk.needs_front = false;
+            desk.has_hands = false;
+            desk.used = Instant::now();
+        }
+        if !self.agent_has_pages(seat)
+            && let Some(guest) = self.guests.guest(seat.session)
+            && let Some(desk) = seat.desk
+        {
+            guest.clean.remove(&desk);
         }
         self.rouse();
         self.request_redraw();
     }
 
+    /// Whether there is still something for the agent to do in this place. That is always so in the
+    /// person's tabs.
+    pub fn agent_has_pages(&self, seat: Seat) -> bool {
+        seat.desk.is_none() || self.aside.pages().any(|held| held.seat == seat)
+    }
+
     /// Decides whether pages of this computer and the home network open for an agent. A tab that is
-    /// there already is none of its business then.
+    /// there already is none of its business then, and a clean page closes.
     pub fn close_home_to(&mut self, session: u64, closes: bool) {
         if let Some(guest) = self.guests.guest(session) {
             guest.opens_home = !closes;
         }
         for tab in self.tabs.iter_mut() {
-            if tab.agent.as_ref().is_none_or(|held| held.session != session) {
+            if tab.agent.as_ref().is_none_or(|held| held.seat.session != session) {
                 continue;
             }
             if closes && tab.address().is_some_and(|address| leads_home(&address)) {
@@ -640,13 +751,17 @@ impl Browser {
                 page.close_home(closes);
             }
         }
+        self.close_home_aside(closes);
     }
 
     /// Brings the tab of the agent to the front, unless the person is using another one. Returns
-    /// whether it is in front now.
-    fn comes_in_sight(&mut self, session: u64) -> bool {
-        let id = self.guests.guest(session).and_then(|guest| guest.tab);
-        let Some(index) = self.place_of(session, id) else { return false };
+    /// whether it is in front now. A clean page never gets there, and doesn't have to.
+    fn comes_in_sight(&mut self, seat: Seat) -> bool {
+        if seat.desk.is_some() {
+            return true;
+        }
+        let id = self.guests.desk(seat).and_then(|desk| desk.tab);
+        let Some(index) = self.place_of(seat.session, id) else { return false };
         if index != self.tabs.front_index() {
             if self.is_person_here() {
                 return false;
@@ -657,39 +772,49 @@ impl Browser {
     }
 
     /// The same for something that the agent can't do behind another tab. The card says so then.
-    pub fn agent_needs_sight(&mut self, session: u64) -> bool {
-        let is_here = self.comes_in_sight(session);
-        if let Some(guest) = self.guests.guest(session)
-            && guest.needs_front == is_here
+    pub fn agent_needs_sight(&mut self, seat: Seat) -> bool {
+        let is_here = self.comes_in_sight(seat);
+        if let Some(desk) = self.guests.desk(seat)
+            && desk.needs_front == is_here
         {
-            guest.needs_front = !is_here;
+            desk.needs_front = !is_here;
             self.request_redraw();
         }
         is_here
     }
 
-    /// Opens an address in the tab that the agent uses, or in the one in front. Returns nothing if
-    /// the person is doing something there at the moment. A page that is stuck has to go first.
-    pub fn agent_opens(&mut self, session: u64, url: &Url, is_stuck: bool) -> Option<()> {
+    /// Opens an address in the tab that the agent uses, in the one in front, or in a clean page. A
+    /// page that is stuck has to go first.
+    pub fn agent_opens(&mut self, seat: Seat, url: &Url, is_stuck: bool) -> Opening {
         // What happened before has nothing to do with the new page.
         self.take_page_events();
-        let &mut Guest { tab: id, opens_home, .. } = self.guests.guest(session)?;
-        let index = match self.place_of(session, id) {
+        if seat.desk.is_some() {
+            return self.open_aside(seat, url, is_stuck);
+        }
+        let id = self.guests.desk(seat).and_then(|desk| desk.tab);
+        let index = match self.place_of(seat.session, id) {
             Some(index) => index,
             None => {
                 let is_busy = self.guests.touched.is_some_and(|touched| touched.elapsed() < TOUCH);
                 if self.is_person_here() && is_busy {
-                    return None;
+                    return Opening::Busy;
                 }
-                self.give_front_tab(session)?
+                let Some(index) = self.give_front_tab(seat.session) else { return Opening::Failed };
+                index
             }
         };
+        if self.opens_in(index, seat.session, url, is_stuck).is_none() {
+            return Opening::Failed;
+        }
+        Opening::Done
+    }
+
+    fn opens_in(&mut self, index: usize, session: u64, url: &Url, is_stuck: bool) -> Option<()> {
+        let opens_home = self.guests.guest(session)?.opens_home;
         let tab = self.tabs.get_mut(index)?;
         // A message box would keep the page from leaving.
         tab.controls.clear();
-        let without_fragment = |url: &Url| url[..hedgewren_core::Position::AfterQuery].to_owned();
-        let stays = url.fragment().is_some()
-            && tab.address().is_some_and(|now| without_fragment(&now) == without_fragment(url));
+        let stays = tab.address().is_some_and(|now| is_same_page(&now, url));
         if is_stuck {
             tab.page = None;
         }
@@ -698,11 +823,7 @@ impl Browser {
         if let Some(page) = &tab.page {
             page.close_home(!opens_home);
         }
-        let held = tab.agent.as_mut()?;
-        held.is_loading = !stays;
-        held.failure = None;
-        held.pointer = None;
-        held.active = Instant::now();
+        tab.agent.as_mut()?.goes_on(!stays);
         if index == self.tabs.front_index() {
             self.show_new_page();
         }
@@ -726,11 +847,11 @@ impl Browser {
     fn give_front_tab(&mut self, session: u64) -> Option<usize> {
         let index = self.tabs.front_index();
         let tab = self.tabs.front_mut()?;
-        if tab.agent.as_ref().is_none_or(|held| held.session != session) {
-            tab.agent = Some(Held::new(session, None, tab));
+        if tab.agent.as_ref().is_none_or(|held| held.seat.session != session) {
+            tab.agent = Some(Held::new(Seat { session, desk: None }, None, tab));
         }
         let id = tab.held_as();
-        self.guests.guest(session)?.tab = id;
+        self.guests.guest(session)?.main.tab = id;
         Some(index)
     }
 
@@ -755,7 +876,7 @@ impl Browser {
         }
         page.close_home(!self.guests.guest.as_ref()?.opens_home);
         let mut tab = Tab::with_page(page);
-        let mut held = Held::new(session, Some(from), &tab);
+        let mut held = Held::new(Seat { session, desk: None }, Some(from), &tab);
         held.is_loading = true;
         held.note(format!("This is a new tab. {from} is still open."));
         let id = held.id;
@@ -765,7 +886,7 @@ impl Browser {
         } else {
             self.tabs.open_behind(opener, tab);
         }
-        self.guests.guest.as_mut()?.tab = Some(id);
+        self.guests.guest.as_mut()?.main.tab = Some(id);
         self.request_redraw();
         None
     }
@@ -773,12 +894,12 @@ impl Browser {
     /// A tab is about to close by itself. The agent goes on in the one that it came from.
     pub fn agent_leaves(&mut self, index: usize) {
         let Some(held) = self.tabs.get(index).and_then(|tab| tab.agent.as_ref()) else { return };
-        let (id, session, opener) = (held.id, held.session, held.opener);
-        let Some(place) = self.place_of(session, opener) else { return };
-        if let Some(guest) = self.guests.guest(session)
-            && guest.tab == Some(id)
+        let (id, seat, opener) = (held.id, held.seat, held.opener);
+        let Some(place) = self.place_of(seat.session, opener) else { return };
+        if let Some(desk) = self.guests.desk(seat)
+            && desk.tab == Some(id)
         {
-            guest.tab = opener;
+            desk.tab = opener;
             if let Some(held) = self.tabs.get_mut(place).and_then(|tab| tab.agent.as_mut()) {
                 held.note(format!("{id} closed itself. It came from this tab."));
             }
@@ -789,13 +910,23 @@ impl Browser {
     }
 
     /// The agent is done with a tab. Returns whether it closed.
-    pub fn agent_closes(&mut self, session: u64) -> bool {
-        let id = self.guests.guest(session).and_then(|guest| guest.tab);
+    pub fn agent_closes(&mut self, seat: Seat) -> bool {
+        let id = self.guests.desk(seat).and_then(|desk| desk.tab);
+        if seat.desk.is_some() {
+            let opener = id.and_then(|id| self.aside.get_mut(seat, id)?.agent.as_ref()?.opener);
+            self.close_aside(|held| held.seat == seat && Some(held.id) == id);
+            let opener = opener.filter(|opener| self.aside.has(seat, *opener));
+            if let Some(desk) = self.guests.desk(seat) {
+                desk.tab = opener;
+            }
+            return true;
+        }
+        let session = seat.session;
         let Some(index) = self.place_of(session, id) else { return false };
         let opener = self.tabs.get(index).and_then(|tab| tab.agent.as_ref()?.opener);
         let opener = opener.filter(|opener| self.place_of(session, Some(*opener)).is_some());
-        if let Some(guest) = self.guests.guest(session) {
-            guest.tab = opener;
+        if let Some(desk) = self.guests.desk(seat) {
+            desk.tab = opener;
         }
         let is_front = index == self.tabs.front_index();
         // A page opened it for the agent, so nobody misses it.
@@ -816,8 +947,8 @@ impl Browser {
         closes
     }
 
-    pub fn agent_state(&mut self, session: u64) -> Result<State, Gone> {
-        let tab = self.agent_tab(session)?;
+    pub fn agent_state(&mut self, seat: Seat) -> Result<State, Gone> {
+        let tab = self.agent_tab(seat)?;
         let has_message = tab.controls.iter().any(|control| message(control).is_some());
         let has_crashed = tab.crashed;
         let held = tab.agent.as_ref().ok_or(Gone::Closed)?;
@@ -833,8 +964,8 @@ impl Browser {
         })
     }
 
-    pub fn agent_looks(&mut self, session: u64) -> Result<Look, Gone> {
-        let tab = self.agent_tab(session)?;
+    pub fn agent_looks(&mut self, seat: Seat) -> Result<Look, Gone> {
+        let tab = self.agent_tab(seat)?;
         let page = tab.page.as_ref();
         let (address, title) = (page.and_then(Page::address), page.and_then(Page::title));
         let message = tab.controls.iter().rev().find_map(message);
@@ -860,8 +991,8 @@ impl Browser {
         })
     }
 
-    pub fn agent_notes(&mut self, session: u64, note: String) {
-        if let Ok(tab) = self.agent_tab(session)
+    pub fn agent_notes(&mut self, seat: Seat, note: String) {
+        if let Ok(tab) = self.agent_tab(seat)
             && let Some(held) = &mut tab.agent
         {
             held.note(note);
@@ -871,48 +1002,52 @@ impl Browser {
     /// Does something with the page of the agent.
     pub fn with_agent_page<T>(
         &mut self,
-        session: u64,
+        seat: Seat,
         act: impl FnOnce(&Page) -> T,
     ) -> Result<T, Gone> {
-        let tab = self.agent_tab(session)?;
+        let tab = self.agent_tab(seat)?;
         tab.page.as_ref().map(act).ok_or(Gone::Closed)
     }
 
-    /// The same for what the person can see. Returns nothing if they went to another tab.
+    /// The same for what the person can see. Returns nothing if they went to another tab. In a clean
+    /// page, nobody else points or types.
     pub fn with_agent_hands<T>(
         &mut self,
-        session: u64,
+        seat: Seat,
         pointer: Option<(f32, f32)>,
         act: impl FnOnce(&Page) -> T,
     ) -> Result<Option<T>, Gone> {
-        let tab = self.agent_tab(session)?;
+        let tab = self.agent_tab(seat)?;
         if let (Some(held), Some(pointer)) = (&mut tab.agent, pointer) {
             held.pointer = Some(pointer);
+        }
+        if seat.desk.is_some() {
+            return self.with_agent_page(seat, act).map(Some);
         }
         if self.tabs.front().and_then(Tab::held_as) != self.guests.works_in() {
             return Ok(None);
         }
-        if let Some(guest) = self.guests.guest(session) {
-            guest.has_hands = true;
+        if let Some(desk) = self.guests.desk(seat) {
+            desk.has_hands = true;
         }
         self.request_redraw();
-        self.with_agent_page(session, act).map(Some)
+        self.with_agent_page(seat, act).map(Some)
     }
 
     /// The agent is done with pointing and typing for now.
-    pub fn agent_lets_go(&mut self, session: u64) {
-        if let Some(guest) = self.guests.guest(session) {
-            guest.has_hands = false;
+    pub fn agent_lets_go(&mut self, seat: Seat) {
+        if let Some(desk) = self.guests.desk(seat) {
+            desk.has_hands = false;
         }
     }
 
     /// Goes back or forward, or loads the page again. Returns whether that is possible.
     pub fn agent_moves(
         &mut self,
-        session: u64,
+        seat: Seat,
         moves: impl FnOnce(&Page) -> bool,
     ) -> Result<bool, Gone> {
-        let tab = self.agent_tab(session)?;
+        let tab = self.agent_tab(seat)?;
         if !tab.page.as_ref().is_some_and(moves) {
             return Ok(false);
         }
@@ -928,11 +1063,11 @@ impl Browser {
     /// Answers the message box in the tab of the agent. Returns whether there is one.
     pub fn agent_answers(
         &mut self,
-        session: u64,
+        seat: Seat,
         accepts: bool,
         text: Option<String>,
     ) -> Result<bool, Gone> {
-        let tab = self.agent_tab(session)?;
+        let tab = self.agent_tab(seat)?;
         let is_message = |control: &Control| message(control).is_some();
         let Some(index) = tab.controls.iter().rposition(is_message) else { return Ok(false) };
         let Control::SimpleDialog(mut message) = tab.controls.remove(index) else {
@@ -956,6 +1091,12 @@ impl Browser {
         self.request_redraw();
         Ok(true)
     }
+}
+
+/// Whether `to` is only another place in the page `now`, so that nothing has to load.
+pub fn is_same_page(now: &Url, to: &Url) -> bool {
+    let without_fragment = |url: &Url| url[..hedgewren_core::Position::AfterQuery].to_owned();
+    to.fragment().is_some() && without_fragment(now) == without_fragment(to)
 }
 
 /// Why an agent can't have the page in front.
@@ -993,10 +1134,13 @@ mod tests {
         assert!(!guests.is_allowed(1, now + KEPT));
 
         let guest = Guest::new(1, "Claude");
-        let (soon, late) = (guest.used, guest.used + KEPT);
+        let (soon, late) = (guest.used(), guest.used() + KEPT);
         guests.guest = Some(guest);
         assert_eq!((guests.idle(soon), guests.idle(late)), (None, Some(1)));
-        guests.guest.as_mut().unwrap().is_at_work = true;
+        // It doesn't matter in which of its places it is at work.
+        let seat = Seat { session: 1, desk: Some(7) };
+        guests.desk(seat).unwrap().is_at_work = true;
         assert_eq!(guests.idle(late), None);
+        assert!(guests.guest.as_ref().unwrap().is_aside());
     }
 }

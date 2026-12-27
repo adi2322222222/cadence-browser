@@ -261,7 +261,12 @@ impl Settings {
             Subject::Protection => shield::settings(ui, memory, sources.session),
             Subject::Connection => self.connection.show(ui, memory),
             Subject::Passphrase => self.passphrase(ui, memory),
-            Subject::Agent => self.agent.get_or_insert_default().show(ui),
+            Subject::Agent => {
+                let page = self.agent.get_or_insert_default();
+                if page.show(ui, sources.sight.prints.len()) {
+                    wish = Wish::Do(Action::CloseCleanPages);
+                }
+            }
             Subject::Updates => wish = show_updates(ui, memory, sources.updates),
             Subject::Shortcuts => shortcuts(ui),
             Subject::About => about(ui),

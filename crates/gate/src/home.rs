@@ -128,6 +128,11 @@ pub fn close_home(tab: WebViewId, closes: bool) {
     }
 }
 
+/// Whether nothing at home opens in this tab.
+pub fn is_home_closed(tab: WebViewId) -> bool {
+    is_closed(Some(tab))
+}
+
 pub(crate) fn is_closed(tab: Option<WebViewId>) -> bool {
     let closed = CLOSED.lock().unwrap_or_else(PoisonError::into_inner);
     tab.is_some_and(|tab| closed.contains(&tab))

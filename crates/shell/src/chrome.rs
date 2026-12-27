@@ -139,6 +139,7 @@ pub enum Action {
     AgentAllow,
     AgentRefuse,
     AgentStop,
+    CloseCleanPages,
     /// Goes to the tab that the agent uses.
     GoToAgent,
     /// Closes the window, installs the new version and opens that.

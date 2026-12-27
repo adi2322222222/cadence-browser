@@ -188,6 +188,19 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/gate` and `crates/shell/tests/shield.rs`.
 - **Delete it when:** Servo has settings for both.
 
+## 15. Clean pages for agents
+
+- **Where:** `constellation.rs` in `third_party/servo-constellation`, `cookie_storage.rs` and `resource_thread.rs` in `third_party/servo-net`, and `paint.rs` and `painter.rs` in `third_party/servo-paint`, marked "Hedgewren patch 15". Which page is clean, and on which side it is, is in `clean.rs` of `crates/gate`.
+- **Why:** an AI agent should be able to look something up without being signed in as the person. Servo has a private side with cookies, storage and a cache of its own, but no way to open a page there. It also keeps the private side until the browser closes, and tells the browser about its cookies as if they were the person's.
+- **What changed:**
+  - A page that the gate calls clean starts on the private side, with everything that it opens.
+  - Once the last clean page is closed, the network makes a new private side, and the storage deletes what was there. A page that is on its way out can't reach the new side any more.
+  - Clean pages have names of their own for stored data, so messages between tabs of a website don't get across either.
+  - Only cookies of the person's side are kept on the disk.
+  - Every clean page draws on a place of its own, so that several can be used at once. All of them share the programs for the graphics card and the threads for letters, and have smaller picture sheets. On our build computer without a graphics card, one more page that is drawn takes 34 MB in the browser and not 78.
+- **Tests:** `crates/engine/tests/clean.rs` tries cookies, storage, the cache and messages between tabs in both directions. It fails without the clean side, without its new start, without the names of its own, and if the browser hears about its cookies. `crates/shell/tests/clean_pages.rs` does it as an agent.
+- **Delete it when:** Servo lets its host open pages in a side of their own and close that again.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
@@ -196,9 +209,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4 and 8 to 14 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 15 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8 and 11 change, the commit is "Copy servo-paint 0.9.0 into the project".
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 

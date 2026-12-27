@@ -9,7 +9,7 @@ use egui::{
 use crate::look::{ink, paper};
 
 /// How wide a dot is, in egui's units.
-const DOT: f32 = 2.0;
+pub const DOT: f32 = 2.0;
 /// How many dots wide the edge is where the sidebar ends and a picture begins.
 const EDGE: usize = 8;
 

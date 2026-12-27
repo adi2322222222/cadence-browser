@@ -121,6 +121,7 @@ While an AI agent uses the browser, a card lies over the page, at the bottom in 
 
 - **Before it starts**, the card asks. The buttons wake up after a moment, so that nobody presses one by accident who was about to click in the page.
 - **While it works**, the card has the name of the program, its last three steps, and "Stop". The newest step is in ink, and older ones are faded. If the agent is in another tab, "Go there" is next to "Stop".
+- **Clean pages** are small pictures below the steps, four in a row, 48 by 30 dots each, in the four inks between paper and ink. The name of the website is under each. The line around a picture is in ink while something happens in that page, and otherwise faded. A picture changes only when its page does.
 - **A line in ink goes around its page**, an arrow of dots shows where it points, and its tab has a robot in the sidebar.
 
 The card goes away half a minute after the last step. The accent isn't in it, because nothing is blocked.

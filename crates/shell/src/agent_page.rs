@@ -31,19 +31,31 @@ impl Default for AgentPage {
 }
 
 impl AgentPage {
-    pub fn show(&mut self, ui: &mut Ui) {
+    /// `clean_pages` is how many of them are open. Returns whether someone wants to close them.
+    pub fn show(&mut self, ui: &mut Ui, clean_pages: usize) -> bool {
         let before = self.rights;
         ui.label(
             "An agent is an AI program, such as Claude, that uses websites for you. It works here \
-             in your window, in the tab that you have open, and a card says what it does. Websites \
-             know it as you, so it can see and use whatever you are signed in to. It can't see \
-             your other tabs, bookmarks, history or passwords. What it reads usually goes to the \
-             company behind the AI.",
+             in your window, and a card says what it does. In the tab that you have open, websites \
+             know it as you, so it can see and use whatever you are signed in to. It can also open \
+             clean pages beside your tabs, where nobody is signed in and nothing of yours is \
+             known. It can't see your other tabs, bookmarks, history or passwords. What it reads \
+             usually goes to the company behind the AI.",
         );
         ui.add_space(4.0);
         check(ui, &mut self.rights.allowed, "Let agents use Hedgewren");
         if !self.rights.allowed {
             ui.label("Agents are turned off. One that was at work had to stop.");
+        }
+        let mut closes = false;
+        if clean_pages > 0 {
+            let what = match clean_pages {
+                1 => "One is open now.".to_owned(),
+                count => format!("{count} are open now."),
+            };
+            let what = format!("{what} They close ten minutes after the agent used them last.");
+            ui.add_space(4.0);
+            closes = offer(ui, "Clean pages", &what, "Close them");
         }
 
         ui.add_space(8.0);
@@ -102,6 +114,7 @@ impl AgentPage {
         if let Some(problem) = &self.problem {
             ui.label(problem);
         }
+        closes
     }
 
     fn connections(&mut self, ui: &mut Ui) {

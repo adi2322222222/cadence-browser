@@ -82,7 +82,8 @@ pub fn use_jar(jar: Arc<dyn CookieJar>) {
     lock(&PARTS).jar = Some(jar);
 }
 
-/// The network calls this whenever a cookie comes or goes. `site` is the one that owns it.
+/// The network calls this whenever a cookie comes or goes in the person's own tabs. `site` is the one
+/// that owns it.
 pub fn cookies_changed(site: &str) {
     let store = lock(&PARTS).store.clone();
     if let Some(store) = store {
@@ -181,7 +182,7 @@ pub fn forget_sites() {
         jar.empty();
     }
     let Some(storage) = storage else { return };
-    for origin in origins(&storage).unwrap_or_default() {
+    for origin in origins(&storage, LOCAL).unwrap_or_default() {
         let _ =
             ask(&storage, |reply| WebStorageThreadMsg::Clear(reply, LOCAL, NO_TAB, origin.clone()));
     }
@@ -189,7 +190,7 @@ pub fn forget_sites() {
 
 /// The addresses that stored something, without websites inside other ones.
 fn addresses(storage: &StorageThreads) -> Option<Vec<ServoUrl>> {
-    let origins = origins(storage)?.into_iter();
+    let origins = origins(storage, LOCAL)?.into_iter();
     let addresses = origins.filter_map(|origin| match &origin {
         ImmutableOrigin::Tuple(scheme, ..) if matches!(&**scheme, "http" | "https") => {
             ServoUrl::parse(&origin.ascii_serialization()).ok()
@@ -200,8 +201,11 @@ fn addresses(storage: &StorageThreads) -> Option<Vec<ServoUrl>> {
 }
 
 /// Everyone who stored something, as the [`Gate`](crate::Gate) told the storage.
-fn origins(storage: &StorageThreads) -> Option<Vec<ImmutableOrigin>> {
-    let names = ask(storage, |reply| WebStorageThreadMsg::ListOrigins(reply, LOCAL))?;
+pub(crate) fn origins(
+    storage: &StorageThreads,
+    kind: WebStorageType,
+) -> Option<Vec<ImmutableOrigin>> {
+    let names = ask(storage, |reply| WebStorageThreadMsg::ListOrigins(reply, kind))?;
     let origin = |name: &str| {
         let address = ServoUrl::parse(name).ok()?;
         match address.origin() {
@@ -218,7 +222,7 @@ fn origins(storage: &StorageThreads) -> Option<Vec<ImmutableOrigin>> {
 }
 
 /// Sends a question and waits for the answer. The storage ends with an error if nobody waits.
-fn ask<T>(
+pub(crate) fn ask<T>(
     storage: &StorageThreads,
     question: impl FnOnce(GenericSender<T>) -> WebStorageThreadMsg,
 ) -> Option<T>

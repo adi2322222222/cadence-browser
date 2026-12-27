@@ -1061,7 +1061,9 @@ where
 
         // Hedgewren patch 8
         let sender = self.script_sender.clone();
-        let gate = Gate::new(&load_data.url, tab, move |page| {
+        // Hedgewren patch 15
+        let clean = is_private.then(|| hedgewren_gate::clean_side(webview_id));
+        let gate = Gate::new(&load_data.url, tab, clean, move |page| {
             let _ = sender.send(FromPages::Move(page));
         });
         let event_loop = EventLoop::spawn(self, is_private, gate)?;
@@ -3358,6 +3360,8 @@ where
         };
         let viewport_details = browsing_context.viewport_details;
         let pipeline_id = browsing_context.pipeline_id;
+        // Hedgewren patch 15: the page that says so stays on the same side.
+        let is_private = browsing_context.is_private;
 
         let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             return warn!("failed pipeline is missing");
@@ -3393,7 +3397,6 @@ where
             ..old_load_data.clone()
         };
 
-        let is_private = false;
         self.new_pipeline(
             new_pipeline_id,
             browsing_context_id,
@@ -3638,7 +3641,8 @@ where
         let pipeline_id = PipelineId::new();
         let browsing_context_id = BrowsingContextId::from(webview_id);
         let load_data = LoadData::new_for_new_unrelated_webview(url);
-        let is_private = false;
+        // Hedgewren patch 15
+        let is_private = hedgewren_gate::is_clean(webview_id);
 
         // Register this new top-level browsing context id as a webview and set
         // its focused browsing context to be itself.

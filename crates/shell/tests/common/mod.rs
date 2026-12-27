@@ -3,6 +3,8 @@
 // Every test file includes this and uses only some of it.
 #![allow(dead_code)]
 
+pub mod agent;
+
 use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
