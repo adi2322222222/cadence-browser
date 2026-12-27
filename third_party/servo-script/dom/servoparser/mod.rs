@@ -1435,6 +1435,13 @@ impl ParserContext {
                 })
                 .unwrap_or_default();
 
+        // Hedgewren patch 21: a page that comes from no website has the rules of the one that made it.
+        // <https://html.spec.whatwg.org/multipage/#determining-navigation-params-policy-container>
+        let inherited = metadata
+            .as_ref()
+            .filter(|metadata| metadata.final_url.is_local_scheme())
+            .and_then(|_| script_thread.rules_of_maker(self.pipeline_id));
+
         // Step 21.10. Set finalSandboxFlags to the union of targetSnapshotParams's
         // sandboxing flags and responsePolicyContainer's CSP list's CSP-derived
         // sandboxing flags.
@@ -1530,7 +1537,7 @@ impl ParserContext {
             self.parser = Some(Trusted::new(&*parser));
         }
         self.navigation_params = NavigationParams {
-            policy_container: Arc::new(policy_container),
+            policy_container: inherited.unwrap_or_else(|| Arc::new(policy_container)),
             content_type,
             final_sandboxing_flag_set,
             link_headers,

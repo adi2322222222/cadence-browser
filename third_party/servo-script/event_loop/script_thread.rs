@@ -50,7 +50,7 @@ use embedder_traits::{
 use encoding_rs::Encoding;
 use fonts::{FontContext, SystemFontServiceProxy, WebFontLoadEvent};
 use headers::{HeaderMapExt, LastModified, ReferrerPolicy as ReferrerPolicyHeader};
-use http::header::REFRESH;
+use http::header::{self, REFRESH};
 use hyper_serde::Serde;
 use jiff::ZonedDateTime;
 use js::context::{JSContext, NoGC};
@@ -65,6 +65,7 @@ use metrics::MAX_TASK_NS;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::fetch::fetch_controller::FetchController;
 use net_traits::image_cache::{ImageCacheFactory, ImageCacheResponseMessage};
+use net_traits::policy_container::PolicyContainer;
 use net_traits::pub_domains::is_same_site;
 use net_traits::request::{Referrer, RequestId};
 use net_traits::response::ResponseInit;
@@ -134,7 +135,7 @@ use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::refcounted::{LivePromiseReferences, Trusted};
 use crate::dom::bindings::root::{Dom, DomRoot};
 use crate::dom::bindings::str::DOMString;
-use crate::dom::csp::{CspReporting, GlobalCspReporting, Violation};
+use crate::dom::csp::{CspReporting, GlobalCspReporting, Violation, forbids_form};
 use crate::dom::customelementregistry::{
     CallbackReaction, CustomElementDefinition, CustomElementReactionStack,
 };
@@ -4223,6 +4224,14 @@ impl ScriptThread {
         message: FetchResponseMsg,
     ) {
         if let Some(metadata) = NavigationListener::http_redirect_metadata(&message) {
+            // Hedgewren patch 21
+            if self.form_may_not_go_on(cx, pipeline_id, metadata) {
+                let forbidden = || NetworkError::ContentSecurityPolicy;
+                let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
+                self.handle_fetch_metadata(cx, pipeline_id, Err(forbidden()));
+                self.handle_fetch_eof(cx, pipeline_id, Err(forbidden()), timing);
+                return;
+            }
             self.handle_navigation_redirect(pipeline_id, metadata);
             return;
         };
@@ -4343,6 +4352,45 @@ impl ScriptThread {
         if let Some(global) = self.documents.borrow().find_global(pipeline_id) {
             global.report_csp_violations(cx, violations, None, None);
         }
+    }
+
+    /// Hedgewren patch 21: the rules of the page that made the one that is loading.
+    pub(crate) fn rules_of_maker(&self, id: PipelineId) -> Option<Arc<PolicyContainer>> {
+        let incomplete_loads = self.incomplete_loads.borrow();
+        let load = incomplete_loads.iter().find(|load| load.pipeline_id == id)?;
+        load.load_data.policy_container.clone()
+    }
+
+    /// Hedgewren patch 21: whether the page with the form forbids that the answer to it leads on to
+    /// this address.
+    fn form_may_not_go_on(&self, cx: &mut JSContext, id: PipelineId, metadata: &Metadata) -> bool {
+        let Some(Ok(address)) = &metadata.location_url else {
+            return false;
+        };
+        let (is_forbidden, violations, sender) = {
+            let incomplete_loads = self.incomplete_loads.borrow();
+            let Some(load) = incomplete_loads.iter().find(|load| load.pipeline_id == id) else {
+                return false;
+            };
+            // Among the loads that ask the network, only forms have a type for what they send.
+            let load = &load.load_data;
+            if !load.headers.contains_key(header::CONTENT_TYPE) {
+                return false;
+            }
+            let policies = load
+                .policy_container
+                .as_ref()
+                .and_then(|policies| policies.csp_list.as_ref());
+            let (is_forbidden, violations) =
+                forbids_form(policies, address.clone().into_url(), &load.load_origin);
+            (is_forbidden, violations, load.creator_pipeline_id)
+        };
+        if let Some(window) = sender.and_then(Self::find_window) {
+            window
+                .as_global_scope()
+                .report_csp_violations(cx, violations, None, None);
+        }
+        is_forbidden
     }
 
     fn handle_navigation_redirect(&self, id: PipelineId, metadata: &Metadata) {

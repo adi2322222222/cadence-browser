@@ -38,6 +38,46 @@ const RUDE: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,
             .then(() => 'sent', () => 'refused').then(title => { document.title = title; });
     </script>";
 
+/// Someone wrote this into a page whose forms may only go to its own website, and which shows no
+/// pictures. A page inside that comes from no website may not do more than this one.
+const FORMS: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,><body><script>
+        const elsewhere = `http://127.0.0.1:${location.hash.slice(1)}/`;
+        const frame = (address) => {
+            const frame = document.createElement('iframe');
+            frame.name = `frame-${document.querySelectorAll('iframe').length}`;
+            if (address) frame.src = address;
+            document.body.append(frame);
+            return frame;
+        };
+        const send = (method, address) => {
+            const form = document.createElement('form');
+            Object.assign(form, { method, action: address, target: frame().name });
+            form.innerHTML = `<input name=port value=${location.hash.slice(1)}>`;
+            document.body.append(form);
+            form.submit();
+        };
+        let refused = 0;
+        document.addEventListener('securitypolicyviolation', event => {
+            if (event.effectiveDirective == 'form-action') refused += 1;
+        });
+        send('get', `${elsewhere}secret/get`);
+        send('post', `${elsewhere}secret/post`);
+        send('get', '/onward');
+        send('post', `/onward?port=${location.hash.slice(1)}`);
+        send('post', '/allowed');
+        const picture = name => `<img src=${elsewhere}secret/${name}>`;
+        frame(URL.createObjectURL(new Blob([picture('blob')], { type: 'text/html' })));
+        frame(`data:text/html,${picture('data')}`);
+        frame('about:blank').onload = event => {
+            event.target.contentDocument.body.innerHTML = picture('blank');
+        };
+        frame().contentDocument.body.innerHTML = picture('empty');
+        setTimeout(() => { document.title = `refused ${refused}`; }, 1000);
+    </script>";
+/// The odd letter used to make the whole of it go away.
+const FORM_POLICY: &str = "default-src * data: blob: 'unsafe-inline'; img-src 'none'; \
+                           form-action 'self'; font-src http://caf\u{e9}.example";
+
 /// Everything that anyone was asked for.
 static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -82,6 +122,12 @@ fn main() {
     assert_eq!(title_of(&format!("/rude#{}", other.port().unwrap())), "refused");
     assert_eq!(secrets(), [""; 0]);
     println!("test a_page_cant_talk_to_other_programs ... ok");
+    let elsewhere = serve(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
+    let title = title_of(&format!("/forms#{}", elsewhere.port().unwrap()));
+    assert_eq!(secrets(), [""; 0]);
+    assert_eq!(title, "refused 4");
+    assert!(ASKED.lock().unwrap().iter().any(|path| path == "/allowed"));
+    println!("test forms_and_pages_from_no_website_keep_to_the_rules_of_the_page ... ok");
 }
 
 /// Starts a website and returns its address.
@@ -97,12 +143,19 @@ fn serve(listener: TcpListener) -> Url {
             let (body, policy) = match path {
                 "/hacked" => (HACKED, POLICY),
                 "/rude" => (RUDE, "default-src * 'unsafe-inline'"),
+                "/forms" => (FORMS, FORM_POLICY),
                 _ => ("", "default-src 'none'"),
+            };
+            let status = match path.split_once("/onward?port=") {
+                Some((_, port)) => {
+                    format!("307 On\r\nLocation: http://127.0.0.1:{port}/secret/onward")
+                }
+                None => "200 OK".to_owned(),
             };
             let length = body.len();
             let _ = write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\n\
+                "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {length}\r\n\
                  Content-Security-Policy: {policy}\r\nConnection: close\r\n\r\n{body}"
             );
         }

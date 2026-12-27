@@ -53,6 +53,7 @@ use crate::dom::bindings::str::DOMString;
 use crate::dom::bindings::trace::{HashMapTracedValues, NoTrace};
 use crate::dom::blob::Blob;
 use crate::dom::customelementregistry::CallbackReaction;
+use crate::dom::csp::{GlobalCspReporting, forbids_form};
 use crate::dom::document::Document;
 use crate::dom::domtokenlist::DOMTokenList;
 use crate::dom::element::attributes::storage::AttrRef;
@@ -959,7 +960,7 @@ impl HTMLFormElement {
                 load_data
                     .headers
                     .typed_insert(ContentType::from(mime::APPLICATION_WWW_FORM_URLENCODED));
-                self.mutate_action_url(&mut form_data, load_data, target_window, history_handling);
+                self.mutate_action_url(cx, &mut form_data, load_data, target_window, history_handling);
             },
             // https://html.spec.whatwg.org/multipage/#submit-body
             ("http", FormMethod::Post) | ("https", FormMethod::Post) => {
@@ -980,7 +981,7 @@ impl HTMLFormElement {
             ("data", FormMethod::Post) |
             ("ftp", _) |
             ("javascript", _) => {
-                self.plan_to_navigate(load_data, target_window, history_handling);
+                self.plan_to_navigate(cx, load_data, target_window, history_handling);
             },
             ("mailto", FormMethod::Post) => {
                 // TODO: Mail as body
@@ -997,6 +998,7 @@ impl HTMLFormElement {
     /// <https://html.spec.whatwg.org/multipage/#submit-mutate-action>
     fn mutate_action_url(
         &self,
+        cx: &mut JSContext,
         form_data: &mut [FormDatum],
         mut load_data: LoadData,
         target: &Window,
@@ -1012,7 +1014,7 @@ impl HTMLFormElement {
             }),
         );
 
-        self.plan_to_navigate(load_data, target, history_handling);
+        self.plan_to_navigate(cx, load_data, target, history_handling);
     }
 
     /// <https://html.spec.whatwg.org/multipage/#submit-body>
@@ -1087,7 +1089,7 @@ impl HTMLFormElement {
             .0;
         load_data.data = Some(request_body);
 
-        self.plan_to_navigate(load_data, target, history_handling);
+        self.plan_to_navigate(cx, load_data, target, history_handling);
     }
 
     fn set_url_query_pairs<T>(
@@ -1108,10 +1110,27 @@ impl HTMLFormElement {
     /// [Planned navigation](https://html.spec.whatwg.org/multipage/#planned-navigation)
     fn plan_to_navigate(
         &self,
+        cx: &mut JSContext,
         mut load_data: LoadData,
         target: &Window,
         history_handling: NavigationHistoryBehavior,
     ) {
+        // Hedgewren patch 21: the page may forbid that its forms go there. Whoever writes something
+        // into the page could send away what the person types otherwise.
+        let global = self.global();
+        let policies = global.policy_container();
+        let (is_forbidden, violations) = forbids_form(
+            policies.csp_list.as_ref(),
+            load_data.url.clone().into_url(),
+            &load_data.load_origin,
+        );
+        global.report_csp_violations(cx, violations, Some(self.upcast()), None);
+        if is_forbidden {
+            return;
+        }
+        // The answer can lead on to another address, where this has to hold too.
+        load_data.policy_container = Some(policies);
+
         // 1. Let referrerPolicy be the empty string.
         // 2. If the form element's link types include the noreferrer keyword,
         //    then set referrerPolicy to "no-referrer".

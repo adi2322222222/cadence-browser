@@ -360,6 +360,8 @@ impl WindowProxy {
             sandboxing_flag_set,
         );
         load_data.is_initial_about_blank = true;
+        // Hedgewren patch 21: the same rules, too.
+        load_data.policy_container = Some(document.policy_container().clone());
         let load_info = AuxiliaryWebViewCreationRequest {
             load_data: load_data.clone(),
             opener_webview_id: window.webview_id(),

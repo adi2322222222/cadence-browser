@@ -66,8 +66,10 @@ pub(crate) fn add_policies(request: &mut RequestBuilder) -> bool {
 fn policies(headers: &HeaderMap) -> CspList {
     let mut all = CspList(Vec::new());
     let mut add = |name: HeaderName, disposition| {
-        for text in headers.get_all(name).iter().filter_map(|value| value.to_str().ok()) {
-            all.append(CspList::parse(text, PolicySource::Header, disposition));
+        for value in headers.get_all(name) {
+            // One odd letter doesn't make the whole policy go away.
+            let text: String = value.as_bytes().iter().copied().map(char::from).collect();
+            all.append(CspList::parse(&text, PolicySource::Header, disposition));
         }
     };
     add(CONTENT_SECURITY_POLICY, PolicyDisposition::Enforce);

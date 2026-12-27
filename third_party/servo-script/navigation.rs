@@ -562,6 +562,14 @@ pub(crate) fn navigate(
             trusted_document.root().abort_a_document_and_its_descendants(cx, AbortReason::Navigate);
         }));
 
+    // Hedgewren patch 21: a page that comes from no website keeps the rules of the one that made it.
+    if load_data.policy_container.is_none() && load_data.url.is_local_scheme() {
+        load_data.policy_container = load_data
+            .creator_pipeline_id
+            .and_then(ScriptThread::find_window)
+            .map(|window| window.as_global_scope().policy_container());
+    }
+
     // Step 24.9. Attempt to populate the history entry's document for historyEntry,
     // given navigable, "navigate", sourceSnapshotParams, targetSnapshotParams,
     // userInvolvement, navigationId, navigationParams, cspNavigationType,

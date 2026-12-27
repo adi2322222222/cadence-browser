@@ -38,6 +38,56 @@ use crate::dom::trustedtypes::trustedscript::TrustedScript;
 use crate::dom::window::Window;
 use crate::tasks::task::TaskOnce;
 
+/// Hedgewren patch 21: whether the `form-action` of a page forbids that a form goes to `url`, and what
+/// to report about it. Servo never asks this.
+///
+/// <https://w3c.github.io/webappsec-csp/#form-action-pre-navigate>
+pub(crate) fn forbids_form(
+    csp_list: Option<&CspList>,
+    url: Url,
+    load_origin: &LoadOrigin,
+) -> (bool, Vec<Violation>) {
+    let mut request = Request {
+        url: url.clone(),
+        current_url: url.clone(),
+        origin: match load_origin {
+            LoadOrigin::Script(origin) => origin.immutable().clone().into_url_origin(),
+            _ => Origin::new_opaque(),
+        },
+        redirect_count: 0,
+        destination: Destination::None,
+        initiator: Initiator::None,
+        nonce: String::new(),
+        integrity_metadata: String::new(),
+        parser_metadata: ParserMetadata::None,
+    };
+    let mut is_forbidden = false;
+    let mut violations = Vec::new();
+    for policy in csp_list.iter().flat_map(|list| &list.0) {
+        let Some(directive) = policy
+            .directive_set
+            .iter()
+            .find(|directive| directive.name == "form-action")
+        else {
+            continue;
+        };
+        let kind = NavigationCheckType::FormSubmission;
+        let keep = |source: &str| Some(source.to_owned());
+        if directive.pre_navigation_check(&mut request, kind, keep, policy) ==
+            CheckResult::Allowed
+        {
+            continue;
+        }
+        is_forbidden |= policy.disposition == PolicyDisposition::Enforce;
+        violations.push(Violation {
+            resource: ViolationResource::Url(url.clone()),
+            directive: directive.clone(),
+            policy: policy.clone(),
+        });
+    }
+    (is_forbidden, violations)
+}
+
 pub(crate) trait CspReporting {
     fn is_js_evaluation_allowed(
         &self,
@@ -529,12 +579,9 @@ fn parse_and_potentially_append_to_csp_list(
 ) -> Option<CspList> {
     let mut csp_list = old_csp_list;
     for header in csp_header_iter {
-        // This silently ignores the CSP if it contains invalid Unicode.
-        // We should probably report an error somewhere.
-        let new_csp_list = header
-            .to_str()
-            .ok()
-            .map(|value| CspList::parse(value, PolicySource::Header, disposition));
+        // Hedgewren patch 21: one odd letter doesn't make the whole policy go away.
+        let text: String = header.as_bytes().iter().copied().map(char::from).collect();
+        let new_csp_list = Some(CspList::parse(&text, PolicySource::Header, disposition));
         csp_list = csp_list.concatenate(new_csp_list);
     }
     csp_list

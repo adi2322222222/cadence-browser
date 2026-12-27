@@ -29,7 +29,8 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Why:** Servo sends every website its cookies wherever it is embedded, so an advertiser recognises you on every page it is part of. Servo also ignores `SameSite`, the rule that stops one website from acting as you on another.
 - **What changed:** a website inside another one neither gets nor sets cookies, and gets no saved sign-in. All other requests follow the [cookie standard](https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-20.html). WebSockets no longer add cookies on their own.
 - **Cookies that stay:** Servo would write them into a file that every program can read, so it gets no folder to write to. The network tells `crates/gate` when a cookie of a website changes, and can list them and put them back. The browser keeps them in its own encrypted files. This part is `lasting` and `put_back` in `cookie_storage.rs`, and `Jar` in `resource_thread.rs`. `localStorage` needs no change in Servo, because the gate asks the storage the same way as a page does.
-- **Tests:** `crates/engine/tests/remember.rs` starts the browser again and looks at what a website finds, also in its first request.
+- **Names that promise something:** a cookie whose name starts with `__Host-`, `__Secure-`, `__Http-` or `__Host-Http-` has to keep what [that name says](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes), or the browser refuses it. Servo didn't know the last two, and let a `__Host-` cookie with an empty path through. This part is in `cookie.rs`.
+- **Tests:** `crates/engine/tests/remember.rs` starts the browser again and looks at what a website finds, also in its first request. The web platform tests in `cookies/prefix` check the names.
 - **Delete it when:** Servo has third-party cookie blocking and `SameSite`. The part about cookies that stay can go once Servo lets the browser decide where to write them.
 
 ## 3. Stored data stays with the website in the tab
@@ -263,6 +264,17 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/transparency/src/tests.rs` has logs of its own, and a real certificate. `fuzz/fuzz_targets/certificate.rs` sends broken ones.
 - **Delete it when:** Servo or rustls checks this.
 
+## 21. What a page forbids itself holds everywhere
+
+- **Where:** `third_party/servo-script`, a copy of the published `servo-script` 0.9.0, marked "Hedgewren patch 21": `forbids_form` in `dom/security/csp.rs`, `plan_to_navigate` in `htmlformelement.rs`, `form_may_not_go_on` in `script_thread.rs`, and one place each in `navigation.rs`, `windowproxy.rs` and `servoparser/mod.rs`.
+- **Why:** a website can say what its own pages may do (Content Security Policy), in case someone gets to write something into them. The web platform tests showed three gaps in Servo:
+  - It never looked at `form-action`. So someone who can write into a page could put a form of their own around the field for the password, and send it anywhere.
+  - A page that comes from no website (`about:blank`, `blob:`, `data:`) had no rules, so a page could make one of these and do there what it may not do itself.
+  - One letter outside of ASCII made the whole policy go away.
+- **What changed:** a form goes nowhere that the page forbids, not even through an address that leads on. Pages from no website have the rules of the page that made them. Only the part with the odd letter is ignored.
+- **Tests:** `crates/engine/tests/web_rules.rs`, and the web platform tests in `content-security-policy/form-action` and `content-security-policy/inheritance`.
+- **Delete it when:** Servo does all three. Then the copy of `servo-script` can go, too, unless another patch needs it.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
@@ -271,9 +283,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4 and 8 to 20 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 21 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-canvas`, which patch 17 changes, it is "Copy servo-canvas 0.9.0 into the project".
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-canvas`, which patch 17 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patch 21 changes, it is "Copy servo-script 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 
