@@ -5,8 +5,12 @@
 
 mod common;
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::channel;
+use std::thread;
 
 use common::{
     Site, answer, header, hedgewren, lead_here, page, page_processes, path, redirect, run, stdout,
@@ -36,12 +40,12 @@ const RECOGNISE: &str = "<body><script>
 </script>";
 
 /// Opens the paths one after the other. The first part of each path is the name of the website.
-fn visit(site: &Site, paths: &[&str]) -> Command {
+fn visit(port: u16, paths: &[&str]) -> Command {
     let folder = TempDir::new().unwrap();
     let addresses: Vec<_> = paths
         .iter()
         .map(|path| path.split_once('/').unwrap())
-        .map(|(name, path)| format!("http://{name}.localhost:{}/{path}", site.port))
+        .map(|(name, path)| format!("http://{name}.localhost:{port}/{path}"))
         .collect();
     let addresses: Vec<_> = addresses.iter().map(String::as_str).collect();
     let mut browser = hedgewren(&addresses, folder.path());
@@ -90,7 +94,7 @@ fn a_widget_cannot_recognise_a_visitor_on_two_sites() {
     });
     // The widget also gets a visit of its own first, so that it already knows this person.
     let visits = ["widget/widget?in=widget", "news/", "shop/", "news/again"];
-    assert!(run(visit(&site, &visits)).status.success());
+    assert!(run(visit(site.port, &visits)).status.success());
 
     let requests: Vec<_> = site.requests.try_iter().collect();
     // On its own page, the widget asks for its icon with its cookies. Only the header `Referer` says
@@ -150,7 +154,7 @@ fn cookies_stay_home_when_another_site_sends_someone() {
         }
     });
     let visits = ["widget/set", "shop/link", "shop/code", "shop/form", "widget/arrive?by=person"];
-    assert!(run(visit(&site, &visits)).status.success());
+    assert!(run(visit(site.port, &visits)).status.success());
 
     let requests: Vec<_> = site.requests.try_iter().collect();
     let cookies = |by: &str| {
@@ -183,7 +187,7 @@ fn a_page_moves_to_the_process_of_its_own_site() {
     // one could read the answer, a hacked page would see any website the way the person sees it.
     for (visit_to, processes) in [("shop/start", 2), ("news/around", 3)] {
         let site = new_site();
-        let output = run(visit(&site, &[visit_to]));
+        let output = run(visit(site.port, &[visit_to]));
         assert!(output.status.success());
         assert_eq!(page_processes(&output).len(), processes);
         let ran = format!("/ran?at=http://widget.localhost:{}/arrive#part", site.port);
@@ -210,7 +214,7 @@ fn a_form_arrives_at_another_site() {
             _ => page("<p>here</p>"),
         }
     });
-    assert!(run(visit(&site, &["shop/send/302", "shop/send/307"])).status.success());
+    assert!(run(visit(site.port, &["shop/send/302", "shop/send/307"])).status.success());
     let requests: Vec<_> = site.requests.try_iter().collect();
     let arrived = |status: &str| {
         let line = format!("/arrive/{status}");
@@ -230,8 +234,64 @@ fn two_sites_that_lead_to_each_other_are_a_failure() {
         let (from, to) = if is_for(request, "news") { ("news", "shop") } else { ("shop", "news") };
         redirect("302 Found", &format!("http://{}/", host.replace(from, to)))
     });
-    let output = run(visit(&site, &["news/"]));
+    let output = run(visit(site.port, &["news/"]));
     assert!(!output.status.success());
     assert!(stdout(&output).contains("Circles"));
     assert!(site.paths().len() <= 22);
+}
+
+/// A connection that stays open is as good as a name: whoever is on the other side knows that
+/// everything on it is from the same person.
+#[test]
+fn a_widget_never_sees_two_sites_on_one_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (sender, requests) = channel();
+    thread::spawn(move || {
+        for (number, stream) in listener.incoming().map_while(Result::ok).enumerate() {
+            let sender = sender.clone();
+            thread::spawn(move || {
+                let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+                loop {
+                    let head: Vec<_> = lines.by_ref().take_while(|line| !line.is_empty()).collect();
+                    let Some(first) = head.first() else { return };
+                    let request = head.join("\n");
+                    let host = header(&request, "Host");
+                    let name = host.split('.').next().unwrap();
+                    let kind = if name == "widget" {
+                        let _ = sender.send((number, first.clone()));
+                        "text/javascript"
+                    } else {
+                        "text/html"
+                    };
+                    let body = match name {
+                        "widget" => String::new(),
+                        _ => format!(
+                            "<script src='http://{}/?in={name}'></script>",
+                            host.replace(name, "widget")
+                        ),
+                    };
+                    let answer = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nCache-Control: no-store\r\n\
+                         Content-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    if (&stream).write_all(answer.as_bytes()).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    assert!(run(visit(port, &["news/1", "shop/1", "news/2", "shop/2"])).status.success());
+    let requests: Vec<_> = requests.try_iter().collect();
+    let of = |name: &str| -> Vec<_> {
+        let mark = format!("GET /?in={name} ");
+        requests.iter().filter(|(_, first)| first.starts_with(&mark)).map(|(it, _)| *it).collect()
+    };
+    let (news, shop) = (of("news"), of("shop"));
+    assert_eq!((news.len(), shop.len()), (2, 2), "{requests:?}");
+    assert!(!news.iter().any(|connection| shop.contains(connection)), "{requests:?}");
+    // On one website, a connection that is open already saves time.
+    assert_eq!((news[0], shop[0]), (news[1], shop[1]), "{requests:?}");
 }

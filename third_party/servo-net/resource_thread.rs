@@ -204,17 +204,21 @@ impl hedgewren_gate::CookieJar for Jar {
     fn empty(&self) {
         if let Some(state) = self.0.upgrade() {
             state.cookie_jar.write().clear_storage(None);
+            // An open connection would tell a website that it is still the same person.
+            state.client.close();
         }
     }
 }
 
-/// Hedgewren patch 10: lets the browser forget the files of websites that no tab shows any more.
+/// Hedgewren patch 10: lets the browser forget the files of websites that no tab shows any more, and
+/// close their connections.
 struct Files(Weak<HttpState>, Weak<HttpState>);
 
 impl hedgewren_gate::FileCache for Files {
     fn keep_only(&self, sites: &HashSet<hedgewren_gate::SiteName>) {
         for state in [&self.0, &self.1].into_iter().filter_map(Weak::upgrade) {
             state.http_cache.keep_only(sites);
+            state.client.keep_only(sites);
         }
     }
 }

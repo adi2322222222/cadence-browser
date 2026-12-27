@@ -11,15 +11,21 @@ use std::sync::mpsc::{Receiver, SyncSender, channel, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use aws_lc_rs::encoding::AsDer;
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
 use hedgewren_core::{Names, Proxy, ProxyKind, Request, Route, Unwanted, Url, Verdict};
 use hedgewren_engine::{Engine, EventLoopWaker, PageEvent, Surface};
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use rustls::{ServerConfig, ServerConnection};
 use winit::dpi::PhysicalSize;
 
-const TIME_LIMIT: Duration = Duration::from_secs(20);
+/// Windows sometimes looks for a proxy of its own before it asks about a certificate.
+const TIME_LIMIT: Duration = Duration::from_secs(60);
 const SIZE: PhysicalSize<u32> = PhysicalSize::new(400, 300);
 
-/// The page counts as loaded once everything on it arrived or failed. Nothing arrives, because the
-/// websites have no certificate. But they see who tries to greet them.
+/// The page counts as loaded once everything on it arrived or failed. Nothing arrives, because nobody
+/// knows who signed the certificates of the websites. But they see who tries to greet them.
 ///
 /// Every visit has names of its own, because something from the last one can still be on its way.
 const PAGE: &str = "<!DOCTYPE html><script src='https://VISIT-cdn.news.example:PORT/'></script>
@@ -37,7 +43,7 @@ fn main() {
         hedgewren_sandbox::enter_page_process(|| hedgewren_engine::run_page_process(token));
     }
 
-    let (greeted, website) = website();
+    let (greeted, asked, website) = website();
     let (names, resolver) = resolver();
     let (through_socks, socks) = proxy(socks);
     let (through_http, http) = proxy(http);
@@ -99,6 +105,8 @@ fn main() {
     // tracker.
     assert_eq!(open(), NAMES[..2]);
     assert_eq!(all(&names), NAMES);
+    // Windows asks about a certificate that it doesn't know.
+    assert_eq!(all(&asked), if cfg!(windows) { &NAMES[..2] } else { &[] });
 
     // If the service is gone, nobody else gets to know the names.
     use_names(1);
@@ -113,6 +121,8 @@ fn main() {
         // The page itself is on this computer, and that isn't on the other side of a proxy.
         let expected = NAMES.map(|name| format!("{name}:{website}"));
         assert_eq!(all(connections), expected, "{proxy:?}");
+        // Windows would ask around the proxy, so it must not even know about the certificate.
+        assert_eq!(all(&asked), [""; 0], "{proxy:?}");
     }
 
     let mut wrong = at(ProxyKind::Socks5, socks);
@@ -126,9 +136,10 @@ fn main() {
     println!("everything took its way");
 }
 
-/// Has the page, and says which websites someone looks for here.
-fn website() -> (Receiver<String>, u16) {
-    let (sender, greeted) = channel();
+/// Has the page. Says which websites someone looks for here, and about whose certificate someone wants
+/// to know more.
+fn website() -> (Receiver<String>, Receiver<String>, u16) {
+    let ((sender, greeted), (tell, asked)) = (channel(), channel());
     let port = serve(move |port, mut stream| {
         let mut start = [0; 4096];
         let length = stream.read(&mut start).unwrap_or_default();
@@ -139,15 +150,75 @@ fn website() -> (Receiver<String>, u16) {
             let mut words = start.split(|byte| !is_part(byte));
             let name =
                 words.find(|word| word.ends_with(b".example")).expect("the name of a website");
-            let _ = sender.send(String::from_utf8_lossy(name).into_owned());
+            let name = String::from_utf8_lossy(name).into_owned();
+            let _ = sender.send(name.clone());
+            let mut connection = ServerConnection::new(Arc::new(identity(&name, port))).unwrap();
+            let mut all = start.chain(&stream);
+            while connection.is_handshaking() {
+                let is_over = connection.wants_read()
+                    && connection.read_tls(&mut all).unwrap_or_default() == 0;
+                let is_wrong = connection.process_new_packets().is_err();
+                while connection.wants_write() && connection.write_tls(&mut &stream).is_ok() {}
+                if is_over || is_wrong {
+                    break;
+                }
+            }
         } else {
             let request = String::from_utf8_lossy(start);
-            let visit = request.split(' ').nth(1).unwrap_or_default().trim_start_matches('/');
-            let page = PAGE.replace("PORT", &port.to_string()).replace("VISIT", visit);
+            let path = request.split(' ').nth(1).unwrap_or_default();
+            if let Some(name) = path.strip_prefix("/who-signed/") {
+                let _ = tell.send(name.to_owned());
+            }
+            let page = PAGE.replace("PORT", &port.to_string()).replace("VISIT", &path[1..]);
             answer(&stream, "text/html", page.as_bytes());
         }
     });
-    (greeted, port)
+    (greeted, asked, port)
+}
+
+/// A certificate for a website. Nobody knows who signed it, and it has an address where one can ask.
+/// It is written down as in RFC 5280.
+fn identity(name: &str, port: u16) -> ServerConfig {
+    const SEQUENCE: u8 = 0x30;
+    fn item(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
+        let content = parts.concat();
+        let length = u16::try_from(content.len()).unwrap().to_be_bytes();
+        [&[kind, 0x82], &length[..], &content].concat()
+    }
+    let named = |name: &str| {
+        let name = item(SEQUENCE, &[b"\x06\x03\x55\x04\x03", &item(0x0c, &[name.as_bytes()])]);
+        item(SEQUENCE, &[&item(0x31, &[&name])])
+    };
+    let key = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING).unwrap();
+    let signed_with = item(SEQUENCE, &[b"\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x02"]);
+    let years = item(SEQUENCE, &[b"\x17\x0d250101000000Z\x17\x0d491231235959Z"]);
+    let names = item(SEQUENCE, &[&item(0x82, &[name.as_bytes()])]);
+    let names = item(SEQUENCE, &[b"\x06\x03\x55\x1d\x11", &item(0x04, &[&names])]);
+    let place = format!("http://127.0.0.1:{port}/who-signed/{name}");
+    let signer =
+        [&b"\x06\x08\x2b\x06\x01\x05\x05\x07\x30\x02"[..], &item(0x86, &[place.as_bytes()])];
+    let signer = item(0x04, &[&item(SEQUENCE, &[&item(SEQUENCE, &signer)])]);
+    let signer = item(SEQUENCE, &[b"\x06\x08\x2b\x06\x01\x05\x05\x07\x01\x01", &signer]);
+    let content = item(
+        SEQUENCE,
+        &[
+            b"\xa0\x03\x02\x01\x02\x02\x01\x01",
+            &signed_with,
+            &named("Nobody"),
+            &years,
+            &named(name),
+            key.public_key().as_der().unwrap().as_ref(),
+            &item(0xa3, &[&item(SEQUENCE, &[&names, &signer])]),
+        ],
+    );
+    let signature = key.sign(&SystemRandom::new(), &content).unwrap();
+    let signature = item(0x03, &[&[0], signature.as_ref()]);
+    let certificate = CertificateDer::from(item(SEQUENCE, &[&content, &signed_with, &signature]));
+    let key = PrivatePkcs8KeyDer::from(key.to_pkcs8v1().unwrap().as_ref().to_vec());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = ServerConfig::builder_with_provider(provider);
+    let builder = builder.with_safe_default_protocol_versions().unwrap().with_no_client_auth();
+    builder.with_single_cert(vec![certificate], key.into()).unwrap()
 }
 
 /// Finds names over HTTP, and says which ones.

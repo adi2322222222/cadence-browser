@@ -8,7 +8,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use hedgewren_gate::drawing::{Drawing, Drawings, Kind};
-use hedgewren_gate::{Gate, Load, Move, Way};
+use hedgewren_gate::{Gate, Load, Move, Way, clean_font};
 use http::header::{
     AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION,
     CONTENT_TYPE,
@@ -19,6 +19,7 @@ use net_traits::request::Referrer;
 use paint_api::{CrossProcessPaintApi, ImageUpdate};
 use paint_api::display_list::PaintDisplayListInfo;
 use script_traits::NewPipelineInfo;
+use servo_base::generic_channel::GenericSharedMemory;
 use servo_base::id::{BroadcastChannelRouterId, PainterId};
 use servo_url::MutableOrigin;
 use webrender_api::{FontInstanceKey, FontKey, IdNamespace, ImageKey};
@@ -455,9 +456,20 @@ impl Belongings {
                 });
                 !updates.is_empty()
             },
-            PaintMessage::AddFont(_, key, ..) => self.drawings.add(font(*key)),
-            PaintMessage::AddFontInstance(_, key, of, ..) => {
-                self.drawings.has(font(*of)) && self.drawings.add(font_size(*key))
+            // Hedgewren patch 16: the browser cleans every font itself.
+            PaintMessage::AddFont(_, key, data, index) => {
+                let Some(clean) = clean_font(data) else {
+                    warn!("Refused a font of a page");
+                    return false;
+                };
+                *data = Arc::new(GenericSharedMemory::from_vec(clean));
+                *index = 0;
+                self.drawings.add(font(*key))
+            },
+            PaintMessage::AddFontInstance(_, key, of, size, ..) => {
+                size.is_finite() &&
+                    self.drawings.has(font(*of)) &&
+                    self.drawings.add(font_size(*key))
             },
             PaintMessage::RemoveFonts(_, fonts, sizes) => {
                 fonts.retain(|key| self.drawings.remove(font(*key)));

@@ -2784,6 +2784,7 @@ name = "hedgewren-engine"
 version = "0.0.8"
 dependencies = [
  "arboard",
+ "aws-lc-rs",
  "content-security-policy",
  "euclid",
  "glow",
@@ -2804,6 +2805,7 @@ dependencies = [
  "servo-constellation",
  "servo-constellation-traits",
  "servo-embedder-traits",
+ "servo-fonts-traits",
  "servo-net-traits",
  "servo-paint",
  "servo-paint-api",
@@ -2824,6 +2826,7 @@ version = "0.0.8"
 dependencies = [
  "cookie 0.18.4",
  "crossbeam-channel",
+ "fontsan",
  "hedgewren-core",
  "http",
  "log",
@@ -7359,6 +7362,7 @@ dependencies = [
  "rusqlite",
  "rustc-hash",
  "rustls",
+ "rustls-native-certs",
  "rustls-pki-types",
  "rustls-platform-verifier",
  "sea-query",

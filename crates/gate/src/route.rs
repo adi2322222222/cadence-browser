@@ -19,6 +19,10 @@ use crate::home::is_nearby;
 
 /// Endings that no website has. Routers and companies give them to devices.
 const HOME_ENDINGS: [&str; 7] = ["lan", "home", "corp", "private", "intranet", "test", "fritz.box"];
+/// Endings that the domain name system must never hear of. The first one belongs to Tor (RFC 7686), and
+/// the second one to other systems for names (RFC 9476). A question would tell the provider, or
+/// whoever finds names, which hidden website someone wants to visit.
+const OTHER_ENDINGS: [&str; 2] = ["onion", "alt"];
 /// How long an answer counts, whatever it says. A tracker could ask for a second, to see every visit.
 const SHORTEST: Duration = Duration::from_mins(1);
 const LONGEST: Duration = Duration::from_hours(1);
@@ -60,6 +64,11 @@ pub fn proxy_to(host: &Host) -> Option<Arc<Proxy>> {
     way().proxy.clone().filter(|_| !is_nearby(host))
 }
 
+/// Whether someone wants to hide behind a proxy. Then nothing may ask the internet around it.
+pub fn has_proxy() -> bool {
+    way().proxy.is_some()
+}
+
 pub(crate) fn is_proxied(request: &Request) -> bool {
     let url = request.current_url();
     url.host().is_some_and(|host| proxy_to(&host.to_owned()).is_some())
@@ -76,6 +85,13 @@ pub fn resolver_of(name: &str) -> Option<Arc<Resolver>> {
     let is_service = resolver.address.host_str() == Some(name.as_str());
     let is_at_home = HOME_ENDINGS.iter().any(has) || is_nearby(&Host::Domain(name));
     (!is_at_home && !is_service).then_some(resolver)
+}
+
+/// Whether nobody may be asked for this name, because it means something only elsewhere.
+pub fn is_never_asked(name: &str) -> bool {
+    let name = name.trim_end_matches('.');
+    let ending = name.rsplit('.').next().unwrap_or(name);
+    OTHER_ENDINGS.iter().any(|other| ending.eq_ignore_ascii_case(other))
 }
 
 /// Remembers where a name leads. `number` is the way on which the browser found it.
@@ -123,6 +139,17 @@ mod tests {
     use hedgewren_core::{Names, ProxyKind};
 
     use super::*;
+
+    #[test]
+    fn names_of_tor_are_nobodys_business() {
+        for name in ["duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion", "a.b.ONION."]
+        {
+            assert!(is_never_asked(name), "{name}");
+        }
+        for name in ["onion.example", "myonion", "alternative.example", ""] {
+            assert!(!is_never_asked(name), "{name}");
+        }
+    }
 
     /// The way is one for the whole program, so there is one test for all of it.
     #[test]
