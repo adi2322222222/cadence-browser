@@ -56,7 +56,11 @@ jobs:
         run: cargo build --release --locked --workspace
       # For the test about devices at home that have a name on the internet.
       - run: Add-Content C:\Windows\System32\drivers\etc\hosts "`n127.0.0.1 nas.hedgewren.example"
-      - run: cargo test --release --locked --workspace
+      - name: Run the tests
+        # Link-time optimisation would take hours for all 50 test programs. The last build has it.
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        run: cargo test --release --locked --workspace
       # The tests build the program with other features, so this makes sure that it is the right one.
       - run: cargo build --release --locked --workspace
       - name: Make the setup program and the files next to it

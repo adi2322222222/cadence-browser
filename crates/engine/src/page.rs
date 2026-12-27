@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use hedgewren_core::{Unwanted, Url};
+use hedgewren_gate::fence;
 use hedgewren_gate::{
     Asker, Decision, Download, Errand, Failure, Mailbox, News, Purpose, Rules, Traffic, is_errand,
 };
@@ -28,6 +29,7 @@ use crate::helper::file_in;
 use crate::icon::shrink;
 use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
 use crate::requests::{carry_out, judge};
+use crate::script::{Console, Trial, error_in_script};
 
 /// How long after a click or key press a page may open another tab. Without a limit, any page
 /// could open one at any time. The web's own rules use the same five seconds.
@@ -133,6 +135,9 @@ impl Page {
             scale: Cell::new(scale),
             surface: surface.clone(),
             rules,
+            console: RefCell::default(),
+            trial: RefCell::default(),
+            is_running: Cell::default(),
         });
         let view = builder
             .hidpi_scale_factor(euclid::Scale::new(scale))
@@ -409,6 +414,7 @@ impl Page {
     /// open a tab and copy something.
     fn person_acted(&self) {
         self.listener.last_input.set(Some(Instant::now()));
+        fence::acted(self.view.id());
         self.listener.clipboard.person_acted();
     }
 
@@ -423,6 +429,7 @@ impl Page {
     /// The same for an agent, which has a clipboard of its own.
     pub(crate) fn agent_acted(&self) {
         self.listener.last_input.set(Some(Instant::now()));
+        fence::acted(self.view.id());
         self.listener.clipboard.agent_acted();
     }
 
@@ -448,6 +455,10 @@ impl Page {
 
     pub(crate) fn view(&self) -> &WebView {
         &self.view
+    }
+
+    pub(crate) fn listener(&self) -> &Rc<Listener> {
+        &self.listener
     }
 
     /// Scrolls by a number of pixels, with the pointer at the given position.
@@ -512,7 +523,7 @@ fn is_paste(event: &KeyEvent, modifiers: ModifiersState) -> bool {
 }
 
 /// Collects what Servo tells us about a page until the browser asks for it.
-struct Listener {
+pub(crate) struct Listener {
     events: RefCell<Vec<PageEvent>>,
     /// Whether Servo has something to draw that [`Page::paint`] hasn't drawn yet.
     has_new_picture: Cell<bool>,
@@ -521,7 +532,7 @@ struct Listener {
     /// The last click, key or movement that went to the page, until the page is done with it.
     sent: Cell<Option<(InputEventId, Instant)>>,
     /// What the network says about this tab.
-    news: OnceCell<Mailbox>,
+    pub(crate) news: OnceCell<Mailbox>,
     /// The address of the page in the tab.
     shown: RefCell<Option<Url>>,
     /// The page that opens next, and who asked for it. If that was the person, it opens even if the
@@ -544,6 +555,11 @@ struct Listener {
     scale: Cell<f32>,
     surface: Surface,
     rules: Rules,
+    /// What the page wrote to its console, if someone wants to know.
+    pub(crate) console: RefCell<Option<Console>>,
+    pub(crate) trial: RefCell<Trial>,
+    /// Whether the script of an agent has the page at the moment.
+    pub(crate) is_running: Cell<bool>,
 }
 
 impl Listener {
@@ -555,6 +571,12 @@ impl Listener {
 
     fn fetch(&self, view: &WebView, errand: Errand) -> Option<Download> {
         hedgewren_gate::fetch(view.id(), errand.without_codes(&self.rules))
+    }
+
+    /// What happens from now on doesn't come from a click or a key.
+    pub(crate) fn forget_input(&self) {
+        self.last_input.set(None);
+        self.clipboard.forget();
     }
 
     /// Whether the person did something in the page just now.
@@ -695,10 +717,18 @@ impl WebViewDelegate for Listener {
         }
     }
 
-    fn show_console_message(&self, view: WebView, _: ConsoleLogLevel, message: String) {
-        let errand = file_in(&message, view.url().as_ref());
-        if let Some(download) = errand.and_then(|errand| self.fetch(&view, errand)) {
-            self.push(PageEvent::File { download, in_tab: false });
+    fn show_console_message(&self, view: WebView, level: ConsoleLogLevel, message: String) {
+        if let Some(errand) = file_in(&message, view.url().as_ref()) {
+            if let Some(download) = self.fetch(&view, errand) {
+                self.push(PageEvent::File { download, in_tab: false });
+            }
+            return;
+        }
+        let is_starting = !matches!(*self.trial.borrow(), Trial::Over);
+        if let Some(mistake) = error_in_script(&message).filter(|_| is_starting) {
+            self.trial.replace(Trial::Failed(mistake));
+        } else if let Some(console) = &mut *self.console.borrow_mut() {
+            console.add(&level, &message);
         }
     }
 
@@ -717,6 +747,9 @@ impl WebViewDelegate for Listener {
         let url = request.url.clone().into_url();
         if !request.is_redirect {
             self.push(PageEvent::Leaving(url.clone()));
+            if let Some(console) = &mut *self.console.borrow_mut() {
+                console.clear();
+            }
         }
         self.stayed.set(false);
         let allowed = self.allowed.take().filter(|(allowed, _)| *allowed == url);

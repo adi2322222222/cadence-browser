@@ -22,7 +22,7 @@ const STRICT: &str = "Also blocks social buttons, cookie banners, chats and news
                       a few need the shield turned off.";
 
 /// What people call it.
-fn name(why: Unwanted) -> &'static str {
+pub fn name(why: Unwanted) -> &'static str {
     match why {
         Unwanted::Ad => "Ads",
         Unwanted::Tracker => "Cross-site trackers",
@@ -33,6 +33,7 @@ fn name(why: Unwanted) -> &'static str {
         Unwanted::Harmful => "Harmful websites",
         Unwanted::Nuisance => "Banners and chats",
         Unwanted::AtHome => "Visits to your own network",
+        Unwanted::Escape => "New sites after a script of an agent",
     }
 }
 

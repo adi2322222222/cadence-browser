@@ -212,6 +212,11 @@ fn is_visible(letter: char) -> bool {
     !is_hidden && (!letter.is_control() || letter == '\t')
 }
 
+/// A text without letters that a person doesn't see, but with all its lines as they are.
+pub fn visible(text: &str) -> String {
+    text.chars().filter(|letter| *letter == '\n' || is_visible(*letter)).collect()
+}
+
 /// Joins as many lines as fit, but at least one, and returns how many those were.
 fn join(lines: &[String], most: usize) -> (String, usize) {
     let mut text = String::new();

@@ -92,6 +92,16 @@ impl AgentPage {
             }
         }
         ui.add_space(4.0);
+        if self.rights.acts {
+            explained(
+                ui,
+                &mut self.rights.scripts,
+                "Let them run scripts",
+                "A script can read and change everything in a page at once. In clean pages it just \
+                 runs. In your tabs, you see it first and decide for each website. Afterwards the page \
+                 can only reach websites that it already used, so nothing gets out to a new one.",
+            );
+        }
         explained(
             ui,
             &mut self.rights.asks,

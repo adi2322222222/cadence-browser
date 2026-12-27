@@ -9,8 +9,8 @@ mod text;
 mod tools;
 
 pub use protocol::{Answer, Call, Incoming, answer, program, progress, read, token};
-pub use text::{Outline, page_block};
+pub use text::{Outline, page_block, visible};
 pub use tools::{
-    Action, Addresses, CollectRows, Count, Direction, Format, Kind, Move, Order, ReadPages,
-    Reference, Scroll, Step, TabId, Tool, Which,
+    Action, Addresses, Code, CollectRows, Count, Direction, Format, Kind, Move, Order, PageLog,
+    Part, ReadPages, Reference, RunScript, Scroll, Step, TabId, Tool, Which,
 };

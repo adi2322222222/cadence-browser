@@ -36,7 +36,12 @@ pub enum UnprivilegedContent {
 impl UnprivilegedContent {
     pub fn opts(&self) -> Opts {
         match self {
-            UnprivilegedContent::ScriptEventLoop(content) => content.opts.clone(),
+            UnprivilegedContent::ScriptEventLoop(content) => {
+                // Hedgewren patch 16: this is asked once, when the page process starts, and nowhere else.
+                #[cfg(feature = "multiprocess")]
+                content.listen_for_stop();
+                content.opts.clone()
+            },
             UnprivilegedContent::ServiceWorker(content) => content.opts.clone(),
         }
     }
@@ -244,7 +249,8 @@ pub fn spawn_multiprocess(
         .expect("Failed to create IPC one-shot server.");
 
     // If there is a sandbox, use the `gaol` API to create the child process.
-    let process = if content.opts().sandbox {
+    // Hedgewren patch 16: `content.opts()` is only for the page process.
+    let process = if servo_config::opts::get().sandbox {
         let mut command = sandbox::Command::me().expect("Failed to get current sandbox.");
         setup_common(&mut command, token);
 
