@@ -1,6 +1,5 @@
 # The exit test of phase 3: an installed Hedgewren updates itself, but only to a newer version that
-# is genuine. A server on this computer plays the one with the releases, and a key that is made
-# here plays the real one.
+# fits its note. A server on this computer plays the one with the releases.
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 

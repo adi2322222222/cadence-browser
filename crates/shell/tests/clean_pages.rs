@@ -100,7 +100,7 @@ fn an_agent_can_use_several_clean_pages_at_once() {
     assert!(start.elapsed() < Duration::from_secs(6), "{:?}", start.elapsed());
 
     let pictures = opened.iter().map(|page| json!({ "tab": page.tab() }));
-    assert!(agent.call_all("take_screenshot", pictures).iter().all(|page| page.has_picture));
+    assert!(agent.call_all("take_screenshot", pictures).iter().all(|page| page.picture.is_some()));
     // The person sees their own page all the time.
     assert!(agent.call("read_open_page", json!({})).text.contains("This is /."));
 }

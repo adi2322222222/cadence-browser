@@ -2301,7 +2301,8 @@ async fn http_network_fetch(
         // Let connection be the result of obtaining a connection, given networkPartitionKey,
         // request’s current URL, includeCredentials, and newConnection.
         _ => {
-            let client = context.state.client.get();
+            // Hedgewren patch 10: the website in the tab is the key that the standard means here.
+            let client = context.state.client.get(hedgewren_gate::tab(request));
             let response_future = obtain_response(
                 fetch_params,
                 &client,

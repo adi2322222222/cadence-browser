@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -201,7 +201,8 @@ fn look(
         }
         is_start = false;
         wait = WAIT;
-        let answer = updates.check();
+        let is_wanted = || !matches!(asked.try_recv(), Err(TryRecvError::Disconnected));
+        let answer = updates.check(is_wanted);
         let found = matches!(answer, Ok(Some(_)));
         tell(answer);
         if found {

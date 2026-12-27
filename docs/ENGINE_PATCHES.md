@@ -1,6 +1,6 @@
 # Changes we carry on top of Servo
 
-Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, and number 18 is for icons that nobody could see. Delete an entry as soon as Servo ships the same fix.
+Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, and number 18 is for icons that nobody could see. Delete an entry as soon as Servo ships the same fix.
 
 The numbers are the ones in the plan. Servo doesn't accept AI-written code, so never send any of these upstream.
 
@@ -58,9 +58,10 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - The gate refuses a request in the name of a tab that the page process has no part in. Otherwise a hacked page could show a file or an error in another tab.
   - The browser knows how many requests of a tab have no whole answer yet, and when the last answer was complete. An agent waits for that before it looks at the page. Servo only tells when a request begins. The window isn't woken for this, because it matters only while an agent is at work.
   - The rules can give a blocked request something empty to stand in for it, such as a script that does nothing. The network answers with that (`request_interceptor.rs`). Otherwise many pages wait for the script or show a wall.
+  - What a rule of the web forbids stays forbidden, such as something that goes against the Content Security Policy of the page. Our rules came after that and forgot about it, so the request was sent and only the answer was thrown away. A script that someone smuggled into a page could send away what is on it. The web platform tests showed this (`crates/engine/tests/web_rules.rs`).
 - **Files that someone asks for:** "Save link", "Save image" and a link with the `download` attribute need no patch. The browser sends the request itself, in the name of the tab, and remembers its number. The gate then turns the answer into a file, also if a tab could show it. This is `errand.rs` in `crates/gate`. A script that runs before the ones of the page, `crates/engine/src/helper.js`, tells the browser about links with that attribute.
 - **Not there yet:** going on after a broken connection.
-- **Tests:** `crates/gate`, `crates/core/src/files.rs`, the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`, `crates/engine/tests/icons.rs`, and `crates/engine/tests/parts.rs`, in which the window does nothing while the parts of a page load.
+- **Tests:** `crates/gate`, `crates/core/src/files.rs`, the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`, `crates/engine/tests/icons.rs`, `crates/engine/tests/web_rules.rs`, and `crates/engine/tests/parts.rs`, in which the window does nothing while the parts of a page load.
 - **Delete it when:** Servo tells its host about downloads, failed pages, redirects and who asked, and uses icons that are an SVG.
 
 ## 5. Page processes start in a container
@@ -143,13 +144,15 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/engine/tests/fast_scripts.rs`, `crates/engine/tests/background_load.rs`, and `crates/sandbox/tests/escape.rs`, which checks that a process with the JIT can still do nothing else.
 - **Delete it when:** Servo lets its host choose this for each website and unthrottles hidden tabs while they are still loading.
 
-## 10. The cache is separate for every website, and has a limit
+## 10. Cached files and connections are separate for every website
 
-- **Where:** `http_cache.rs` and `disk_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
+- **Where:** `http_cache.rs`, `disk_cache.rs`, and `Clients` in `connector.rs` in `third_party/servo-net`, marked "Hedgewren patch 10". The plan had this in phase 5, but it was one more field once patch 3 noted the website in the tab.
 - **Why:** a widget could give every visitor a slightly different file, and recognise them by the copy in the cache. Servo also counts the files in memory and not their size: 40 files of 10 MB took 430 MB, and kept 412 MB of them after the tab was closed.
 - **What changed:** the files may have 64 MB together. After that, the ones that nobody used for the longest time go, and files of more than 8 MB go first. A complete file also gives back the room that it doesn't need. The website in the tab is part of the key. The list of permitted cross-site requests has a place for the same note, so it is separate too. Servo's cache on disk ignores the note, so it is off. Servo switched it on by itself for browsers that keep nothing.
   The files of a website also go when no tab has shown it for ten minutes. The window decides that in `crates/shell/src/tidy.rs`.
-- **Delete it when:** Servo keeps the cache separate and limits its size.
+- **Connections:** Servo has one set of open connections for everything. Two websites that load something from the same company shared one connection to it, so the company knew that both visits are yours. The tickets that let a browser greet a server faster the next time told it too. Now each website in a tab has connections and tickets of its own, for 50 websites at most. They close together with its cached files, and when someone clears their traces.
+- **Tests:** `a_widget_never_sees_two_sites_on_one_connection` in `crates/shell/tests/across_sites.rs`.
+- **Delete it when:** Servo keeps the cache and the connections separate, and limits the size of the cache.
 
 ## 11. The picture sheets shrink after a tab closes
 
@@ -177,6 +180,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - If the service says that a name of a website is only another name for a tracker, the rules look at the request again with that name.
   - Every connection to the internet, also of a WebSocket, can go through a SOCKS5 or HTTP proxy. The proxy finds the name. Addresses at home never go there.
   - After a change, no connection from before is used again.
+  - Names that end in `.onion` or `.alt` lead nowhere, and nobody is asked for them ([RFC 7686](https://www.rfc-editor.org/rfc/rfc7686.html)). The question would tell others which hidden website someone wants to visit.
 - **Tests:** `crates/engine/tests/route.rs` has a service for names and both kinds of proxies, and `crates/gate` reads broken answers about names.
 - **Delete it when:** Servo lets its host open the connections.
 
@@ -216,9 +220,21 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/gate` has a test for each rule of the fence. `crates/shell/tests/run_script.rs` runs endless scripts, and tries more than thirty ways to send something to a new website. They fail without the fence.
 - **Delete it when:** Servo lets its host end a script, and decide about each address that a page goes to.
 
+## 17. The browser checks fonts and certificates by itself
+
+- **Where:** `check` in `page_orders.rs` in `third_party/servo-constellation`, and `connector.rs` in `third_party/servo-net`, marked "Hedgewren patch 17". Fonts are cleaned in `font.rs` of `crates/gate`.
+- **Why:**
+  - A website can bring its own fonts. Servo cleans them in the page process, and then the browser process gives them to Windows, which reads them with old and complicated code. A page that has taken over its process could leave out the cleaning. So it could attack that code outside of the sandbox.
+  - A certificate can hold addresses where one can ask more about it. Windows goes there by itself, and it doesn't know our proxy. A website could put its own address there, and see who is behind the proxy.
+- **What changed:**
+  - The browser copies every font and cleans the copy. If something is wrong with it, or if it is packed, nobody gets it. An honest page never notices: 146 fonts of our build computer that were clean came out unchanged. One of 6 MB takes 17 ms, and most have less than 200 KB.
+  - While a proxy is on, the browser checks certificates without Windows and without asking anyone. It trusts the authorities that Mozilla trusts, and those that this computer trusts. It doesn't notice revoked certificates then.
+- **Tests:** `crates/engine/tests/hacked_page.rs` sends a broken and a packed font. `crates/engine/tests/route.rs` has websites whose certificates say where to ask. Windows does ask there without a proxy, and must not with one.
+- **Delete it when:** Servo draws fonts outside of the browser process, and lets its host check certificates.
+
 ## 18. Icons that everybody can see
 
-- **Where:** `third_party/servo-layout`, a copy of the published `servo-layout` 0.9.0, and `image_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 18". `drawing.rs` and `display_list/mask.rs` are new. The number 17 belongs to work that goes on at the same time.
+- **Where:** `third_party/servo-layout`, a copy of the published `servo-layout` 0.9.0, and `image_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 18". `drawing.rs` and `display_list/mask.rs` are new.
 - **Why:** most websites draw their icons in one of two ways, and Servo can do neither. It draws an `<svg>` in a page like a file of its own, so nothing that the page says about colours arrives: icons are black, also on a black page. And it doesn't know `mask-image`, so an icon that is cut out of a coloured box stays a box.
 - **What changed:**
   - The layout writes the source of a drawing itself, with what the style sheets say about each part. It does that again when something in the drawing or its style changes, for example at night, under the mouse, or when a script draws a chart, and draws the new one at once, so that it isn't gone for a moment. Servo let the script write the source, missed what changed deep inside, and drew it one layout later.
@@ -240,7 +256,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4, 8 to 16 and 18 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 18 to a new Servo release
 
 1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patch 18 changes, it is "Copy servo-layout 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.

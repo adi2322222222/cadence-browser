@@ -9,6 +9,7 @@ use hedgewren_gate::fence;
 use hedgewren_gate::{
     Asker, Decision, Download, Errand, Failure, Mailbox, News, Purpose, Rules, Traffic, is_errand,
 };
+use image::RgbaImage;
 use servo::{
     CompositionEvent, CompositionState, ConsoleLogLevel, ContextMenuAction,
     CreateNewWebViewRequest, Cursor, DeviceIntPoint, DeviceIntRect, DevicePoint, EmbedderControl,
@@ -310,6 +311,16 @@ impl Page {
         }
         let bright = |(sum, count): (u32, u32)| sum as f32 / (count.max(1) * 10 * 255) as f32;
         Some(sums.into_iter().map(bright).collect())
+    }
+
+    /// What the page looks like right now, even if some of its pictures are still missing. The page
+    /// has to be the one that its surface shows.
+    pub fn look(&self) -> Option<RgbaImage> {
+        self.surface.make_current().ok()?;
+        self.view.paint();
+        // The window still has to show this too, so nothing here says that it did.
+        let size = self.surface.size2d().to_i32();
+        self.surface.read_to_image(DeviceIntRect::from_size(size))
     }
 
     pub fn size(&self) -> PhysicalSize<u32> {

@@ -125,6 +125,26 @@ pub enum Action {
     DoubleClick,
     /// Only puts the pointer there, which opens some menus.
     Hover,
+    /// Clicks with the other mouse button, which opens menus of some pages.
+    RightClick,
+    /// Holds the mouse button, goes to another place, and lets go there.
+    Drag,
+}
+
+/// Something to click.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Click {
+    #[serde(rename = "ref")]
+    pub reference: Option<Reference>,
+    /// A place in the last screenshot instead.
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+    pub action: Action,
+    /// Where to drag it.
+    pub to: Option<Reference>,
+    pub to_x: Option<f32>,
+    pub to_y: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -319,6 +339,41 @@ pub struct PageLog {
     pub from_line: Option<usize>,
 }
 
+/// How much of a page a picture shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Extent {
+    /// What is in sight.
+    #[default]
+    Visible,
+    /// Everything from the first line to the last.
+    Page,
+}
+
+/// Takes a picture of a page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TakeScreenshot {
+    pub area: Extent,
+    /// Only this element.
+    #[serde(rename = "ref")]
+    pub reference: Option<Reference>,
+    /// Whether to write its reference on everything that can be clicked.
+    pub labels: bool,
+}
+
+/// Takes many pictures of a page one after the other.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RecordPage {
+    pub seconds: Option<f32>,
+    /// Only this element.
+    #[serde(rename = "ref")]
+    pub reference: Option<Reference>,
+    /// What to do in the meantime.
+    pub steps: Option<Steps>,
+}
+
 /// Something an agent wants the browser to do, and in which tab. Only the tools that begin with a
 /// page work without one.
 #[derive(Clone, Debug, PartialEq)]
@@ -351,16 +406,7 @@ pub enum Tool {
         #[serde(default)]
         from_line: Option<usize>,
     },
-    Click {
-        #[serde(default, rename = "ref")]
-        reference: Option<Reference>,
-        #[serde(default)]
-        x: Option<f32>,
-        #[serde(default)]
-        y: Option<f32>,
-        #[serde(default)]
-        action: Action,
-    },
+    Click(Click),
     TypeText {
         #[serde(rename = "ref")]
         reference: Reference,
@@ -391,7 +437,8 @@ pub enum Tool {
         #[serde(default)]
         seconds: Option<f32>,
     },
-    TakeScreenshot {},
+    TakeScreenshot(TakeScreenshot),
+    RecordPage(RecordPage),
     CloseTab {},
     AnswerMessage {
         accept: bool,
@@ -411,6 +458,8 @@ pub enum Tool {
 /// before it goes on.
 const STEPS: [&str; 6] = ["click", "type_text", "choose_option", "press_key", "scroll", "wait_for"];
 const MOST_STEPS: usize = 20;
+/// How many seconds a film can have.
+pub const MOST_FILM: f32 = 10.0;
 
 /// Several things to do one after the other.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -456,14 +505,16 @@ impl Tool {
     /// read.
     pub fn acts(&self) -> bool {
         match self {
-            Self::Click { .. }
+            Self::Click(_)
             | Self::TypeText { .. }
             | Self::ChooseOption { .. }
             | Self::PressKey { .. }
             | Self::RunScript(_) => true,
             // Without an answer, the page would wait for ever.
             Self::AnswerMessage { accept, .. } => *accept,
-            Self::DoSteps { steps } => steps.0.iter().any(|step| step.tool.acts()),
+            Self::DoSteps { steps } | Self::RecordPage(RecordPage { steps: Some(steps), .. }) => {
+                steps.0.iter().any(|step| step.tool.acts())
+            }
             Self::OpenPage { .. }
             | Self::ReadOpenPage {}
             | Self::ReadPage { .. }
@@ -471,7 +522,8 @@ impl Tool {
             | Self::Scroll(_)
             | Self::GoTo { .. }
             | Self::WaitFor { .. }
-            | Self::TakeScreenshot {}
+            | Self::TakeScreenshot(_)
+            | Self::RecordPage(_)
             | Self::ReadPages(_)
             // It presses only buttons that load more, and those only if it may.
             | Self::CollectRows(_)
@@ -495,17 +547,21 @@ impl Tool {
     pub fn needs_sight(&self) -> bool {
         matches!(
             self,
-            Self::Click { .. }
+            Self::Click(_)
                 | Self::TypeText { .. }
                 | Self::PressKey { .. }
-                | Self::TakeScreenshot {}
+                | Self::TakeScreenshot(_)
+                | Self::RecordPage(_)
         )
     }
 
     /// The element that this is about.
     pub fn reference(&self) -> Option<Reference> {
         match self {
-            Self::Click { reference, .. } | Self::Scroll(Scroll { reference, .. }) => *reference,
+            Self::Click(Click { reference, .. })
+            | Self::Scroll(Scroll { reference, .. })
+            | Self::TakeScreenshot(TakeScreenshot { reference, .. })
+            | Self::RecordPage(RecordPage { reference, .. }) => *reference,
             Self::TypeText { reference, .. } | Self::ChooseOption { reference, .. } => {
                 Some(*reference)
             }
@@ -529,10 +585,13 @@ impl Tool {
             Self::ReadOpenPage {} => "Reading the page you have open".to_owned(),
             Self::ReadPage { .. } => "Reading the page".to_owned(),
             Self::FindInPage { text, .. } => with(Some(text), "Looking for", ""),
-            Self::Click { action: Action::Hover, .. } => {
+            Self::Click(Click { action: Action::Hover, .. }) => {
                 with(thing, "Pointing at", "Pointing at something")
             }
-            Self::Click { .. } => with(thing, "Clicking", "Clicking a place in the page"),
+            Self::Click(Click { action: Action::Drag, .. }) => {
+                with(thing, "Dragging", "Dragging something in the page")
+            }
+            Self::Click(_) => with(thing, "Clicking", "Clicking a place in the page"),
             Self::TypeText { .. } => with(thing, "Typing into", "Typing into a field"),
             Self::ChooseOption { options, .. } => match &options[..] {
                 [option] => with(Some(option), "Choosing", ""),
@@ -546,7 +605,8 @@ impl Tool {
             Self::WaitFor { text, .. } => {
                 with(text.as_deref(), "Waiting for", "Waiting for the page")
             }
-            Self::TakeScreenshot {} => "Looking at the page".to_owned(),
+            Self::TakeScreenshot(_) => with(thing, "Looking at", "Looking at the page"),
+            Self::RecordPage(_) => with(thing, "Filming", "Filming the page"),
             Self::CloseTab {} => "Closing its tab".to_owned(),
             Self::AnswerMessage { accept: true, .. } => "Saying OK to the message".to_owned(),
             Self::AnswerMessage { accept: false, .. } => "Closing the message".to_owned(),
@@ -695,7 +755,8 @@ pub fn list() -> Vec<Value> {
             "read_page",
             Reads,
             "Read the page as text, with a reference such as e12 for everything you can use. \
-             Long pages come in parts.",
+             Long pages come in parts. To read a frame of another website, open its address with \
+             open_page and clean.",
             json!({
                 "from_line": { "type": "integer", "minimum": 1, "description": "Go on from this line" },
                 "link_addresses": { "type": "boolean", "description": "Also show where each link leads" },
@@ -717,12 +778,16 @@ pub fn list() -> Vec<Value> {
             "click",
             Acts,
             "Click something in the page. Returns what changed. Give a ref, or x and y from a \
-             screenshot.",
+             screenshot of the visible part. To drag it, say where to: \
+             {\"ref\": \"e12\", \"action\": \"drag\", \"to\": \"e15\"}.",
             json!({
                 "ref": reference,
                 "x": { "type": "number", "description": "Pixels from the left of the screenshot" },
                 "y": { "type": "number", "description": "Pixels from the top of the screenshot" },
-                "action": { "type": "string", "enum": ["click", "double_click", "hover"] },
+                "action": { "type": "string", "enum": ["click", "double_click", "right_click", "hover", "drag"] },
+                "to": { "type": "string", "description": "Only to drag: the reference to drop it on" },
+                "to_x": { "type": "number", "description": "Only to drag: a place in the screenshot instead" },
+                "to_y": { "type": "number" },
             }),
             &[],
         ),
@@ -786,9 +851,31 @@ pub fn list() -> Vec<Value> {
         tool(
             "take_screenshot",
             Reads,
-            "Take a picture of the visible part of the page. It costs more than text, so use it for \
-             pictures, charts, maps and layout.",
-            json!({}),
+            "Take a picture of the visible part of the page, of the whole page, or of one element. \
+             It costs more than text, so use it for pictures, charts, maps and layout. Example: \
+             {\"area\": \"page\"}. If the picture is made smaller, the full one is in a file.",
+            json!({
+                "area": { "type": "string", "enum": ["visible", "page"], "description": "page is everything from top to bottom. visible if you leave it out" },
+                "ref": { "type": "string", "description": "Show only this element, such as e12" },
+                "labels": { "type": "boolean", "description": "Write its number on everything that has a reference: 12 for e12" },
+            }),
+            &[],
+        ),
+        tool(
+            "record_page",
+            Acts,
+            "Film the page, to see what moves or what a click does. Example: {\"seconds\": 3, \
+             \"steps\": [{\"do\": \"click\", \"ref\": \"e12\"}]}. Returns one picture with up to 9 \
+             moments and their times, and the film as a GIF file.",
+            json!({
+                "seconds": { "type": "number", "minimum": 1, "maximum": MOST_FILM, "description": "3 if you leave it out" },
+                "ref": { "type": "string", "description": "Film only this element, such as e12" },
+                "steps": {
+                    "type": "array",
+                    "items": { "type": "object", "properties": { "do": { "type": "string" } }, "required": ["do"] },
+                    "description": "What to do while it films. The same steps as in do_steps",
+                },
+            }),
             &[],
         ),
         tool(
@@ -928,7 +1015,7 @@ mod tests {
                     (_, "string") => json!("e1"),
                     (_, "integer" | "number") => json!(1),
                     (_, "boolean") => json!(true),
-                    (_, "array") if name == "do_steps" => {
+                    (_, "array") if key == "steps" => {
                         json!([{ "do": "press_key", "key": "Tab" }])
                     }
                     (_, "array") => json!(["a"]),
@@ -1087,7 +1174,7 @@ mod tests {
         for reference in [json!("e12"), json!("12"), json!(12), json!(" e12")] {
             let click = read("click", json!({ "tab": "t7", "ref": reference })).unwrap();
             assert_eq!(click.tab, Some(TabId { number: 7, is_clean: false }));
-            assert!(matches!(click.tool, Tool::Click { reference: Some(Reference(12)), .. }));
+            assert_eq!(click.tool.reference(), Some(Reference(12)));
         }
     }
 

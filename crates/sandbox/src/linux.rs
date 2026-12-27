@@ -15,6 +15,9 @@ pub fn enter_page_process(work: impl FnOnce() + Send + 'static) -> ! {
     work_and_end(work)
 }
 
+/// Windows needs this. Linux is there for development.
+pub fn enter_browser() {}
+
 /// Sleeps with high resolution. Linux's `thread::sleep` already uses high-resolution timers.
 #[derive(Default)]
 pub struct PreciseTimer;

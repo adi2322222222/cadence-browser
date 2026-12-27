@@ -4,6 +4,7 @@
 // that it doesn't know already, and the browser treats every answer like any other text of a website.
 (() => {
     const MOST_LETTERS = 600000, MOST_NAME = 300, MOST_VALUE = 500, MOST_OPTIONS = 30;
+    const MOST_LABELS = 400, MOST_TIME = 200;
     // Whatever is harder to see than this counts as invisible.
     const FAINT = 0.05;
     const CONTROLS = 'a[href], button, input, select, textarea, summary, [onclick], '
@@ -159,6 +160,8 @@
         if (ROLES.includes(role)) return role;
         if (localName === 'a' && element.hasAttribute('href')) return 'link';
         if (['button', 'summary'].includes(localName)) return 'button';
+        if (localName === 'canvas') return 'drawing';
+        if (['img', 'svg'].includes(localName)) return 'image';
         return isEditable(element) ? 'text field' : 'clickable';
     };
 
@@ -337,15 +340,27 @@
                     if (page?.body) {
                         look(page.body, '', opacity);
                     } else {
-                        line += '[frame of another website, only visible in a screenshot'
-                            + `${node.title ? `: ${short(plain(node.title), 100)}` : ''}]`;
+                        // Frames of ads have addresses that are longer than everything else here.
+                        const isShort = node.src.length <= (withAddresses ? 2000 : 200);
+                        const address = isShort && /^https?:/.test(node.src) ? node.src : '';
+                        line += '[frame of another website'
+                            + `${node.title ? `: ${short(plain(node.title), 100)}` : ''}`
+                            + `${address ? ` -> ${address}` : ''}]`;
                     }
                     end();
                 }
             } else if (localName === 'img' || localName === 'svg' || localName === 'canvas') {
                 const name = plain(node.getAttribute('alt') ?? node.getAttribute('aria-label'));
-                if (name && isShown(node)) sayApart(`[image: ${short(name, MOST_NAME)}]`);
-                else if (localName === 'canvas' && isShown(node)) sayApart('[drawing]');
+                const { width, height } = node.getBoundingClientRect();
+                const isAsLargeAs = (across, down) => width >= across && height >= down;
+                // An agent may want to look at a chart, so that has a number too. Small pictures and
+                // large ones without a name are mostly there for the looks.
+                const isWorthALook = isAsLargeAs(150, 100);
+                if ((name || localName === 'canvas' || isAsLargeAs(300, 200)) && isShown(node)) {
+                    const number = isWorthALook ? `e${numberOf(node)} ` : '';
+                    const about = name ? `: ${short(name, MOST_NAME)}` : '';
+                    sayApart(`[${number}${kindOf(node)}${about}]`);
+                }
             } else {
                 const before = isPlain;
                 isPlain = style.whiteSpace.startsWith('pre') && style.whiteSpace !== 'pre-line';
@@ -609,22 +624,23 @@
         return ['ok'];
     };
 
-    // Scrolls the page, or the biggest part that scrolls if the page itself doesn't.
-    const scroll = direction => {
-        const page = document.scrollingElement ?? document.documentElement;
-        let part = page;
-        if (page.scrollHeight <= innerHeight + 1) {
-            let most = 0;
-            for (const element of document.querySelectorAll('body *')) {
-                const { clientHeight, clientWidth, scrollHeight } = element;
-                const size = clientHeight * clientWidth;
-                if (scrollHeight > clientHeight + 1 && size > most
-                    && ['auto', 'scroll'].includes(styleOf(element).all.overflowY)) {
-                    most = size;
-                    part = element;
-                }
-            }
+    const rootOf = page => page.scrollingElement ?? page.documentElement;
+    // Whether there is more in an element than shows, and people can scroll there.
+    const isScroller = element => element.scrollHeight > element.clientHeight + 1
+        && ['auto', 'scroll'].includes(styleOf(element).all.overflowY);
+    // The page, or the biggest part that scrolls if the page itself doesn't.
+    const mainPart = () => {
+        let part = rootOf(document), most = 0;
+        if (part.scrollHeight > innerHeight + 1) return part;
+        for (const element of document.querySelectorAll('body *')) {
+            const size = element.clientHeight * element.clientWidth;
+            if (size > most && isScroller(element)) [part, most] = [element, size];
         }
+        return part;
+    };
+
+    const scroll = direction => {
+        const page = rootOf(document), part = mainPart();
         const height = part === page ? innerHeight : part.clientHeight;
         const top = {
             up: part.scrollTop - height * 0.8,
@@ -636,5 +652,162 @@
         return ['ok', part.scrollTop, Math.max(part.scrollHeight - height, 0)];
     };
 
-    return { choose, file, locate, prepare, press, read, scroll, scrollTo, valueOf };
+    // The window onto what scrolls, with its four edges, and which part of what is in there someone
+    // wants: an element, or everything.
+    const viewOf = number => {
+        const element = number === null ? null : find(number);
+        if (number !== null && !element) return null;
+        let part = element ? null : mainPart();
+        for (let node = element?.parentNode; node && !part; node = node.parentNode ?? node.host)
+            if (node.nodeType === Node.ELEMENT_NODE && isScroller(node)) part = node;
+        const root = rootOf((element ?? part).ownerDocument), { defaultView } = root.ownerDocument;
+        // What the page itself has too much of scrolls the window, whatever its style says.
+        if (!part || part === root.ownerDocument.body || part === root.ownerDocument.documentElement)
+            part = root;
+        const [moveX, moveY] = offset(root);
+        let left = 0, top = 0, width = defaultView.innerWidth, height = defaultView.innerHeight;
+        if (part !== root) {
+            const box = part.getBoundingClientRect();
+            [left, top] = [box.left + part.clientLeft, box.top + part.clientTop];
+            [width, height] = [part.clientWidth, part.clientHeight];
+        }
+        const view = {
+            part, isPage: part === root && !defaultView.frameElement,
+            left: Math.max(left + moveX, 0), right: Math.min(left + moveX + width, innerWidth),
+            top: Math.max(top + moveY, 0), bottom: Math.min(top + moveY + height, innerHeight),
+            from: 0, to: part.scrollHeight,
+        };
+        // How much of the part is above the window.
+        view.start = view.top - (top + moveY);
+        if (element) {
+            const box = element.getBoundingClientRect();
+            view.left = Math.max(view.left, box.left + moveX);
+            view.right = Math.min(view.right, box.right + moveX);
+            view.from = Math.max(box.top - top + part.scrollTop, 0);
+            view.to = Math.min(box.bottom - top + part.scrollTop, part.scrollHeight);
+        }
+        return view;
+    };
+    const describeView = ({ part, start, isPage, left, top, right, bottom, from, to }) =>
+        ['ok', left, top, right, bottom, from, to, part.scrollTop + start, isPage ? '' : 'part'];
+
+    // Says where an element or everything is, for a picture of it.
+    const area = number => {
+        if (number !== null) {
+            const element = find(number);
+            if (!element) return ['gone'];
+            const { width, height } = element.getBoundingClientRect();
+            if (width < 1 || height < 1 || opacityOf(element) < FAINT) return ['hidden'];
+            for (let outer = element; outer; outer = outer.ownerDocument.defaultView.frameElement) {
+                const { top, bottom } = outer.getBoundingClientRect();
+                const { defaultView } = outer.ownerDocument;
+                if (top < 0 || bottom > defaultView.innerHeight || isScrolledAway(outer))
+                    outer.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+            }
+        }
+        const view = viewOf(number);
+        if (view.right - view.left < 1 || view.bottom - view.top < 1) return ['out of sight'];
+        return describeView(view);
+    };
+    // Whether something around an element shows other parts of what is in there.
+    const isScrolledAway = element => {
+        const { top, bottom } = element.getBoundingClientRect();
+        for (let node = element.parentElement; node; node = node.parentElement) {
+            if (!isScroller(node) || node === rootOf(node.ownerDocument)) continue;
+            const box = node.getBoundingClientRect();
+            if (top < box.top || bottom > box.bottom) return true;
+        }
+        return false;
+    };
+
+    // Scrolls so that this line of what `area` found is the first one that shows.
+    const moveTo = (number, line) => {
+        const view = viewOf(number);
+        if (!view) return ['gone'];
+        view.part.scrollTo({ top: line - view.start, behavior: 'instant' });
+        return describeView(viewOf(number));
+    };
+
+    // Where everything is that has a number and can be clicked: its number and its four edges.
+    const labels = () => {
+        const all = [];
+        // Whether something covers an element takes long to find out in a large page. Then the rest
+        // counts as not covered.
+        let end = null;
+        for (const number of elements.keys()) {
+            const element = find(number);
+            if (!element) continue;
+            const isThere = ({ width, height }) => width > 0 && height > 0;
+            let seen = element, box = element.getBoundingClientRect();
+            if (!isThere(box)) {
+                seen = labelsOf(element).find(label => isThere(label.getBoundingClientRect()));
+                if (!seen) continue;
+                box = seen.getBoundingClientRect();
+            }
+            const { left, top, right, bottom } = box, [moveX, moveY] = offset(seen);
+            // Most of a long page is out of sight, and the rest of this takes a while.
+            if (bottom + moveY < 0 || top + moveY > innerHeight) continue;
+            if (!isField(element) && opacityOf(element) < FAINT) continue;
+            end ??= performance.now() + MOST_TIME;
+            if (performance.now() < end && placeOf(seen)[0] !== 'ok') continue;
+            all.push(number, left + moveX, top + moveY, right + moveX, bottom + moveY);
+            if (all.length >= 5 * MOST_LABELS) break;
+        }
+        return ['ok', ...all];
+    };
+
+    // What is at this place, also in frames, and where that is for it.
+    const at = (x, y) => {
+        let hit = topmost(document, x, y);
+        while (hit?.localName === 'iframe' && hit.contentDocument) {
+            const { left, top } = hit.getBoundingClientRect();
+            [x, y] = [x - left - hit.clientLeft, y - top - hit.clientTop];
+            hit = topmost(hit.contentDocument, x, y);
+        }
+        return [hit, x, y];
+    };
+
+    // Picks up what a page wants to have dragged and dropped. The engine knows only a mouse that
+    // moves, so such a page gets its events from here. Says `no` if a mouse that moves is enough.
+    const pickUp = (x, y) => {
+        const from = at(x, y), source = from[0]?.closest('[draggable=true]');
+        if (!source) return ['no'];
+        const data = new Map();
+        const nameOf = kind => `${kind}`.toLowerCase().replace(/^text$/, 'text/plain');
+        const dataTransfer = {
+            dropEffect: 'move', effectAllowed: 'all', files: [], items: [],
+            get types() { return [...data.keys()]; },
+            setData: (kind, text) => void data.set(nameOf(kind), `${text}`),
+            getData: kind => data.get(nameOf(kind)) ?? '',
+            clearData: kind => kind === undefined ? data.clear() : void data.delete(nameOf(kind)),
+            setDragImage: () => {},
+        };
+        // Returns whether the page leaves the rest to the browser.
+        const tell = (name, [target, clientX, clientY]) => {
+            const { defaultView: view } = target.ownerDocument;
+            const event = new view.MouseEvent(name, { bubbles: true, cancelable: true,
+                composed: true, view, clientX, clientY });
+            Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+            return target.dispatchEvent(event);
+        };
+        if (!tell('dragstart', from)) return ['no'];
+        window[KEY].drop = (x, y) => {
+            const to = at(x, y);
+            if (to[0]) {
+                tell('dragenter', to);
+                // A page that takes something says so by stopping the browser.
+                tell(tell('dragover', to) ? 'dragleave' : 'drop', to);
+            }
+            if (source.isConnected) tell('dragend', [source, to[1], to[2]]);
+        };
+        return ['ok'];
+    };
+    const drop = (x, y) => {
+        window[KEY].drop?.(x, y);
+        window[KEY].drop = null;
+        return ['ok'];
+    };
+
+    return { area, choose, drop, file, labels, locate, moveTo, pickUp, prepare, press, read, scroll,
+        scrollTo, valueOf };
 })()

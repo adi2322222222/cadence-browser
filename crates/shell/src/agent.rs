@@ -11,7 +11,10 @@
 mod collect;
 mod fetch;
 mod files;
+mod film;
 mod many;
+mod mouse;
+mod picture;
 mod queue;
 mod script;
 
@@ -24,11 +27,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use base64::Engine as _;
-use base64::prelude::BASE64_STANDARD;
 use hedgewren_agent::{
-    Action, Answer, Call, Direction, Incoming, Move, Order, Outline, Reference, Scroll, Step,
-    TabId, Tool, page_block,
+    Answer, Call, Direction, Incoming, Move, Order, Outline, Reference, Scroll, Step, TabId, Tool,
+    page_block,
 };
 use hedgewren_core::{Url, parse_address};
 use hedgewren_engine::{Failure, Later, NoAnswer, Page, leads_home};
@@ -37,6 +38,7 @@ use serde_json::Value;
 
 use self::collect::Collected;
 use self::files::Files;
+use self::film::Film;
 use self::many::Memory;
 use crate::aside::MOST_PAGES;
 use crate::guest::{Entry, Gone, Handle, Look, NoPage, Opening, Seat, State};
@@ -44,8 +46,6 @@ use crate::mode;
 use crate::rights::Rights;
 use crate::window::Browser;
 
-/// No picture for an agent is larger than this.
-const PICTURE: (u32, u32) = (1280, 800);
 const MOST_TITLE: usize = 300;
 const MOST_NAME: usize = 40;
 
@@ -53,8 +53,6 @@ const MOST_NAME: usize = 40;
 const LOADING: Duration = Duration::from_secs(30);
 /// How long a page may take to answer a question.
 const ANSWERING: Duration = Duration::from_secs(10);
-/// Pictures have to wait for everything in the page.
-const PAINTING: Duration = Duration::from_secs(20);
 /// A page is quiet if nothing new happens for this long, and it has nothing left to do.
 const QUIET: Duration = Duration::from_millis(60);
 /// The same between two steps, where the agent doesn't look at the page.
@@ -328,6 +326,8 @@ struct Session {
     opening: Duration,
     /// Whether it only reads, so that nobody draws its pages and nothing has to stand still.
     only_reads: bool,
+    /// The film that it takes at the moment.
+    film: Option<Film>,
 }
 
 /// What an agent knows about a tab.
@@ -338,7 +338,8 @@ struct Known {
     /// The title and the address that it saw last.
     title: String,
     place: String,
-    /// The size of its last screenshot, and how many pixels of the page one pixel of that shows.
+    /// The size of its last screenshot, and how many pixels of the page one pixel of that shows. There
+    /// is none if that showed more than what was in sight.
     picture: Option<((u32, u32), f32)>,
     /// Whether the page didn't answer. Such a page may not even leave for another one.
     is_stuck: bool,
@@ -384,6 +385,7 @@ impl Session {
             looked: Instant::now(),
             opening: LOADING,
             only_reads: false,
+            film: None,
         }
     }
 
@@ -400,6 +402,7 @@ impl Session {
             return;
         }
         self.call = Some(id.clone());
+        self.film = None;
         self.progress.clone_from(&call.progress);
         let result = match call.order.clone() {
             Ok(order) => self.obey(order),
@@ -609,7 +612,7 @@ impl Session {
                 self.note(note)?;
                 self.describe(Some(&found))
             }
-            Tool::Click { .. }
+            Tool::Click(_)
             | Tool::TypeText { .. }
             | Tool::ChooseOption { .. }
             | Tool::PressKey { .. }
@@ -629,16 +632,8 @@ impl Session {
                 answer.failed |= !is_there;
                 Ok(answer)
             }
-            Tool::TakeScreenshot {} => {
-                self.settle(QUIET)?;
-                let later = self.hands(None, |page| page.picture(PICTURE))?;
-                self.let_go()?;
-                let picture = self.wait_for(&later, PAINTING)?;
-                self.known().picture = Some((picture.size, picture.scale));
-                let mut answer = self.describe(None)?;
-                answer.picture = Some(BASE64_STANDARD.encode(picture.file));
-                Ok(answer)
-            }
+            Tool::TakeScreenshot(wanted) => self.take_screenshot(wanted),
+            Tool::RecordPage(wanted) => self.record_page(wanted),
             Tool::OpenPage { .. }
             | Tool::ReadPages(_)
             | Tool::ReadOpenPage {}
@@ -654,13 +649,8 @@ impl Session {
         // Pages that load more at the end do that as soon as someone scrolls there.
         let patience = if matches!(tool, Tool::Scroll(_)) { REACTING / 2 } else { REACTING };
         let went_well = match tool {
-            Tool::Click { reference, x, y, action } => {
-                let place = match (reference, x, y) {
-                    (Some(reference), None, None) => self.locate(reference)?,
-                    (None, Some(x), Some(y)) => self.place_in_picture(x, y)?,
-                    _ => return Err("Give either ref, or both x and y.".into()),
-                };
-                self.click(place, action)?;
+            Tool::Click(wanted) => {
+                self.click(wanted)?;
                 true
             }
             Tool::TypeText { reference, text, submit, append } => {
@@ -752,9 +742,7 @@ impl Session {
         }
         let quiet = match step {
             Tool::WaitFor { text, seconds } => return self.wait(text.as_deref(), seconds, left),
-            Tool::Click { .. } | Tool::PressKey { .. } | Tool::TypeText { submit: true, .. } => {
-                QUIET
-            }
+            Tool::Click(_) | Tool::PressKey { .. } | Tool::TypeText { submit: true, .. } => QUIET,
             _ => BRIEF,
         };
         let went_well = self.act(step)?;
@@ -1013,51 +1001,6 @@ impl Session {
         }
     }
 
-    /// Finds out where an element is, after scrolling there if it isn't in sight.
-    fn locate(&mut self, Reference(number): Reference) -> Done<(f32, f32)> {
-        let later = self.page(move |page| page.locate(number, true))?;
-        let mut reply = self.wait_for(&later, ANSWERING)?;
-        if reply.text == "scrolled" {
-            // A click goes to what is drawn there. And the page may move while it is drawn.
-            let now = Instant::now();
-            while !self.go_on()?.drew_after(now) && now.elapsed() < DOUBT / 2 {}
-            self.go_on()?;
-            let later = self.page(move |page| page.locate(number, false))?;
-            reply = self.wait_for(&later, ANSWERING)?;
-        }
-        match (reply.what.as_str(), &reply.numbers[..]) {
-            ("ok", [x, y]) => Ok((*x as f32, *y as f32)),
-            (what, _) => Err(refusal(number, what, &reply.text).into()),
-        }
-    }
-
-    /// Where something in the last screenshot is in the page.
-    fn place_in_picture(&mut self, x: f32, y: f32) -> Done<(f32, f32)> {
-        let Some(((width, height), scale)) = self.known().picture else {
-            return Err("Take a screenshot first, or give a ref.".into());
-        };
-        if !(0.0..width as f32).contains(&x) || !(0.0..height as f32).contains(&y) {
-            return Err(format!(
-                "The screenshot has {width} by {height} pixels, so this is outside."
-            )
-            .into());
-        }
-        Ok((x * scale, y * scale))
-    }
-
-    fn click(&mut self, place: (f32, f32), action: Action) -> Done<()> {
-        self.hands(Some(place), move |page| page.pointer_moved(place))?;
-        // Menus can open under the pointer.
-        self.rest_until_done(Instant::now() + TICK * 4)?;
-        self.go_on()?;
-        let times = match action {
-            Action::Hover => return Ok(()),
-            Action::Click => 1,
-            Action::DoubleClick => 2,
-        };
-        self.hands(Some(place), move |page| page.click(place, times))
-    }
-
     fn let_go(&self) -> Done<()> {
         self.ask(|browser, seat| browser.agent_lets_go(seat))
     }
@@ -1076,6 +1019,7 @@ impl Session {
         self.still_wanted()?;
         let state = self.ask_there(|browser, seat| browser.agent_state(seat))?;
         self.go_to_tab(state.tab);
+        self.film_on(&state)?;
         Ok(state)
     }
 

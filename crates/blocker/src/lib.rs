@@ -57,8 +57,8 @@ const UNWANTED: &str = include_str!("../tests/unwanted.txt");
 
 /// Packs fresh lists. `read` gives the text of the list with this name, such as `ublock/filters`.
 ///
-/// Nobody signed them, unlike the browser. So a rule that could put any text into a page, which is as
-/// good as code, counts only if it also came with the browser.
+/// Nobody read them, unlike the ones in the browser. So a rule that could put any text into a page,
+/// which is as good as code, counts only if it also came with the browser.
 pub fn pack(read: impl FnMut(&str) -> Result<String, String>) -> Result<Packed, String> {
     let known: HashSet<_> = POWERFUL.lines().collect();
     pack::pack(read, |rule| known.contains(rule))

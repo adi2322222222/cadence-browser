@@ -9,7 +9,9 @@ $PSNativeCommandUseErrorActionPreference = $true
 
 $built = Resolve-Path "$PSScriptRoot/../target/release"
 $program = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "hedgewren-setup-$([guid]::NewGuid())")
-Copy-Item "$built/hedgewren.exe", "$built/build/mozangle-*/out/libEGL.dll", "$built/build/mozangle-*/out/libGLESv2.dll" $program
+# There can be older ones, from before the last change of the compiler's settings.
+$graphics = (Get-Item "$built/build/mozangle-*/out" | Sort-Object LastWriteTime)[-1]
+Copy-Item "$built/hedgewren.exe", "$graphics/libEGL.dll", "$graphics/libGLESv2.dll" $program
 
 # A new PC doesn't have Microsoft's C++ runtime, and installing it for everyone needs administrator
 # rights. Microsoft lets programs bring their own copy.

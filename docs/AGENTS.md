@@ -138,6 +138,17 @@ A script can do whatever the website itself can do. So there are four limits, an
 
 What the website itself can already reach, a script can reach too. A website that wants to harm you could name another website in its own page first. That is one more reason to look things up in clean pages.
 
+### Pictures and films
+
+Text costs an agent less than a picture, but it says nothing about a chart, a map or a layout. So there are pictures, and films for what moves:
+
+- **A picture of the whole page.** `take_screenshot` shows what is in sight, one element, or a page from top to bottom. For that, Hedgewren scrolls through the page, puts the picture together and scrolls back. A bar that stays at the top or at the bottom is there once. A menu that stays at the side comes again and again. If only a part of a page scrolls, the picture shows that part. A page of five screens takes 0.7 seconds and one of twenty about 2.5 on our build computer.
+- **Small for the agent, full in a file.** AI models don't see more than about 1,500 pixels a side. A high picture is cut into columns for them, so that its text stays as large as possible. The full picture, with up to 16,000 lines, is in a [file](#files-for-agents). It keeps every pixel.
+- **Numbers in the picture.** If the agent asks for labels, everything that has a reference gets a box and its number, so that it can click what it sees.
+- **A film.** `record_page` takes up to ten pictures a second, for 10 seconds at most, and can click or type in the meantime. The agent gets up to nine moments in one picture, each with its time, because AI models don't see films. The film itself is a GIF file.
+
+If a page waits too long for a font, the picture comes without it after five seconds, and the agent hears about it. [A test](../crates/shell/tests/pictures.rs) checks each of these.
+
 ### Files for agents
 
 What is too big for an answer goes into a file in `%LOCALAPPDATA%\Hedgewren\agent-files`. Hedgewren chooses the name, so neither the agent nor a website decides where something is saved. The files are deleted when the agent is done, unless you choose otherwise. In a CSV file, a text that a program such as Excel would run as a formula has an apostrophe in front.
@@ -153,10 +164,11 @@ An agent that knows several things to do sends them together with `do_steps`, up
 | `read_page`, `find_in_page` | Reads the page, or looks for text in it |
 | `read_pages` | Reads up to 20 pages at once, as text, links or tables, and opens none of them for you to see |
 | `collect_rows` | Turns a list or a table into rows, also from several pages, and writes them into a file |
-| `click`, `type_text`, `choose_option`, `press_key` | Uses the page. `click` also takes a place in a screenshot |
+| `click`, `type_text`, `choose_option`, `press_key` | Uses the page. `click` also takes a place in a screenshot, clicks with the right button, points at something, and drags one thing to another |
 | `do_steps` | Does up to 20 things in one go: click, type, choose, press a key, scroll and wait |
 | `scroll`, `wait_for`, `go_to` | Scrolls, waits for a text, goes back, forward or loads again |
-| `take_screenshot` | Takes a picture of the page, at most 1280 by 800 pixels |
+| `take_screenshot` | Takes a picture of what is in sight, of one element, or of the whole page, with numbers on it if the agent wants |
+| `record_page` | Films the page while it moves, or while the agent does something in it |
 | `run_script` | Runs JavaScript in the page and returns its value |
 | `page_log` | Shows the console of the page, and what it loaded |
 | `close_tab` | Closes its tab or a clean page |
@@ -189,7 +201,8 @@ An agent that knows several things to do sends them together with `do_steps`, up
 ## What doesn't work
 
 - Uploading files. If a website sends a file, Hedgewren asks you whether to save it, and not the agent.
-- Reading a frame of another website, such as some payment forms. The agent can see it in a screenshot and click there.
+- Reading a frame of another website, such as some payment forms, right in its page. The agent can see it in a screenshot and click there. It also gets the address of the frame, and can read that in a clean page.
+- The menu that Hedgewren opens with the right mouse button. The agent only gets menus that belong to the page.
 - Text fields that are editors of their own, as in some online word processors.
 - Everything on [the list for the whole browser](LIMITS.md#what-doesnt-work-yet), such as video. Some websites also turn away browsers that a program controls, or show a riddle first.
 - Several agents at the same moment.
@@ -200,6 +213,6 @@ An update of Hedgewren goes in when the window is closed, also while an AI progr
 
 The AI program starts `hedgewren --agent`. That is only a bridge ([`bridge.rs`](../crates/shell/src/bridge.rs)): it opens the door to the window and carries lines back and forth. Behind the door, [`agent.rs`](../crates/shell/src/agent.rs) does the work, [`guest.rs`](../crates/shell/src/guest.rs) knows which tab belongs to the agent, [`aside.rs`](../crates/shell/src/aside.rs) keeps the clean pages, and [`agent_card.rs`](../crates/shell/src/agent_card.rs) draws the card. `rights.rs` has your choices, and `programs.rs` knows the files of other programs.
 
-`crates/agent` knows the protocol, the tools and how a page becomes short text, and `crates/engine/src/reader.js` reads the page. For `read_pages`, [`many.rs`](../crates/shell/src/agent/many.rs) reads several pages side by side, `queue.rs` next to it decides which one is next, `fetch.rs` brings it, and `crates/reader` makes text, links and tables out of a file. It also finds the lists for `collect_rows`, and [`collect.rs`](../crates/shell/src/agent/collect.rs) goes from page to page. [`script.rs`](../crates/shell/src/agent/script.rs) runs scripts, `crates/engine/src/script.js` turns what they return into text, and `fence.rs` in `crates/gate` keeps them on the websites that the page already used. Clicks and keys take the same way as yours, so the rules about new tabs hold for them too.
+`crates/agent` knows the protocol, the tools and how a page becomes short text, and `crates/engine/src/reader.js` reads the page. For `read_pages`, [`many.rs`](../crates/shell/src/agent/many.rs) reads several pages side by side, `queue.rs` next to it decides which one is next, `fetch.rs` brings it, and `crates/reader` makes text, links and tables out of a file. It also finds the lists for `collect_rows`, and [`collect.rs`](../crates/shell/src/agent/collect.rs) goes from page to page. [`script.rs`](../crates/shell/src/agent/script.rs) runs scripts, `crates/engine/src/script.js` turns what they return into text, and `fence.rs` in `crates/gate` keeps them on the websites that the page already used. `mouse.rs`, `picture.rs` and `film.rs` next to it click, take pictures and film. The engine doesn't know yet how to drag something that a page wants to have dropped, such as a card on a board, so `reader.js` tells the page about it as a browser would. Clicks and keys take the same way as yours, so the rules about new tabs hold for them too.
 
 It speaks the protocol of 28 July 2026 and the four versions before it.

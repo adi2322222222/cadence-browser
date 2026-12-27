@@ -71,17 +71,23 @@ jobs:
           # A cold build takes a long time, so keep what finished even if a later step fails.
           cache-on-failure: true
       - name: Build
+        # The JavaScript engine arrives already built. GitHub says whether Servo's own build made that
+        # file. Without this, nobody checks it.
+        env:
+          MOZJS_ATTESTATION: strict
+          GH_TOKEN: ${{ github.token }}
         run: cargo build --release --locked --workspace --all-targets
       # For the test about devices at home that have a name on the internet.
       - name: Give this computer a name
         run: Add-Content C:\Windows\System32\drivers\etc\hosts "`n127.0.0.1 nas.hedgewren.example"
       - name: Test
         run: cargo test --release --locked --workspace --no-fail-fast -- --nocapture
-      # `cargo test` finds these by itself, but the finished program looks for them next to it.
+      # `cargo test` finds these by itself, but the finished program looks for them next to it. The
+      # cache can still have a folder from before the last change of the compiler's settings.
       - name: Put the graphics libraries next to the program
         if: ${{ !cancelled() }}
         shell: bash
-        run: cp -v target/release/build/mozangle-*/out/{libEGL,libGLESv2}.dll target/release/
+        run: cp -v "$(ls -td target/release/build/mozangle-*/out | head -n 1)"/{libEGL,libGLESv2}.dll target/release/
       # Real websites can fail for their own reasons, so this step reports and never blocks.
       - name: Open 20 real sites three times
         if: ${{ !cancelled() }}

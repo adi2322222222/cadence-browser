@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::RefCell;
-use std::collections::hash_map::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::TryFrom;
 use std::error::Error;
 use std::net::SocketAddr;
@@ -31,7 +31,7 @@ use log::warn;
 use net_traits::request::Request;
 use parking_lot::Mutex;
 use rustls::client::danger::ServerCertVerifier;
-use rustls::client::{ClientConnection, EchStatus};
+use rustls::client::{ClientConnection, EchStatus, Resumption, WebPkiServerVerifier};
 use rustls::crypto::CryptoProvider;
 use rustls::{CipherSuite, ClientConfig, NamedGroup, ProtocolVersion};
 use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
@@ -478,6 +478,24 @@ static RUSTLS_PLATFORM_VERIFIER_CACHE: LazyLock<Arc<rustls_platform_verifier::Ve
         )
     });
 
+/// Hedgewren patch 17: checks certificates without asking anyone.
+///
+/// Windows can load missing certificates and lists of revoked ones from addresses that are in the
+/// certificate. It doesn't know our proxy, so it goes around it. A website could put an address of
+/// its own there and see who is behind the proxy.
+///
+/// This one knows the authorities that Mozilla trusts, and the ones that this computer trusts, such as
+/// the one of a company. It doesn't notice if a certificate was revoked.
+static QUIET_VERIFIER: LazyLock<Arc<WebPkiServerVerifier>> = LazyLock::new(|| {
+    let mut roots =
+        rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    let provider = CRYPTO_PROVIDER_CACHE.clone();
+    WebPkiServerVerifier::builder_with_provider(roots.into(), provider)
+        .build()
+        .expect("Mozilla trusts somebody")
+});
+
 /// Prewarm the TLS stack to speed up the first connection
 ///
 /// Currently, this force-seeds the crypto provider (from aws_lc_rs),
@@ -506,6 +524,8 @@ pub fn prewarm_tls() {
 #[derive(Debug)]
 struct CertificateVerificationOverrideVerifier {
     main_verifier: Arc<dyn ServerCertVerifier>,
+    /// Hedgewren patch 17: whether `main_verifier` may ask the internet about a certificate.
+    asks_around: bool,
     ignore_certificate_errors: bool,
     override_manager: CertificateErrorOverrideManager,
 }
@@ -525,6 +545,7 @@ impl CertificateVerificationOverrideVerifier {
         // Since we cannot count on embedders to do this setup, just stick with webpki roots
         // on Android.
         let use_webpki_roots = cfg!(target_os = "android") || pref!(network_use_webpki_roots);
+        let asks_around = !use_webpki_roots && matches!(ca_certficates, CACertificates::Default);
         let main_verifier = if !use_webpki_roots {
             let verifier = match ca_certficates {
                 CACertificates::Default => RUSTLS_PLATFORM_VERIFIER_CACHE.clone(),
@@ -566,6 +587,7 @@ impl CertificateVerificationOverrideVerifier {
 
         Self {
             main_verifier,
+            asks_around,
             ignore_certificate_errors,
             override_manager,
         }
@@ -605,7 +627,11 @@ impl rustls::client::danger::ServerCertVerifier for CertificateVerificationOverr
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        let error = match self.main_verifier.verify_server_cert(
+        // Hedgewren patch 17
+        let is_quiet = self.asks_around && hedgewren_gate::has_proxy();
+        let verifier: &dyn ServerCertVerifier =
+            if is_quiet { &**QUIET_VERIFIER } else { &*self.main_verifier };
+        let error = match verifier.verify_server_cert(
             end_entity,
             intermediates,
             server_name,
@@ -788,26 +814,76 @@ pub(crate) async fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
     TcpStream::connect(&*addresses).await
 }
 
+/// Hedgewren patch 10: how many websites have connections of their own that wait for the next
+/// request. The ones of the website that nobody used for the longest time close first.
+const MOST_SITES: usize = 50;
+
+/// Hedgewren patch 10: how many servers the browser may greet as an old friend, for each website in
+/// a tab. Without a limit, a page could fill the memory with them.
+const MOST_TICKETS: usize = 64;
+
+/// The connections of the browser.
+///
+/// Hedgewren patch 10: every website in a tab has its own. Two websites that load something from the
+/// same company would otherwise share one connection to it, and the company would know that both
+/// visits are from the same person. The tickets that let a browser greet a server faster the next
+/// time would tell it too.
+///
 /// Hedgewren patch 13: a client keeps its connections for the next request. After a change of the
 /// way to the internet, none of the old ones may be used again.
 pub struct Clients {
     tls: TlsConfig,
-    current: Mutex<(u64, ServoClient)>,
+    current: Mutex<Current>,
+}
+
+struct Current {
+    /// The number of the way to the internet that all of them take.
+    way: u64,
+    /// The website in the tab, and its connections. The one that was used last comes last.
+    clients: Vec<(Option<Host>, ServoClient)>,
 }
 
 impl Clients {
     pub fn new(tls: TlsConfig) -> Self {
-        let current = (hedgewren_gate::route_number(), create_http_client(tls.clone()));
+        let current = Current { way: hedgewren_gate::route_number(), clients: Vec::new() };
         Self { tls, current: Mutex::new(current) }
     }
 
-    pub fn get(&self) -> ServoClient {
+    /// The connections for everything that belongs to the page of `tab`.
+    pub fn get(&self, tab: Option<Host>) -> ServoClient {
         let mut current = self.current.lock();
-        let number = hedgewren_gate::route_number();
-        if current.0 != number {
-            *current = (number, create_http_client(self.tls.clone()));
+        let way = hedgewren_gate::route_number();
+        if current.way != way {
+            *current = Current { way, clients: Vec::new() };
         }
-        current.1.clone()
+        let clients = &mut current.clients;
+        let known = clients.iter().position(|(owner, _)| *owner == tab);
+        let entry = match known {
+            Some(place) => clients.remove(place),
+            None => {
+                if clients.len() == MOST_SITES {
+                    clients.remove(0);
+                }
+                let mut tls = self.tls.clone();
+                // A copy of the settings would share the tickets of the original.
+                tls.resumption = Resumption::in_memory_sessions(MOST_TICKETS);
+                (tab, create_http_client(tls))
+            },
+        };
+        let client = entry.1.clone();
+        clients.push(entry);
+        client
+    }
+
+    /// Closes the connections of all websites except these, once nothing uses them any more.
+    pub fn keep_only(&self, sites: &HashSet<Host>) {
+        let is_open = |tab: &Option<Host>| tab.as_ref().is_some_and(|tab| sites.contains(tab));
+        self.current.lock().clients.retain(|(tab, _)| is_open(tab));
+    }
+
+    /// Closes all connections once nothing uses them any more.
+    pub fn close(&self) {
+        self.current.lock().clients.clear();
     }
 }
 
