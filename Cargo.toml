@@ -59,6 +59,7 @@ servo = { version = "=0.9.0", default-features = false, features = [
     "harfrust",
     "js_jit",
     "multiprocess",
+    "subtlecrypto",
 ] }
 tempfile = "3.27"
 url = { version = "2.5", features = ["serde"] }

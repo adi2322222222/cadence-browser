@@ -156,7 +156,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Where:** `third_party/servo-paint`, a copy of the published `servo-paint` 0.9.0: `renew_sheets` in `lib.rs` and `painter.rs`, and its call in `paint.rs`. Changed places are marked "Hedgewren patch 11". The window decides when, in `crates/shell/src/tidy.rs`.
 - **Why:** the engine keeps small pictures, letters and shadows of all tabs in big sheets. The sheets grow with every page and stay that big until the last tab closes. On Windows, the browser had 348 MB after five real websites were closed and a small page was left, and 252 MB with this patch. If a big page is left, it is only about 15 MB.
 - **What changed:** Servo has no way to tell WebRender that memory is short. Now the browser can. WebRender then empties the sheets, and the page in front draws itself again at once. The browser waits until WebRender has the new picture, usually a few milliseconds and about 50 on a page full of large text. Without that, a page that moves could go blank for a moment.
-- **Tests:** `crates/engine/tests/sheets.rs` looks for a blank picture, and fails without the waiting. `picture_sheets_shrink_after_a_tab_closes` in `crates/shell/tests/agent.rs` measures the memory of the browser.
+- **Tests:** `crates/engine/tests/sheets.rs` looks for a blank picture, and fails without the waiting. It also asks for a picture of the page afterwards, because Servo counts the pictures that it waits for, and this one has to count too. `picture_sheets_shrink_after_a_tab_closes` in `crates/shell/tests/agent.rs` measures the memory of the browser.
 - **Delete it when:** Servo lets its host do this.
 
 ## 12. The browser dresses each page

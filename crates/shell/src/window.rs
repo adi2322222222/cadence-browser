@@ -96,6 +96,8 @@ pub struct Browser {
     fast_sites: Vec<String>,
     /// Whether the title bar is light or dark.
     light: Light,
+    /// Whether the pages know that it is night.
+    is_night: bool,
     ui: Canvas,
     pub surface: WindowSurface,
     pub window: Window,
@@ -212,6 +214,7 @@ impl Browser {
             route: Route::default(),
             fast_sites: Vec::new(),
             light: Light::default(),
+            is_night: false,
             ui,
             surface,
             window,
@@ -289,6 +292,7 @@ impl Browser {
             page.load(url);
         } else {
             let page = self.engine.open(url, &self.surface.pages(), scale);
+            page.set_night(self.is_night);
             // Otherwise the page would see the size of the whole window first.
             page.resize(self.chrome.page_size(scale));
             tab.page = Some(page);
@@ -945,6 +949,13 @@ impl Browser {
                 Light::Computer => None,
             });
         }
+        let is_night = self.light.is_night(self.is_dark());
+        if self.is_night != is_night {
+            self.is_night = is_night;
+            for page in self.tabs.iter().filter_map(|tab| tab.page.as_ref()) {
+                page.set_night(is_night);
+            }
+        }
         let fast_sites = self.memory.fast_sites();
         if self.fast_sites != fast_sites {
             let before = std::mem::replace(&mut self.fast_sites, fast_sites);
@@ -1112,7 +1123,10 @@ impl Browser {
                         self.tidy.page_ended(Instant::now());
                         tab.controls.clear();
                     }
-                    PageEvent::Opened(page) => tab.opened.push(page),
+                    PageEvent::Opened(page) => {
+                        page.set_night(self.is_night);
+                        tab.opened.push(page);
+                    }
                     PageEvent::Closed => tab.closes = true,
                     PageEvent::Control(Control::InputMethod(field)) => {
                         if index == front {

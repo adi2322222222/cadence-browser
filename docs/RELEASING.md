@@ -36,10 +36,10 @@ The aims are in [SECURITY.md](../SECURITY.md). Mozilla publishes holes in the Ja
 
 ## When a package changes
 
-Hedgewren is built from about 930 packages by other people. Every pull request checks all of them:
+Hedgewren is built from about 990 packages by other people. Every pull request checks all of them:
 
 - `cargo deny check` looks for known security holes, licences that don't fit, and packages from unknown places.
-- `cargo vet` wants to know for every version who has read it. 172 were read by Mozilla, Google and others whose lists we use. The other 755 were already here when we began to count, and stand in `supply-chain/config.toml` as not read.
+- `cargo vet` wants to know for every version who has read it. 172 were read by Mozilla, Google and others whose lists we use. The other 817 stand in `supply-chain/config.toml` as not read. Most were already here when we began to count. 64 came in December 2026 with the encryption for websites (`subtlecrypto`), and belong to [RustCrypto](https://github.com/RustCrypto), [dalek](https://github.com/dalek-cryptography) and the like. They run in the sandbox of a page.
 
 For a new version, `cargo vet` prints the command that shows what changed. If you have read that, write it down with `cargo vet certify`. If you haven't, `cargo vet add-exemption` says so honestly.
 

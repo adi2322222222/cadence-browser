@@ -59,6 +59,10 @@ storage_traits = { package = "servo-storage-traits", version = "=0.9.0" }
 webrender_api = "0.70"
 
 [[test]]
+name = "today"
+harness = false
+
+[[test]]
 name = "hacked_page"
 harness = false
 
