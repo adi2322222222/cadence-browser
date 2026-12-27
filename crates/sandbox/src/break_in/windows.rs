@@ -1,11 +1,12 @@
 use std::ffi::c_void;
+use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::windows::process::CommandExt;
 use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::ptr::{null, null_mut};
-use std::sync::mpsc::sync_channel;
+use std::sync::mpsc::{Receiver, channel, sync_channel};
 use std::time::Duration;
 use std::{env, fs, io, process, thread};
 
@@ -51,21 +52,10 @@ pub fn break_in(code: MachineCode, mut tell: impl FnMut(Attempt)) -> io::Result<
     thread::spawn(move || while door.accept().is_ok() {});
     let target = (place.folder.clone(), place.public.clone(), port, process::id(), agents);
 
-    let mut play = |is_locked_in, start: &dyn Fn(&str) -> io::Result<Played>| {
-        let (server, token) = IpcOneShotServer::<IpcSender<Orders>>::new()?;
-        let page = start(&token)?;
-        let (sender, arrived) = sync_channel(1);
-        // This waits forever if the page never comes, for example because a virus scanner ended it.
-        thread::spawn(move || sender.send(server.accept()));
-        let to_page = match arrived.recv_timeout(PATIENCE) {
-            Ok(Ok((_, to_page))) => to_page,
-            _ => return Err(io::Error::other("the played page didn't start")),
-        };
-        let (report, results) = ipc::channel()?;
-        to_page.send((target.clone(), report)).map_err(io::Error::other)?;
+    let mut play = |is_locked_in, page: Played, results: &Receiver<(u32, bool)>| {
         for attack in 0..ATTACKS.len() {
             let (number, worked) = results
-                .try_recv_timeout(PATIENCE)
+                .recv_timeout(PATIENCE)
                 .map_err(|_| io::Error::other("the played page stopped"))?;
             if number as usize != attack {
                 return Err(io::Error::other("the played page tells something else"));
@@ -76,15 +66,64 @@ pub fn break_in(code: MachineCode, mut tell: impl FnMut(Attempt)) -> io::Result<
         place.clean();
         Ok(())
     };
-    play(false, &|token| {
-        let page = Command::new(env::current_exe()?)
-            .args([PLAYS, token])
-            .stdin(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()?;
-        Ok(Played::Free(page))
-    })?;
-    play(true, &|token| Ok(Played::LockedIn(PageProcess::start(&[PLAYS, token], token, code)?)))
+    let (page, results) = start_free(&target)?;
+    play(false, page, &results)?;
+    let (page, results) = start_locked_in(&target, code)?;
+    play(true, page, &results)
+}
+
+/// Starts the page like any other program. It can't use the pipes of a page process, because those need
+/// the desk of the browser, so it speaks through its input and output.
+fn start_free(target: &Target) -> io::Result<(Played, Receiver<(u32, bool)>)> {
+    let mut page = Command::new(env::current_exe()?)
+        .args([PLAYS, "without the container"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()?;
+    let (input, output) = (page.stdin.take(), page.stdout.take());
+    let page = Played::Free(page);
+    let (folder, public, port, browser, agents) = target;
+    let (folder, public) = (folder.display(), public.display());
+    writeln!(input.expect("piped"), "{folder}\n{public}\n{port}\n{browser}\n{agents}")?;
+
+    let (sender, results) = channel();
+    let output = BufReader::new(output.expect("piped"));
+    thread::spawn(move || {
+        for line in output.lines().map_while(Result::ok) {
+            let result = line.split_once(' ').and_then(|(number, worked)| {
+                Some((number.parse().ok()?, worked.trim_end().parse().ok()?))
+            });
+            if result.is_none_or(|result| sender.send(result).is_err()) {
+                break;
+            }
+        }
+    });
+    Ok((page, results))
+}
+
+/// Starts the page in the container, like the page of a website.
+fn start_locked_in(
+    target: &Target,
+    code: MachineCode,
+) -> io::Result<(Played, Receiver<(u32, bool)>)> {
+    let (server, token) = IpcOneShotServer::<IpcSender<Orders>>::new()?;
+    let page = PageProcess::start(&[PLAYS, &token], &token, code)?;
+    let (sender, arrived) = sync_channel(1);
+    // This waits forever if the page never comes, for example because a virus scanner ended it.
+    thread::spawn(move || sender.send(server.accept()));
+    let Ok(Ok((_, to_page))) = arrived.recv_timeout(PATIENCE) else {
+        return Err(io::Error::other("the played page didn't start"));
+    };
+    let (report, reports) = ipc::channel()?;
+    to_page.send((target.clone(), report)).map_err(io::Error::other)?;
+    let (sender, results) = channel();
+    thread::spawn(move || {
+        while let Ok(result) = reports.recv()
+            && sender.send(result).is_ok()
+        {}
+    });
+    Ok((Played::LockedIn(page), results))
 }
 
 /// The process that plays the page. It ends when this is dropped.
@@ -139,15 +178,30 @@ impl Drop for Place {
 
 /// Plays the hacked page, in the container if the browser started this process in one.
 pub fn play_hacked_page(token: String) -> ! {
-    let play = move || {
+    if env::var_os(DESK).is_none() {
+        work_and_end(|| {
+            let target = read_target().expect("the browser writes it");
+            for (number, attack) in ATTACKS.iter().enumerate() {
+                println!("{number} {}", works(attack, &target));
+            }
+        })
+    }
+    enter_page_process(|| {
         let (sender, receiver) = ipc::channel::<Orders>().unwrap();
         IpcSender::connect(token).unwrap().send(sender).unwrap();
         let (target, report) = receiver.recv().unwrap();
         for (number, attack) in ATTACKS.iter().enumerate() {
             report.send((number as u32, works(attack, &target))).unwrap();
         }
-    };
-    if env::var_os(DESK).is_some() { enter_page_process(play) } else { work_and_end(play) }
+    })
+}
+
+/// Reads what [`start_free`] writes.
+fn read_target() -> Option<Target> {
+    let mut lines = io::stdin().lines().map_while(Result::ok);
+    let (folder, public) = (lines.next()?.into(), lines.next()?.into());
+    let (port, browser) = (lines.next()?.parse().ok()?, lines.next()?.parse().ok()?);
+    Some((folder, public, port, browser, lines.next()?))
 }
 
 /// Tries one of the attacks.

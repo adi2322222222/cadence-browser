@@ -36,6 +36,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install --yes libfreetype-dev
       - run: rustup toolchain install nightly-2026-12-15 --profile minimal --component rust-src
       - run: cargo install --locked cargo-fuzz@0.13.2
       - run: fuzz/run.sh
