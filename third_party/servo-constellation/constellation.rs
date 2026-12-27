@@ -714,6 +714,13 @@ where
 
                 let broken_image_icon_data = resources::read_bytes(Resource::BrokenImageIcon);
 
+                // Hedgewren patch 15
+                hedgewren_gate::use_networks(
+                    &state.public_resource_threads,
+                    &state.private_resource_threads,
+                    &state.private_storage_threads,
+                );
+
                 let mut constellation: Constellation<STF, SWF> = Constellation {
                     event_loops: Default::default(),
                     sw_manager_sender,

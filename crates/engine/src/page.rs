@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use hedgewren_core::{Unwanted, Url};
 use hedgewren_gate::{
-    Asker, Decision, Download, Errand, Failure, Mailbox, News, Rules, Traffic, is_errand,
+    Asker, Decision, Download, Errand, Failure, Mailbox, News, Purpose, Rules, Traffic, is_errand,
 };
 use servo::{
     CompositionEvent, CompositionState, ConsoleLogLevel, ContextMenuAction,
@@ -27,7 +27,7 @@ use crate::find::{Finder, Found};
 use crate::helper::file_in;
 use crate::icon::shrink;
 use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
-use crate::requests::{carry_out, judge, without_codes};
+use crate::requests::{carry_out, judge};
 
 /// How long after a click or key press a page may open another tab. Without a limit, any page
 /// could open one at any time. The web's own rules use the same five seconds.
@@ -492,8 +492,8 @@ impl Drop for Page {
 }
 
 /// Makes the page that `open` opens a clean one, before it can ask for anything.
-pub(crate) fn clean(may_go_home: bool, open: impl FnOnce() -> Page) -> Page {
-    hedgewren_gate::open_clean(|| {
+pub(crate) fn clean(may_go_home: bool, purpose: Purpose, open: impl FnOnce() -> Page) -> Page {
+    hedgewren_gate::open_clean(purpose, || {
         let page = open();
         page.close_home(!may_go_home);
         (page.view.id(), page)
@@ -552,7 +552,7 @@ impl Listener {
     }
 
     fn fetch(&self, view: &WebView, errand: Errand) -> Option<Download> {
-        hedgewren_gate::fetch(view.id(), without_codes(&self.rules, errand))
+        hedgewren_gate::fetch(view.id(), errand.without_codes(&self.rules))
     }
 
     /// Whether the person did something in the page just now.
@@ -680,7 +680,7 @@ impl WebViewDelegate for Listener {
             Page::build(builder, &surface, self.scale.get(), self.rules.clone())
         };
         let may_go_home = !hedgewren_gate::is_home_closed(view.id());
-        let page = if is_clean { clean(may_go_home, open) } else { open() };
+        let page = if is_clean { clean(may_go_home, Purpose::Use, open) } else { open() };
         self.push(PageEvent::Opened(page));
     }
 
@@ -729,11 +729,7 @@ impl WebViewDelegate for Listener {
                 self.push(PageEvent::Requested { url, blocked: None, is_page: true });
             }
             Decision::Block(unwanted, _) => {
-                let why = if *unwanted == Unwanted::Harmful {
-                    Failure::Harmful
-                } else {
-                    Failure::Blocked
-                };
+                let why = Failure::of(*unwanted);
                 self.push(PageEvent::Failed { address: url.clone(), why });
                 self.push(PageEvent::Requested { url, blocked: Some(*unwanted), is_page: true });
             }

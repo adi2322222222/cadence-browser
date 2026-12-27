@@ -197,8 +197,10 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - Once the last clean page is closed, the network makes a new private side, and the storage deletes what was there. A page that is on its way out can't reach the new side any more.
   - Clean pages have names of their own for stored data, so messages between tabs of a website don't get across either.
   - Only cookies of the person's side are kept on the disk.
+  - The engine tells the gate about both networks right at its start. So the browser can ask for the file of a page on the clean side without opening it, and the answer stays in memory. The same rules hold as for a page.
+  - A clean page that an agent only reads loads no pictures, fonts, films and sound. The gate refuses them.
   - Every clean page draws on a place of its own, so that several can be used at once. All of them share the programs for the graphics card and the threads for letters, and have smaller picture sheets. On our build computer without a graphics card, one more page that is drawn takes 34 MB in the browser and not 78.
-- **Tests:** `crates/engine/tests/clean.rs` tries cookies, storage, the cache and messages between tabs in both directions. It fails without the clean side, without its new start, without the names of its own, and if the browser hears about its cookies. `crates/shell/tests/clean_pages.rs` does it as an agent.
+- **Tests:** `crates/engine/tests/clean.rs` tries cookies, storage, the cache and messages between tabs in both directions. It fails without the clean side, without its new start, without the names of its own, and if the browser hears about its cookies. `crates/shell/tests/clean_pages.rs` does it as an agent. `crates/engine/tests/read_file.rs` and `crates/shell/tests/read_pages.rs` do the same for files, and fail without the rules for the home network, `robots.txt` and pictures.
 - **Delete it when:** Servo lets its host open pages in a side of their own and close that again.
 
 ### How patches 2, 3 and 10 were tested

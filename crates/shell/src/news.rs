@@ -91,6 +91,13 @@ pub const VERSIONS: &[Version] = &[
                       Nobody is signed in there, your tab stays yours, and the card shows them.",
                 offers_look: false,
             },
+            Change {
+                icon: dots::BOLT,
+                what: "Twenty pages at once",
+                how: "Ask your AI program to compare many pages. It gets their text, links or \
+                      tables within seconds, and none of them opens in front of you.",
+                offers_look: false,
+            },
         ],
     },
     Version {

@@ -1,8 +1,8 @@
 //! Asks the browser's rules about every page before it is loaded, and about files that the person
 //! wants. The network asks them about everything else by itself, see `check_part` in the gate.
 
-use hedgewren_core::{Request, RequestKind, Url, Verdict};
-use hedgewren_gate::{Asker, Decision, Errand, Rules, decide, is_errand, kind};
+use hedgewren_core::{Request, RequestKind, Url};
+use hedgewren_gate::{Asker, Decision, Rules, decide, is_errand, kind};
 use http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue};
 use servo::{ServoDelegate, WebResourceLoad, WebResourceRequest, WebResourceResponse};
@@ -48,24 +48,6 @@ pub(crate) fn judge(
         Decision::OpenInstead(_) if is_errand(&request.headers) => Decision::Send,
         decision => decision,
     }
-}
-
-/// The same errand for an address without tracking codes.
-pub(crate) fn without_codes(rules: &Rules, mut errand: Errand) -> Errand {
-    if errand.is_picture || !matches!(errand.address.scheme(), "http" | "https") {
-        return errand;
-    }
-    let request = Request {
-        url: errand.address.clone(),
-        page: Some(errand.address.clone()),
-        kind: RequestKind::Page,
-        method: "GET".to_owned(),
-        asked_by_person: errand.page.is_none(),
-    };
-    if let Verdict::OpenInstead(address) = rules.judge(&request) {
-        errand.address = address;
-    }
-    errand
 }
 
 fn block(load: WebResourceLoad) {

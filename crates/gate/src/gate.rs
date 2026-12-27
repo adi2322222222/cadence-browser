@@ -24,7 +24,7 @@ use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
 
 use crate::home::is_at_home;
-use crate::{clean, errand, kept, site};
+use crate::{clean, kept, site};
 
 /// Servo's limit for how often an address may lead to another one.
 const MOST_REDIRECTS: u32 = 20;
@@ -257,10 +257,6 @@ impl Gate {
         let clean = self.pages().clean;
         // What the person's own tabs stored stays with them.
         let own_tab = self.own_tab().filter(|_| clean.is_none());
-        match clean {
-            Some(side) => clean::use_threads(side, &network, &storage),
-            None => errand::use_network(&network),
-        }
         if let Some(site) = &own_tab {
             kept::bring_back(site, &storage);
         }

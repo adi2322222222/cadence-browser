@@ -10,9 +10,9 @@ use net_traits::request::{self, Destination};
 use servo_base::id::WebViewId;
 use servo_url::ServoUrl;
 
-use crate::news::{self, News, Page};
+use crate::news::{self, Failure, News, Page};
 use crate::route::aliases;
-use crate::{Asker, errand, site};
+use crate::{Asker, clean, errand, site};
 
 /// The browser's own rules.
 pub type Rules = Arc<dyn Judge>;
@@ -70,14 +70,18 @@ pub fn decide(rules: &Rules, request: &Request, asker: Asker) -> Decision {
 /// Decides about a part of a page, such as a picture, a script or a frame, and tells the browser.
 ///
 /// Returns nothing if the window has to decide: about the page in a tab, and about files that the
-/// person asked for.
+/// person asked for. What an agent reads without a tab is decided here.
 pub fn check_part(request: &request::Request) -> Option<Reply> {
-    if request.destination == Destination::Document || errand::is_known(request) {
+    let is_reading = errand::is_reading(request);
+    if !is_reading && (request.destination == Destination::Document || errand::is_known(request)) {
         return None;
     }
     // Without the browser there are no rules.
     let Some(rules) = news::rules() else { return Some(Reply::Cancel) };
     let tab = request.target_webview_id;
+    if tab.is_some_and(|tab| clean::does_without(tab, request.destination)) {
+        return Some(Reply::Cancel);
+    }
     let decision = decide_part(rules, request, tab.and_then(news::page_in));
     let blocked = match decision {
         Decision::Block(why, _) => Some(why),
@@ -87,7 +91,12 @@ pub fn check_part(request: &request::Request) -> Option<Reply> {
         let url = request.current_url().into_url();
         news::tell(tab, News::Requested { url, blocked });
     }
+    if let Some(why) = blocked.filter(|_| is_reading) {
+        errand::refuse(request, Failure::of(why));
+    }
     Some(match decision {
+        // Only a page can go there instead.
+        Decision::OpenInstead(_) if is_reading => Reply::GoOn,
         Decision::Internal | Decision::Send => Reply::GoOn,
         Decision::Block(_, Some(stand_in)) => Reply::StandIn(stand_in),
         _ if kind(request.destination) == RequestKind::Frame => Reply::EmptyPage,

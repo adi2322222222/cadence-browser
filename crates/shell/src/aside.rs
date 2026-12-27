@@ -4,12 +4,13 @@
 //! card of the agent.
 
 use std::cell::RefCell;
+use std::num::NonZero;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, ColorImage, Context, TextureHandle, TextureId, TextureOptions};
 use hedgewren_agent::TabId;
 use hedgewren_core::{Url, site};
-use hedgewren_engine::{Control, Page, PageEvent, leads_home};
+use hedgewren_engine::{Control, Page, PageEvent, Purpose, leads_home};
 use winit::dpi::PhysicalSize;
 
 use crate::guest::{Guests, Held, Opening, Seat, is_same_page};
@@ -20,6 +21,9 @@ use crate::{dots, look};
 
 /// How many clean pages an agent can have at once, with those that its pages opened.
 pub const MOST_PAGES: usize = 8;
+/// How many more pages can be open that an agent only reads. They need about half as much memory as
+/// the others, and more of them at once are slower.
+const MOST_TO_READ: usize = 8;
 const SIZE: PhysicalSize<u32> = PhysicalSize::new(1280, 800);
 
 /// How long a page goes on after the last thing that the agent did there.
@@ -44,6 +48,8 @@ pub struct Aside {
 
 struct Place {
     tab: Tab,
+    /// Whether the agent only reads this page. Then nobody draws it and nobody sees it.
+    is_to_read: bool,
     is_awake: bool,
     /// Whether there is something new to draw. The page goes on only after that.
     has_news: bool,
@@ -72,7 +78,7 @@ impl Aside {
     }
 
     pub fn prints(&self) -> Vec<&Print> {
-        self.places.iter().map(|place| &place.print).collect()
+        self.places.iter().filter(|place| !place.is_to_read).map(|place| &place.print).collect()
     }
 
     /// The addresses of all pages.
@@ -80,8 +86,9 @@ impl Aside {
         self.places.iter().filter_map(|place| place.tab.address())
     }
 
+    /// How many there are, without those that the agent only reads.
     pub fn count(&self) -> usize {
-        self.places.len()
+        self.places.iter().filter(|place| !place.is_to_read).count()
     }
 
     pub fn has(&self, seat: Seat, id: TabId) -> bool {
@@ -95,7 +102,7 @@ impl Aside {
         self.places.iter_mut().map(|place| &mut place.tab).find(is_it)
     }
 
-    fn add(&mut self, tab: Tab) {
+    fn add(&mut self, tab: Tab, is_to_read: bool) {
         let now = Instant::now();
         let print = Print {
             dots: Vec::new(),
@@ -107,6 +114,7 @@ impl Aside {
         let is_outdated = false;
         self.places.push(Place {
             tab,
+            is_to_read,
             is_awake: true,
             has_news: false,
             drawn: now,
@@ -141,7 +149,8 @@ impl Aside {
     /// Draws the pages that have something new. Returns when the next one is due.
     fn draw(&mut self, now: Instant) -> Option<Instant> {
         let mut next = None;
-        for place in self.places.iter_mut().filter(|place| place.has_news && place.is_awake) {
+        let to_draw = |place: &&mut Place| place.has_news && place.is_awake && !place.is_to_read;
+        for place in self.places.iter_mut().filter(to_draw) {
             let due = place.drawn + PACE[usize::from(!place.print.is_at_work)];
             if now < due {
                 next = next.into_iter().chain([due]).min();
@@ -176,7 +185,9 @@ impl Browser {
                 None => {
                     tab.page = None;
                     let surface = self.surface.aside(SIZE);
-                    let page = self.engine.open_clean(url.clone(), &surface, 1.0, opens_home);
+                    let use_it = Purpose::Use;
+                    let page =
+                        self.engine.open_clean(url.clone(), &surface, 1.0, opens_home, use_it);
                     page.show();
                     tab.page = Some(page);
                 }
@@ -189,11 +200,39 @@ impl Browser {
         if self.aside.count() >= MOST_PAGES {
             return Opening::TooMany;
         }
-        let page = self.engine.open_clean(url.clone(), &self.surface.aside(SIZE), 1.0, opens_home);
+        let surface = self.surface.aside(SIZE);
+        let page = self.engine.open_clean(url.clone(), &surface, 1.0, opens_home, Purpose::Use);
         page.show();
         let mut tab = Tab::with_page(page);
         tab.ask_for(url.clone());
         self.put_aside(seat, None, tab, "This is a clean page: nobody is signed in here.");
+        Opening::Done
+    }
+
+    /// How many pages can be open at the same time that an agent only reads. The more clean pages it
+    /// uses, the fewer that are.
+    pub fn most_open_to_read(&self) -> usize {
+        let processors = std::thread::available_parallelism().map_or(1, NonZero::get);
+        let most = (processors * 2).min(MOST_TO_READ);
+        most.saturating_sub(self.aside.count()).max(1)
+    }
+
+    /// Opens an address in a clean page that loads no pictures and that nobody sees.
+    pub fn open_to_read(&mut self, seat: Seat, url: &Url) -> Opening {
+        let opens_home = self.guests.guest(seat.session).is_some_and(|guest| guest.opens_home);
+        let surface = self.surface.aside(SIZE);
+        let page = self.engine.open_clean(url.clone(), &surface, 1.0, opens_home, Purpose::Read);
+        page.show();
+        let mut tab = Tab::with_page(page);
+        tab.ask_for(url.clone());
+        let mut held = Held::new(seat, None, &tab);
+        held.goes_on(true);
+        let id = held.id;
+        tab.agent = Some(held);
+        self.aside.add(tab, true);
+        if let Some(desk) = self.guests.desk(seat) {
+            desk.tab = Some(id);
+        }
         Opening::Done
     }
 
@@ -204,7 +243,7 @@ impl Browser {
         held.note(note);
         let id = held.id;
         tab.agent = Some(held);
-        self.aside.add(tab);
+        self.aside.add(tab, false);
         if let Some(desk) = self.guests.desk(seat)
             // An agent that does nothing at the moment goes on where it was.
             && (opener.is_none() || desk.is_at_work && desk.tab == opener)
@@ -231,11 +270,11 @@ impl Browser {
     }
 
     pub fn close_aside(&mut self, closes: impl Fn(&Held) -> bool) {
-        let before = self.aside.count();
+        let before = self.aside.places.len();
         // Their pictures are in the memory of the graphics card.
         self.surface.activate();
         self.aside.places.retain(|place| !place.tab.agent.as_ref().is_some_and(&closes));
-        if self.aside.count() < before {
+        if self.aside.places.len() < before {
             self.tidy.page_ended(Instant::now());
             self.note_sites();
             self.request_redraw();
@@ -248,7 +287,7 @@ impl Browser {
         let mut closed = Vec::new();
         let mut redraw = false;
         let mut has_new_address = false;
-        for Place { tab, has_news, print, .. } in &mut self.aside.places {
+        for Place { tab, has_news, print, is_to_read, .. } in &mut self.aside.places {
             let events = tab.page.as_ref().map(Page::take_events).unwrap_or_default();
             for event in events {
                 let Some(held) = &mut tab.agent else { continue };
@@ -274,8 +313,12 @@ impl Browser {
                         tab.controls.clear();
                         self.tidy.page_ended(Instant::now());
                     }
+                    // Nobody clicked there.
+                    PageEvent::Opened(_) if *is_to_read => {}
                     PageEvent::Opened(page) => opened.push((held.seat, held.id, page)),
                     PageEvent::Closed => closed.push((held.seat, held.id, held.opener)),
+                    // Without anyone to answer, a message box closes.
+                    PageEvent::Control(_) if *is_to_read => {}
                     PageEvent::Control(control) => {
                         if !held.declines(&control) && matches!(control, Control::SimpleDialog(_)) {
                             tab.controls.push(control);
@@ -294,7 +337,7 @@ impl Browser {
             let name = address.as_ref().and_then(site).unwrap_or("A new page");
             if print.name != name {
                 name.clone_into(&mut print.name);
-                (redraw, has_new_address) = (true, true);
+                (redraw, has_new_address) = (redraw || !*is_to_read, true);
             }
         }
         if has_new_address {

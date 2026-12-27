@@ -5,7 +5,11 @@
 //! `guest.rs`. The protections for websites hold here too, because the agent uses the same pages as
 //! the person.
 //!
-//! Every clean page has a thread of its own, so an agent can do something in several at once.
+//! Every clean page has a thread of its own, so an agent can do something in several at once. Pages
+//! that it only reads are in `many.rs`.
+
+mod many;
+mod queue;
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -27,6 +31,7 @@ use hedgewren_engine::{Failure, Later, NoAnswer, Page, leads_home};
 use hedgewren_sandbox::Connection;
 use serde_json::Value;
 
+use self::many::Memory;
 use crate::aside::MOST_PAGES;
 use crate::guest::{Entry, Gone, Handle, Look, NoPage, Opening, Seat, State};
 use crate::mode;
@@ -38,7 +43,7 @@ const PICTURE: (u32, u32) = (1280, 800);
 const MOST_TITLE: usize = 300;
 const MOST_NAME: usize = 40;
 
-/// How long a page may take to load. After that, the agent gets what is there.
+/// How long a page may take to load.
 const LOADING: Duration = Duration::from_secs(30);
 /// How long a page may take to answer a question.
 const ANSWERING: Duration = Duration::from_secs(10);
@@ -106,6 +111,7 @@ pub fn serve(number: u64, connection: Connection, window: Handle) {
         next: AtomicU32::new(1),
         has_worked: AtomicBool::new(false),
         desks: Mutex::default(),
+        memory: Mutex::default(),
     };
     let agent = Arc::new(agent);
     agent.work(calls);
@@ -126,11 +132,16 @@ struct Agent {
     /// Whether the person ever let it in.
     has_worked: AtomicBool,
     desks: Mutex<Desks>,
+    /// What it read lately, without the tabs and clean pages.
+    memory: Mutex<Memory>,
 }
 
 /// The threads for clean pages.
 #[derive(Default)]
 struct Desks {
+    /// The one that reads many pages at once. There is only one, so that a website doesn't get more
+    /// questions from an agent that does this several times.
+    reading: Option<u32>,
     /// How to reach each of them.
     calls: HashMap<u32, Sender<Call>>,
     /// Which one has which page.
@@ -162,14 +173,24 @@ impl Agent {
         let mut desks = self.desks();
         let desk = match &call.order {
             Ok(Order { tab: Some(tab), .. }) => desks.pages.get(tab).copied(),
-            Ok(Order { tab: None, tool: Tool::OpenPage { clean: true, .. } }) => {
-                desks.count += 1;
-                let desk = desks.count;
-                let (sender, own) = channel();
-                desks.calls.insert(desk, sender);
-                threads.retain(|thread| !thread.is_finished());
-                threads.push(self.start(Some(desk), own));
-                Some(desk)
+            Ok(Order { tab: None, tool }) => {
+                let reads = matches!(tool, Tool::ReadPages(_));
+                let known = desks.reading.filter(|desk| reads && desks.calls.contains_key(desk));
+                if !reads && !matches!(tool, Tool::OpenPage { clean: true, .. }) {
+                    None
+                } else if known.is_some() {
+                    known
+                } else {
+                    let desk = desks.new_desk();
+                    let (sender, own) = channel();
+                    desks.calls.insert(desk, sender);
+                    threads.retain(|thread| !thread.is_finished());
+                    threads.push(self.start(Some(desk), own));
+                    if reads {
+                        desks.reading = Some(desk);
+                    }
+                    Some(desk)
+                }
             }
             _ => None,
         };
@@ -203,6 +224,11 @@ impl Agent {
 }
 
 impl Desks {
+    fn new_desk(&mut self) -> u32 {
+        self.count += 1;
+        self.count
+    }
+
     fn leave(&mut self, desk: u32) {
         self.calls.remove(&desk);
         self.pages.retain(|_, other| *other != desk);
@@ -271,6 +297,8 @@ struct Session {
     seat: Seat,
     /// The number of the call that it works on.
     call: Option<String>,
+    /// What the agent gave the call to hear how far it is.
+    progress: Option<Value>,
     /// What the agent knows about its tabs.
     tabs: HashMap<TabId, Known>,
     /// The tab that the call is about.
@@ -284,6 +312,8 @@ struct Session {
     rights: Rights,
     /// When it last looked at that choice.
     looked: Instant,
+    /// How long a page may take to load. After that, the agent gets what is there.
+    opening: Duration,
 }
 
 /// What an agent knows about a tab.
@@ -330,6 +360,7 @@ impl Session {
             seat: Seat { session: agent.number, desk },
             agent,
             call: None,
+            progress: None,
             tabs: HashMap::new(),
             tab: TabId::NONE,
             acted: Instant::now(),
@@ -337,6 +368,7 @@ impl Session {
             typed: None,
             rights: Rights::default(),
             looked: Instant::now(),
+            opening: LOADING,
         }
     }
 
@@ -353,6 +385,7 @@ impl Session {
             return;
         }
         self.call = Some(id.clone());
+        self.progress.clone_from(&call.progress);
         let result = match call.order.clone() {
             Ok(order) => self.obey(order),
             Err(wrong) => Err(wrong.into()),
@@ -512,6 +545,9 @@ impl Session {
         if let Tool::OpenPage { address, .. } = tool {
             return self.open(&address);
         }
+        if let Tool::ReadPages(wanted) = tool {
+            return self.read_pages(wanted);
+        }
         if let Tool::ReadOpenPage {} = tool {
             return self.read_open_page();
         }
@@ -582,6 +618,7 @@ impl Session {
                 Ok(answer)
             }
             Tool::OpenPage { .. }
+            | Tool::ReadPages(_)
             | Tool::ReadOpenPage {}
             | Tool::CloseTab {}
             | Tool::AnswerMessage { .. } => unreachable!("these come first"),
@@ -719,6 +756,9 @@ impl Session {
     fn step(&mut self, tool: &Tool) -> Done<String> {
         if let Tool::DoSteps { steps } = tool {
             return steps.0.first().map_or(Ok(String::new()), |first| self.step(&first.tool));
+        }
+        if let Tool::ReadPages(_) = tool {
+            return Ok(tool.doing(None));
         }
         if let Tool::OpenPage { address, .. } = tool {
             let search = self.ask(|browser, _| browser.chosen_search())?;
@@ -1077,7 +1117,7 @@ impl Session {
             if state.is_loading {
                 (loaded, call) = (None, None);
                 answers.clear();
-                if start.elapsed() > LOADING {
+                if start.elapsed() > self.opening {
                     return self.note("The page is still loading. This is what is there so far.");
                 }
                 thread::sleep(TICK / 4);
