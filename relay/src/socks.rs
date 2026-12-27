@@ -241,9 +241,10 @@ mod tests {
         let address = door().await;
         assert_eq!(say(address, &[5, 1, 0], 99).await, [5, 0xff]);
         for password in ["", "a long secreT", "a long secret "] {
-            let mut words = login("news.example", password);
-            words.extend(wish(1, "cdn.example"));
-            assert_eq!(say(address, &words, 99).await[..4], [5, 2, 1, 1], "{password}");
+            // Without a wish: Windows throws the answer away if the relay closes the connection before
+            // it has read everything.
+            let words = login("news.example", password);
+            assert_eq!(say(address, &words, 99).await, [5, 2, 1, 1], "{password}");
         }
         assert_eq!(say(address, b"GET / HTTP/1.1\r\n\r\n", 99).await, b"");
     }
