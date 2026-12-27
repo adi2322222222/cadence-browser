@@ -332,8 +332,8 @@ fn protection(ui: &mut Ui, memory: &mut Memory) {
         (
             Preset::Standard,
             "Standard",
-            "Blocks ads and trackers, keeps websites apart, and forgets them when it closes. You \
-             can turn on faster scripts for a site you trust.",
+            "Blocks ads and trackers, keeps websites apart, and forgets them when it closes. \
+             Faster scripts are on for the site in the tab, and you can turn them off per site.",
         ),
         (
             Preset::Strict,
@@ -350,24 +350,24 @@ fn protection(ui: &mut Ui, memory: &mut Memory) {
 
     ui.add_space(8.0);
     ui.label(look::heading("Faster scripts"));
-    let sites = memory.contents().fast_sites().to_vec();
+    let sites = memory.contents().slow_sites().to_vec();
     ui.label(match (memory.contents().preset, sites.is_empty()) {
         (Preset::Strict, _) => "They are off everywhere, because the protection is strict.",
         (Preset::Standard, true) => {
-            "They are off everywhere. The lightning bolt next to the address turns them on for a \
-             site. They make games and maps faster, and attacks easier."
+            "They are on for the site in each tab, and off for sites embedded inside it. The \
+             lightning bolt next to the address turns them off for a site you don't trust."
         }
-        (Preset::Standard, false) => "They are on for these sites:",
+        (Preset::Standard, false) => "They are turned off for these sites:",
     });
     for site in sites {
         ui.horizontal(|ui| {
             ui.label(&site);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let button = ui.button("Turn off and reload");
-                let name = format!("Turn off and reload {site}");
+                let button = ui.button("Turn on and reload");
+                let name = format!("Turn on and reload {site}");
                 button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
                 if button.clicked() {
-                    memory.set_fast_scripts(&site, false);
+                    memory.set_fast_scripts(&site, true);
                 }
             });
         });

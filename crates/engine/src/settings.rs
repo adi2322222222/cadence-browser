@@ -37,6 +37,14 @@ pub(crate) fn preferences() -> Preferences {
         session_history_max_length: 3,
         // How many files the browser keeps in memory, however big they are. Servo keeps 5,000.
         network_http_cache_size: 1000,
+        // Keep post-load background timers responsive enough for SPAs (Servo's default is 1000 ms)
+        // while stopped rAF/animations keep idle background tabs light on CPU.
+        js_timers_minimum_duration: 100,
+        // Scale layout parallelism with CPU cores instead of Servo's hardcoded 3 threads.
+        layout_threads: std::thread::available_parallelism()
+            .map_or(4, |count| count.get().clamp(3, 8)) as u64,
+        // Enable CSS `aspect-ratio` on non-replaced containers (e.g., responsive image wrappers).
+        layout_css_aspect_ratio_enabled: true,
 
         // Pages can't ask about devices, places or the clipboard. Most of these are off in
         // Servo already. They are listed so that an upgrade can't switch one on unnoticed.

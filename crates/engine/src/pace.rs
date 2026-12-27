@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hedgewren_sandbox::PreciseTimer;
 use servo::RefreshDriver;
 
 /// Sixty times a second, as most screens do. Servo's own clock ticks twice as often, which is work
@@ -34,10 +35,11 @@ impl RefreshDriver for Pace {
 }
 
 fn keep_time(waiting: &Receiver<Start>) {
+    let timer = PreciseTimer::new();
     let mut due = Instant::now();
     while let Ok(first) = waiting.recv() {
         let now = Instant::now();
-        thread::sleep(due.saturating_duration_since(now));
+        timer.sleep(due.saturating_duration_since(now));
         // A picture that took too long doesn't make the next ones hurry.
         due = due.max(now) + PICTURE_TIME;
         // Whoever asks again while these start has to wait for the next picture.

@@ -25,7 +25,7 @@ use winit::window::{Theme, Window, WindowId};
 use crate::chrome::{Action, Chrome, Sources, wants_pointer};
 use crate::downloads::{Downloads, State};
 use crate::icon::Icon;
-use crate::memory::{Light, Memory};
+use crate::memory::{Light, Memory, Preset};
 use crate::tab::{Counted, RequestLog, Tab};
 use crate::updates::Updates;
 use crate::{controls, look, rules};
@@ -38,6 +38,8 @@ const ZOOM_STEP: f32 = 1.1;
 const MOST_OFFERS: usize = 5;
 /// How long pages may take to end once the window is closed.
 const CLOSING_TIME: Duration = Duration::from_secs(5);
+/// Coalesce toolbar request-tick redraws so loading 100+ subresources doesn't stall the main thread behind VSync.
+const TICK_REDRAW_DELAY: Duration = Duration::from_millis(100);
 
 /// Shows the window until the person closes it. Without a `url` it opens the start page.
 pub fn run(
@@ -67,8 +69,8 @@ struct App {
 struct Browser {
     tabs: Tabs<Tab>,
     engine: Engine,
-    /// The sites whose scripts may use the JIT, as the engine knows them.
-    fast_sites: Vec<String>,
+    /// The JIT policy (default-on flag and exception sites), as the engine knows it.
+    fast_scripts: Option<(bool, Vec<String>)>,
     /// Whether the title bar is light or dark.
     light: Light,
     ui: EguiGlow,
@@ -146,7 +148,7 @@ impl Browser {
         let mut browser = Self {
             tabs: Tabs::new(Tab::default()),
             engine,
-            fast_sites: Vec::new(),
+            fast_scripts: None,
             light: Light::default(),
             ui,
             surface,
@@ -261,6 +263,19 @@ impl Browser {
         }
     }
 
+    /// Schedules a coalesced redraw after `delay`, unless an earlier redraw is already scheduled.
+    fn schedule_redraw(&self, delay: Duration) {
+        if !self.is_visible {
+            return;
+        }
+        let time = Instant::now().checked_add(delay);
+        let mut next = self.next_drawing.lock().unwrap_or_else(|error| error.into_inner());
+        *next = match (*next, time) {
+            (Some(earlier), Some(time)) => Some(earlier.min(time)),
+            (earlier, time) => earlier.or(time),
+        };
+    }
+
     fn act(&mut self, action: Action) {
         match action {
             Action::Open(url) => self.go_to(url),
@@ -336,9 +351,6 @@ impl Browser {
                 {
                     self.memory.set_fast_scripts(site, allowed);
                     self.apply_settings();
-                    if allowed {
-                        self.move_in_tab(Page::reload);
-                    }
                 }
             }
             Action::LeaveAddress => self.page_has_keyboard = self.page().is_some(),
@@ -403,14 +415,35 @@ impl Browser {
                 Light::Computer => None,
             });
         }
-        if self.fast_sites != contents.fast_sites() {
-            let before = std::mem::replace(&mut self.fast_sites, contents.fast_sites().to_vec());
-            self.engine.allow_fast_scripts(self.fast_sites.iter().map(String::as_str));
+        let fast_scripts = match contents.preset {
+            Preset::Standard => (true, contents.slow_sites().to_vec()),
+            Preset::Strict => (false, Vec::new()),
+        };
+        if self.fast_scripts.as_ref() != Some(&fast_scripts) {
+            let before = self.fast_scripts.replace(fast_scripts);
+            let (default_on, exceptions) = self.fast_scripts.as_ref().expect("just set");
+            self.engine.set_fast_scripts(*default_on, exceptions.iter().map(String::as_str));
             // An open page keeps its JIT until it loads again.
-            let lost: Vec<_> =
-                before.into_iter().filter(|site| !self.fast_sites.contains(site)).collect();
-            for tab in self.tabs.iter_mut().filter(|tab| tab.may_be_of(&lost)) {
-                tab.load_again();
+            if let Some((was_on, previous)) = before {
+                match (was_on, *default_on) {
+                    (true, false) => {
+                        for tab in self.tabs.iter_mut() {
+                            tab.load_again();
+                        }
+                    }
+                    (true, true) => {
+                        let changed: Vec<_> = previous
+                            .iter()
+                            .filter(|site| !exceptions.contains(site))
+                            .chain(exceptions.iter().filter(|site| !previous.contains(site)))
+                            .cloned()
+                            .collect();
+                        for tab in self.tabs.iter_mut().filter(|tab| tab.may_be_of(&changed)) {
+                            tab.load_again();
+                        }
+                    }
+                    (false, true) | (false, false) => {}
+                }
             }
         }
         // Until the file is open, nobody knows whether the person wants updates.
@@ -470,16 +503,32 @@ impl Browser {
         let mut opened = Vec::new();
         let mut closed = Vec::new();
         let mut redraw = false;
+        let mut ticks_changed = false;
+        let mut cursor_changed = false;
         let mut has_left = false;
         let front_has_page = self.page().is_some();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             let events = tab.page.as_ref().map(Page::take_events).unwrap_or_default();
             for event in events {
-                // These two come all the time and matter only if someone can see them.
-                redraw |= !matches!(event, PageEvent::NewFrame | PageEvent::Requested { .. });
+                // These come frequently and don't all need an immediate full window redraw.
+                redraw |= !matches!(
+                    event,
+                    PageEvent::NewFrame
+                        | PageEvent::Changed
+                        | PageEvent::CursorChanged
+                        | PageEvent::Requested { .. }
+                );
                 match event {
                     PageEvent::NewFrame => redraw |= index == front,
-                    PageEvent::Changed => tab.page_changed(),
+                    PageEvent::Changed => {
+                        tab.page_changed();
+                        if index == front {
+                            redraw = true;
+                        } else {
+                            ticks_changed = true;
+                        }
+                    }
+                    PageEvent::CursorChanged => cursor_changed |= index == front,
                     PageEvent::Icon { address, icon } => {
                         tab.icon = icon.and_then(Icon::new);
                         if let (Some(address), Some(icon)) = (address, &tab.icon) {
@@ -504,8 +553,10 @@ impl Browser {
                     }
                     PageEvent::Requested { url, blocked, is_page } => {
                         let counted = tab.add_request(url, blocked, is_page);
-                        // The start page shows the requests of all tabs.
-                        redraw |= counted != Counted::Again && (index == front || !front_has_page);
+                        // The start page shows the requests of all tabs. Coalesce tick redraws
+                        // so heavy page loads don't stall behind VSync on every subresource.
+                        ticks_changed |=
+                            counted != Counted::Again && (index == front || !front_has_page);
                         match counted {
                             Counted::New => self.session.add(blocked),
                             Counted::BlockedLater => self.session.blocked += 1,
@@ -553,6 +604,9 @@ impl Browser {
         if has_left {
             self.stop_finding();
         }
+        if cursor_changed {
+            self.update_cursor();
+        }
         for index in closed.into_iter().rev() {
             self.close_tab(index);
         }
@@ -561,6 +615,8 @@ impl Browser {
         }
         if redraw {
             self.request_redraw();
+        } else if ticks_changed {
+            self.schedule_redraw(TICK_REDRAW_DELAY);
         }
     }
 
@@ -583,6 +639,11 @@ impl Browser {
         #[cfg(windows)]
         self.colour_title_bar();
 
+        // Paint the active page on its offscreen context before activating the window context,
+        // avoiding an extra EGL/OpenGL context switch on every steady-state frame.
+        if let Some(page) = self.page() {
+            page.paint();
+        }
         self.surface.activate();
         let mut actions = Vec::new();
         let sources = Sources {
@@ -656,7 +717,8 @@ impl Browser {
     fn window_event(&mut self, event: &WindowEvent) {
         match event {
             WindowEvent::RedrawRequested => return self.draw(),
-            // Windows gives a minimized window no size. Other systems say that it is covered.
+            // Windows gives a minimized window no size. Only pause drawing when minimized;
+            // covering the window with another app shouldn't stall active loads or pages.
             WindowEvent::Resized(size) if size.width == 0 || size.height == 0 => {
                 self.set_visible(false);
             }
@@ -665,7 +727,6 @@ impl Browser {
                 self.set_visible(true);
                 self.request_redraw();
             }
-            WindowEvent::Occluded(covered) => self.set_visible(!covered),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let pages = self.tabs.iter().filter_map(|tab| tab.page.as_ref());
                 pages.for_each(|page| page.set_scale(*scale_factor as f32));
