@@ -61,10 +61,12 @@ serde_json = "1"
 servo-paint = "=0.9.0"
 servo = { version = "=0.9.0", default-features = false, features = [
     "aws-lc-rs",
+    "brotli-compression-stream",
     "bundled",
     "harfrust",
     "js_jit",
     "multiprocess",
+    "subtlecrypto",
 ] }
 tempfile = "3.27"
 url = { version = "2.5", features = ["serde"] }
@@ -79,6 +81,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [profile.release]
 debug = false
+lto = "thin"
 
 # Numbers from pages and from the internet end up here. One that gets too big must stop the program
 # and not turn into a small one.

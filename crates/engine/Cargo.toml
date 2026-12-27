@@ -12,6 +12,7 @@ publish.workspace = true
 arboard.workspace = true
 hedgewren-core.workspace = true
 hedgewren-gate.workspace = true
+hedgewren-sandbox.workspace = true
 euclid.workspace = true
 glow.workspace = true
 http.workspace = true
@@ -41,7 +42,6 @@ libc = "0.2"
 
 # `tests/hacked_page.rs` talks to the browser the way a page process does.
 [dev-dependencies]
-hedgewren-sandbox.workspace = true
 hedgewren-typeface.workspace = true
 aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
 content-security-policy = { version = "0.9", features = ["serde"] }
@@ -66,6 +66,10 @@ dwrote = "0.11.5"
 
 [[test]]
 name = "same_everywhere"
+harness = false
+
+[[test]]
+name = "today"
 harness = false
 
 [[test]]
@@ -126,6 +130,10 @@ harness = false
 
 [[test]]
 name = "read_file"
+harness = false
+
+[[test]]
+name = "background_load"
 harness = false
 
 [lints]

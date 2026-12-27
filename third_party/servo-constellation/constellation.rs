@@ -4701,10 +4701,15 @@ where
     ) {
         debug!("Load finished in {pipeline_id:?} aborted={aborted}");
 
+        let webview_hidden = self.webviews.get(&webview_id).is_some_and(|w| w.hidden());
         if let Some(pipeline) = self.pipelines.get_mut(&pipeline_id) {
             pipeline.load_finished = true;
             if !aborted {
                 pipeline.completely_loaded = true;
+            }
+            // Hedgewren: now that initial load finished, let a hidden tab rest.
+            if webview_hidden {
+                pipeline.send_throttle_messages(true);
             }
         }
 

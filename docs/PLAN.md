@@ -13,7 +13,7 @@
 | Say this, once its test passes | Don't say this |
 |---|---|
 | "Blocks trackers and stops sites sharing data about you" | "Anonymous", "untraceable" |
-| "Contacts nothing in the background except our signed update and block-list checks. Here is the test" | "We collect nothing" with no proof |
+| "Contacts nothing in the background except our update and block-list checks. Here is the test" | "We collect nothing" with no proof |
 | "Uses post-quantum key exchange where the site supports it" | "Quantum-safe browsing" |
 | "Bookmarks and settings are encrypted with XChaCha20-Poly1305" | "Military-grade encryption" |
 | "Most of the engine is in a memory-safe language" | "Memory-safe browser", "unhackable" |
@@ -70,7 +70,7 @@ Patch 1 can't wait. SpiderMonkey, Servo's JavaScript engine, comes from Firefox 
 |---|---|---|
 | Browser | Window, network, cookies, storage, saved data, drawing | Normal user |
 | Page (one per site per tab) | JavaScript, HTML, layout | No files, no network, no new programs |
-| Updater | Checks and installs signed updates | Only what installing needs |
+| Updater | Checks and installs updates | Only what installing needs |
 | Media (later) | Video and audio decoding | Same as a page |
 
 Servo can already run pages in separate processes, but [the option is off by default](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/config/opts.rs). Turn it on always, and refuse to start without it. Network connections live in the browser process, so a page process never needs the internet. That makes a strict sandbox realistic.
@@ -91,7 +91,7 @@ Split the code into small packages, called crates:
 | `blocker` | Wraps the [`adblock`](https://crates.io/crates/adblock/0.14.0) crate and its lists |
 | `vault` | Encrypted bookmarks, settings, history and website data |
 | `sandbox` | All Windows lock-down code |
-| `updater` | Checks signatures, refuses old versions |
+| `updater` | Checks size and SHA-256, refuses old versions |
 
 ## The phases, in order, each with a pass/fail test
 
@@ -126,7 +126,7 @@ Finish each exit test before starting the next phase. Sizes compare the phases w
 
 **Pass:** two test sites both embed a third "tracker" site, and that tracker cannot tell it is the same browser through cookies or storage. The standard SameSite web tests pass. A damaged vault file is rejected. All patches re-apply to the next Servo release and every test still passes.
 
-### Phase 3: signed updates, then the first public preview (medium)
+### Phase 3: updates, then the first public preview (medium)
 
 1. Choose the public name and the signing method.
 2. Build the installer and automatic updates.
@@ -191,7 +191,7 @@ Try the cheap experiments first. Servo's release build is [tuned for small size,
 
 Pick Azure if you qualify, otherwise Certum, and check first that you are comfortable with the name it shows. New apps still trigger a warning until they gain [hundreds of clean installs](https://github.com/MicrosoftDocs/windows-dev-docs/blob/docs/hub/apps/package-and-deploy/smartscreen-reputation.md).
 
-Sign updates with a second key, kept away from the build server, so one stolen key isn't enough. Aim to ship a fix within 24 hours if a bug is already being used in attacks, 72 hours for serious JavaScript-engine bugs, and 7 days for other serious bugs. **If you can't keep that pace, don't offer the browser to people at real risk.**
+The plan was to sign updates with a second key, kept away from the build server, so one stolen key isn't enough. Since 27 December 2026, updates [aren't signed](RELEASING.md#not-solved-yet). Aim to ship a fix within 24 hours if a bug is already being used in attacks, 72 hours for serious JavaScript-engine bugs, and 7 days for other serious bugs. **If you can't keep that pace, don't offer the browser to people at real risk.**
 
 On EU law, 2026 guidance says an individual who [doesn't make money from a project](https://github.com/orcwg/cra-hub/blob/main/faq/projects/scope.md) falls outside the Cyber Resilience Act, and [a donation link is fine](https://github.com/orcwg/cra-hub/blob/main/faq/projects/monetizing.md). Charging money makes you the "manufacturer": reporting duties already apply, and the full rules start on [11 December 2027](https://digital-strategy.ec.europa.eu/en/factpages/cyber-resilience-act-implementation). Get advice before selling it or taking search-engine deals.
 
@@ -211,7 +211,7 @@ On EU law, 2026 guidance says an individual who [doesn't make money from a proje
 
 1. Add an MPL-2.0 licence, a README saying "experimental, not safe yet", a security contact and the threat model (who the browser protects against, and who it doesn't).
 2. Install the [Windows build tools Servo lists](https://book.servo.org/building/windows.html): Rust, Visual Studio 2022 C++ tools with ATL, the Windows SDK and LLVM. A PC with 32 GB of memory and 150 GB free is an estimate, not an official minimum.
-3. Create the project with the crates above. Add `servo = "=0.9.0"` with default features off, then turn on only `aws-lc-rs`, `bundled`, `clipboard`, `harfrust` (the text shaper, without which Servo does not build), `multiprocess`, `js_jit` and `no-wgl` from [Servo's feature list](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/servo/Cargo.toml). This leaves out developer tools, WebGL and media. It also leaves out SubtleCrypto, a web encryption feature some sites need. Check that its [RSA timing weakness](https://servo.org/blog/2026/07/31/june-in-servo/) is fixed before adding it. Keeping `js_jit` lets you compare the JIT on and off with a setting.
+3. Create the project with the crates above. Add `servo = "=0.9.0"` with default features off, then turn on only `aws-lc-rs`, `bundled`, `clipboard`, `harfrust` (the text shaper, without which Servo does not build), `multiprocess`, `js_jit` and `no-wgl` from [Servo's feature list](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/servo/Cargo.toml). This leaves out developer tools, WebGL and media. SubtleCrypto, a web encryption feature some sites need, came later, once its [RSA timing weakness](https://servo.org/blog/2026/07/31/june-in-servo/) was fixed in [`rsa` 0.10.0](https://rustsec.org/advisories/RUSTSEC-2023-0071.html). Keeping `js_jit` lets you compare the JIT on and off with a setting.
 4. Copy Servo's [`codegen-units = 16` setting for `servo-script`](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/Cargo.toml), or debug builds may fail on Windows.
 5. Get one page showing, starting from Servo's [`winit_minimal` example](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/servo/examples/winit_minimal.rs).
 6. Turn on separate page processes, copying the start-up code in Servo's [multiprocess test](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/servo/tests/multiprocess.rs). Make the browser refuse to run without them.

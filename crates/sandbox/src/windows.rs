@@ -29,7 +29,8 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW;
 use windows_sys::Win32::System::Threading::{
-    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
+    CREATE_UNICODE_ENVIRONMENT, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateProcessW,
+    CreateWaitableTimerExW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, ExitThread, GetCurrentProcess, GetCurrentThread,
     GetExitCodeProcess, GetProcessMitigationPolicy, INFINITE, InitializeProcThreadAttributeList,
     PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
@@ -38,7 +39,7 @@ use windows_sys::Win32::System::Threading::{
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, PROCESS_NAME_WIN32,
     ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy, ProcessSystemCallDisablePolicy,
     QueryFullProcessImageNameW, STARTF_USESTDHANDLES, STARTUPINFOEXW, SetProcessMitigationPolicy,
-    UpdateProcThreadAttribute, WaitForSingleObject,
+    SetWaitableTimer, TIMER_ALL_ACCESS, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows_sys::Win32::System::WindowsProgramming::{
     PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT, PROCESS_CREATION_CHILD_PROCESS_RESTRICTED,
@@ -543,5 +544,57 @@ impl Drop for Attributes {
     fn drop(&mut self) {
         // SAFETY: `new` prepared the list.
         unsafe { DeleteProcThreadAttributeList(self.list()) };
+    }
+}
+
+/// Sleeps with sub-millisecond resolution on Windows so 60 FPS pacing doesn't round up to
+/// two 15.625 ms OS timer ticks (~32 FPS).
+pub struct PreciseTimer(Option<OwnedHandle>);
+
+impl PreciseTimer {
+    pub fn new() -> Self {
+        // SAFETY: null pointers ask for an unnamed timer with default security attributes.
+        let handle = unsafe {
+            CreateWaitableTimerExW(
+                null(),
+                null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            )
+        };
+        let handle = if handle.is_null() {
+            None
+        } else {
+            // SAFETY: `handle` is a newly created waitable timer owned exclusively by this struct.
+            Some(unsafe { OwnedHandle::from_raw_handle(handle) })
+        };
+        Self(handle)
+    }
+
+    pub fn sleep(&self, duration: Duration) {
+        if duration.is_zero() {
+            return;
+        }
+        let Some(handle) = &self.0 else {
+            thread::sleep(duration);
+            return;
+        };
+        // Windows relative waitable timer intervals are negative multiples of 100 nanoseconds.
+        let ticks = (duration.as_nanos() / 100).clamp(1, i64::MAX as u128) as i64;
+        let due = -ticks;
+        // SAFETY: `handle` is a valid waitable timer and `due` is a valid stack pointer for the call.
+        let ok = unsafe { SetWaitableTimer(handle.as_raw_handle(), &due, 0, None, null(), 0) };
+        if ok != 0 {
+            // SAFETY: `handle` is a valid waitable timer handle.
+            unsafe { WaitForSingleObject(handle.as_raw_handle(), INFINITE) };
+        } else {
+            thread::sleep(duration);
+        }
+    }
+}
+
+impl Default for PreciseTimer {
+    fn default() -> Self {
+        Self::new()
     }
 }

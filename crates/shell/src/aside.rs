@@ -296,6 +296,7 @@ impl Browser {
                 match event {
                     PageEvent::NewFrame => *has_news = true,
                     PageEvent::Changed => tab.page_changed(),
+                    PageEvent::CursorChanged => {}
                     PageEvent::Loaded => tab.arrived(),
                     PageEvent::Leaving(address) => tab.leave(&address),
                     PageEvent::Failed { address, why } => tab.failed(address, why),

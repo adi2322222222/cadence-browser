@@ -73,6 +73,9 @@ pub const CLOCK: Icon = &[
 ];
 pub const HOURGLASS: Icon =
     &["#######", ".#...#.", "..###..", "...#...", "..#.#..", ".#.#.#.", "#######"];
+pub const MOON: Icon = &[
+    "..###...", ".##.....", "##......", "##......", "##.....#", ".##...##", "..#####.", "...###..",
+];
 pub const KEYBOARD: Icon =
     &["#########", "#.......#", "#.#.#.#.#", "#.......#", "#..###..#", "#########"];
 pub const ARRIVE: Icon =
@@ -488,6 +491,7 @@ mod tests {
             ROBOT,
             WREN,
             NOTE,
+            MOON,
             ROWS,
         ] {
             assert!(icon.iter().all(|row| row.len() == icon[0].len()), "{icon:?}");

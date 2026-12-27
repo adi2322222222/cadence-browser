@@ -52,6 +52,21 @@ pub(crate) fn preferences() -> Preferences {
         // no page reads what the person copied elsewhere.
         dom_async_clipboard_enabled: true,
 
+        // Servo leaves these off, because they are new there. Without the first one, websites that
+        // wait until something is on the screen stay empty. Without the second one, bold text looks
+        // like any other where a font has its weights in one file. Without the third one, image
+        // containers that size themselves with `aspect-ratio` collapse or overflow.
+        dom_intersection_observer_enabled: true,
+        layout_css_font_variations_enabled: true,
+        layout_css_aspect_ratio_enabled: true,
+
+        // Keep post-load background timers responsive enough for SPAs (Servo's default is 1000 ms)
+        // while stopped animations keep idle background tabs light on CPU.
+        js_timers_minimum_duration: 100,
+        // Scale layout parallelism with CPU cores instead of Servo's hardcoded 3 threads.
+        layout_threads: std::thread::available_parallelism()
+            .map_or(4, |count| count.get().clamp(3, 8)) as u64,
+
         // Pages can't ask about devices or places. Most of these are off in Servo already. They are
         // listed so that an upgrade can't switch one on unnoticed.
         devtools_server_enabled: false,

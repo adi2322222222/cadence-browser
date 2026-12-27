@@ -49,7 +49,8 @@ These are goals. The list below is what works today, and each line has a test.
 - Scripts run without the JIT, the part of a JavaScript engine that attackers use most, and without WebAssembly. Both come on for sites that you use on three different days, and the lightning bolt next to the address turns them on or off for [one site](crates/engine/tests/fast_scripts.rs) at once. No other site inside its pages gets them.
 - Websites don't learn the size of your screen or where your window is. The Strict setting also rounds the size of the page.
 - Websites often recognise a computer by a hidden drawing and by its fonts. In Hedgewren, [the same drawing comes out the same on every computer](crates/engine/tests/same_everywhere.rs), to the last bit. Websites find only the fonts that every Windows has, so the ones that you or Office installed don't give you away.
-- You choose how it looks: a picture for the start page, one of six sets of colours, and day or night. Rusty the bluebird and Dot the blue tit sit on the start page and answer you, or stay away if you don't want them. [The design page](docs/DESIGN.md) says how everything fits together.
+- Websites get [what they expect today](crates/engine/tests/today.rs): they notice what is on your screen, use fonts with every weight in one file, and can encrypt by themselves, as some sign-ins and messengers do.
+- You choose how it looks: a picture for the start page, one of six sets of colours, and day or night. Websites that have a night of their own follow. Rusty the bluebird and Dot the blue tit sit on the start page and answer you, or stay away if you don't want them. [The design page](docs/DESIGN.md) says how everything fits together.
 - The sidebar has the icons of the websites that you opened last, your tabs, and what you keep: bookmarks, and folios, which are folders for pages. Drag tabs into them. Work and private things stay apart in spaces, and every space has a picture and colours of its own. Icons come only from websites that you open, and the list of them goes wherever your history goes.
 - The search bar is above the page or in the sidebar, as you like. In the sidebar it shows whose page you see, and the whole address when you click it.
 - Ctrl+F finds text in a page, also across bold words and links.
@@ -66,7 +67,7 @@ These are goals. The list below is what works today, and each line has a test.
 ## What is missing
 
 - An independent check. The sandbox and the rules around it have only our own tests.
-- Signed updates. They are built and tested, but the first test version comes without them. It says so on its start page.
+- Signed updates. Hedgewren takes new versions from its own GitHub page over HTTPS and checks their size and SHA-256. Someone who got into that GitHub account could send every installed copy a changed one.
 - Complete protection against websites that recognise your device. They still see details such as fonts, screen scaling and time zone.
 - Video and sound, printing, PDF files, and screen reader support for page content.
 

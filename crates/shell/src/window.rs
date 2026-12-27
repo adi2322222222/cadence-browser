@@ -58,6 +58,8 @@ const REST: Duration = Duration::from_millis(50);
 
 /// The time between two layouts, if no new picture makes the window wait for the screen.
 const PAUSE: Duration = Duration::from_micros(16_600);
+/// Coalesce toolbar request-tick and background-tab redraws so subresource bursts don't stall behind VSync.
+const TICK_REDRAW_DELAY: Duration = Duration::from_millis(100);
 
 /// If this is set, the window writes a line for each layout and each picture. Tests count them.
 const REPORT_DRAWINGS: &str = "HEDGEWREN_REPORT_DRAWINGS";
@@ -99,6 +101,8 @@ pub struct Browser {
     fast_sites: Vec<String>,
     /// Whether the title bar is light or dark.
     light: Light,
+    /// Whether the pages know that it is night.
+    is_night: bool,
     ui: Canvas,
     pub surface: WindowSurface,
     pub window: Window,
@@ -217,6 +221,7 @@ impl Browser {
             route: Route::default(),
             fast_sites: Vec::new(),
             light: Light::default(),
+            is_night: false,
             ui,
             surface,
             window,
@@ -302,6 +307,7 @@ impl Browser {
             page.load(url);
         } else {
             let page = self.engine.open(url, &self.surface.pages(), scale);
+            page.set_night(self.is_night);
             // Otherwise the page would see the size of the whole window first.
             page.resize(self.chrome.page_size(scale));
             tab.page = Some(page);
@@ -475,6 +481,18 @@ impl Browser {
     pub fn request_redraw(&self) {
         if self.is_visible {
             self.has_news.set(true);
+        }
+    }
+
+    /// Schedules a layout after `delay` unless one is already scheduled sooner.
+    fn schedule_redraw(&self, delay: Duration) {
+        if !self.is_visible || self.has_news.get() {
+            return;
+        }
+        let target = Instant::now() + delay;
+        let mut next = self.next_drawing();
+        if next.is_none_or(|earlier| target < earlier) {
+            *next = Some(target);
         }
     }
 
@@ -992,6 +1010,13 @@ impl Browser {
                 Light::Computer => None,
             });
         }
+        let is_night = self.light.is_night(self.is_dark());
+        if self.is_night != is_night {
+            self.is_night = is_night;
+            for page in self.tabs.iter().filter_map(|tab| tab.page.as_ref()) {
+                page.set_night(is_night);
+            }
+        }
         let fast_sites = self.memory.fast_sites();
         if self.fast_sites != fast_sites {
             let before = std::mem::replace(&mut self.fast_sites, fast_sites);
@@ -1102,6 +1127,8 @@ impl Browser {
         // The menus and pickers of a page are for the one who opened them.
         let works_in = self.guests.works_in();
         let mut redraw = false;
+        let mut ticks_changed = false;
+        let mut cursor_changed = false;
         let mut has_picture = false;
         let mut has_left = false;
         let mut has_new_visit = false;
@@ -1121,8 +1148,14 @@ impl Browser {
                         continue;
                     }
                 }
-                // These two come all the time and matter only if someone can see them.
-                redraw |= !matches!(event, PageEvent::NewFrame | PageEvent::Requested { .. });
+                // These come often and are handled individually below.
+                redraw |= !matches!(
+                    event,
+                    PageEvent::NewFrame
+                        | PageEvent::CursorChanged
+                        | PageEvent::Changed
+                        | PageEvent::Requested { .. }
+                );
                 let has_moved = matches!(event, PageEvent::Changed | PageEvent::Loaded);
                 match event {
                     PageEvent::NewFrame => {
@@ -1136,7 +1169,15 @@ impl Browser {
                             page.paint();
                         }
                     }
-                    PageEvent::Changed => tab.page_changed(),
+                    PageEvent::Changed => {
+                        tab.page_changed();
+                        if index == front {
+                            redraw = true;
+                        } else {
+                            ticks_changed = true;
+                        }
+                    }
+                    PageEvent::CursorChanged => cursor_changed |= index == front,
                     PageEvent::Icon { address, icon } => {
                         tab.icon = icon.and_then(Icon::new);
                         if let (Some(address), Some(icon)) = (address, &tab.icon) {
@@ -1164,7 +1205,8 @@ impl Browser {
                         let counts = self.memory.counts();
                         let counted = tab.add_request(url, blocked, is_page, counts);
                         // The start page shows the requests of all tabs.
-                        redraw |= counted != Counted::Again && (index == front || !front_has_page);
+                        ticks_changed |=
+                            counted != Counted::Again && (index == front || !front_has_page);
                         if blocked.is_some() {
                             self.memory.write_tally_if_due();
                         }
@@ -1175,7 +1217,10 @@ impl Browser {
                         self.tidy.page_ended(Instant::now());
                         tab.controls.clear();
                     }
-                    PageEvent::Opened(page) => tab.opened.push(page),
+                    PageEvent::Opened(page) => {
+                        page.set_night(self.is_night);
+                        tab.opened.push(page);
+                    }
                     PageEvent::Closed => tab.closes = true,
                     PageEvent::Control(Control::InputMethod(field)) => {
                         if index == front {
@@ -1253,6 +1298,9 @@ impl Browser {
             self.stop_finding();
             self.leave_full_page();
         }
+        if cursor_changed {
+            self.update_cursor();
+        }
         // Each of these moves other tabs.
         while let Some(index) = self.find_tab(|tab| !tab.opened.is_empty()) {
             let page = self.tabs.get_mut(index).map(|tab| tab.opened.remove(0));
@@ -1275,8 +1323,13 @@ impl Browser {
         }
         if redraw {
             self.request_redraw();
-        } else if has_picture {
-            self.has_picture.set(true);
+        } else {
+            if ticks_changed {
+                self.schedule_redraw(TICK_REDRAW_DELAY);
+            }
+            if has_picture {
+                self.has_picture.set(true);
+            }
         }
     }
 
@@ -1335,6 +1388,11 @@ impl Browser {
         #[cfg(windows)]
         self.colour_title_bar();
 
+        // Paint the active page on its offscreen context before activating the window context,
+        // avoiding an extra EGL/OpenGL context switch during steady-state layout frames.
+        if let Some(page) = self.page() {
+            page.paint();
+        }
         self.surface.activate();
         let mut actions = Vec::new();
         let sources = Sources {
@@ -1472,7 +1530,6 @@ impl Browser {
                 // While someone drags an edge of the window, Windows lets nothing else through.
                 self.window.request_redraw();
             }
-            WindowEvent::Occluded(covered) => self.set_visible(!covered),
             WindowEvent::Focused(true) => {
                 self.guests.show_door();
                 self.set_still();

@@ -21,7 +21,7 @@ use crate::hidden;
 use crate::history_page::HistoryPage;
 use crate::keeper::Keeper;
 use crate::look::{self, LARGE, ground, ink};
-use crate::memory::{Flock, Light, Look, Memory, Title};
+use crate::memory::{Flock, Look, Memory, Title};
 use crate::motion;
 use crate::news::{self, Version};
 use crate::parts::{chip, forget_typing, note, secret, side_panel};
@@ -105,12 +105,7 @@ impl StartPage {
     /// `space` is the place of the current space among all of them.
     pub fn set_colours(&mut self, ctx: &Context, look: &Look, space: usize, is_dark: bool) {
         self.scenery.space = space;
-        let is_night = match look.light {
-            Light::Day => false,
-            Light::Night => true,
-            Light::Computer => is_dark,
-        };
-        look::set(ctx, self.scenery.inks(look), is_night);
+        look::set(ctx, self.scenery.inks(look), look.light.is_night(is_dark));
     }
 
     /// Called when the window shows something else.

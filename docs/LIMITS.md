@@ -12,16 +12,17 @@ Don't use Hedgewren for banking or important accounts for now.
 
 - **Internet address:** every website sees it. Use [Tor Browser](https://www.torproject.org) if your safety depends on being anonymous, or a VPN or a proxy if you only want to hide the address from websites. A [hidden window](#a-hidden-window) also hides only your address: websites can still tell that it is the same browser.
 - **Names of websites:** Windows looks them up, usually without encryption, unless you choose a service under Connection in the settings. Even then, your internet provider or the owner of the network sees the addresses of the computers that you connect to, and mostly also the name at the start of an encrypted connection. They don't see what you read there.
-- **Your device looks special:** a website can ask for the time zone, the language, the scaling of the screen, and the size of the page. Together they can point to you. Strict rounds the size of the page. Hedgewren also tells websites that it runs on Servo, and few people use that.
+- **Your device looks special:** a website can ask for the time zone, the language, the scaling of the screen, the size of the page, and whether you chose day or night. Together they can point to you. Strict rounds the size of the page. Hedgewren also tells websites that it runs on Servo, and few people use that.
 - **Fonts:** websites find only the ones that every Windows has, and your own fonts don't show up on pages. A few characters of rare languages can still be missing or look different, which tells a website what kind of Windows you have.
 - **The number of processor cores** that pages see comes from a script that runs before the ones of the page. An empty frame that has just been made or a background worker still tells the truth, and a page that looks closely may find out that there is something.
 - **Forms:** a new cookie without a `SameSite` rule goes along for two minutes when another website sends you to its owner with a form. The web standard allows that, and some sign-ins need it.
 - **Updates:** an installed copy asks GitHub for a newer version and newer block lists at every start and once a day, so GitHub sees your internet address and that you use Hedgewren. You can turn that off, but then security holes stay open until you update by hand, and the lists stay as they are.
+- **New versions aren't signed.** Hedgewren takes them only from its own GitHub page over HTTPS, and only if their size and SHA-256 fit the note next to them. That doesn't help if someone gets into Hedgewren's GitHub, because they could change both, and every copy that updates itself would install their program.
 - **Trackers that no list knows:** Hedgewren blocks what is on [its lists](../crates/blocker/lists/README.md), and they are a day old at best, and as old as your version of Hedgewren if it doesn't ask for new ones. A website can also pass on by itself what you do there.
 
 ## Ads that can still show up
 
-Fresh lists aren't signed with the key on the maker's computer, which only signs new versions, because that can't happen every day. So someone who got into Hedgewren's GitHub could block websites you need, hide or move parts of pages, or stop them from working. They couldn't run a program or a script of their own, write something on a page, or learn what is on it ([LISTS.md](LISTS.md)). New rules that need more than that work only from the next version of Hedgewren on.
+Fresh lists come every day, and nobody signs them. With a changed list, someone could block websites you need, hide or move parts of pages, or stop them from working. They couldn't run a program or a script of their own, write something on a page, or learn what is on it ([LISTS.md](LISTS.md)). New rules that need more than that work only from the next version of Hedgewren on.
 
 Hedgewren has the lists of uBlock Origin, but not everything that uBlock Origin does with them:
 
@@ -101,7 +102,7 @@ A harmful program that you run can read your bookmarks, settings, history and si
 
 - **Screen readers** can read the buttons and menus of Hedgewren, but not the pages. If you need one, you can't use Hedgewren yet.
 - **Video and sound**, 3D graphics (WebGL), video calls, and web apps that work offline.
-- **Encryption by websites themselves** (`crypto.subtle`). Some sign-ins, password managers and messengers need it.
+- **Some inline SVG graphics, AVIF images, and CSS container queries.** Servo 0.9.0 renders inline `<svg>` elements in isolation without page CSS rules, CSS custom properties, or `<use xlink:href>` sprite references, does not yet decode AVIF images, and does not yet implement CSS container queries (`container-type`, `cqw`/`cqh`). On sites that rely on these (such as Speedtest.net icons/gauges, Speedometer 3.1 charts, or GitHub homepage feature cards), vector graphics may render blank or solid black and images sized with `cqw`/`cqh` may appear zoomed-in or cropped.
 - **Printing**, showing PDF files, dragging files into a page, and the sign-in window that some company websites and routers use.
 - **Copying more than text**: the copy buttons of websites copy plain text, without bold words or pictures. You can copy a picture with a right click.
 - **Saving a page** saves its text and what it is made of in one file, but not its pictures.

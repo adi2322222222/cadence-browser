@@ -29,6 +29,20 @@ pub const VERSIONS: &[Version] = &[
         number: "0.0.8",
         changes: &[
             Change {
+                icon: dots::SCREEN,
+                what: "More websites work",
+                how: "Pages that load while you scroll no longer stay empty, bold letters look \
+                      bold, and websites can encrypt, which some sign-ins need.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::MOON,
+                what: "Websites know when it is night",
+                how: "If your window is dark, websites that have dark colours use them too. They \
+                      change at the same moment.",
+                offers_look: true,
+            },
+            Change {
                 icon: dots::SHIELD,
                 what: "The shield is called Thornwall",
                 how: "It has the same lists as uBlock Origin now. Click the shield next to the \
