@@ -21,6 +21,7 @@ git sparse-checkout set common cookies docs images resources tools webstorage we
 git fetch --quiet --depth 1 --filter=blob:none origin "$commit"
 git checkout --quiet --force --detach "$commit"
 cp "$here/report.js" resources/testharnessreport.js
+cp "$here/driver.js" resources/testdriver-vendor.js
 
 (cd "$here/../.." && cargo build --release --locked --workspace --example web_platform_tests)
 runner=$here/../../target/release/examples/web_platform_tests
