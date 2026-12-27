@@ -43,6 +43,13 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: true,
             },
             Change {
+                icon: dots::BRUSH,
+                what: "Icons you can see",
+                how: "The icons of websites have the right colour and shape now, also at night. The \
+                      dim buttons of Hedgewren are easier to see too.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::SHIELD,
                 what: "A much stronger shield",
                 how: "It has the same lists as uBlock Origin now, and the empty places of ads close. \

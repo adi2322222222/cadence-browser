@@ -91,9 +91,10 @@ use webrender_api::units::{DevicePixel, LayoutRect, LayoutVector2D};
 use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap, AccessibilityTree};
 use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
 use crate::display_list::{
-    DisplayListBuilder, HitTest, PaintTimingHandler, StackingContextTree, TopLayerContents,
+    Masks, DisplayListBuilder, HitTest, PaintTimingHandler, StackingContextTree, TopLayerContents,
 };
 use crate::dom::NodeExt;
+use crate::drawing::Late;
 use crate::query::{
     BoxAreaInclusion, find_character_offset_in_fragment_descendants, get_the_text_steps,
     process_box_area_request, process_box_areas_request, process_client_rect_request,
@@ -212,6 +213,12 @@ pub struct LayoutThread {
     // for `background-image` or `content` properties) to either the final resolved
     // image data, or an error if the image cache failed to load/decode the image.
     resolved_images_cache: Arc<RwLock<HashMap<ServoUrl, CachedImageOrError>>>,
+
+    /// Hedgewren patch 18: what elements with a `mask-image` are cut to.
+    masks: Arc<Mutex<Masks>>,
+
+    /// Hedgewren patch 18: what drawings want to show and can't yet.
+    late: Arc<Mutex<Late>>,
 
     /// The executors for paint worklets.
     registered_painters: RegisteredPaintersImpl,
@@ -866,6 +873,9 @@ impl Layout for LayoutThread {
 
 impl LayoutThread {
     fn new(config: LayoutConfig) -> LayoutThread {
+        // Hedgewren patch 18: Servo has no switch for this one.
+        stylo_static_prefs::set_pref!("layout.css.masking.enabled", true);
+
         // Let webrender know about this pipeline by sending an empty display list.
         config
             .paint_api
@@ -930,6 +940,11 @@ impl LayoutThread {
             box_tree: Default::default(),
             fragment_tree: Default::default(),
             stacking_context_tree: Default::default(),
+            masks: Arc::new(Mutex::new(Masks::new(
+                config.paint_api.clone(),
+                config.webview_id,
+            ))),
+            late: Default::default(),
             paint_api: config.paint_api,
             stylist: Stylist::new(device, QuirksMode::NoQuirks),
             resolved_images_cache: Default::default(),
@@ -1150,6 +1165,8 @@ impl LayoutThread {
             pending_svg_elements_for_serialization: Mutex::default(),
             animating_images: reflow_request.animating_images.clone(),
             animation_timeline_value: reflow_request.animation_timeline_value,
+            masks: self.masks.clone(),
+            late: self.late.clone(),
         });
         let mut reflow_statistics = Default::default();
 
@@ -1390,7 +1407,7 @@ impl LayoutThread {
             .expect("Should not get here if there is not restyle.");
 
         let recalc_style_traversal;
-        let dirty_root;
+        let mut dirty_root;
         {
             let _span = profile_traits::trace_span!("Styling").entered();
 
@@ -1415,6 +1432,15 @@ impl LayoutThread {
             }
 
             dirty_root = driver::traverse_dom(&recalc_style_traversal, token, rayon_pool).as_node();
+        }
+
+        // Hedgewren patch 18: some icons can be drawn only now.
+        if self
+            .late
+            .lock()
+            .mark(root_element.as_node(), dirty_root.layout_node())
+        {
+            dirty_root = dangerous_root_element.as_node();
         }
 
         let root_node = root_element.as_node();
@@ -1705,6 +1731,7 @@ impl LayoutThread {
             &stacking_context_tree.paint_info,
             built_display_list,
         );
+        self.masks.lock().forget_unused();
 
         let (keys, instance_keys) = self
             .font_context

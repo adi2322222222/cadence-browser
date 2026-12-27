@@ -16,6 +16,7 @@ use style::traversal::{DomTraversal, recalc_style_at};
 use crate::BoxTree;
 use crate::context::LayoutContext;
 use crate::dom::{DOMLayoutData, NodeExt};
+use crate::drawing::{Change, is_drawing};
 use crate::layout_root::LayoutRoot;
 
 pub struct RecalcStyle<'a> {
@@ -224,6 +225,21 @@ pub(crate) fn compute_damage_and_rebuild_box_tree_below_dirty_root<'dom>(
         damage_for_children,
         layout_roots,
     );
+
+    // Hedgewren patch 18: nothing in an inline `<svg>` has a box, but its style is part of the
+    // drawing.
+    if is_drawing(&node) {
+        damage_set.from_children = LayoutDamage::empty();
+        let is_new = (damage_set.on_element | damage_set.from_parent)
+            .contains(LayoutDamage::DescendantHasBoxDamage);
+        if !is_new && (has_dirty_descendants || !damage_set.on_element.is_empty()) {
+            damage_set.on_element |= match node.update_drawing(layout_context) {
+                Change::Nothing => LayoutDamage::empty(),
+                Change::Repaint => LayoutDamage::Repaint,
+                Change::Rebuild => LayoutDamage::DescendantHasBoxDamage,
+            };
+        }
+    }
 
     // Apply the calculated damage to this element (perhaps triggering box tree layout),
     // and propagate resulting damage to ancestors.

@@ -14,6 +14,7 @@ mod context;
 mod display_list;
 mod dom;
 mod dom_traversal;
+mod drawing;
 mod flexbox;
 pub mod flow;
 mod formatting_contexts;

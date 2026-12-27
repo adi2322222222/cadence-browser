@@ -30,11 +30,11 @@ pub(super) struct BackgroundLayer {
 }
 
 #[derive(Debug)]
-struct Layout1DResult {
-    repeat: bool,
-    bounds_origin: f32,
-    bounds_size: f32,
-    tile_spacing: f32,
+pub(super) struct Layout1DResult {
+    pub repeat: bool,
+    pub bounds_origin: f32,
+    pub bounds_size: f32,
+    pub tile_spacing: f32,
 }
 
 pub(crate) fn get_cyclic<T>(values: &[T], layer_index: usize) -> &T {
@@ -179,6 +179,57 @@ pub(super) fn layout_layer(
     let common =
         painter.common_properties(fragment_builder, builder, state, layer_index, painting_area);
 
+    let b = painter.style.get_background();
+    let mut tile_size = tile_size(
+        get_cyclic(&b.background_size.0, layer_index),
+        positioning_area,
+        natural_sizes,
+    );
+
+    if tile_size.width == 0.0 || tile_size.height == 0.0 {
+        return None;
+    }
+
+    let RepeatXY(repeat_x, repeat_y) = *get_cyclic(&b.background_repeat.0, layer_index);
+    let result_x = layout_1d(
+        &mut tile_size.width,
+        repeat_x,
+        get_cyclic(&b.background_position_x.0, layer_index),
+        painting_area.min.x - positioning_area.min.x,
+        painting_area.size().width,
+        positioning_area.size().width,
+    );
+    let result_y = layout_1d(
+        &mut tile_size.height,
+        repeat_y,
+        get_cyclic(&b.background_position_y.0, layer_index),
+        painting_area.min.y - positioning_area.min.y,
+        painting_area.size().height,
+        positioning_area.size().height,
+    );
+    let bounds = units::LayoutRect::from_origin_and_size(
+        positioning_area.min + Vector2D::new(result_x.bounds_origin, result_y.bounds_origin),
+        Size2D::new(result_x.bounds_size, result_y.bounds_size),
+    );
+    let tile_spacing = units::LayoutSize::new(result_x.tile_spacing, result_y.tile_spacing);
+
+    let blend_mode = *get_cyclic(&b.background_blend_mode.0, layer_index);
+    Some(BackgroundLayer {
+        common,
+        bounds,
+        tile_size,
+        tile_spacing,
+        repeat: result_x.repeat || result_y.repeat,
+        blend_mode,
+    })
+}
+
+/// Hedgewren patch 18: this was a part of [`layout_layer`]. Masks need it too.
+pub(super) fn tile_size(
+    background_size: &Size,
+    positioning_area: units::LayoutRect,
+    natural_sizes: NaturalSizes,
+) -> units::LayoutSize {
     // https://drafts.csswg.org/css-backgrounds/#background-size
     enum ContainOrCover {
         Contain,
@@ -204,8 +255,7 @@ pub(super) fn layout_layer(
         tile_size
     };
 
-    let b = painter.style.get_background();
-    let mut tile_size = match get_cyclic(&b.background_size.0, layer_index) {
+    match background_size {
         Size::Contain => size_contain_or_cover(ContainOrCover::Contain),
         Size::Cover => size_contain_or_cover(ContainOrCover::Cover),
         Size::ExplicitSize { width, height } => {
@@ -251,49 +301,12 @@ pub(super) fn layout_layer(
                 (None, None) => size_contain_or_cover(ContainOrCover::Contain),
             }
         },
-    };
-
-    if tile_size.width == 0.0 || tile_size.height == 0.0 {
-        return None;
     }
-
-    let RepeatXY(repeat_x, repeat_y) = *get_cyclic(&b.background_repeat.0, layer_index);
-    let result_x = layout_1d(
-        &mut tile_size.width,
-        repeat_x,
-        get_cyclic(&b.background_position_x.0, layer_index),
-        painting_area.min.x - positioning_area.min.x,
-        painting_area.size().width,
-        positioning_area.size().width,
-    );
-    let result_y = layout_1d(
-        &mut tile_size.height,
-        repeat_y,
-        get_cyclic(&b.background_position_y.0, layer_index),
-        painting_area.min.y - positioning_area.min.y,
-        painting_area.size().height,
-        positioning_area.size().height,
-    );
-    let bounds = units::LayoutRect::from_origin_and_size(
-        positioning_area.min + Vector2D::new(result_x.bounds_origin, result_y.bounds_origin),
-        Size2D::new(result_x.bounds_size, result_y.bounds_size),
-    );
-    let tile_spacing = units::LayoutSize::new(result_x.tile_spacing, result_y.tile_spacing);
-
-    let blend_mode = *get_cyclic(&b.background_blend_mode.0, layer_index);
-    Some(BackgroundLayer {
-        common,
-        bounds,
-        tile_size,
-        tile_spacing,
-        repeat: result_x.repeat || result_y.repeat,
-        blend_mode,
-    })
 }
 
 /// Abstract over the horizontal or vertical dimension
 /// Coordinates (0, 0) for the purpose of this function are the positioning area’s origin.
-fn layout_1d(
+pub(super) fn layout_1d(
     tile_size: &mut f32,
     mut repeat: Repeat,
     position: &LengthPercentage,

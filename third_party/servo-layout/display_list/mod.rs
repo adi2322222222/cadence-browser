@@ -47,8 +47,8 @@ use webrender_api::units::{
 };
 use webrender_api::{
     self as wr, BorderDetails, BorderRadius, BorderSide, BoxShadowClipMode, BuiltDisplayList,
-    ClipChainId, ClipMode, ColorF, CommonItemProperties, ComplexClipRegion, GlyphInstance,
-    MixBlendMode, NinePatchBorder, NinePatchBorderSource, NormalBorder, PrimitiveFlags,
+    ClipChainId, ClipMode, ColorF, CommonItemProperties, ComplexClipRegion, FillRule,
+    GlyphInstance, ImageMask, MixBlendMode, NinePatchBorder, NinePatchBorderSource, NormalBorder, PrimitiveFlags,
     PropertyBinding, PropertyBindingKey, RasterSpace, SpatialId, StackingContextFlags,
     TransformStyle, units,
 };
@@ -75,12 +75,14 @@ mod clip;
 mod conversions;
 mod gradient;
 mod hit_test;
+mod mask;
 mod paint_timing_handler;
 mod paint_traversal;
 mod painted_region;
 mod stacking_context;
 
 pub(crate) use hit_test::{ClosestFragmentSearch, HitTest};
+pub(crate) use mask::{Masks, has_mask};
 pub(crate) use paint_timing_handler::{
     ContainerTimingRootChain, ContainerTimingRoots, PaintTimingHandler,
 };
@@ -386,7 +388,24 @@ impl DisplayListBuilder<'_> {
         );
 
         let spatial_id = self.spatial_id(clip.parent_scroll_node_id);
-        let new_clip_id = if clip.radii.is_zero() {
+        let new_clip_id = if let Some(mask) = &clip.mask {
+            // Hedgewren patch 18
+            match mask.image(self) {
+                Some(image) => {
+                    let rect = clip.rect;
+                    self.wr().define_clip_image_mask(
+                        spatial_id,
+                        ImageMask { image, rect },
+                        &[],
+                        FillRule::Nonzero,
+                    )
+                },
+                None => {
+                    let nothing = LayoutRect::from_origin_and_size(clip.rect.min, Size2D::zero());
+                    self.wr().define_clip_rect(spatial_id, nothing)
+                },
+            }
+        } else if clip.radii.is_zero() {
             self.wr().define_clip_rect(spatial_id, clip.rect)
         } else {
             self.wr().define_clip_rounded_rect(
@@ -434,6 +453,7 @@ impl DisplayListBuilder<'_> {
             rect,
             parent_scroll_node_id: state.spatial_id,
             parent_clip_id: state.clip_id,
+            mask: None,
         }))
     }
 
@@ -521,7 +541,8 @@ impl DisplayListBuilder<'_> {
                     effects.backdrop_filter.0.is_empty() &&
                     effects.opacity == 1.0 &&
                     effects.mix_blend_mode == ComputedMixBlendMode::Normal &&
-                    style.get_svg().clip_path == ComputedClipPath::None
+                    style.get_svg().clip_path == ComputedClipPath::None &&
+                    stacking_context.mask_clip_id.is_none() // Hedgewren patch 18
                 {
                     return false;
                 }
@@ -557,7 +578,8 @@ impl DisplayListBuilder<'_> {
         // should be used for primitives, but `None` is used for stacking contexts and
         // clip chains. We convert to the `Option<ClipChainId>` representation here. Just
         // passing Some(ClipChainId::INVALID) causes a panic.
-        let clip_chain_id = match stacking_context.clip_id {
+        let clip_id = stacking_context.mask_clip_id;
+        let clip_chain_id = match clip_id.unwrap_or(stacking_context.clip_id) {
             ClipId::INVALID => None,
             clip_id => Some(self.clip_chain_id(clip_id)),
         };
@@ -955,7 +977,12 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             .to_webrender();
         let common = self.common_properties(state, clip, &style);
 
-        if let Some(image_key) = fragment.image_key {
+        // Hedgewren patch 18: a drawing can have got other colours since the last layout.
+        let image_key = match &fragment.drawing {
+            Some(drawing) => drawing.image(),
+            None => fragment.image_key,
+        };
+        if let Some(image_key) = image_key {
             self.wr().push_image(
                 &common,
                 rect,

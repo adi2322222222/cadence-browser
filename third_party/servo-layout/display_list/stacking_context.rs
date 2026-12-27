@@ -498,6 +498,9 @@ pub struct StackingContext {
     /// The clip id of this [`StackingContext`] if it has one.
     pub(crate) clip_id: ClipId,
 
+    /// Hedgewren patch 18: the same as `clip_id` with the shape of the `mask-image`, if there is one.
+    pub(crate) mask_clip_id: Option<ClipId>,
+
     /// The z-index of this [`StackingContext`]. Note that `auto` is represented as 0.
     pub(crate) z_index: i32,
 
@@ -529,6 +532,7 @@ impl StackingContext {
             containing_block_origin: Default::default(),
             scroll_tree_node_id,
             clip_id: ClipId::INVALID,
+            mask_clip_id: None,
             z_index: 0,
             text_decorations: Default::default(),
             container_timing_roots: None,
@@ -558,6 +562,7 @@ impl StackingContext {
             children: Default::default(),
             scroll_tree_node_id: spatial_id,
             clip_id,
+            mask_clip_id: None,
             z_index,
             text_decorations: parent_info.text_decorations.clone(),
             container_timing_roots: parent_info.container_timing_roots.clone(),
@@ -883,6 +888,15 @@ impl BoxFragment {
             containing_block
         };
 
+        // Hedgewren patch 18: this isn't handed on to what is inside. WebRender only cuts whole
+        // stacking contexts to a picture, and crashes when anything else asks for it.
+        let mask_clip_id = stacking_context_tree.clip_store.add_for_mask(
+            containing_block.scroll_node_id,
+            containing_block.clip_id,
+            with_style,
+            containing_block.rect.origin,
+        );
+
         let box_fragment = self.clone();
         let mut child_stacking_context = parent_stacking_context.create_descendant(
             stacking_context_type,
@@ -893,6 +907,7 @@ impl BoxFragment {
             reference_frame_info,
             parent_info,
         );
+        child_stacking_context.mask_clip_id = mask_clip_id;
         with_style.build_stacking_context_tree_for_children(
             stacking_context_tree,
             containing_block,

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::LazyCell;
+use std::sync::Arc;
 
 use app_units::Au;
 use malloc_size_of_derive::MallocSizeOf;
@@ -15,6 +16,7 @@ use style::values::generics::position::GenericPositionOrAuto;
 use webrender_api::BorderRadius;
 use webrender_api::units::{LayoutPoint, LayoutRect, LayoutSideOffsets, LayoutSize};
 
+use super::mask::Mask;
 use super::{BuilderForBoxFragment, compute_margin_box_radius};
 use crate::fragment_tree::BoxFragmentWithStyle;
 use crate::geom::PhysicalPoint;
@@ -45,6 +47,9 @@ pub(crate) struct Clip {
     pub rect: LayoutRect,
     pub parent_scroll_node_id: ScrollTreeNodeId,
     pub parent_clip_id: ClipId,
+    /// Hedgewren patch 18: takes the place of `radii`.
+    #[ignore_malloc_size_of = "Shares its style with the fragment"]
+    pub mask: Option<Arc<Mask>>,
 }
 
 /// A simple vector of [`Clip`] that is built during `StackingContextTree` construction.
@@ -72,8 +77,28 @@ impl StackingContextTreeClipStore {
             rect,
             parent_scroll_node_id,
             parent_clip_id,
+            mask: None,
         });
         id
+    }
+
+    /// Hedgewren patch 18: cuts a fragment to the shape of its `mask-image`.
+    pub(super) fn add_for_mask(
+        &mut self,
+        parent_scroll_node_id: ScrollTreeNodeId,
+        parent_clip_id: ClipId,
+        box_fragment: &BoxFragmentWithStyle<'_>,
+        containing_block_origin: PhysicalPoint<Au>,
+    ) -> Option<ClipId> {
+        let mask = Mask::new(box_fragment, containing_block_origin)?;
+        let id = self.add(
+            BorderRadius::zero(),
+            mask.rect(),
+            parent_scroll_node_id,
+            parent_clip_id,
+        );
+        self.0[id.0].mask = Some(Arc::new(mask));
+        Some(id)
     }
 
     pub(super) fn add_for_clip_path(

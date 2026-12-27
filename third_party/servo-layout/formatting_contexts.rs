@@ -19,6 +19,7 @@ use crate::containing_block::{
 use crate::context::LayoutContext;
 use crate::dom::{LayoutBox, NodeExt, WeakLayoutBox};
 use crate::dom_traversal::{Contents, NodeAndStyleInfo, NonReplacedContents};
+use crate::drawing::Drawing;
 use crate::flexbox::FlexContainer;
 use crate::flow::inline::InlineFormattingContext;
 use crate::flow::{BlockFormattingContext, ContentAlignment};
@@ -693,6 +694,16 @@ impl IndependentFormattingContext {
                 replaced_contents.set_selection(selected)
             },
             _ => false,
+        }
+    }
+
+    /// Hedgewren patch 18: what this draws, if it is an inline `<svg>`.
+    pub(crate) fn drawing(&self) -> Option<std::sync::Arc<Drawing>> {
+        match &self.contents {
+            IndependentFormattingContextContents::Replaced(replaced_contents, ..) => {
+                replaced_contents.drawing()
+            },
+            _ => None,
         }
     }
 

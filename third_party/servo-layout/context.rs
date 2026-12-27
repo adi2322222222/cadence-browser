@@ -9,7 +9,7 @@ use embedder_traits::UntrustedNodeAddress;
 use euclid::Size2D;
 use fonts::FontContext;
 use layout_api::{
-    AnimatingImages, IFrameSizes, LayoutImageDestination, LayoutNode, PendingImage,
+    AnimatingImages, IFrameSizes, LayoutImageDestination, PendingImage,
     PendingImageState, PendingRasterizationImage,
 };
 use net_traits::image_cache::{
@@ -19,7 +19,6 @@ use net_traits::image_cache::{
 use net_traits::request::InternalRequest;
 use parking_lot::{Mutex, RwLock};
 use pixels::RasterImage;
-use script::layout_dom::ServoLayoutNode;
 use servo_base::id::PainterId;
 use servo_url::{ImmutableOrigin, ServoUrl};
 use style::context::SharedStyleContext;
@@ -30,6 +29,9 @@ use style_traits::DevicePixel;
 use uuid::Uuid;
 use webrender_api::ImageKey;
 use webrender_api::units::{DeviceIntSize, DeviceSize};
+
+use crate::display_list::Masks;
+use crate::drawing::Late;
 
 pub(crate) type CachedImageOrError = Result<CachedImage, ResolveImageError>;
 
@@ -140,6 +142,12 @@ pub(crate) struct ImageResolver {
 
     /// The current animation timeline value used to properly initialize animating images.
     pub animation_timeline_value: f64,
+
+    /// Hedgewren patch 18: what elements with a `mask-image` are cut to.
+    pub masks: Arc<Mutex<Masks>>,
+
+    /// Hedgewren patch 18: what drawings want to show and can't yet.
+    pub late: Arc<Mutex<Late>>,
 }
 
 impl Drop for ImageResolver {
@@ -253,6 +261,24 @@ impl ImageResolver {
         }
     }
 
+    /// Hedgewren patch 18: like the function above, but without the list of images that the layout
+    /// keeps, because every new colour of a drawing is an image of its own.
+    pub(crate) fn get_or_request_drawing(
+        &self,
+        node: OpaqueNode,
+        url: ServoUrl,
+        destination: LayoutImageDestination,
+        is_internal_request: InternalRequest,
+    ) -> Option<CachedImage> {
+        match self.get_or_request_image_or_meta(node, url, destination, is_internal_request) {
+            LayoutImageCacheResult::DataAvailable(ImageOrMetadataAvailable::ImageAvailable {
+                image,
+                ..
+            }) => Some(image),
+            _ => None,
+        }
+    }
+
     pub(crate) fn rasterize_vector_image(
         &self,
         image_id: PendingImageId,
@@ -293,12 +319,6 @@ impl ImageResolver {
                     .and_then(|rasterized_image| rasterized_image.id)
             }),
         }
-    }
-
-    pub(crate) fn queue_svg_element_for_serialization(&self, element: ServoLayoutNode<'_>) {
-        self.pending_svg_elements_for_serialization
-            .lock()
-            .push(element.opaque().into())
     }
 
     pub(crate) fn resolve_image<'a>(

@@ -37,6 +37,7 @@ use webrender_api as wr;
 use webrender_api::units::LayoutTransform;
 
 use crate::containing_block::{ContainingBlock, IndefiniteContainingBlock};
+use crate::display_list::has_mask;
 use crate::dom_traversal::{Contents, NodeAndStyleInfo};
 use crate::fragment_tree::FragmentFlags;
 use crate::geom::{
@@ -730,6 +731,7 @@ impl ComputedValuesExt for ComputedValues {
             !effects.filter.0.is_empty() ||
             !effects.clip.is_auto() ||
             self.get_svg().clip_path != ClipPath::None ||
+            has_mask(self) || // Hedgewren patch 18
             self.get_box().isolation == ComputedIsolation::Isolate ||
             effects.mix_blend_mode != ComputedMixBlendMode::Normal
         {
@@ -882,6 +884,12 @@ impl ComputedValuesExt for ComputedValues {
         // > A computed value of other than `none` results in the creation of a stacking context.
         // Note `will-change: clip-path` is handled above by `STACKING_CONTEXT_UNCONDITIONAL`.
         if self.get_svg().clip_path != ClipPath::None {
+            return true;
+        }
+
+        // Hedgewren patch 18: from <https://www.w3.org/TR/css-masking-1/#the-mask-image>
+        // > A computed value of other than none results in the creation of a stacking context.
+        if has_mask(self) {
             return true;
         }
 

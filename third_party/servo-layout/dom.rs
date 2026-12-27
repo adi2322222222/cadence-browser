@@ -26,6 +26,7 @@ use crate::BoxTree;
 use crate::cell::{ArcRefCell, WeakRefCell};
 use crate::context::LayoutContext;
 use crate::dom_traversal::{Contents, NodeAndStyleInfo};
+use crate::drawing::Change;
 use crate::flexbox::FlexLevelBox;
 use crate::flow::inline::text_run::TextRun;
 use crate::flow::inline::{
@@ -565,6 +566,9 @@ pub(crate) trait NodeExt<'dom> {
 
     fn repair_style(&self, context: &SharedStyleContext);
 
+    /// Hedgewren patch 18: draws an inline `<svg>` again if its colours have changed.
+    fn update_drawing(&self, context: &LayoutContext) -> Change;
+
     /// Whether or not this node isolates downward flowing box tree rebuild damage and
     /// fragment tree layout cache damage. Roughly, this corresponds to independent
     /// formatting context boundaries.
@@ -594,6 +598,16 @@ pub(crate) trait NodeExt<'dom> {
 }
 
 impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
+    fn update_drawing(&self, context: &LayoutContext) -> Change {
+        let Some(inner) = self.inner_layout_data() else {
+            return Change::Nothing;
+        };
+        let drawing = inner.self_box.borrow().as_ref().and_then(|inner_box| {
+            inner_box.with_independent_formatting_context(|context| context.drawing())
+        });
+        drawing.map_or(Change::Nothing, |drawing| drawing.update(*self, context))
+    }
+
     fn is_html_br_element(&self) -> bool {
         self.as_html_element()
             .is_some_and(|element| element.local_name() == &local_name!("br"))

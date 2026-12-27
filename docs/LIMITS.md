@@ -83,9 +83,10 @@ A harmful program that you run can read your bookmarks, settings, history and si
 
 ## What doesn't work yet
 
+- **Icons and drawings** that are part of a page look right, also at night, with a few gaps. Style sheets don't reach the parts that an icon takes from another drawing with `<use>`, only their own attributes count there. The parts of a drawing don't move or turn if only a style sheet or an `<animate>` says so. Letters that show a picture through them (`background-clip: text`) stand on a block of colour. A shape that comes from a `<mask>` in the page isn't cut out, so you see everything. An icon file that doesn't say how big it is can be too small or too big. Borders cut to a picture (`mask-border`) don't work.
+- **AVIF pictures and CSS container queries** (`container-type`, `cqw`, `cqh`). Pictures in the AVIF format stay empty, and pictures that get their size from `cqw` or `cqh`, such as the ones on the first page of GitHub, can look too big or cut off.
 - **Screen readers** can read the buttons and menus of Hedgewren, but not the pages. If you need one, you can't use Hedgewren yet.
 - **Video and sound**, 3D graphics (WebGL), video calls, and web apps that work offline.
-- **Some inline SVG graphics, AVIF images, and CSS container queries.** Servo 0.9.0 renders inline `<svg>` elements in isolation without page CSS rules, CSS custom properties, or `<use xlink:href>` sprite references, does not yet decode AVIF images, and does not yet implement CSS container queries (`container-type`, `cqw`/`cqh`). On sites that rely on these (such as Speedtest.net icons/gauges, Speedometer 3.1 charts, or GitHub homepage feature cards), vector graphics may render blank or solid black and images sized with `cqw`/`cqh` may appear zoomed-in or cropped.
 - **Printing**, showing PDF files, dragging files into a page, and the sign-in window that some company websites and routers use.
 - **Copying more than text**: the copy buttons of websites copy plain text, without bold words or pictures. You can copy a picture with a right click.
 - **Saving a page** saves its text and what it is made of in one file, but not its pictures.

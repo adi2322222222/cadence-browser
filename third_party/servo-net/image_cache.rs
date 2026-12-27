@@ -8,8 +8,10 @@ use std::collections::hash_map::Entry::{Occupied, Vacant};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use std::{mem, thread_local};
 
+use base64::Engine as _;
 use embedder_traits::resources::ResourceBytes;
 use imsz::imsz_from_reader;
 use log::{debug, error, warn};
@@ -46,22 +48,41 @@ const MAX_SVG_DEPTH: u32 = 500;
 /// Hedgewren patch 4: the size in which Servo asks for the icon of a page, in `favicon.rs`.
 const ICON_SIZE: DeviceIntSize = DeviceIntSize::new(250, 250);
 
-/// Hedgewren patch 4: draws an image of that size at once.
-fn draw_icon(image: &VectorImageData) -> Option<RasterImage> {
+/// Hedgewren patch 18: `drawing.rs` in the layout starts the source of an inline `<svg>` with this.
+const DRAWING: &str = "data:image/svg+xml;hedgewren;base64,";
+
+/// Hedgewren patch 18: up to how many pixels an inline `<svg>` is drawn at once. One that is on the
+/// screen already and changes can be bigger. Otherwise it would be gone for a moment, and for good
+/// if a script changes it for every frame.
+const MOST_AT_ONCE: i64 = 512 * 512;
+const MOST_AT_ONCE_AGAIN: i64 = 2048 * 2048;
+
+/// Hedgewren patch 18: drawings that no element shows any more stay for so long at least, because
+/// they can still be on the screen, and until they need this many bytes. So an icon that changes
+/// its colour back and forth under the mouse is drawn twice only.
+const UNUSED_AT_LEAST: Duration = Duration::from_secs(1);
+const MOST_UNUSED_BYTES: usize = 4 * 1024 * 1024;
+
+/// Hedgewren patch 18: the same for a big drawing that changes all the time.
+const TOO_MANY_BYTES: usize = 64 * 1024 * 1024;
+const UNUSED_AT_LEAST_THEN: Duration = Duration::from_millis(100);
+
+/// Hedgewren patch 4 and 18: draws an image of that size at once.
+fn draw_now(image: &VectorImageData, size: DeviceIntSize) -> Option<RasterImage> {
     let natural_size = image.svg_tree.size();
-    let (width, height) = (ICON_SIZE.width as u32, ICON_SIZE.height as u32);
+    let (width, height) = (size.width.try_into().ok()?, size.height.try_into().ok()?);
     let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
     let transform = tiny_skia::Transform::from_scale(
         width as f32 / natural_size.width(),
         height as f32 / natural_size.height(),
     );
-    // As below, a broken file can make this panic.
+    // As below, a broken file can make this panic. What is there by then stays, so that nobody tries
+    // it again and again.
     SUPPRESS_ABORT_IN_PANIC_HOOK.set(true);
-    let drawn = std::panic::catch_unwind(AssertUnwindSafe(|| {
+    let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
         resvg::render(&image.svg_tree, transform, &mut pixmap.as_mut());
     }));
     SUPPRESS_ABORT_IN_PANIC_HOOK.set(false);
-    drawn.ok()?;
     let bytes = pixmap.take();
     Some(RasterImage {
         metadata: ImageMetadata { width, height },
@@ -507,6 +528,18 @@ impl KeyCache {
     }
 }
 
+/// Hedgewren patch 18: who shows the drawing of an inline `<svg>`. Elements with the same source share
+/// one drawing. Servo threw it away together with the first of them, and then the others were empty.
+#[derive(Default, MallocSizeOf)]
+struct Drawing {
+    /// Where it is in the `completed_loads`.
+    load: Option<ImageKey>,
+    users: FxHashSet<Uuid>,
+    #[ignore_malloc_size_of = "Has no memory of its own"]
+    unused_since: Option<Instant>,
+    unused_bytes: usize,
+}
+
 #[derive(Debug, Default, MallocSizeOf)]
 /// A structure that stores if a current SVG element with a PendingImageId and a DeviceIntSize is already being rasterized.
 struct SvgRasterizationTaskStore(FxHashSet<(PendingImageId, DeviceIntSize)>);
@@ -526,9 +559,6 @@ impl SvgRasterizationTaskStore {
         self.0.remove(&(pending_image_id, size));
     }
 
-    fn remove_all_for_id(&mut self, pending_image_id: PendingImageId) {
-        self.0.retain(|(id, _size)| *id != pending_image_id);
-    }
 }
 
 /// ## Image cache implementation.
@@ -569,9 +599,175 @@ struct ImageCacheStore {
     /// Main struct to handle the cache of `WebRenderImageKey` and
     /// images that do not have a key yet.
     key_cache: KeyCache,
+
+    /// Hedgewren patch 18: the drawings of inline `<svg>` elements.
+    drawings: FxHashMap<PendingImageId, Drawing>,
+
+    /// Hedgewren patch 18: the ones that no element shows, the oldest first. The time tells whether
+    /// an entry still counts.
+    #[ignore_malloc_size_of = "Only a few numbers"]
+    unused_drawings: VecDeque<(PendingImageId, Instant)>,
+    unused_drawing_bytes: usize,
 }
 
 impl ImageCacheStore {
+    /// Hedgewren patch 18: reads the drawing of an inline `<svg>` at once. Its source is in the
+    /// address, so there is nothing to wait for.
+    fn load_drawing(
+        &mut self,
+        load: ImageKey,
+        source: &str,
+        usvg_options: Arc<usvg::Options>,
+    ) -> Option<Image> {
+        let (url, origin, cors_setting) = load.clone();
+        let CacheResult::Miss(Some((id, pending_load))) =
+            self.pending_loads
+                .get_cached(url.clone(), &origin, cors_setting)
+        else {
+            return None;
+        };
+        pending_load.final_url = Some(url);
+        let bytes = base64::engine::general_purpose::STANDARD.decode(source);
+        // Servo reads files on a thread that may panic. This one is the thread of the layout.
+        SUPPRESS_ABORT_IN_PANIC_HOOK.set(true);
+        let tree = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            parse_svg_document_in_memory(&bytes.ok()?, usvg_options).ok()
+        }));
+        SUPPRESS_ABORT_IN_PANIC_HOOK.set(false);
+        let tree = tree.ok().flatten();
+        let result = tree.map_or(LoadResult::FailedToLoadOrDecode, |tree| {
+            LoadResult::LoadedVectorImage(VectorImageData {
+                svg_tree: Arc::new(tree),
+                cors_status: CorsStatus::Safe,
+            })
+        });
+        self.complete_load(id, result);
+        self.drawings.entry(id).or_default().load = Some(load.clone());
+        self.stop_using_drawing(id, None);
+        let (url, origin, cors_setting) = load;
+        match self.get_completed_image_if_available(url, origin, cors_setting) {
+            Some(Ok((image, _))) => Some(image),
+            _ => None,
+        }
+    }
+
+    fn use_drawing(&mut self, id: PendingImageId, user: Uuid) {
+        let drawing = self.drawings.entry(id).or_default();
+        drawing.users.insert(user);
+        if drawing.unused_since.take().is_some() {
+            self.unused_drawing_bytes -= mem::take(&mut drawing.unused_bytes);
+        }
+    }
+
+    /// Without a user, this only makes sure that a drawing which nobody shows yet stays for a while.
+    fn stop_using_drawing(&mut self, id: PendingImageId, user: Option<Uuid>) {
+        let Some(drawing) = self.drawings.get_mut(&id) else {
+            return;
+        };
+        if let Some(user) = user {
+            drawing.users.remove(&user);
+        }
+        if !drawing.users.is_empty() {
+            return;
+        }
+        let bytes: usize = self
+            .rasterized_vector_images
+            .iter()
+            .filter(|((other, _), _)| *other == id)
+            .filter_map(|(_, task)| task.result.as_ref().map(|image| image.bytes.len()))
+            .sum();
+        let source = drawing.load.as_ref().map_or(0, |load| load.0.as_str().len());
+        // What `usvg` makes out of a source takes about four times as much memory.
+        let bytes = bytes + 4 * source;
+        let now = Instant::now();
+        self.unused_drawing_bytes -= mem::replace(&mut drawing.unused_bytes, bytes);
+        self.unused_drawing_bytes += bytes;
+        drawing.unused_since = Some(now);
+        self.unused_drawings.push_back((id, now));
+        self.forget_unused_drawings();
+    }
+
+    fn forget_unused_drawings(&mut self) {
+        while let Some(&(id, since)) = self.unused_drawings.front() {
+            let is_unused = self
+                .drawings
+                .get(&id)
+                .is_some_and(|drawing| drawing.unused_since == Some(since));
+            let least = if self.unused_drawing_bytes > TOO_MANY_BYTES {
+                UNUSED_AT_LEAST_THEN
+            } else {
+                UNUSED_AT_LEAST
+            };
+            if is_unused &&
+                (since.elapsed() < least || self.unused_drawing_bytes <= MOST_UNUSED_BYTES)
+            {
+                return;
+            }
+            self.unused_drawings.pop_front();
+            if !is_unused {
+                continue;
+            }
+            let Some(drawing) = self.drawings.remove(&id) else {
+                continue;
+            };
+            self.unused_drawing_bytes -= drawing.unused_bytes;
+            if let Some(load) = &drawing.load {
+                self.completed_loads.remove(load);
+            }
+            self.vector_images.remove(&id);
+            let sizes: Vec<_> = self
+                .rasterized_vector_images
+                .keys()
+                .filter(|(other, _)| *other == id)
+                .map(|(_, size)| *size)
+                .collect();
+            for size in sizes {
+                self.remove_rasterized_vector_image(&id, &size);
+            }
+        }
+    }
+
+    fn is_drawn(&self, id: PendingImageId, size: DeviceIntSize) -> bool {
+        self.rasterized_vector_images
+            .get(&(id, size))
+            .is_some_and(|task| task.result.is_some())
+    }
+
+    /// Hedgewren patch 18: draws an inline `<svg>` at once. `None` if Servo has to do it the long way.
+    fn draw_drawing(
+        &mut self,
+        id: PendingImageId,
+        size: DeviceIntSize,
+        image: &VectorImageData,
+        is_change: bool,
+    ) -> Option<RasterImage> {
+        let sides = 1..=MAX_SVG_PIXMAP_DIMENSION as i32;
+        let pixels = i64::from(size.width) * i64::from(size.height);
+        let most = if is_change { MOST_AT_ONCE_AGAIN } else { MOST_AT_ONCE };
+        if !sides.contains(&size.width) ||
+            !sides.contains(&size.height) ||
+            pixels > most ||
+            self.svg_rasterization_task_store.0.contains(&(id, size))
+        {
+            return None;
+        }
+        let key = match &mut self.key_cache.cache {
+            KeyCacheState::Ready(keys) if !keys.is_empty() => {
+                let key = keys.pop();
+                if keys.is_empty() {
+                    self.fetch_more_image_keys();
+                }
+                key
+            },
+            _ if is_change => self.paint_api.generate_image_key_blocking(self.webview_id),
+            _ => None,
+        }?;
+        let mut image = draw_now(image, size)?;
+        set_webrender_image_key(&self.paint_api, &mut image, key);
+        self.complete_load_svg(image.clone(), id, size);
+        Some(image)
+    }
+
     #[cfg(feature = "test-util")]
     fn number_of_rasterize_tasks(&self) -> usize {
         self.svg_rasterization_task_store.0.len()
@@ -696,7 +892,7 @@ impl ImageCacheStore {
                 .get_mut(&(pending_image_id, requested_size))
                 .map(|task| {
                     task.result = Some(rasterized_image);
-                    std::mem::take(&mut task.listeners)
+                    mem::take(&mut task.listeners)
                 })
                 .unwrap_or_default()
         };
@@ -877,10 +1073,25 @@ impl ImageCacheFactory for ImageCacheFactoryImpl {
         });
         let font_resolver2 = font_resolver.clone();
         let font_resolver3 = font_resolver.clone();
+        // Hedgewren patch 18: each drawing starts with no fonts, but the resolver remembers the number
+        // that a font had in an earlier one. So only the first drawing with words in it showed them.
+        // Now all of them share the fonts, and a font keeps its number.
+        let all_fonts = Arc::new(Mutex::new(Arc::new(fontdb::Database::new())));
+        let all_fonts2 = all_fonts.clone();
         let usvg_font_resolver = usvg::FontResolver {
-            select_font: Box::new(move |font, database| font_resolver2.resolve(font, database)),
+            select_font: Box::new(move |font, database| {
+                let mut all_fonts = all_fonts.lock();
+                database.clone_from(&all_fonts);
+                let id = font_resolver2.resolve(font, database);
+                all_fonts.clone_from(database);
+                id
+            }),
             select_fallback: Box::new(move |char, ids, database| {
-                font_resolver3.resolve_fallback(char, ids, database)
+                let mut all_fonts = all_fonts2.lock();
+                database.clone_from(&all_fonts);
+                let id = font_resolver3.resolve_fallback(char, ids, database);
+                all_fonts.clone_from(database);
+                id
             }),
         };
 
@@ -907,6 +1118,9 @@ impl ImageCacheFactory for ImageCacheFactoryImpl {
                 webview_id,
                 key_cache: KeyCache::new(),
                 svg_rasterization_task_store: SvgRasterizationTaskStore::default(),
+                drawings: FxHashMap::default(),
+                unused_drawings: VecDeque::new(),
+                unused_drawing_bytes: 0,
             })),
             svg_id_image_id_map: Arc::new(Mutex::new(FxHashMap::default())),
             broken_image_icon_data: self.broken_image_icon_data.clone(),
@@ -1018,6 +1232,12 @@ impl ImageCache for ImageCacheImpl {
             match result {
                 Ok((image, image_url)) => {
                     debug!("{} is available", url);
+                    // Hedgewren patch 18: somebody is about to use it, so it has to stay.
+                    if let Image::Vector(image) = &image &&
+                        store.drawings.contains_key(&image.id)
+                    {
+                        store.stop_using_drawing(image.id, None);
+                    }
                     return ImageCacheResult::Available(ImageOrMetadataAvailable::ImageAvailable {
                         image,
                         url: image_url,
@@ -1028,6 +1248,20 @@ impl ImageCache for ImageCacheImpl {
                     return ImageCacheResult::FailedToLoadOrDecode;
                 },
             }
+        }
+
+        // Hedgewren patch 18
+        if let Some(source) = url.as_str().strip_prefix(DRAWING) {
+            let load = (url.clone(), origin.clone(), cors_setting);
+            return match store.load_drawing(load, source, self.usvg_options.clone()) {
+                Some(image) => {
+                    ImageCacheResult::Available(ImageOrMetadataAvailable::ImageAvailable {
+                        image,
+                        url: url.clone(),
+                    })
+                },
+                None => ImageCacheResult::FailedToLoadOrDecode,
+            };
         }
 
         let result = store
@@ -1106,6 +1340,20 @@ impl ImageCache for ImageCacheImpl {
             return RasterizationResult::InvalidSvgParameters;
         };
 
+        // Hedgewren patch 18: Servo did this further below, and took the picture away from all
+        // others that show the same drawing.
+        let mut is_change = false;
+        if let Some(svg_id) = svg_id {
+            let old_id = self.svg_id_image_id_map.lock().insert(svg_id, image_id);
+            store.use_drawing(image_id, svg_id);
+            if let Some(old_id) = old_id &&
+                old_id != image_id
+            {
+                is_change = store.is_drawn(old_id, requested_size);
+                store.stop_using_drawing(old_id, Some(svg_id));
+            }
+        }
+
         // This early return relies on the fact that the result of image rasterization cannot
         // ever be `None`. If that were the case we would need to check whether the entry
         // in the `HashMap` was `Occupied` or not.
@@ -1122,7 +1370,7 @@ impl ImageCache for ImageCacheImpl {
         // same size, so this one gets a key too.
         if requested_size == ICON_SIZE && svg_id.is_none() {
             drop(store);
-            let icon = draw_icon(&vector_image);
+            let icon = draw_now(&vector_image, ICON_SIZE);
             let mut store = self.store.lock();
             let key = store
                 .paint_api
@@ -1139,18 +1387,11 @@ impl ImageCache for ImageCacheImpl {
             return RasterizationResult::Image(icon);
         }
 
-        if let Some(svg_id) = svg_id &&
-            let Some(old_mapped_image_id) =
-                self.svg_id_image_id_map.lock().insert(svg_id, image_id) &&
-            old_mapped_image_id != image_id
+        // Hedgewren patch 18
+        if svg_id.is_some() &&
+            let Some(image) = store.draw_drawing(image_id, requested_size, &vector_image, is_change)
         {
-            store.vector_images.remove(&old_mapped_image_id);
-            store
-                .rasterized_vector_images
-                .remove(&(old_mapped_image_id, requested_size));
-            store
-                .svg_rasterization_task_store
-                .remove_all_for_id(old_mapped_image_id);
+            return RasterizationResult::Image(image);
         }
 
         let natural_size = vector_image.svg_tree.size().to_int_size();
@@ -1194,9 +1435,11 @@ impl ImageCache for ImageCacheImpl {
 
         let store = self.store.clone();
         self.thread_pool.spawn(move || {
+            // Hedgewren patch 18: Servo rounded the natural size up, so there was an empty edge.
+            let natural_size = vector_image.svg_tree.size();
             let transform = tiny_skia::Transform::from_scale(
-                tinyskia_requested_size.width() as f32 / natural_size.width() as f32,
-                tinyskia_requested_size.height() as f32 / natural_size.height() as f32,
+                tinyskia_requested_size.width() as f32 / natural_size.width(),
+                tinyskia_requested_size.height() as f32 / natural_size.height(),
             );
             let mut pixmap = tiny_skia::Pixmap::new(
                 tinyskia_requested_size.width(),
@@ -1296,18 +1539,9 @@ impl ImageCache for ImageCacheImpl {
 
     fn evict_rasterized_image(&self, svg_id: &Uuid) {
         let mut store = self.store.lock();
+        // Hedgewren patch 18: only this element stops showing it.
         if let Some(mapped_image_id) = self.svg_id_image_id_map.lock().remove(svg_id) {
-            store.pending_loads.remove(&mapped_image_id);
-            store.vector_images.remove(&mapped_image_id);
-            let images_to_remove = store
-                .rasterized_vector_images
-                .keys()
-                .filter(|(id, _size)| *id == mapped_image_id)
-                .cloned()
-                .collect::<Vec<_>>();
-            for (id, requested_size) in images_to_remove {
-                store.remove_rasterized_vector_image(&id, &requested_size);
-            }
+            store.stop_using_drawing(mapped_image_id, Some(*svg_id));
         }
     }
 
@@ -1497,6 +1731,9 @@ impl ImageCacheStore {
         self.svg_rasterization_task_store = Default::default();
         self.pending_loads = Default::default();
         self.key_cache = Default::default();
+        self.drawings = Default::default();
+        self.unused_drawings = Default::default();
+        self.unused_drawing_bytes = 0;
 
         let _ = self.broken_image_icon_image.take();
     }

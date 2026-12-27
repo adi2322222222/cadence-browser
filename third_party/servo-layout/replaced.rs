@@ -37,6 +37,7 @@ use crate::SharedStyle;
 use crate::containing_block::{ConstraintSpace, ContainingBlock};
 use crate::context::{LayoutContext, LayoutImageCacheResult};
 use crate::dom::NodeExt;
+use crate::drawing::{self, Drawing, styled_source};
 use crate::fragment_tree::{
     BaseFragment, BaseFragmentInfo, CollapsedBlockMargins, Fragment, FragmentAndLogicalRect,
     FragmentChildren, IFrameFragment, ImageFragment,
@@ -157,6 +158,9 @@ pub(crate) enum ReplacedContentKind {
     Canvas(CanvasInfo),
     Video(VideoInfo),
     SVGElement {
+        /// Hedgewren patch 18: the drawing in its present colours.
+        #[conditional_malloc_size_of]
+        drawing: Arc<Drawing>,
         vector_image: Option<VectorImage>,
         has_viewbox: bool,
     },
@@ -285,42 +289,19 @@ impl ReplacedContents {
             ratio,
         };
 
-        let svg_source = match svg_data.source {
-            None => {
-                // The SVGSVGElement is not yet serialized, so we add it to a list
-                // and hand it over to script to peform the serialization.
-                context
-                    .image_resolver
-                    .queue_svg_element_for_serialization(node);
-                None
-            },
-            // If `svg_source_result` is `Err()`, it means that the previous attempt
-            // had errored, then don't attempt to serialize again.
-            Some(svg_source_result) => svg_source_result.ok(),
-        };
-
-        let cached_image = svg_source.and_then(|svg_source| {
-            context
-                .image_resolver
-                .get_cached_image_for_url(
-                    node.opaque(),
-                    svg_source,
-                    LayoutImageDestination::BoxTreeConstruction,
-                    InternalRequest::Yes,
-                )
-                .ok()
+        // Hedgewren patch 18: the page decides about the colours. Servo let the script write the source
+        // and drew it one layout later.
+        let svg_source = styled_source(node, context);
+        let vector_image = svg_source.as_ref().and_then(|svg_source| {
+            let mut vector_image = drawing::get(&context.image_resolver, node, svg_source)?;
+            vector_image.svg_id = Some(svg_data.svg_id);
+            Some(vector_image)
         });
-
-        let vector_image = cached_image.map(|image| match image {
-            Image::Vector(mut vector_image) => {
-                vector_image.svg_id = Some(svg_data.svg_id);
-                vector_image
-            },
-            _ => unreachable!("SVG element can't contain a raster image."),
-        });
+        let drawing = Arc::new(Drawing::new(svg_source, vector_image.as_ref()));
 
         (
             ReplacedContentKind::SVGElement {
+                drawing,
                 vector_image,
                 has_viewbox: svg_data.view_box_ratio.is_some(),
             },
@@ -549,6 +530,7 @@ impl ReplacedContents {
                             selected_style: self.selected_style.clone(),
                             clip,
                             image_key: Some(image_key),
+                            drawing: None,
                             showing_broken_image_icon: image_info.showing_broken_image_icon,
                             url: image_info.url.clone(),
                             load_time: image_info.load_time,
@@ -569,6 +551,7 @@ impl ReplacedContents {
                         selected_style: self.selected_style.clone(),
                         clip,
                         image_key: video_info.image_key,
+                        drawing: None,
                         showing_broken_image_icon: false,
                         url: video_info.poster_or_src_url.clone(),
                         load_time: None,
@@ -622,6 +605,7 @@ impl ReplacedContents {
                         selected_style: self.selected_style.clone(),
                         clip,
                         image_key: Some(image_key),
+                        drawing: None,
                         showing_broken_image_icon: false,
                         url: None,
                         load_time: None,
@@ -633,6 +617,7 @@ impl ReplacedContents {
                 )]
             },
             ReplacedContentKind::SVGElement {
+                drawing,
                 vector_image,
                 has_viewbox,
             } => {
@@ -663,15 +648,17 @@ impl ReplacedContents {
                 );
 
                 let tag = self.base_fragment_info.tag.unwrap();
-                layout_context
+                let image_key = layout_context
                     .image_resolver
                     .rasterize_vector_image(
-                        vector_image.id,
+                        drawing.id().unwrap_or(vector_image.id),
                         raster_size,
                         tag.node,
                         vector_image.svg_id,
                     )
-                    .and_then(|image| image.id)
+                    .and_then(|image| image.id);
+                drawing.show(raster_size, image_key);
+                image_key
                     .map(|image_key| {
                         FragmentAndLogicalRect::new(
                             Fragment::Image(Arc::new(ImageFragment {
@@ -680,6 +667,7 @@ impl ReplacedContents {
                                 selected_style: self.selected_style.clone(),
                                 clip,
                                 image_key: Some(image_key),
+                                drawing: Some(drawing.clone()),
                                 showing_broken_image_icon: false,
                                 url: None,
                                 load_time: None,
@@ -802,6 +790,14 @@ impl ReplacedContents {
                 size,
             )),
             specific_layout_info: None,
+        }
+    }
+
+    /// Hedgewren patch 18: what this draws, if it is an inline `<svg>`.
+    pub(crate) fn drawing(&self) -> Option<Arc<Drawing>> {
+        match &self.kind {
+            ReplacedContentKind::SVGElement { drawing, .. } => Some(drawing.clone()),
+            _ => None,
         }
     }
 
