@@ -1,5 +1,7 @@
 //! What makes the window look like the pictures: icons, corners and edges are made of dots too.
 
+use std::ops::RangeInclusive;
+
 use egui::epaint::{CircleShape, RectShape};
 use egui::{
     Color32, Context, FullOutput, Mesh, Painter, Plugin, Pos2, Rect, Shape, Stroke, StrokeKind,
@@ -255,6 +257,47 @@ pub fn branch(painter: &Painter, area: Rect, thorns: usize, color: Color32, thor
             for (column, _) in dots.bytes().enumerate().filter(|(_, letter)| *letter == b'#') {
                 put(left + column, row, color);
             }
+        }
+    }
+    painter.add(mesh);
+}
+
+/// Draws a hedge from the top to the bottom, with its left side at `left`. Leaves are only on the
+/// other side, where nobody comes from.
+pub fn hedge(painter: &Painter, left: f32, height: RangeInclusive<f32>, color: Color32) {
+    let scale = painter.pixels_per_point();
+    let dot = dot(scale);
+    let corner = (vec2(left, *height.start()) * scale).round();
+    let rows = ((height.end() - height.start()) * scale / dot) as usize;
+    let mut mesh = Mesh::default();
+    let mut put = |column: usize, row: usize| {
+        let place = corner + vec2(column as f32, row as f32) * dot;
+        add(&mut mesh, scale, [place.x, place.y, place.x + dot, place.y + dot], color);
+    };
+    for row in 0..rows {
+        put(0, row);
+        put(1, row);
+    }
+    for top in (4..rows.saturating_sub(4)).step_by(18) {
+        for (row, dots) in LEAF.iter().enumerate() {
+            for (column, _) in dots.bytes().enumerate().filter(|(_, letter)| *letter == b'#') {
+                put(2 + column, top + row);
+            }
+        }
+    }
+    painter.add(mesh);
+}
+
+/// Draws a thorn that points to the left, with the middle of its base at `base`.
+pub fn thorn(painter: &Painter, base: Pos2, color: Color32) {
+    let scale = painter.pixels_per_point();
+    let dot = dot(scale);
+    let middle = (base.to_vec2() * scale).round() - vec2(THORN.len() as f32, 2.0) * dot;
+    let mut mesh = Mesh::default();
+    for (column, dots) in THORN.iter().enumerate() {
+        for (row, _) in dots.bytes().enumerate().filter(|(_, letter)| *letter == b'#') {
+            let place = middle + vec2(column as f32, row as f32) * dot;
+            add(&mut mesh, scale, [place.x, place.y, place.x + dot, place.y + dot], color);
         }
     }
     painter.add(mesh);

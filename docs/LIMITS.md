@@ -51,7 +51,7 @@ A hidden window connects through the [Tor network](https://www.torproject.org) w
 - **Which relays it uses stays on your disk**, in the folder `relay`, whatever you chose under Privacy. That is safer than new ones every time, but it shows that somebody used a hidden window. The websites are not in there.
 - **A widget of another website inside of an `.onion` page** can find out the name of that page.
 - **Files that you save stay.** If another program opens them, that one goes to the internet directly. So a hidden window only shows where they are.
-- **The program that connects isn't locked in like a page is.** It is small and written in Rust, it knows no pages, and nobody can use it without a password that is new every time.
+- **The program that connects isn't locked in like a page is.** It is written in Rust and knows no pages, and nobody can use it without a password that is new every time.
 - **Only a stand-in was tested so far.** [A test](../crates/shell/tests/hidden.rs) puts itself in the place of the Tor network and checks that nothing goes around it. Nobody has recorded yet what leaves a real PC.
 
 ## How fast is Strict
@@ -68,6 +68,8 @@ A page that has taken over its own process is locked in, but it can:
 - if it is an advertisement inside another page: read what you paste there within five seconds.
 
 The browser process draws the pages with the fonts that they bring along. It cleans each font first, but a mistake in that or in the drawing could let a hacked page out of the sandbox. Bigger browsers do this work in one more locked-down process.
+
+The [break-in test](../crates/sandbox/src/break_in.rs) in the settings, under Thornwall, tries 16 attacks from inside of a page process. That none of them works doesn't show that no other one can.
 
 There is no sandbox on Linux. We only use Linux for testing.
 

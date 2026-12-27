@@ -285,6 +285,9 @@ impl Settings {
                 if shield::settings(ui, memory) {
                     wish = Wish::Do(Action::Thornwall);
                 }
+                if !memory.is_hidden() && lock(ui) {
+                    wish = Wish::Do(Action::BreakIn);
+                }
             }
             Subject::Connection => self.connection.show(ui, memory),
             Subject::Passphrase => self.passphrase(ui, memory),
@@ -591,6 +594,17 @@ fn ago(time: SystemTime) -> String {
         _ => (minutes / 1440, "day"),
     };
     format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" })
+}
+
+/// Returns whether the person wants to see the break-in test.
+fn lock(ui: &mut Ui) -> bool {
+    ui.add_space(8.0);
+    ui.label(look::heading("The lock around pages"));
+    ui.label(
+        "Every website is locked in a process of its own. That keeps a page that somebody has hacked \
+         away from your files. You can watch one try.",
+    );
+    ui.button("Break-in test").clicked()
 }
 
 fn shortcuts(ui: &mut Ui) {

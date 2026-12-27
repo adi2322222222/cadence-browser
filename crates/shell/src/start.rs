@@ -12,6 +12,7 @@ use hedgewren_vault::Error;
 use zeroize::Zeroizing;
 
 use crate::birds::{self, Birds, Stage};
+use crate::break_in_page::BreakInPage;
 use crate::chrome::{Action, AddressField, Sources, Spot};
 use crate::customise;
 use crate::dots;
@@ -63,6 +64,7 @@ pub enum Front {
     History(HistoryPage),
     Downloads,
     Thornwall(ThornwallPage),
+    BreakIn(BreakInPage),
 }
 
 impl Front {
@@ -235,6 +237,7 @@ impl StartPage {
             Front::History(_) if memory.is_open() => "History",
             Front::Downloads => "Downloads",
             Front::Thornwall(_) if memory.is_open() => "Thornwall",
+            Front::BreakIn(_) if memory.is_open() => "Break-in test",
             _ => "Start page",
         }
     }
@@ -280,6 +283,12 @@ impl StartPage {
             }
             Front::Thornwall(page) => {
                 if page.show(root, memory, actions) {
+                    self.bring_to_front(Front::Start);
+                }
+                return;
+            }
+            Front::BreakIn(page) => {
+                if page.show(root, actions) {
                     self.bring_to_front(Front::Start);
                 }
                 return;

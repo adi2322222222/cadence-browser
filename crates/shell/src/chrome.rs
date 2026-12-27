@@ -87,6 +87,8 @@ pub enum Action {
     Thornwall,
     /// The page of the settings about that.
     Protection,
+    /// The page on which someone can watch a hacked page try to get out.
+    BreakIn,
     /// Deletes what websites stored.
     ForgetSites,
     Back,

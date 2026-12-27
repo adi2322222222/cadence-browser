@@ -45,7 +45,7 @@ use windows_sys::Win32::System::WindowsProgramming::{
 };
 
 /// Tells a page process which of its handles is the desk.
-const DESK: &str = "HEDGEWREN_DESK";
+pub const DESK: &str = "HEDGEWREN_DESK";
 
 /// The only variables that a page process gets to see. The others tell a lot about the person.
 ///

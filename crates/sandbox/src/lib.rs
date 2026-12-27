@@ -13,6 +13,13 @@ use std::io::Error;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process;
 
+mod break_in;
+#[cfg(windows)]
+pub use break_in::break_in;
+#[cfg(target_os = "linux")]
+pub use break_in::rehearse_break_in;
+pub use break_in::{ATTACKS, Attempt, hacked_page_token, play_hacked_page};
+
 mod door;
 pub use door::{Connection, Door, knock};
 

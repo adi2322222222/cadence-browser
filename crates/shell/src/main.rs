@@ -4,6 +4,7 @@
 //! `hedgewren --check <address>...` opens each address without a window and reports whether it
 //! loaded, which is what the automatic tests use.
 //! `hedgewren --hidden [address]` opens a window that connects through the Tor network.
+//! `hedgewren --break-in-test` plays a hacked page and shows whether it gets out.
 //! `hedgewren --agent` connects an AI program to the open window. See `docs/AGENTS.md`.
 
 // Without this, Windows opens an empty console next to the browser.
@@ -14,6 +15,7 @@ mod agent_card;
 mod agent_page;
 mod aside;
 mod birds;
+mod break_in_page;
 mod bridge;
 mod canvas;
 mod changes;
@@ -83,6 +85,9 @@ fn main() -> ExitCode {
             hedgewren_engine::run_page_process(token);
         });
     }
+    if let Some(token) = hedgewren_sandbox::hacked_page_token(std::env::args()) {
+        hedgewren_sandbox::play_hacked_page(token);
+    }
     hedgewren_sandbox::enter_browser();
 
     match run(std::env::args().skip(1).collect()) {
@@ -102,6 +107,9 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
             return Err("--agent takes nothing else. What agents may do is in the settings.".into());
         }
         return Ok(bridge::run());
+    }
+    if args == ["--break-in-test"] {
+        return Ok(break_in_page::run_in_terminal());
     }
     // Everything the engine writes goes in here. It is deleted at the end of this function.
     let profile = TemporaryProfile::create(&std::env::temp_dir().join(NAME))?;

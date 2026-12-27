@@ -21,6 +21,7 @@ use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Theme, Window, WindowId};
 
 use crate::aside::Aside;
+use crate::break_in_page::BreakInPage;
 use crate::canvas::Canvas;
 use crate::chrome::{Action, Chrome, Sources, Zoom, wants_pointer};
 use crate::dialogs::{Dialogs, Purpose};
@@ -598,8 +599,13 @@ impl Browser {
             Action::Thornwall if self.memory.is_open() => {
                 self.bring_to_front(Front::Thornwall(ThornwallPage::default()));
             }
+            // It goes to the internet directly, which nothing in a hidden window may.
+            Action::BreakIn if self.memory.is_hidden() => {}
+            Action::BreakIn if self.memory.is_open() => {
+                self.bring_to_front(Front::BreakIn(BreakInPage::default()));
+            }
             // The start page asks for the passphrase.
-            Action::History | Action::Thornwall => self.act(Action::NewTab),
+            Action::History | Action::Thornwall | Action::BreakIn => self.act(Action::NewTab),
             Action::ForgetSites => self.keeper.forget_sites(&self.engine),
             Action::SelectTab(index) => self.select_tab(|tabs| tabs.select(index)),
             Action::CloseTab(index) => self.close_tab(index),

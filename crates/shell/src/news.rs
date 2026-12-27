@@ -43,6 +43,13 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: false,
             },
             Change {
+                icon: dots::KEY,
+                what: "Try to break in",
+                how: "Watch a hacked page attack your computer in 16 ways, first without the lock \
+                      around pages and then behind it. It is in the settings, under Thornwall.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::BOLT,
                 what: "Strict loads pages faster",
                 how: "It also removes cookie banners, social buttons and chats. Choose it in the \

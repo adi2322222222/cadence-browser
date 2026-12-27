@@ -57,6 +57,11 @@ try {
     if ($page.ExitCode -ne 0) { throw "The installed browser can't open a page." }
     "ok: it opens a page without Microsoft's runtime in Windows"
 
+    $test = Start-Process $installed "--break-in-test" -Wait -PassThru -RedirectStandardOutput break-in
+    Get-Content break-in
+    if ($test.ExitCode -ne 0) { throw "The break-in test failed." }
+    "ok: no attack of the break-in test gets out of the installed browser"
+
     # An AI program keeps its end of the door running, also during an update.
     '{"asks":false}' | Set-Content "$env:LOCALAPPDATA\$Name\agent"
     $start = [Diagnostics.ProcessStartInfo]::new($installed, "--agent")
