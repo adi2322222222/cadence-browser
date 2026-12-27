@@ -39,9 +39,14 @@ const MOST_NOTES: usize = 40;
 const MOST_FILES: usize = 10;
 /// How many of the last steps the window shows.
 pub const MOST_STEPS: usize = 3;
+/// The number of all commands in a terminal together, because a yes to one counts for the next ones
+/// too. The agents of AI programs have numbers from 1 on.
+pub const COMMANDS: u64 = 0;
 
 /// How long the window shows an agent after the last thing it did.
 pub const SHOWN: Duration = Duration::from_secs(30);
+/// The same for a command that has ended.
+const SHOWN_BRIEFLY: Duration = Duration::from_secs(5);
 /// How long after that another agent has to wait.
 const TAKEN: Duration = Duration::from_secs(60);
 /// How long its page goes on in a minimized window. A page may need some time for what the agent
@@ -143,6 +148,8 @@ pub struct Guest {
     script_sites: HashSet<String>,
     /// The ones where they didn't, and when.
     refused_sites: HashMap<String, Instant>,
+    /// Whether this was a command in a terminal that has ended.
+    pub is_over: bool,
 }
 
 /// What an agent does in one place.
@@ -156,6 +163,12 @@ pub struct Desk {
     has_hands: bool,
     /// When it last began or ended something.
     pub used: Instant,
+}
+
+impl Question {
+    pub fn is_from_command(&self) -> bool {
+        self.session == COMMANDS
+    }
 }
 
 impl Desk {
@@ -181,6 +194,7 @@ impl Guest {
             clean: HashMap::new(),
             script_sites: HashSet::new(),
             refused_sites: HashMap::new(),
+            is_over: false,
         }
     }
 
@@ -225,9 +239,15 @@ impl Guest {
         self.steps.push_back(step);
     }
 
+    /// Whether this is a command in a terminal.
+    pub fn is_command(&self) -> bool {
+        self.session == COMMANDS
+    }
+
     /// How much longer to show it.
     pub fn shown_for(&self) -> Option<Duration> {
-        if self.is_at_work() { Some(SHOWN) } else { SHOWN.checked_sub(self.used().elapsed()) }
+        let time = if self.is_command() { SHOWN_BRIEFLY } else { SHOWN };
+        if self.is_at_work() { Some(time) } else { time.checked_sub(self.used().elapsed()) }
     }
 }
 
@@ -538,7 +558,10 @@ impl Guests {
     /// What to show of the agent, unless it has been quiet for a while.
     pub fn shown(&self) -> Option<&Guest> {
         let guest = self.guest.as_ref().filter(|guest| guest.shown_for().is_some());
-        guest.filter(|guest| guest.desks().any(|desk| desk.tab.is_some() || desk.is_at_work))
+        guest.filter(|guest| {
+            // The pages of a command are gone so soon that nobody would see what it did.
+            guest.is_command() || guest.desks().any(|desk| desk.tab.is_some() || desk.is_at_work)
+        })
     }
 
     /// The same with its clean pages. The tab in front may be the one that it uses.
@@ -626,7 +649,8 @@ impl Browser {
     pub fn let_in(&mut self, session: u64, program: &str, asks: bool) -> Entry {
         let guests = &mut self.guests;
         if let Some(other) = guests.guest.as_ref().filter(|guest| guest.session != session)
-            && (other.is_at_work() || other.used().elapsed() < TAKEN)
+            // What a command wanted is done when it ends.
+            && (other.is_at_work() || !other.is_command() && other.used().elapsed() < TAKEN)
         {
             return Entry::Taken(other.program.clone());
         }
@@ -753,6 +777,20 @@ impl Browser {
         self.request_redraw();
     }
 
+    /// A command in a terminal is done. If the person said yes to it, that goes on to count for the
+    /// next ones, and so does a no.
+    pub fn command_ends(&mut self) {
+        self.take_tabs(COMMANDS);
+        let guests = &mut self.guests;
+        guests.question.take_if(|question| question.is_from_command());
+        if let Some(guest) = guests.guest(COMMANDS) {
+            guest.main.used = guest.used();
+            guest.clean.clear();
+            guest.is_over = true;
+        }
+        self.request_redraw();
+    }
+
     /// Takes all tabs away from an agent, and closes its clean pages.
     pub fn take_tabs(&mut self, session: u64) {
         self.agent_asks_no_more(session);
@@ -826,6 +864,7 @@ impl Browser {
         desk.used = Instant::now();
         desk.tab = tab.or(desk.tab);
         if let Some(guest) = self.guests.guest(seat.session) {
+            guest.is_over = false;
             guest.shows(step);
         }
         self.close_home_to(seat.session, !opens_home);

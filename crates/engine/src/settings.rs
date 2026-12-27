@@ -67,6 +67,10 @@ pub(crate) fn preferences() -> Preferences {
         layout_threads: std::thread::available_parallelism()
             .map_or(4, |count| count.get().clamp(3, 8)) as u64,
 
+        // Each picture needs a number, and a page asks for so many of them at a time. Icons that find
+        // one are drawn at once, so that they don't flicker when all of them change their colour.
+        image_key_batch_size: 100,
+
         // Pages can't ask about devices or places. Most of these are off in Servo already. They are
         // listed so that an upgrade can't switch one on unnoticed.
         devtools_server_enabled: false,

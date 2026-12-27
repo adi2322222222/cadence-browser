@@ -13,9 +13,10 @@ Read [what it can reach](#what-an-agent-can-reach) before you allow one.
 
 Open the settings with Ctrl+comma and go to **Agent**. Under "Connect an AI program":
 
+- **Claude Code** and **Codex:** press **Connect**. Hedgewren runs their own command for that, and gives them [a short guide](#the-guide-for-agents). If the program was open, start it again. If Hedgewren can't find the program, or that refuses, there is **Copy command**: paste it into a terminal and press Enter.
 - **Claude Desktop** and **Cursor** are in the list if they are on your computer. Press **Connect**. Hedgewren adds itself to their file for MCP servers and leaves the rest of the file as it is. Then quit the program and open it again.
-- **Claude Code** and **Codex:** press **Copy command**, paste the command into a terminal, and press Enter.
 - **Other programs:** press **Copy entry**, and paste that where the program lists its MCP servers.
+- **Terminal and scripts:** press **Copy example**. There are [commands](#commands-for-a-terminal) for everything that works in clean pages.
 
 Then ask for something like "Use Hedgewren to find out which version of Servo is the newest".
 
@@ -37,6 +38,8 @@ claude mcp add --scope user hedgewren -- "C:\Users\YOU\AppData\Local\Programs\He
 ```
 
 Hedgewren Dev calls itself `hedgewren-dev` there, so a program can know both.
+
+**Disconnect** takes all of this away again. If you remove Hedgewren from your computer, it does the same for every program first.
 
 ## While an agent works
 
@@ -82,6 +85,30 @@ These choices are in a small file of their own, `%LOCALAPPDATA%\Hedgewren\agent`
 | | open your computer or home network, unless you allow it |
 
 The pages that it opens in your tab are in your history, like yours. Clean pages are in no history. What it reads goes to the AI program, and usually to the company behind it.
+
+## Commands for a terminal
+
+The same tools are there as commands, for scripts, for your own programs, and for agents that only have a terminal:
+
+```
+hedgewren do read example.com
+hedgewren do read en.wikipedia.org/wiki/Hedgehog --find weight
+hedgewren do rows books.toscrape.com --pages 5 --out books.csv
+hedgewren do shot example.com --out page.png
+hedgewren do film example.com --seconds 5
+hedgewren do script example.com "document.title"
+hedgewren do log example.com --get files
+```
+
+On Windows, begin with the place of the program, as **Copy example** in the settings does. In PowerShell, a `&` comes before a place in quotes. `hedgewren do` says what there is, and `hedgewren do rows --help` shows the options of one command.
+
+- **They only work in clean pages.** A command can't see or use your tabs, wherever it comes from.
+- **Hedgewren asks once.** The question comes in the window with the first command. Your **Allow** counts for later commands too, until there was none for half an hour. If no window is open, one opens.
+- **One after the other.** Commands wait for each other, and for an agent that is at work.
+- **Made for scripts.** The text of a page, the value of a script or the place of a file is all that a command prints. Notes go to the error output, and the command ends with 0 if it worked, 1 if it didn't, and 2 if something is wrong with the command itself.
+- **Files go where you are.** They have the name of the website and never replace another file, unless you name one with `--out`.
+
+A command has the rights that you gave to agents: "Only read" runs no script, and your home network stays closed. The text of a website is still the text of a stranger, so be careful with scripts that do what it says.
 
 ## What the agent gets
 
@@ -149,6 +176,12 @@ Text costs an agent less than a picture, but it says nothing about a chart, a ma
 
 If a page waits too long for a font, the picture comes without it after five seconds, and the agent hears about it. [A test](../crates/shell/tests/pictures.rs) checks each of these.
 
+### The guide for agents
+
+An AI program chooses a tool by its description. So each one says in a sentence what it is for and shows an example, and the most important rules come first, because some programs cut off the rest. [Tests](../crates/agent/src/tools.rs) try every example and count the letters.
+
+**Connect** also writes a guide of two pages for Claude Code and Codex. It says which tool fits which task, and what to do if something goes wrong. The program reads it only when a task has to do with a website. It is in `.claude\skills\hedgewren` and `.agents\skills\hedgewren` in the folder of your Windows account. Hedgewren renews it after an update, so don't write your own notes into it. If you delete it, it stays away.
+
 ### Files for agents
 
 What is too big for an answer goes into a file in `%LOCALAPPDATA%\Hedgewren\agent-files`. Hedgewren chooses the name, so neither the agent nor a website decides where something is saved. The files are deleted when the agent is done, unless you choose otherwise. In a CSV file, a text that a program such as Excel would run as a formula has an apostrophe in front.
@@ -211,7 +244,9 @@ An update of Hedgewren goes in when the window is closed, also while an AI progr
 
 ## How it works
 
-The AI program starts `hedgewren --agent`. That is only a bridge ([`bridge.rs`](../crates/shell/src/bridge.rs)): it opens the door to the window and carries lines back and forth. Behind the door, [`agent.rs`](../crates/shell/src/agent.rs) does the work, [`guest.rs`](../crates/shell/src/guest.rs) knows which tab belongs to the agent, [`aside.rs`](../crates/shell/src/aside.rs) keeps the clean pages, and [`agent_card.rs`](../crates/shell/src/agent_card.rs) draws the card. `rights.rs` has your choices, and `programs.rs` knows the files of other programs.
+The AI program starts `hedgewren --agent`. That is only a bridge ([`bridge.rs`](../crates/shell/src/bridge.rs)): it opens the door to the window and carries lines back and forth. Behind the door, [`agent.rs`](../crates/shell/src/agent.rs) does the work, [`guest.rs`](../crates/shell/src/guest.rs) knows which tab belongs to the agent, [`aside.rs`](../crates/shell/src/aside.rs) keeps the clean pages, and [`agent_card.rs`](../crates/shell/src/agent_card.rs) draws the card. `rights.rs` has your choices, and `programs.rs` knows the files and commands of other programs.
+
+`hedgewren do` ([`command.rs`](../crates/shell/src/command.rs)) goes through the same door and says that it is a command, and the window then gives it clean pages only. On Windows, a program with a window has no console, and a terminal doesn't wait for it. That is why there is a small second program, `hedgewren.com` from [`crates/console`](../crates/console/src/main.rs), which a terminal finds first. It starts the other one and passes on what that says.
 
 `crates/agent` knows the protocol, the tools and how a page becomes short text, and `crates/engine/src/reader.js` reads the page. For `read_pages`, [`many.rs`](../crates/shell/src/agent/many.rs) reads several pages side by side, `queue.rs` next to it decides which one is next, `fetch.rs` brings it, and `crates/reader` makes text, links and tables out of a file. It also finds the lists for `collect_rows`, and [`collect.rs`](../crates/shell/src/agent/collect.rs) goes from page to page. [`script.rs`](../crates/shell/src/agent/script.rs) runs scripts, `crates/engine/src/script.js` turns what they return into text, and `fence.rs` in `crates/gate` keeps them on the websites that the page already used. `mouse.rs`, `picture.rs` and `film.rs` next to it click, take pictures and film. The engine doesn't know yet how to drag something that a page wants to have dropped, such as a card on a board, so `reader.js` tells the page about it as a browser would. Clicks and keys take the same way as yours, so the rules about new tabs hold for them too.
 

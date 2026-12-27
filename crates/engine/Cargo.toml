@@ -73,6 +73,10 @@ name = "today"
 harness = false
 
 [[test]]
+name = "drawings"
+harness = false
+
+[[test]]
 name = "hacked_page"
 harness = false
 

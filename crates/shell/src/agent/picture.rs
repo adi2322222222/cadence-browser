@@ -107,6 +107,9 @@ impl Session {
             let (across, down) =
                 (width as f32 / IN_SIGHT.0 as f32, height as f32 / IN_SIGHT.1 as f32);
             (1, across.max(down).max(1.0))
+        } else if self.agent.is_command {
+            // Nobody has to look at it through the eyes of a model.
+            (1, 1.0)
         } else {
             best_columns(width, height)
         };
@@ -120,20 +123,22 @@ impl Session {
                 "To fit, the picture is cut into {columns} columns. Read them from left to right."
             ))?;
         }
-        if scale > 1.0 || columns > 1 {
+        let (is_smaller, mut file) = (scale > 1.0 || columns > 1, None);
+        if is_smaller || self.agent.is_command {
             let mut picture = picture;
             write_labels(&mut picture, &labels, 1.0);
             let place = lossless(&picture)
                 .map_err(|error| format!("Hedgewren couldn't write a file. {error}"))
                 .and_then(|file| self.write_file("picture", "webp", &file));
             let percent = 100.0 / scale;
-            self.note(match place {
+            self.note(match &place {
                 Ok(place) => format!(
                     "The picture is shown at {percent:.0}% of its size. In full size, with {width} \
                      by {height} pixels, it is in this file: {place}"
                 ),
                 Err(why) => format!("The picture is shown at {percent:.0}% of its size. {why}"),
             })?;
+            file = place.ok();
         }
         if let Some((number, _)) = labels.first() {
             self.note(format!(
@@ -142,7 +147,10 @@ impl Session {
             ))?;
         }
         let mut answer = self.describe(None)?;
-        answer.picture = Some(for_answer(&small)?);
+        if !self.agent.is_command {
+            answer.picture = Some(for_answer(&small)?);
+        }
+        answer.file = file;
         Ok(answer)
     }
 

@@ -346,7 +346,7 @@ fn word(wanted: &ReadPages, outcomes: &[Option<Outcome>]) -> Answer {
     if !end.is_empty() {
         parts.push(end.join(" "));
     }
-    Answer { text: parts.join("\n"), picture: None, failed: here == 0 }
+    Answer { text: parts.join("\n"), failed: here == 0, ..Answer::default() }
 }
 
 /// Such as `page 3` or `pages 1, 4 and 7`.

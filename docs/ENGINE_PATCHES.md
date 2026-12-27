@@ -1,6 +1,6 @@
 # Changes we carry on top of Servo
 
-Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 16 closes two holes, and number 17 makes computers look alike. Delete an entry as soon as Servo ships the same fix.
+Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, number 18 is for icons that nobody could see, number 19 makes computers look alike, and numbers 20 to 22 are for what a website and the network could still do. Delete an entry as soon as Servo ships the same fix.
 
 The numbers are the ones in the plan. Servo doesn't accept AI-written code, so never send any of these upstream.
 
@@ -241,6 +241,22 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/engine/tests/hacked_page.rs` sends a broken and a packed font. `crates/engine/tests/route.rs` has websites whose certificates say where to ask. Windows does ask there without a proxy, and must not with one.
 - **Delete it when:** Servo draws fonts outside of the browser process, and lets its host check certificates.
 
+## 18. Icons that everybody can see
+
+- **Where:** `third_party/servo-layout`, a copy of the published `servo-layout` 0.9.0, and `image_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 18". `drawing.rs` and `display_list/mask.rs` are new.
+- **Why:** most websites draw their icons in one of two ways, and Servo can do neither. It draws an `<svg>` in a page like a file of its own, so nothing that the page says about colours arrives: icons are black, also on a black page. And it doesn't know `mask-image`, so an icon that is cut out of a coloured box stays a box.
+- **What changed:**
+  - The layout writes the source of a drawing itself, with what the style sheets say about each part. It does that again when something in the drawing or its style changes, for example at night, under the mouse, or when a script draws a chart, and draws the new one at once, so that it isn't gone for a moment. Servo let the script write the source, missed what changed deep inside, and drew it one layout later.
+  - Elements and attributes that XML doesn't know, such as `@click` or `<sodipodi:namedview>`, are left out. Before, one of them made the whole icon disappear.
+  - `<use>` also works with the older `xlink:href`, inside of what another `<use>` shows, and if the drawing with that part comes later.
+  - Words in a drawing have the font of the page. All drawings of a page share their fonts now. Before, only the first drawing with words showed them.
+  - Equal drawings share one picture, and it stays until the last one is gone. Drawings that nobody shows any more go after a second.
+  - `mask-image` and what belongs to it work with pictures and gradients. All layers of an element are put together into one grey picture, and the element is cut to that.
+- **Take care:** WebRender 0.70 crashes, and the whole browser with it, if the clip of a picture is on a single shape. So only a stacking context gets it, never what is inside.
+- **Not there yet:** see [LIMITS.md](LIMITS.md#what-doesnt-work-yet).
+- **Tests:** `crates/engine/tests/drawings.rs` compares the colours of icons and masks by day and at night, and after changes. It fails without this patch.
+- **Delete it when:** Servo draws an `<svg>` with the style of its page, and knows `mask-image`.
+
 ## 19. Computers look alike
 
 - **Where:** `same_level_everywhere` in `vello_cpu_backend.rs` in `third_party/servo-canvas`, a copy of the published `servo-canvas` 0.9.0, and `font_list.rs` in `third_party/servo-fonts`, marked "Hedgewren patch 19". The list of fonts is `everywhere.rs` in `crates/typeface`.
@@ -295,7 +311,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ### How to move patches 2, 3, 4 and 8 to 22 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-canvas`, which patch 17 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patch 21 changes, it is "Copy servo-script 0.9.0 into the project".
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patch 18 changes, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patch 21 changes, it is "Copy servo-script 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 

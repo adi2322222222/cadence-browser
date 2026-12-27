@@ -280,7 +280,7 @@ impl Session {
         let known = known.as_ref().filter(|known| known.since.elapsed() < KEPT)?;
         let plain = |wanted: &CollectRows| CollectRows { from_row: None, ..wanted.clone() };
         let is_same = known.wish.0 == wish.0 && plain(&known.wish.1) == plain(&wish.1);
-        is_same.then(|| Ok(word(known, from, None)))
+        is_same.then(|| Ok(word(known, from, None, false)))
     }
 
     /// Writes all rows into a file if they don't fit into the answer, and words that.
@@ -288,7 +288,7 @@ impl Session {
         let CollectRows { from_row, format, .. } = collected.wish.1;
         let rows = &collected.rows;
         let mut file = None;
-        if format.is_some() || rows.rows.len() > FIRST_ROWS {
+        if format.is_some() || rows.rows.len() > FIRST_ROWS || self.agent.is_command {
             let (kind, text) = match format.unwrap_or_default() {
                 Format::Csv => ("csv", csv(rows)),
                 Format::Json => ("json", json(rows)),
@@ -297,7 +297,7 @@ impl Session {
             file = Some(files.write("rows", kind, text.as_bytes()));
         }
         let file = file.map(|file| file.map(|place| place.display().to_string()));
-        let answer = word(&collected, from_row.unwrap_or(1), file);
+        let answer = word(&collected, from_row.unwrap_or(1), file, self.agent.is_command);
         *self.collected() = Some(collected);
         Ok(answer)
     }
@@ -490,7 +490,13 @@ fn choose(rows: Rows, fields: &[String]) -> Result<Rows, String> {
 }
 
 /// Words the answer. `file` is where all rows are, or why they are in no file.
-fn word(collected: &Collected, from: usize, file: Option<Result<String, String>>) -> Answer {
+/// A command in a terminal has all rows in its file, so it gets none of them here.
+fn word(
+    collected: &Collected,
+    from: usize,
+    file: Option<Result<String, String>>,
+    is_command: bool,
+) -> Answer {
     let Collected { address, title, number, name, others, rows, pages, next, problem, .. } =
         collected;
     let is_json = collected.wish.1.format == Some(Format::Json);
@@ -535,7 +541,8 @@ fn word(collected: &Collected, from: usize, file: Option<Result<String, String>>
 
     let mut parts = vec![page_block(&inside.join("\n"))];
     let pages = if *pages == 1 { "one page".to_owned() } else { format!("{pages} pages") };
-    parts.push(match (last < from, last < count || from > 1) {
+    let is_whole = is_command || last == count && from == 1;
+    parts.push(match (last < from, !is_whole) {
         (true, _) => format!("There are only {count} rows."),
         (_, true) => format!("Rows {from} to {last} of {count}, from {pages}."),
         (_, false) => format!("All {count} rows, from {pages}."),
@@ -547,7 +554,7 @@ fn word(collected: &Collected, from: usize, file: Option<Result<String, String>>
         Some(Err(why)) => parts.push(why.clone()),
         None => {}
     }
-    if last < count {
+    if last < count && !is_command {
         let start = if file.as_ref().is_some_and(Result::is_ok) {
             "If you can't open it, ask"
         } else {
@@ -571,7 +578,7 @@ fn word(collected: &Collected, from: usize, file: Option<Result<String, String>>
     if from == 1 && !others.is_empty() {
         parts.push("If you need another list of this page, choose it with list.".to_owned());
     }
-    Answer { text: parts.join("\n"), picture: None, failed: false }
+    Answer { text: parts.join("\n"), file: file.and_then(Result::ok), ..Answer::default() }
 }
 
 /// A row in one line. Very long texts end early.
@@ -716,7 +723,7 @@ mod tests {
     fn the_answer_says_where_the_rest_is() {
         let next = Url::parse("https://owls.example/?p=4").unwrap();
         let collected = collected(wanted(), Next::Page(next));
-        let answer = word(&collected, 1, Some(Ok("/files/rows-1.csv".to_owned())));
+        let answer = word(&collected, 1, Some(Ok("/files/rows-1.csv".to_owned())), false);
         let lines: Vec<_> = answer.text.lines().collect();
         assert_eq!(
             lines[1..4],
@@ -745,9 +752,14 @@ mod tests {
             next: Next::End,
             ..collected
         };
-        let text = word(&collected, 21, None).text;
+        let text = word(&collected, 21, None, false).text;
         assert!(text.contains("title | price\nOwl 21 | =1+1\n") && text.contains("Owl 30 |"));
         assert!(text.ends_with("Rows 21 to 30 of 30, from 3 pages."), "{text}");
-        assert!(word(&collected, 99, None).text.ends_with("There are only 30 rows."));
+        assert!(word(&collected, 99, None, false).text.ends_with("There are only 30 rows."));
+
+        let file = Some(Ok("/files/rows-1.csv".to_owned()));
+        let text = word(&collected, 1, file, true).text;
+        assert!(text.contains("\nAll 30 rows, from 3 pages.\n"), "{text}");
+        assert!(text.contains("/files/rows-1.csv\n") && !text.contains("from_row"), "{text}");
     }
 }

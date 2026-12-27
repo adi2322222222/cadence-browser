@@ -59,6 +59,7 @@ SelectTasksLabel2={#Name} goes into your own folder and opens as soon as it is i
 [Files]
 ; The program comes first. If that is still running, nothing changes.
 Source: "{#Program}\hedgewren.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Program}\hedgewren.com"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Program}\hedgewren-relay.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Program}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
@@ -77,6 +78,10 @@ Name: "{userdesktop}\{#Name}"; Filename: "{app}\hedgewren.exe"; Tasks: desktop; 
 Filename: "{sys}\icacls.exe"; Parameters: """{app}\*140*.dll"" /grant *S-1-15-2-2:(RX)"; Flags: runhidden
 Filename: "{app}\hedgewren.exe"; Flags: nowait skipifsilent
 Filename: "{app}\hedgewren.exe"; Flags: nowait; Check: StartsAgain
+
+[UninstallRun]
+; Otherwise, AI programs would go on looking for it.
+Filename: "{app}\hedgewren.exe"; Parameters: "--disconnect"; RunOnceId: "Disconnect"; Flags: runhidden
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\{#Name}\update"
@@ -143,6 +148,7 @@ var
   Found: TFindRec;
 begin
   RenameFile(From + '\hedgewren.exe', Target + '\hedgewren.exe');
+  RenameFile(From + '\hedgewren.com', Target + '\hedgewren.com');
   if FindFirst(From + '\*.dll', Found) then
     try
       repeat

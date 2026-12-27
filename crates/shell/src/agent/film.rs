@@ -114,7 +114,11 @@ impl Session {
                 let times = times.collect::<Vec<_>>().join(", ");
                 let (width, height) = first.picture.dimensions();
                 let place = match self.write_file("film", "gif", &film.file) {
-                    Ok(place) => format!("The film is in this file: {place}"),
+                    Ok(place) => {
+                        let words = format!("The film is in this file: {place}");
+                        answer.file = Some(place);
+                        words
+                    }
                     Err(why) => why,
                 };
                 format!(

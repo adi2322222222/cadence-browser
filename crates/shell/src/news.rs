@@ -43,6 +43,13 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: true,
             },
             Change {
+                icon: dots::BRUSH,
+                what: "Icons you can see",
+                how: "The icons of websites have the right colour and shape now, also at night. The \
+                      dim buttons of Hedgewren are easier to see too.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::SHIELD,
                 what: "The shield is called Thornwall",
                 how: "It has the same lists as uBlock Origin now. Click the shield next to the \
@@ -145,6 +152,13 @@ pub const VERSIONS: &[Version] = &[
                 what: "Pictures and films of pages",
                 how: "Ask your AI program for a picture of a page from top to bottom, or for a \
                       short film of what moves. You get both as files too.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::ROBOT,
+                what: "Connect Claude Code and Codex",
+                how: "One press under Agent is enough now, and they get a short guide. There are \
+                      also commands for a terminal, such as hedgewren do read example.com.",
                 offers_look: false,
             },
         ],

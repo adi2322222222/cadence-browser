@@ -3,7 +3,6 @@
 //! In clean pages a script just runs. In a tab of the person, they see it first and decide for each
 //! website. What a script can do is in `hedgewren_engine::Script` and `hedgewren_gate::fence`.
 
-use std::sync::PoisonError;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -236,9 +235,10 @@ impl Session {
                  goes on. Do less at once, or give it more seconds."
             ));
         }
+        let mut file = None;
         match outcome {
-            Outcome::Text(value) => self.put_value(&value, "txt", &mut inside, &mut notes),
-            Outcome::Json(value) => self.put_value(&value, "json", &mut inside, &mut notes),
+            Outcome::Text(value) => file = self.put_value(&value, "txt", &mut inside, &mut notes),
+            Outcome::Json(value) => file = self.put_value(&value, "json", &mut inside, &mut notes),
             Outcome::Nothing => {
                 notes.push("It is done and returned nothing. Use return to get a value.".to_owned());
             }
@@ -284,36 +284,42 @@ impl Session {
         let mut answer = self.describe(Some(text.trim_start_matches('\n')))?;
         answer.text = [answer.text].into_iter().chain(notes).collect::<Vec<_>>().join("\n");
         answer.failed |= failed;
+        answer.file = file;
         Ok(answer)
     }
 
-    /// Puts what a script returned into the answer. If it is too much, the rest is in a file.
+    /// Puts what a script returned into the answer. If it is too much, all of it is in a file, and
+    /// for a command it always is. Returns where that is.
     fn put_value(
         &self,
         value: &str,
         kind: &str,
         inside: &mut Vec<String>,
         notes: &mut Vec<String>,
-    ) {
+    ) -> Option<String> {
         let value = visible(value);
+        if self.agent.is_command {
+            let file = self.write_file("result", kind, value.as_bytes());
+            return file.map_err(|why| notes.push(why)).ok();
+        }
         let Some((end, _)) = value.char_indices().nth(MOST_VALUE) else {
             inside.push(if value.is_empty() { "(an empty text)".to_owned() } else { value });
-            return;
+            return None;
         };
         inside.push(format!("{}...", &value[..end]));
         let count = value.chars().count();
-        let mut files = self.agent.files.lock().unwrap_or_else(PoisonError::into_inner);
-        notes.push(match files.write("result", kind, value.as_bytes()) {
+        let file = self.write_file("result", kind, value.as_bytes());
+        notes.push(match &file {
             Ok(file) => format!(
                 "These are the first {MOST_VALUE} of {count} letters. All of it is in this file, \
-                 which stays until you are done with Hedgewren: {}",
-                file.display()
+                 which stays until you are done with Hedgewren: {file}"
             ),
             Err(why) => format!(
                 "These are the first {MOST_VALUE} of {count} letters. {why} Let the script return \
                  less."
             ),
         });
+        file.ok()
     }
 
     /// Whether the page shows something else than what the agent saw last.

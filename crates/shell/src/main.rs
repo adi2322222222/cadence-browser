@@ -6,6 +6,8 @@
 //! `hedgewren --hidden [address]` opens a window that connects through the Tor network.
 //! `hedgewren --break-in-test` plays a hacked page and shows whether it gets out.
 //! `hedgewren --agent` connects an AI program to the open window. See `docs/AGENTS.md`.
+//! `hedgewren do read <address>` and others like it do one thing in the open window.
+//! `hedgewren --disconnect` takes the browser out of all AI programs, before someone removes it.
 
 // Without this, Windows opens an empty console next to the browser.
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -21,6 +23,7 @@ mod canvas;
 mod changes;
 mod check;
 mod chrome;
+mod command;
 mod companies;
 mod connection;
 mod controls;
@@ -110,6 +113,15 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
     }
     if args == ["--break-in-test"] {
         return Ok(break_in_page::run_in_terminal());
+    }
+    if let Some((word, others)) = args.split_first()
+        && word == command::DO
+    {
+        return Ok(command::run(others));
+    }
+    if args == ["--disconnect"] {
+        programs::disconnect_all();
+        return Ok(ExitCode::SUCCESS);
     }
     // Everything the engine writes goes in here. It is deleted at the end of this function.
     let profile = TemporaryProfile::create(&std::env::temp_dir().join(NAME))?;

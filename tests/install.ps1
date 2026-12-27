@@ -62,8 +62,32 @@ try {
     if ($test.ExitCode -ne 0) { throw "The break-in test failed." }
     "ok: no attack of the break-in test gets out of the installed browser"
 
-    # An AI program keeps its end of the door running, also during an update.
+    # A terminal finds the program with a console first, and waits for it.
     '{"asks":false}' | Set-Content "$env:LOCALAPPDATA\$Name\agent"
+    $env:PATH = "$(Split-Path $installed);$env:PATH"
+    $found = (Get-Command hedgewren).Source
+    if ($found -notlike "*\hedgewren.com") { throw "A terminal finds '$found'." }
+    $text = (hedgewren do read https://www.rust-lang.org/) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $text -notlike "*Rust*") { throw "The command ended with ${LASTEXITCODE}: $text" }
+    $picture = hedgewren do shot https://www.rust-lang.org/ --out "$env:TEMP\page.png"
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $picture)) { throw "There is no picture: $picture" }
+    # Only a picture shows whether the text arrives on a real console.
+    $terminal = Start-Process cmd "/k", "hedgewren do script https://www.rust-lang.org/ document.title" -PassThru
+    Start-Sleep 12
+    Show-Screen terminal
+    taskkill /T /F /PID $terminal.Id | Out-Null
+    "ok: commands work in a terminal"
+
+    # What Hedgewren tells other programs about itself has to go together with it.
+    $key = $Name.ToLower() -replace " ", "-"
+    $guide = "$HOME\.claude\skills\$key\SKILL.md"
+    $list = "$HOME\.cursor\mcp.json"
+    foreach ($file in $guide, $list) { New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null }
+    "old" | Set-Content $guide
+    @{ mcpServers = @{ $key = @{ command = $installed; args = @("--agent") }; other = @{ command = "x" } } } |
+        ConvertTo-Json -Depth 5 | Set-Content $list
+
+    # An AI program keeps its end of the door running, also during an update.
     $start = [Diagnostics.ProcessStartInfo]::new($installed, "--agent")
     $start.UseShellExecute = $false
     $start.RedirectStandardInput = $start.RedirectStandardOutput = $true
@@ -116,6 +140,10 @@ try {
     for ($wait = 0; $wait -lt 30 -and (Test-Path $installed); $wait++) { Start-Sleep 1 }
     foreach ($left in @($installed) + $icons) { if (Test-Path $left) { throw "$left is still there after removing Hedgewren." } }
     "ok: removing it takes the program and both icons away"
+
+    $servers = (Get-Content -Raw $list | ConvertFrom-Json).mcpServers
+    if ((Test-Path $guide) -or $servers.$key -or -not $servers.other) { throw "AI programs still know it." }
+    "ok: AI programs don't know it any more"
 } finally {
     Get-Process hedgewren* -ErrorAction SilentlyContinue | Stop-Process -Force
     foreach ($file in $runtime) { Rename-Item "$($file.FullName).hidden" $file.Name }

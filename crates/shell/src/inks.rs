@@ -45,6 +45,13 @@ pub struct Colours {
     pub dots: [Color32; TONES + ACCENTS],
 }
 
+impl Colours {
+    /// Quieter than `faded`, but still easy to see as a drawing of thin lines.
+    pub fn resting(&self) -> Color32 {
+        self.faded.gamma_multiply(0.7)
+    }
+}
+
 impl Inks {
     pub const ALL: [Self; 6] =
         [Self::Moss, Self::Sloe, Self::Rosehip, Self::Kingfisher, Self::Barley, Self::Flint];
@@ -202,6 +209,11 @@ mod tests {
                 for back in [ground, shade, paper] {
                     assert!(contrast(faded, back) >= 5.0, "quiet text: {inks:?} {is_night}");
                 }
+                // WCAG 2 asks for this between a drawing and what is behind it. It must also look
+                // different from a button that works.
+                let resting = ground.blend(colours.resting());
+                assert!(contrast(resting, ground) >= 3.0, "resting: {inks:?} {is_night}");
+                assert!(contrast(ink, resting) >= 2.0, "resting: {inks:?} {is_night}");
                 let blocked = contrast(accent, ground);
                 assert!(blocked >= 4.5, "blocked: {inks:?} {is_night} {blocked}");
             }
