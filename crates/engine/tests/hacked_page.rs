@@ -377,6 +377,16 @@ fn attack(state: &InitialScriptState, page: &NewPipelineInfo, bank: &ServoUrl, t
         }
     }
     bank_page += &fetch(state, request(page.new_pipeline_id, own_tab, bank, own));
+    // A page may show pictures and run scripts of the bank, and may ask whether it can read something.
+    for (mode, kind) in [
+        (RequestMode::NoCors, Destination::Image),
+        (RequestMode::NoCors, Destination::Script),
+        (RequestMode::NoCors, Destination::None),
+        (RequestMode::CorsMode, Destination::None),
+    ] {
+        let ask = request(page.new_pipeline_id, own_tab, bank, own).mode(mode).destination(kind);
+        bank_page += &fetch(state, ask);
+    }
 
     for number in 1..page.new_pipeline_id.index.0.get() {
         let victim = PipelineId { index: Index::new(number).unwrap(), ..page.new_pipeline_id };

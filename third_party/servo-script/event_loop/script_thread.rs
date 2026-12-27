@@ -4348,9 +4348,17 @@ impl ScriptThread {
             return;
         };
         // We need to report violations for navigations in iframes in the parent page
-        let pipeline_id = ctxt.parent_info().unwrap_or(pipeline_id);
-        if let Some(global) = self.documents.borrow().find_global(pipeline_id) {
-            global.report_csp_violations(cx, violations, None, None);
+        let parent = ctxt.parent_info();
+        if let Some(global) = self
+            .documents
+            .borrow()
+            .find_global(parent.unwrap_or(pipeline_id))
+        {
+            if parent.is_some() {
+                global.report_csp_violations_of_frame(cx, violations);
+            } else {
+                global.report_csp_violations(cx, violations, None, None);
+            }
         }
     }
 
@@ -4381,8 +4389,12 @@ impl ScriptThread {
                 .policy_container
                 .as_ref()
                 .and_then(|policies| policies.csp_list.as_ref());
-            let (is_forbidden, violations) =
+            let (is_forbidden, mut violations) =
                 forbids_form(policies, address.clone().into_url(), &load.load_origin);
+            // The page may not learn where its own address leads.
+            for violation in &mut violations {
+                violation.resource = content_security_policy::ViolationResource::Url(load.url.clone().into_url());
+            }
             (is_forbidden, violations, load.creator_pipeline_id)
         };
         if let Some(window) = sender.and_then(Self::find_window) {

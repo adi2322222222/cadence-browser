@@ -47,9 +47,9 @@ The most important one. A page process has no files, no network and no window. I
 
 ### From one website to another
 
-- **Holds:** the rules of the web in the engine, cookies and stored data for each website in the tab ([patches 2, 3 and 10](ENGINE_PATCHES.md)), no cookies for embedded websites.
+- **Holds:** the rules of the web in the engine, cookies and stored data for each website in the tab ([patches 2, 3 and 10](ENGINE_PATCHES.md)), no cookies for embedded websites. Pages and data of other websites don't even reach the process of a page ([patch 23](ENGINE_PATCHES.md#23-a-page-doesnt-get-what-it-may-not-read)).
 - **Tests:** [`across_sites.rs`](../crates/shell/tests/across_sites.rs), and the tests that all browsers share, see [below](#the-rules-of-the-web).
-- **Missing:** see the list below. If a page process is hacked, it can load what other websites send to everyone, but not with the person's cookies.
+- **Missing:** see the list below. If a page process is hacked, it can load pictures and scripts that other websites send to everyone, but not with the person's cookies.
 
 ### From the internet to the browser
 

@@ -433,6 +433,8 @@ pub(crate) trait GlobalCspReporting {
         element: Option<&Element>,
         source_position: Option<SourcePosition>,
     );
+    /// Hedgewren patch 21: reports that a frame in the page may not go somewhere.
+    fn report_csp_violations_of_frame(&self, cx: &mut JSContext, violations: Vec<Violation>);
 }
 
 fn compute_scripted_caller_source_position(cx: &mut JSContext) -> SourcePosition {
@@ -483,6 +485,7 @@ fn csp_violation_report_tasks(
     violations: Vec<Violation>,
     element: Option<&Element>,
     source_position: Option<SourcePosition>,
+    is_of_frame: bool,
 ) -> Vec<CSPViolationReportTask> {
     if violations.is_empty() {
         return Vec::new();
@@ -493,8 +496,19 @@ fn csp_violation_report_tasks(
     violations
         .into_iter()
         .map(|violation| {
+            // Hedgewren patch 21: a frame of another website can go somewhere by itself. The page
+            // around it doesn't learn the whole address, which can have secrets in it.
+            let foreign_origin = match &violation.resource {
+                ViolationResource::Url(url) if is_of_frame => {
+                    let own_origin = global.get_url().into_url().origin();
+                    Some(url.origin()).filter(|origin| origin.is_tuple() && *origin != own_origin)
+                },
+                _ => None,
+            };
             let (sample, resource) =
                 obtain_blocked_uri_for_violation_resource_with_sample(violation.resource);
+            let resource =
+                foreign_origin.map_or(resource, |origin| origin.ascii_serialization());
             let report = CSPViolationReportBuilder::default()
                 .resource(resource)
                 .sample(sample)
@@ -548,7 +562,7 @@ impl GlobalScope {
         // Worker CSP violations already crossed an event-loop boundary via
         // `CommonScriptMsg::ReportCspViolations`, so run the queued report
         // task here instead of adding another queued task on the owner global.
-        for task in csp_violation_report_tasks(cx, self, violations, None, None) {
+        for task in csp_violation_report_tasks(cx, self, violations, None, None, false) {
             task.run_once(cx);
         }
     }
@@ -564,7 +578,15 @@ impl GlobalCspReporting for GlobalScope {
         source_position: Option<SourcePosition>,
     ) {
         // Step 3: Queue a task to run the following steps:
-        for task in csp_violation_report_tasks(cx, self, violations, element, source_position) {
+        for task in csp_violation_report_tasks(cx, self, violations, element, source_position, false) {
+            self.task_manager()
+                .dom_manipulation_task_source()
+                .queue(task);
+        }
+    }
+
+    fn report_csp_violations_of_frame(&self, cx: &mut JSContext, violations: Vec<Violation>) {
+        for task in csp_violation_report_tasks(cx, self, violations, None, None, true) {
             self.task_manager()
                 .dom_manipulation_task_source()
                 .queue(task);

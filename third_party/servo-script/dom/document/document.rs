@@ -6983,8 +6983,11 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
             return Ok(());
         }
 
-        let cookies = if let Some(cookie) = Cookie::parse(cookie.to_string()).ok().map(Serde) {
-            vec![cookie]
+        // Hedgewren patch 2: `add_date`
+        let text = cookie.to_string();
+        let cookies = if let Ok(mut cookie) = Cookie::parse(text.clone()) {
+            crate::dom::document::cookie_date::add_date(&mut cookie, &text);
+            vec![Serde(cookie)]
         } else {
             vec![]
         };

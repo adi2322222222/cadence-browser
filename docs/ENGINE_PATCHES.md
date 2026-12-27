@@ -1,6 +1,6 @@
 # Changes we carry on top of Servo
 
-Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, number 18 is for icons that nobody could see, number 19 makes computers look alike, and numbers 20 to 22 are for what a website and the network could still do. Delete an entry as soon as Servo ships the same fix.
+Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, number 18 is for icons that nobody could see, number 19 makes computers look alike, and numbers 20 to 23 are for what a website and the network could still do. Delete an entry as soon as Servo ships the same fix.
 
 The numbers are the ones in the plan. Servo doesn't accept AI-written code, so never send any of these upstream.
 
@@ -30,7 +30,8 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **What changed:** a website inside another one neither gets nor sets cookies, and gets no saved sign-in. All other requests follow the [cookie standard](https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-20.html). WebSockets no longer add cookies on their own.
 - **Cookies that stay:** Servo would write them into a file that every program can read, so it gets no folder to write to. The network tells `crates/gate` when a cookie of a website changes, and can list them and put them back. The browser keeps them in its own encrypted files. This part is `lasting`, `put_back` and `forget` in `cookie_storage.rs`, and `Jar` in `resource_thread.rs`. The last one deletes the cookies of a single website, for those that [nobody used](../crates/shell/src/keeper.rs). `localStorage` needs no change in Servo, because the gate asks the storage the same way as a page does.
 - **Names that promise something:** a cookie whose name starts with `__Host-`, `__Secure-`, `__Http-` or `__Host-Http-` has to keep what [that name says](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes), or the browser refuses it. Servo didn't know the last two, and let a `__Host-` cookie with an empty path through. This part is in `cookie.rs`.
-- **Tests:** `crates/engine/tests/remember.rs` starts the browser again and looks at what a website finds, also in its first request. The web platform tests in `cookies/prefix` check the names.
+- **Signing out:** a script deletes a cookie by giving it a date in the past. Servo understood that date in only one of the forms that scripts write, so the cookie stayed. Now it reads dates as the cookie standard says (`dom/document/cookie_date.rs` in `third_party/servo-script`). A cookie of more than 4096 letters is refused.
+- **Tests:** `crates/engine/tests/remember.rs` starts the browser again and looks at what a website finds, also in its first request. `crates/engine/tests/web_rules.rs` signs out with a script. The web platform tests in `cookies/prefix` check the names.
 - **Delete it when:** Servo has third-party cookie blocking and `SameSite`. The part about cookies that stay can go once Servo lets the browser decide where to write them.
 
 ## 3. Stored data stays with the website in the tab
@@ -288,9 +289,10 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - It never looked at `form-action`. So someone who can write into a page could put a form of their own around the field for the password, and send it anywhere.
   - A page that comes from no website (`about:blank`, `blob:`, `data:`) had no rules, so a page could make one of these and do there what it may not do itself.
   - One letter outside of ASCII made the whole policy go away.
-- **What changed:** a form goes nowhere that the page forbids, not even through an address that leads on. Pages from no website have the rules of the page that made them. Only the part with the odd letter is ignored.
+  - The message about a broken rule named the address where a frame or a form was led on to. That can say who someone is on another website.
+- **What changed:** a form goes nowhere that the page forbids, not even through an address that leads on. A message names only the address that the page itself asked for, and of a frame only its website. Pages from no website have the rules of the page that made them. Only the part with the odd letter is ignored.
 - **Tests:** `crates/engine/tests/web_rules.rs`, and the web platform tests in `content-security-policy/form-action` and `content-security-policy/inheritance`.
-- **Delete it when:** Servo does all three. Then the copy of `servo-script` can go, too, unless another patch needs it.
+- **Delete it when:** Servo does all four. Then the copy of `servo-script` can go, too, unless another patch needs it.
 
 ## 22. The name of the website is hidden
 
@@ -301,6 +303,15 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/engine/tests/route.rs` looks at what a server sees of a website with a key, also for a WebSocket. `crates/gate` reads broken answers. Tried by hand with the server of OpenSSL 4.1.1: a right key, an old one, and a server without one.
 - **Delete it when:** Servo does this.
 
+## 23. A page doesn't get what it may not read
+
+- **Where:** `keeps_out`, `wait_silently` and step 23 of `main_fetch` in `third_party/servo-net/fetch/methods.rs`, marked "Hedgewren patch 23". What counts as private is in `crates/gate/src/opaque.rs`.
+- **Why:** every website has a process of its own, so that a hacked page finds nothing of other websites in its memory. But Servo hid many answers of other websites only from the scripts, and the process had them. That was so for everything that a page asks for as a picture, a script or a style, and for answers that the other website didn't allow it to read (CORS).
+- **What changed:** the browser looks at such an answer before the page process hears of it. Pages, JSON, XML, PDF, archives and tables aren't pictures or scripts, so the page gets an empty answer instead. If a website gives a file the wrong name, its first 1024 bytes decide, so that badly set up websites still work. Of an answer that the page may not read at all, nothing arrives. Other browsers call this ORB or CORB.
+- **Tests:** in `crates/engine/tests/hacked_page.rs` a hacked page asks a bank for its secret in four ways. Without either of the two guards, that test finds the secret.
+- **Limit:** pictures, sound, scripts and styles of other websites still arrive in the process, because the page shows them. Hedgewren sends no cookies along with these, so they are what anybody can get.
+- **Delete it when:** Servo does this in the process of the network.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
@@ -309,7 +320,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4 and 8 to 22 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 23 to a new Servo release
 
 1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patch 18 changes, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patch 21 changes, it is "Copy servo-script 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.

@@ -24,6 +24,7 @@ mod gate;
 mod home;
 mod kept;
 mod news;
+pub mod opaque;
 mod page_file;
 mod route;
 mod rules;

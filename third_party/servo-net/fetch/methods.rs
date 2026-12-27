@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::{io, mem, str};
@@ -9,6 +10,7 @@ use std::{io, mem, str};
 use base64::Engine as _;
 use base64::engine::general_purpose;
 use bytes::Bytes;
+use hedgewren_gate::opaque::{self, Glance};
 use hedgewren_gate::{Arriving, Next};
 use content_security_policy as csp;
 use embedder_traits::resources::{self, Resource};
@@ -942,6 +944,20 @@ pub async fn main_fetch(
             .await;
         return answer;
     }
+    // Hedgewren patch 23: a page can show pictures of other websites, but it gets nothing from them
+    // that it couldn't use.
+    let mut early = VecDeque::new();
+    let mut is_hidden = false;
+    if keeps_out(request, &response, done_chan, &mut early).await {
+        is_hidden = true;
+        if opaque::is_told_nothing(request) {
+            let nothing = Mutex::new(ResponseBody::Empty);
+            response.actual_response_mut().body = servo_arc::Arc::new(nothing);
+        } else {
+            let reason = "The page may not read this".into();
+            response = Response::network_error(NetworkError::MimeType(reason));
+        }
+    }
     hedgewren_gate::show_text(request, &mut response);
     hedgewren_gate::add_policy(request, &mut response);
     hedgewren_gate::report_failure(request, &response);
@@ -954,7 +970,12 @@ pub async fn main_fetch(
 
     // Step 23.
     if !response_loaded {
-        wait_for_response(request, &mut response, target, done_chan, context).await;
+        if response.is_network_error() || is_hidden {
+            // Hedgewren patch 23: Servo sent the answer to a page that may not have it.
+            wait_silently(done_chan, early).await;
+        } else {
+            wait_for_rest(request, &mut response, target, done_chan, early, context).await;
+        }
     }
 
     // Step 24.
@@ -1004,11 +1025,66 @@ async fn save(file: Arriving, response: &Response, done_chan: &mut DoneChannel) 
     response.aborted.store(true, Ordering::Release);
 }
 
+/// Hedgewren patch 23: whether the page may not have this answer. What had to arrive to see that is in
+/// `early` then.
+async fn keeps_out(
+    request: &Request,
+    response: &Response,
+    done_chan: &mut DoneChannel,
+    early: &mut VecDeque<Data>,
+) -> bool {
+    match opaque::glance(request, response) {
+        Glance::Part => return false,
+        Glance::Private => return true,
+        Glance::Unsure => {},
+    }
+    let mut start = Vec::new();
+    if let Some(channel) = done_chan {
+        while start.len() < opaque::ENOUGH {
+            let Some(data) = channel.1.recv().await else {
+                break;
+            };
+            let is_end = !matches!(data, Data::Payload(_) | Data::ContentLength(_));
+            if let Data::Payload(bytes) = &data {
+                start.extend_from_slice(bytes);
+            }
+            early.push_back(data);
+            if is_end {
+                break;
+            }
+        }
+    } else if let ResponseBody::Done(bytes) = &*response.actual_response().body.lock() {
+        start.extend(bytes.iter().take(opaque::ENOUGH));
+    }
+    opaque::is_private(response, &start)
+}
+
+/// Hedgewren patch 23: waits until the answer is here, and gives it to nobody but the cache.
+async fn wait_silently(done_chan: &mut DoneChannel, early: VecDeque<Data>) {
+    let is_more = |data: &Data| matches!(data, Data::Payload(_) | Data::ContentLength(_));
+    let Some(channel) = done_chan.as_mut().filter(|_| early.iter().all(is_more)) else {
+        return;
+    };
+    while channel.1.recv().await.as_ref().is_some_and(is_more) {}
+}
+
 async fn wait_for_response(
     request: &Request,
     response: &mut Response,
     target: Target<'_>,
     done_chan: &mut DoneChannel,
+    context: &FetchContext,
+) {
+    wait_for_rest(request, response, target, done_chan, VecDeque::new(), context).await;
+}
+
+/// Hedgewren patch 23: `early` is what arrived already.
+async fn wait_for_rest(
+    request: &Request,
+    response: &mut Response,
+    target: Target<'_>,
+    done_chan: &mut DoneChannel,
+    mut early: VecDeque<Data>,
     context: &FetchContext,
 ) {
     if let Some(ref mut ch) = *done_chan {
@@ -1019,7 +1095,11 @@ async fn wait_for_response(
             .map(|_| DevtoolsBodyBuffer::default());
         let mut is_empty = true;
         loop {
-            match ch.1.recv().await {
+            let next = match early.pop_front() {
+                Some(data) => Some(data),
+                None => ch.1.recv().await,
+            };
+            match next {
                 Some(Data::ContentLength(length)) => {
                     target.process_response_length_hint(request, length);
                 },

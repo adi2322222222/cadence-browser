@@ -59,6 +59,7 @@ const FORMS: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:
         let refused = 0;
         document.addEventListener('securitypolicyviolation', event => {
             if (event.effectiveDirective == 'form-action') refused += 1;
+            if (event.blockedURI.includes('onward') && event.blockedURI.includes('secret')) refused += 100;
         });
         send('get', `${elsewhere}secret/get`);
         send('post', `${elsewhere}secret/post`);
@@ -77,6 +78,24 @@ const FORMS: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:
 /// The odd letter used to make the whole of it go away.
 const FORM_POLICY: &str = "default-src * data: blob: 'unsafe-inline'; img-src 'none'; \
                            form-action 'self'; font-src http://caf\u{e9}.example";
+
+/// The page around a frame of another website doesn't learn more of its address than the start.
+const AROUND: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,><body><script>
+        document.addEventListener('securitypolicyviolation', event => {
+            if (event.effectiveDirective == 'frame-src') document.title = event.blockedURI;
+        });
+        const frame = document.createElement('iframe');
+        frame.src = `http://127.0.0.1:${location.hash.slice(1)}/secret/token`;
+        document.body.append(frame);
+    </script>";
+
+/// Most scripts write the date like this when someone signs out.
+const SIGN_OUT: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,><script>
+        document.cookie = 'session=mine';
+        const before = document.cookie;
+        document.cookie = `session=; expires=${new Date(0)}`;
+        document.title = `before: ${before}, after: ${document.cookie}`;
+    </script>";
 
 /// A worker like this one lives for as long as its process.
 const SHARED: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,><script>
@@ -136,6 +155,12 @@ fn main() {
     assert_eq!(title, "refused 4");
     assert!(ASKED.lock().unwrap().iter().any(|path| path == "/allowed"));
     println!("test forms_and_pages_from_no_website_keep_to_the_rules_of_the_page ... ok");
+    let origin = elsewhere.as_str().trim_end_matches('/');
+    assert_eq!(title_of(&format!("/around#{}", elsewhere.port().unwrap())), origin);
+    assert_eq!(secrets(), [""; 0]);
+    println!("test a_page_doesnt_learn_the_address_of_a_frame ... ok");
+    assert_eq!(title_of("/sign-out"), "before: session=mine, after:");
+    println!("test a_script_can_delete_a_cookie ... ok");
     // The page closes, and everybody waited for its worker.
     assert_eq!(title_of("/shared"), "the worker runs");
     let start = Instant::now();
@@ -158,6 +183,8 @@ fn serve(listener: TcpListener) -> Url {
                 "/hacked" => (HACKED, POLICY),
                 "/rude" => (RUDE, "default-src * 'unsafe-inline'"),
                 "/forms" => (FORMS, FORM_POLICY),
+                "/around" => (AROUND, "default-src 'unsafe-inline'; frame-src 'self'"),
+                "/sign-out" => (SIGN_OUT, "default-src 'unsafe-inline'"),
                 "/shared" => (SHARED, "default-src blob: 'unsafe-inline'"),
                 _ => ("", "default-src 'none'"),
             };
