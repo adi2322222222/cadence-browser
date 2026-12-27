@@ -323,6 +323,10 @@ impl Held {
     pub fn declines(&mut self, control: &Control) -> bool {
         match control {
             Control::SelectElement(_) => self.note("This is a menu. Use choose_option."),
+            Control::ContextMenu(_) => self.note(
+                "The page has no menu of its own there. The browser has one, but that is for the \
+                 person.",
+            ),
             Control::FilePicker(_) => self.note(
                 "The page asked for a file. Hedgewren doesn't upload files for agents, so the \
                  person has to do this.",
@@ -359,6 +363,11 @@ impl State {
         let since =
             |start: Option<Instant>, most| start.is_some_and(|start| start.elapsed() < most);
         since(self.pulse.input, HANDLING) || since(self.pulse.traffic.waits_since, FETCHING)
+    }
+
+    /// Whether the page waits for a website, however long that takes.
+    pub fn is_fetching(&self) -> bool {
+        self.pulse.traffic.waits_since.is_some()
     }
 
     /// Whether the page asked a website for something after this moment and has no answer yet.
@@ -1147,17 +1156,31 @@ impl Browser {
         if let (Some(held), Some(pointer)) = (&mut tab.agent, pointer) {
             held.pointer = Some(pointer);
         }
-        if seat.desk.is_some() {
-            return self.with_agent_page(seat, act).map(Some);
+        if seat.desk.is_none() && self.has_agent_in_sight() {
+            if let Some(desk) = self.guests.desk(seat) {
+                desk.has_hands = true;
+            }
+            self.request_redraw();
         }
-        if self.tabs.front().and_then(Tab::held_as) != self.guests.works_in() {
+        self.with_agent_sight(seat, act)
+    }
+
+    /// The same for something that only looks at the page.
+    pub fn with_agent_sight<T>(
+        &mut self,
+        seat: Seat,
+        look: impl FnOnce(&Page) -> T,
+    ) -> Result<Option<T>, Gone> {
+        self.agent_tab(seat)?;
+        if seat.desk.is_none() && !self.has_agent_in_sight() {
             return Ok(None);
         }
-        if let Some(desk) = self.guests.desk(seat) {
-            desk.has_hands = true;
-        }
-        self.request_redraw();
-        self.with_agent_page(seat, act).map(Some)
+        self.with_agent_page(seat, look).map(Some)
+    }
+
+    /// Whether the tab in front is the one that an agent works in.
+    fn has_agent_in_sight(&self) -> bool {
+        self.tabs.front().and_then(Tab::held_as) == self.guests.works_in()
     }
 
     /// The agent is done with pointing and typing for now.

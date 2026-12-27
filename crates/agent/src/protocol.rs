@@ -52,9 +52,17 @@ pub struct Call {
 #[derive(Debug, Default, PartialEq)]
 pub struct Answer {
     pub text: String,
-    /// A picture as a PNG file, in Base64.
-    pub picture: Option<String>,
+    pub picture: Option<Picture>,
     pub failed: bool,
+}
+
+/// A picture for an agent.
+#[derive(Debug, PartialEq)]
+pub struct Picture {
+    /// What kind of file it is, such as `image/webp`.
+    pub kind: &'static str,
+    /// The file, in Base64.
+    pub data: String,
 }
 
 /// Reads one line from an agent.
@@ -169,8 +177,8 @@ pub fn program(line: &str) -> Option<String> {
 /// The line that answers a call.
 pub fn answer(call: &Call, answer: Answer) -> String {
     let mut content = vec![json!({ "type": "text", "text": answer.text })];
-    if let Some(picture) = answer.picture {
-        content.push(json!({ "type": "image", "data": picture, "mimeType": "image/png" }));
+    if let Some(Picture { kind, data }) = answer.picture {
+        content.push(json!({ "type": "image", "data": data, "mimeType": kind }));
     }
     let answer = json!({ "content": content, "isError": answer.failed });
     result_line(&call.id, answer, call.is_modern)
@@ -303,12 +311,13 @@ mod tests {
         let Incoming::Call(call) = read(line) else { panic!() };
         assert!(call.order.is_ok());
         let text = "one\ntwo".to_owned();
-        let line = answer(&call, Answer { text, picture: Some("AA==".to_owned()), failed: false });
+        let picture = Picture { kind: "image/webp", data: "AA==".to_owned() };
+        let line = answer(&call, Answer { text, picture: Some(picture), failed: false });
         assert!(!line.contains('\n'));
         let line: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(line["id"], "x");
         assert_eq!(line["result"]["content"][0]["text"], "one\ntwo");
-        assert_eq!(line["result"]["content"][1]["mimeType"], "image/png");
+        assert_eq!(line["result"]["content"][1]["mimeType"], "image/webp");
 
         assert_eq!(call.progress, None);
         let line = r#"{"id":1,"method":"tools/call","params":{"name":"read_page","_meta":{"progressToken":"p7"}}}"#;

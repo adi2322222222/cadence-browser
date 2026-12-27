@@ -23,6 +23,7 @@ dirs.workspace = true
 egui.workspace = true
 egui_glow.workspace = true
 egui-winit.workspace = true
+image.workspace = true
 jiff.workspace = true
 open.workspace = true
 png.workspace = true

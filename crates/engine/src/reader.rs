@@ -8,9 +8,7 @@ use std::fmt::Display;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
-use image::codecs::png::PngEncoder;
-use image::imageops::{FilterType, resize};
-use image::{ExtendedColorType, ImageEncoder};
+use image::RgbaImage;
 use servo::{
     Code, DevicePoint, InputEvent, JSValue, Key, KeyState, KeyboardEvent, Location, Modifiers,
     MouseButton, MouseButtonAction, NamedKey,
@@ -25,6 +23,8 @@ const MOST_NUMBERS: u32 = 100_000;
 const MOST_LETTERS: usize = 700_000;
 /// The same for the page as a file. A letter can have up to four bytes.
 const MOST_IN_FILE: usize = 16_000_000;
+/// How many labels a picture can have.
+const MOST_LABELS: usize = 400;
 
 type Place<T> = Arc<(Mutex<Option<Result<T, NoAnswer>>>, Condvar)>;
 
@@ -67,15 +67,6 @@ pub struct Reading {
     pub next: u32,
 }
 
-/// What is in sight of a page.
-pub struct Picture {
-    /// As a PNG file.
-    pub file: Vec<u8>,
-    pub size: (u32, u32),
-    /// How many pixels of the page one pixel of the picture shows.
-    pub scale: f32,
-}
-
 /// Why something can't be done, or what came of it. The first text says what it is, and the others
 /// depend on that.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -110,12 +101,7 @@ impl Page {
     /// Finds out where to click on an element. If that isn't in sight, it scrolls there if `scrolls`,
     /// and says so with the text `scrolled`.
     pub fn locate(&self, element: u32, scrolls: bool) -> Later<Reply> {
-        let pixels = f64::from(self.pixels());
-        self.ask(format!("locate({element}, {scrolls})"), move |answer| {
-            let mut reply = reply(answer)?;
-            reply.numbers.iter_mut().for_each(|number| *number *= pixels);
-            Some(reply)
-        })
+        self.ask_places(format!("locate({element}, {scrolls})"))
     }
 
     /// Asks the page for nothing. The answer comes once the page is done with what it got before.
@@ -166,29 +152,82 @@ impl Page {
         self.ask(format!("choose({element}, [{}])", options.join(", ")), reply)
     }
 
-    /// Takes a picture of what is in sight, and makes it smaller if it is larger than `most`. It
-    /// waits for the pictures in the page.
-    pub fn picture(&self, most: (u32, u32)) -> Later<Picture> {
+    /// Takes a picture of what is in sight. It waits for the pictures and fonts of the page, which
+    /// can last for ever.
+    pub fn photo(&self) -> Later<RgbaImage> {
         let (later, answer) = Later::new();
-        self.view().take_screenshot(None, move |result| {
-            answer(result.map_err(|_| NoAnswer).and_then(|mut picture| {
-                let (width, height) = picture.dimensions();
-                let scale = (width as f32 / most.0 as f32).max(height as f32 / most.1 as f32);
-                let scale = scale.max(1.0);
-                if scale > 1.0 {
-                    let smaller = |length: u32| ((length as f32 / scale).round() as u32).max(1);
-                    let (width, height) = (smaller(width), smaller(height));
-                    picture = resize(&picture, width, height, FilterType::Triangle);
-                }
-                let size = picture.dimensions();
-                let mut file = Vec::new();
-                PngEncoder::new(&mut file)
-                    .write_image(picture.as_raw(), size.0, size.1, ExtendedColorType::Rgba8)
-                    .map_err(|_| NoAnswer)?;
-                Ok(Picture { file, size, scale })
-            }));
-        });
+        self.view().take_screenshot(None, move |result| answer(result.map_err(|_| NoAnswer)));
         later
+    }
+
+    /// Finds out where an element is, or everything in the page, and scrolls there if it isn't in
+    /// sight. The numbers are the left, top, right and bottom edge of the window onto what scrolls,
+    /// the first and the last line of the element in there, and the first line that shows now. The
+    /// text says `part` if it isn't the page itself that scrolls.
+    pub fn area(&self, element: Option<u32>) -> Later<Reply> {
+        self.ask_places(format!("area({})", number(element)))
+    }
+
+    /// Scrolls so that this line of an [area](Self::area) is the first one that shows, or comes as
+    /// near as it can. The answer is the same as there.
+    pub fn move_to(&self, element: Option<u32>, line: f32) -> Later<Reply> {
+        let line = line / self.pixels();
+        self.ask_places(format!("moveTo({}, {line})", number(element)))
+    }
+
+    /// Finds out where everything is that has a number and can be clicked now: its number and its
+    /// left, top, right and bottom edge.
+    pub fn labels(&self) -> Later<Vec<(u32, [f32; 4])>> {
+        let pixels = self.pixels();
+        self.ask("labels()", move |answer| {
+            let numbers = reply(answer)?.numbers;
+            let labels =
+                numbers.as_chunks::<5>().0.iter().take(MOST_LABELS).map(|[number, edges @ ..]| {
+                    (*number as u32, edges.map(|edge| edge as f32 * pixels))
+                });
+            Some(labels.collect())
+        })
+    }
+
+    fn ask_places(&self, call: String) -> Later<Reply> {
+        let pixels = f64::from(self.pixels());
+        self.ask(call, move |answer| {
+            let mut reply = reply(answer)?;
+            reply.numbers.iter_mut().for_each(|number| *number *= pixels);
+            Some(reply)
+        })
+    }
+
+    /// Presses the main mouse button there, or lets it go.
+    pub fn hold(&self, (x, y): (f32, f32), is_down: bool) {
+        self.agent_acted();
+        let action = if is_down { MouseButtonAction::Down } else { MouseButtonAction::Up };
+        self.send_button(action, MouseButton::Primary, DevicePoint::new(x, y));
+    }
+
+    /// Clicks with the other mouse button, which opens the menu of a page if it has one.
+    pub fn right_click(&self, (x, y): (f32, f32)) {
+        self.agent_acted();
+        for action in [MouseButtonAction::Down, MouseButtonAction::Up] {
+            self.send_button(action, MouseButton::Secondary, DevicePoint::new(x, y));
+        }
+    }
+
+    /// Picks up what is there, if the page wants to have it dragged and dropped. Otherwise it says
+    /// `no`, and a mouse that moves is enough.
+    pub fn pick_up(&self, place: (f32, f32)) -> Later<Reply> {
+        self.ask(format!("pickUp({})", self.place(place)), reply)
+    }
+
+    /// Drops what [`Self::pick_up`] picked up.
+    pub fn drop_there(&self, place: (f32, f32)) -> Later<Reply> {
+        self.ask(format!("drop({})", self.place(place)), reply)
+    }
+
+    /// A place as it looks in a script.
+    fn place(&self, (x, y): (f32, f32)) -> String {
+        let pixels = self.pixels();
+        format!("{}, {}", x / pixels, y / pixels)
     }
 
     /// Presses a key and lets it go. `key` is a letter or a name such as `Enter`, and can have
@@ -280,6 +319,11 @@ fn reply(answer: &[JSValue]) -> Option<Reply> {
         }
     }
     Some(reply)
+}
+
+/// The number of an element as it looks in a script.
+fn number(element: Option<u32>) -> String {
+    element.map_or("null".to_owned(), |number| number.to_string())
 }
 
 /// A text as it looks in a script. JSON has the same rules.
