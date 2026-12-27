@@ -6,7 +6,8 @@ Ads and trackers move to new addresses all the time. So the browser gets the lis
 
 1. Every day, [a job on GitHub](../.github/workflows/lists.yml) takes the lists from [uAssets](https://github.com/uBlockOrigin/uAssets), where the makers of uBlock Origin keep them.
 2. It checks them: every list is there and not far off its old size, the rules load, the known trackers in [`unwanted.txt`](../crates/blocker/tests/unwanted.txt) are still blocked (8 of 10 at least), and nothing in [`wanted.txt`](../crates/blocker/tests/wanted.txt) is.
-3. It puts them into the release [`lists`](https://github.com/adi2322222222/cadence-browser/releases/tag/lists): `lists.json.gz` with the lists and `lists.json` with their time, size and SHA-256. That release is never "the latest", so no browser takes it for a new version.
+3. It adds the websites that spread harmful programs right now, from [URLhaus](https://urlhaus.abuse.ch), if that list looks right. The browser forgets them after 14 days, because most of them are repaired by then.
+4. It puts them into the release [`lists`](https://github.com/adi2322222222/cadence-browser/releases/tag/lists): `lists.json.gz` with the lists and `lists.json` with their time, size and SHA-256. That release is never "the latest", so no browser takes it for a new version.
 
 GitHub runs a daily job only from the main branch, and stops it after 60 days without any change to the repository. A change to the lists or to the checks also publishes right away.
 
@@ -25,4 +26,5 @@ More than that isn't possible, because the browser leaves out every rule that co
 - **No code:** some built-in scripts can put any text into a page, which is as good as code of their own. New rules for them don't count, only the ones that came with the browser, and those are signed. So a new rule of this kind from uBlock Origin works from the next version on.
 - **Nothing gets out:** a rule for the look of a page can't load a picture or another file. With that, it could tell someone what is on the page, letter by letter.
 - **No words:** a rule for the look of a page can't write something on it, such as "Your account is locked, call this number".
+- **No other page:** a rule can open the address that is inside of a link instead of the link. It can't make up an address.
 - **Only this page:** a list can't get out of the page it is used on, or reach files and programs.

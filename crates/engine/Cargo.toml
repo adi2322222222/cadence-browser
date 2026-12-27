@@ -101,6 +101,10 @@ name = "parts"
 harness = false
 
 [[test]]
+name = "policy"
+harness = false
+
+[[test]]
 name = "files"
 harness = false
 

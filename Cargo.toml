@@ -23,6 +23,7 @@ hedgewren-core = { path = "crates/core" }
 hedgewren-engine = { path = "crates/engine" }
 hedgewren-gate = { path = "crates/gate" }
 hedgewren-lists = { path = "crates/lists" }
+hedgewren-names = { path = "crates/names" }
 hedgewren-reader = { path = "crates/reader" }
 hedgewren-sandbox = { path = "crates/sandbox" }
 hedgewren-typeface = { path = "crates/typeface" }
@@ -47,6 +48,8 @@ percent-encoding = "2.3"
 png = "0.18"
 # The public suffix list, which says that example.co.uk is a site and co.uk is not.
 psl = "2.1"
+# The lists have patterns for the addresses inside of links.
+regex = "1.13"
 # The windows of Windows in which someone chooses a file.
 rfd = { version = "0.18.0", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use hedgewren_gate::dns::{Found, Kind, answer, question};
 use hedgewren_gate::{
-    Resolver, is_never_asked, remember, remembered, resolver_of, route_number,
+    Resolver, is_never_asked, names_behind, remember, remembered, resolver_of, route_number,
 };
 use http::header::{ACCEPT, CONTENT_TYPE};
 use http_body_util::{BodyExt, Full, Limited};
@@ -103,7 +103,13 @@ pub(crate) async fn find(name: &str) -> io::Result<Vec<SocketAddr>> {
     }
     let number = route_number();
     let Some(resolver) = resolver_of(name) else {
-        return Ok(tokio::net::lookup_host((name, 0)).await?.collect());
+        let found = tokio::net::lookup_host((name, 0)).await?.collect();
+        // The computer remembers what it just heard, so this is no second question.
+        let own = name.to_owned();
+        let aliases = tokio::task::spawn_blocking(move || names_behind(&own));
+        let aliases = aliases.await.unwrap_or_default();
+        remember(name, Found { aliases, ..Found::default() }, number);
+        return Ok(found);
     };
     let addresses = match remembered(name) {
         Some(addresses) => addresses,

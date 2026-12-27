@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use hedgewren_blocker::{Blocker, Packed};
 
@@ -13,6 +13,9 @@ use crate::{BUNDLE, Error, NOTE, Note, ready, unbundle};
 const CHECKED: &str = "checked";
 /// The finished rules, so that the browser doesn't have to make them at every start.
 const PACKED: &str = "packed";
+
+/// How long the websites count that spread harmful programs right now, in seconds.
+pub(crate) const PASSES: u64 = 14 * 24 * 60 * 60;
 
 /// When the lists that came with the browser were made.
 pub fn built_in_made() -> u64 {
@@ -50,7 +53,12 @@ impl Store {
     /// The finished rules, if they are there, made by this version and newer than the browser's own.
     /// That takes no time at a start.
     pub fn load(&self) -> Option<Blocker> {
-        if self.note()?.made <= built_in_made() {
+        self.load_at(now())
+    }
+
+    pub(crate) fn load_at(&self, now: u64) -> Option<Blocker> {
+        let made = self.note()?.made;
+        if made <= built_in_made() {
             return None;
         }
         let folder = self.folder.join(PACKED);
@@ -67,20 +75,32 @@ impl Store {
         }
         packed.hidden = fs::read_to_string(folder.join("hidden")).ok()?;
         packed.strict_hidden = fs::read_to_string(folder.join("strict-hidden")).ok()?;
+        packed.ways = fs::read_to_string(folder.join("ways")).ok()?;
+        if now > made + PASSES {
+            packed.forget_passing();
+        }
         Blocker::from_packed(packed).ok()
     }
 
     /// Makes the finished rules again from the file that came from the server, for example after the
     /// browser was updated.
     pub fn rebuild(&self) -> Result<Option<Blocker>, Error> {
+        self.rebuild_at(now())
+    }
+
+    pub(crate) fn rebuild_at(&self, now: u64) -> Result<Option<Blocker>, Error> {
         let Some(note) = self.note().filter(|note| note.made > built_in_made()) else {
             return Ok(None);
         };
         let Some(_turn) = self.turn()? else { return Ok(None) };
         let lists = unbundle(&note, &fs::read(self.folder.join(BUNDLE))?)?;
-        let (packed, blocker) = ready(&lists)?;
+        let (mut packed, blocker) = ready(&lists)?;
         self.keep_packed(&packed)?;
-        Ok(Some(blocker))
+        if now <= note.made + PASSES {
+            return Ok(Some(blocker));
+        }
+        packed.forget_passing();
+        Blocker::from_packed(packed).map(Some).map_err(Error::Unfit)
     }
 
     /// Keeps lists that work. The note comes last, so a crash in between leaves the old ones.
@@ -99,6 +119,7 @@ impl Store {
         }
         fs::write(new.join("hidden"), &packed.hidden)?;
         fs::write(new.join("strict-hidden"), &packed.strict_hidden)?;
+        fs::write(new.join("ways"), &packed.ways)?;
         fs::write(new.join("version"), &self.version)?;
         let old = self.folder.join(PACKED);
         remove_folder(&old)?;
@@ -113,6 +134,11 @@ impl Store {
     pub(crate) fn has_checked(&self) -> io::Result<()> {
         File::create(self.folder.join(CHECKED)).map(drop)
     }
+}
+
+/// In seconds since 1970.
+pub(crate) fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
 fn write(path: &Path, content: &[u8]) -> io::Result<()> {

@@ -25,7 +25,7 @@ use crate::news::{self, Version};
 use crate::parts::{chip, forget_typing, note, secret, side_panel};
 use crate::scenery::{SCENES, Scenery};
 use crate::settings::{Settings, Wish};
-use crate::tab::RequestLog;
+use crate::thornwall::{ThornwallPage, number};
 
 /// From here on, the lower edge has room for everything in one row.
 const WIDTH: f32 = 760.0;
@@ -61,11 +61,17 @@ pub enum Front {
     Settings(Settings),
     History(HistoryPage),
     Downloads,
+    Thornwall(ThornwallPage),
 }
 
 impl Front {
     pub fn settings() -> Self {
         Self::Settings(Settings::default())
+    }
+
+    /// The settings, with the page about what is blocked.
+    pub fn protection() -> Self {
+        Self::Settings(Settings::protection())
     }
 
     pub fn history(keeper: &Keeper) -> Self {
@@ -227,6 +233,7 @@ impl StartPage {
             Front::Settings(_) if memory.is_open() => "Settings",
             Front::History(_) if memory.is_open() => "History",
             Front::Downloads => "Downloads",
+            Front::Thornwall(_) if memory.is_open() => "Thornwall",
             _ => "Start page",
         }
     }
@@ -266,6 +273,12 @@ impl StartPage {
             }
             Front::History(page) => {
                 if page.show(root, memory, sources.keeper, letters, actions) {
+                    self.bring_to_front(Front::Start);
+                }
+                return;
+            }
+            Front::Thornwall(page) => {
+                if page.show(root, memory, actions) {
                     self.bring_to_front(Front::Start);
                 }
                 return;
@@ -329,8 +342,15 @@ impl StartPage {
                     field = Some(ui.available_rect_before_wrap());
                     address.show(ui, Spot::StartPage, memory, sources, letters, actions);
                 }
-                if let Some(blocked) = blocked(sources.session) {
-                    note(ui, |ui| ui.label(RichText::new(blocked).small().color(ink())));
+                let blocked = memory.tally().total();
+                if memory.is_open() && blocked > 0 {
+                    let text = match blocked {
+                        1 => "Thornwall blocked 1 ad or tracker".to_owned(),
+                        _ => format!("Thornwall blocked {} ads and trackers", number(blocked)),
+                    };
+                    if chip(ui, &text, "Shows what it blocked", dots::SHIELD, 14.0) {
+                        actions.push(Action::Thornwall);
+                    }
                 }
                 if let Some(problem) = memory.problem().filter(|_| memory.is_open()) {
                     note(ui, |ui| ui.label(RichText::new(not_saved(problem)).small().color(ink())));
@@ -499,13 +519,5 @@ pub fn not_saved(problem: &Error) -> String {
                 .to_owned()
         }
         problem => format!("Your last change isn't saved. {problem}"),
-    }
-}
-
-fn blocked(session: &RequestLog) -> Option<String> {
-    match session.blocked {
-        0 => None,
-        1 => Some("1 ad or tracker blocked since you opened Hedgewren".to_owned()),
-        count => Some(format!("{count} ads and trackers blocked since you opened Hedgewren")),
     }
 }

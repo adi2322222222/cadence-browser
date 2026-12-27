@@ -58,9 +58,10 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - The gate refuses a request in the name of a tab that the page process has no part in. Otherwise a hacked page could show a file or an error in another tab.
   - The browser knows how many requests of a tab have no whole answer yet, and when the last answer was complete. An agent waits for that before it looks at the page. Servo only tells when a request begins. The window isn't woken for this, because it matters only while an agent is at work.
   - The rules can give a blocked request something empty to stand in for it, such as a script that does nothing. The network answers with that (`request_interceptor.rs`). Otherwise many pages wait for the script or show a wall.
+  - The rules can give a page or a frame a further Content Security Policy, which forbids it something (`add_policy` in `rules.rs`). The policy of the website still counts, because a page keeps to all of them.
 - **Files that someone asks for:** "Save link", "Save image" and a link with the `download` attribute need no patch. The browser sends the request itself, in the name of the tab, and remembers its number. The gate then turns the answer into a file, also if a tab could show it. This is `errand.rs` in `crates/gate`. A script that runs before the ones of the page, `crates/engine/src/helper.js`, tells the browser about links with that attribute.
 - **Not there yet:** going on after a broken connection.
-- **Tests:** `crates/gate`, `crates/core/src/files.rs`, the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`, `crates/engine/tests/icons.rs`, and `crates/engine/tests/parts.rs`, in which the window does nothing while the parts of a page load.
+- **Tests:** `crates/gate`, `crates/core/src/files.rs`, the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`, `crates/engine/tests/icons.rs`, and `crates/engine/tests/parts.rs`, in which the window does nothing while the parts of a page load, and `crates/engine/tests/policy.rs`.
 - **Delete it when:** Servo tells its host about downloads, failed pages, redirects and who asked, and uses icons that are an SVG.
 
 ## 5. Page processes start in a container
@@ -176,7 +177,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Why:** Servo asks the computer for names. It knows proxies only from settings that it reads once at the start, it has no SOCKS5, and WebSockets go around the proxy.
 - **What changed:**
   - A service with DNS over HTTPS can find the names. Nobody else is asked if it doesn't answer. Names that only exist at home stay with the computer.
-  - If the service says that a name of a website is only another name for a tracker, the rules look at the request again with that name.
+  - If a name of a website is only another name for a tracker, the rules look at the request again with that name. A service with DNS over HTTPS says so by itself. If the computer finds the names, `crates/names` asks it for the names behind each one. The computer still remembers them from finding the address, so this is no second question to the internet.
   - Every connection to the internet, also of a WebSocket, can go through a SOCKS5 or HTTP proxy. The proxy finds the name. Addresses at home never go there.
   - After a change, no connection from before is used again.
   - Names that end in `.onion` or `.alt` lead nowhere, and nobody is asked for them ([RFC 7686](https://www.rfc-editor.org/rfc/rfc7686.html)). The question would tell others which hidden website someone wants to visit.

@@ -14,6 +14,10 @@ fn main() {
     println!("cargo::rerun-if-changed=src/css.rs");
     println!("cargo::rerun-if-changed=src/pack.rs");
     let read = |list: &str| {
+        // This one only counts while it is fresh.
+        if list == pack::PASSING {
+            return Ok(String::new());
+        }
         let path = format!("lists/{list}.txt");
         println!("cargo::rerun-if-changed={path}");
         fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))
@@ -28,6 +32,7 @@ fn main() {
         ("hidden", &packed.hidden),
         ("strict-hidden", &packed.strict_hidden),
         ("powerful", &packed.powerful),
+        ("ways", &packed.ways),
     ] {
         fs::write(folder.join(name), lines).expect("the finished lines should be writable");
     }

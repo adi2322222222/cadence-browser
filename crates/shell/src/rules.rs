@@ -5,7 +5,8 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 
 use hedgewren_blocker::Blocker;
 use hedgewren_core::{
-    Dressing, Judge, Preset, Request, RequestKind, Url, Verdict, site, without_tracking_codes,
+    Dressing, Judge, Preset, Request, RequestKind, Unwanted, Url, Verdict, site,
+    without_tracking_codes,
 };
 
 /// Runs in every page before its own scripts.
@@ -79,11 +80,20 @@ impl Judge for Shield {
         let page = if is_page { Some(&request.url) } else { request.page.as_ref() };
         let Some(preset) = self.preset(page) else { return Verdict::Allow };
         let blocker = self.blocker();
-        if let Some((why, stand_in)) = blocker.check(request, preset) {
+        // Anything but a plain visit carries data that a second visit would lose.
+        let is_visit = is_page && request.method == "GET";
+        let blocked = blocker.check(request, preset);
+        let is_harmful = matches!(blocked, Some((Unwanted::Harmful, _)));
+        if is_visit
+            && !is_harmful
+            && let Some(end) = blocker.end(request, blocked.is_some())
+        {
+            return Verdict::OpenInstead(end);
+        }
+        if let Some((why, stand_in)) = blocked {
             return Verdict::Block(why, stand_in);
         }
-        // Anything but a plain visit carries data that a second visit would lose.
-        if is_page && request.method == "GET" {
+        if is_visit {
             let clean = without_tracking_codes(&request.url);
             let request = Request {
                 url: clean.clone().unwrap_or_else(|| request.url.clone()),
@@ -105,6 +115,12 @@ impl Judge for Shield {
         Dressing { style, script: (disguise + &script).into() }
     }
 
+    fn policy(&self, request: &Request) -> Option<String> {
+        let tab = request.page.as_ref().unwrap_or(&request.url);
+        self.preset(Some(tab))?;
+        self.blocker().policy(request)
+    }
+
     fn hides_referrer(&self) -> bool {
         self.preset(None) == Some(Preset::Strict)
     }
@@ -112,8 +128,6 @@ impl Judge for Shield {
 
 #[cfg(test)]
 mod tests {
-    use hedgewren_core::Unwanted;
-
     use super::*;
 
     const NEWS: &str = "https://news.example/";
@@ -170,6 +184,32 @@ mod tests {
         let frame = url("https://other.example/");
         assert_eq!(shield.dress(&frame, Some(&url(NEWS))), Dressing::default());
         assert_ne!(shield.dress(&frame, None), Dressing::default());
+    }
+
+    #[test]
+    fn a_link_through_a_counter_opens_the_page_itself() {
+        let shield = Shield::default();
+        let link = "https://go.skimresources.com/?url=https%3A%2F%2Fshop.example%2F%3Futm_id%3D1";
+        let end = Verdict::OpenInstead(url("https://shop.example/?utm_id=1"));
+        assert_eq!(verdict(&shield, RequestKind::Page, "GET", link), end);
+        assert_ne!(verdict(&shield, RequestKind::Page, "POST", link), end);
+        assert_ne!(verdict(&shield, RequestKind::Frame, "GET", link), end);
+        shield.set(Preset::Standard, &["skimresources.com".to_owned()]);
+        assert_eq!(verdict(&shield, RequestKind::Page, "GET", link), Verdict::Allow);
+    }
+
+    #[test]
+    fn some_pages_get_a_policy_unless_it_is_off() {
+        let shield = Shield::default();
+        let policy = |address: &str| {
+            let (url, page) = (url(address), Some(url(address)));
+            let (kind, method) = (RequestKind::Page, "GET".to_owned());
+            shield.policy(&Request { url, page, kind, method, asked_by_person: false })
+        };
+        assert!(policy("https://steamplay.com/").is_some());
+        assert_eq!(policy(NEWS), None);
+        shield.set(Preset::Standard, &["steamplay.com".to_owned()]);
+        assert_eq!(policy("https://steamplay.com/"), None);
     }
 
     #[test]

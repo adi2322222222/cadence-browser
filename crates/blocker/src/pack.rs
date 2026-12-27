@@ -13,7 +13,7 @@ use adblock::resources::PermissionMask;
 use crate::css::is_harmless;
 
 /// The name of the shelf on which the rules of a list go. `src/lib.rs` has the same names.
-pub const LISTS: [(&str, &str); 27] = [
+pub const LISTS: [(&str, &str); 28] = [
     ("ads", "easylist/easylist"),
     ("ads", "ublock/filters"),
     ("ads", "ublock/filters-general"),
@@ -32,6 +32,7 @@ pub const LISTS: [(&str, &str); 27] = [
     ("trackers", "ublock/unbreak"),
     ("miners", "ublock/resource-abuse"),
     ("harmful", "ublock/badware"),
+    (RIGHT_NOW, PASSING),
     // Its rules name their shelf themselves.
     ("trackers", "hedgewren"),
     ("strict-social", "easylist/easylist-social"),
@@ -49,6 +50,17 @@ pub const LISTS: [(&str, &str); 27] = [
 const TRUSTED: [&str; 2] = ["ublock/", "hedgewren"];
 /// How to tell such a rule. If this misses one, its script stays out.
 const POWERFUL: [&str; 4] = ["trusted-", "rpnt", "replace-node-text", "set-attr"];
+
+/// The websites that spread harmful programs right now. Most of them were broken into and are repaired
+/// within days. So the browser comes without this list, and an old copy doesn't count.
+pub const PASSING: &str = "urlhaus/urlhaus-filter-online";
+/// The shelf for them.
+pub const RIGHT_NOW: &str = "harmful-now";
+
+/// The rules that forbid a page something with a policy of its own.
+pub const POLICIES: &str = "policies";
+/// The rules about links with another address inside. `skip.rs` reads them.
+pub const SKIPS: &str = "skips";
 
 /// Everything on these shelves counts only with the preset "Strict".
 const STRICT: &str = "strict-";
@@ -80,6 +92,9 @@ pub struct Packed {
     pub strict_hidden: String,
     /// The rules that may put any text into a page, one in each line.
     pub powerful: String,
+    /// How to get from a link to the address inside it, one way in each line. The rules on the shelf
+    /// [`SKIPS`] have its number.
+    pub ways: String,
 }
 
 /// The rules of a shelf.
@@ -95,15 +110,19 @@ pub fn pack(
     mut read: impl FnMut(&str) -> Result<String, String>,
     may_do_all: impl Fn(&str) -> bool,
 ) -> Result<Packed, String> {
-    let mut shelves = BTreeMap::<String, Rules>::new();
+    let names = LISTS.iter().map(|(shelf, _)| *shelf).chain([POLICIES, SKIPS]);
+    let mut shelves: BTreeMap<_, _> =
+        names.map(|name| (name.to_owned(), Rules::default())).collect();
     let mut powerful = Vec::new();
     // What to hide on every page, first with both presets and then only with "Strict".
     let mut hidden = [Vec::new(), Vec::new()];
     let mut shown = HashSet::new();
     let mut cancelled = Vec::new();
+    let mut ways = Vec::new();
     for (shelf, list) in LISTS {
         let text = read(list)?;
         let is_strict = shelf.starts_with(STRICT);
+        let is_trusted = TRUSTED.iter().any(|start| list.starts_with(start));
         let mut sorter = Sorter::new(shelf);
         for line in lines_that_count(&text) {
             let shelf = sorter.shelf(line)?;
@@ -118,9 +137,24 @@ pub fn pack(
                     shelves.entry(shelf.to_owned()).or_default().usual.extend(exceptions);
                 }
             } else if is_powerful(&line) {
-                if TRUSTED.iter().any(|start| list.starts_with(start)) && may_do_all(&line) {
+                if is_trusted && may_do_all(&line) {
                     powerful.push(line.clone());
                     shelves.entry(shelf.to_owned()).or_default().powerful.push(line);
+                }
+            } else if let Some((rule, way)) = split_skip(&line) {
+                if is_trusted {
+                    let number = ways.iter().position(|known| *known == way);
+                    let number = number.unwrap_or_else(|| {
+                        ways.push(way);
+                        ways.len() - 1
+                    });
+                    let rule = about_pages(&format!("{rule},csp={number}"));
+                    shelves.entry(SKIPS.to_owned()).or_default().usual.push(rule);
+                }
+            } else if is_about_policy(&line) {
+                if !is_strict {
+                    let rules = shelves.entry(POLICIES.to_owned()).or_default();
+                    rules.usual.push(about_pages(&line));
                 }
             } else {
                 if is_network_rule(&line) && line.contains("badfilter") {
@@ -131,7 +165,8 @@ pub fn pack(
         }
     }
 
-    let mut packed = Packed { powerful: powerful.join("\n"), ..Packed::default() };
+    let mut packed =
+        Packed { powerful: powerful.join("\n"), ways: ways.join("\n"), ..Packed::default() };
     for (shelf, mut rules) in shelves {
         // A list can cancel a rule of another one.
         let is_strict = shelf.starts_with(STRICT);
@@ -266,6 +301,47 @@ fn translate(line: &str) -> Option<String> {
         .collect();
     let is_double = options.iter().filter(|option| option.starts_with("to=")).count() > 1;
     (!is_double).then(|| format!("{start}${}", options.join(",")))
+}
+
+/// Splits a rule about links with another address inside into the rest of the rule and the way to that
+/// address. The way can have the same marks as the rule.
+fn split_skip(line: &str) -> Option<(String, String)> {
+    const NAME: &str = "urlskip=";
+    // What can follow. A comma can also be a part of the way.
+    const OTHERS: [&str; 8] =
+        ["doc", "1p", "3p", "to=", "from=", "domain=", "match-case", "important"];
+    let start = line.find(NAME).filter(|start| line[..*start].ends_with(['$', ',']))?;
+    if !is_network_rule(line) {
+        return None;
+    }
+    let (before, way) = (&line[..start], &line[start + NAME.len()..]);
+    let end = way
+        .match_indices(',')
+        .map(|(end, _)| end)
+        .find(|end| OTHERS.iter().any(|name| way[end + 1..].starts_with(name)))
+        .unwrap_or(way.len());
+    let (way, after) = way.split_at(end);
+    let rest = format!("{before}{}", after.trim_start_matches(','));
+    Some((rest.trim_end_matches(',').to_owned(), way.trim().to_owned()))
+}
+
+/// Drops the words that say that a rule with `csp` is about pages. Our library knows that, and takes
+/// none that say so.
+fn about_pages(line: &str) -> String {
+    let Some((start, options)) = line.rsplit_once('$') else { return line.to_owned() };
+    let options: Vec<_> = options
+        .split(',')
+        .filter(|option| !["doc", "document", "frame", "subdocument"].contains(option))
+        .collect();
+    format!("{start}${}", options.join(","))
+}
+
+/// Whether this rule gives a page a policy that forbids it something.
+fn is_about_policy(line: &str) -> bool {
+    is_network_rule(line)
+        && line.rsplit_once('$').is_some_and(|(_, options)| {
+            options.split(',').any(|option| option == "csp" || option.starts_with("csp="))
+        })
 }
 
 /// The websites that are an exception from a rule that hides something everywhere, and its selector.

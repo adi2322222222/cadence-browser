@@ -8,12 +8,16 @@ use hedgewren_core::{Preset, Request, RequestKind, Url};
 use tempfile::TempDir;
 
 use super::*;
+use crate::store::PASSES;
 
 /// The lists in the repository, with `extra` at the end of EasyList.
 fn lists(extra: &str) -> Lists {
     upstream()
         .map(|(name, _)| {
             let path = format!("{}/../blocker/lists/{name}.txt", env!("CARGO_MANIFEST_DIR"));
+            if name == PASSING {
+                return (name.to_owned(), format!("||{HARMFUL}^\n"));
+            }
             let mut text = std::fs::read_to_string(path).unwrap();
             if name == "easylist/easylist" {
                 text.push_str(extra);
@@ -34,6 +38,8 @@ fn blocks(blocker: &Blocker, url: &str) -> bool {
     blocker.check(&request, Preset::Standard).is_some()
 }
 
+/// A website that someone broke into.
+const HARMFUL: &str = "broken-into.example";
 const FRESH: &str = "https://fresh-tracker.example/a.js";
 const EXTRA: &str = "\n||fresh-tracker.example^\n";
 
@@ -95,6 +101,24 @@ fn newer_lists_are_taken_and_kept() {
     assert!(updated.load().is_none());
     assert!(blocks(&updated.rebuild().unwrap().unwrap(), FRESH));
     assert!(updated.load().is_some());
+}
+
+#[test]
+fn websites_that_were_broken_into_are_soon_forgotten() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = store(&folder, "1.0");
+    let harmful = format!("https://{HARMFUL}/");
+    let made = built_in_made() + 1;
+    let (note, bytes) = release(&lists(EXTRA), made);
+    assert!(blocks(&ask(&store, note, bytes).0.unwrap().unwrap(), &harmful));
+    for (now, still_counts) in [(made + PASSES, true), (made + PASSES + 1, false)] {
+        let loaded = store.load_at(now).unwrap();
+        let rebuilt = store.rebuild_at(now).unwrap().unwrap();
+        for blocker in [loaded, rebuilt] {
+            assert_eq!(blocks(&blocker, &harmful), still_counts);
+            assert!(blocks(&blocker, FRESH));
+        }
+    }
 }
 
 #[test]

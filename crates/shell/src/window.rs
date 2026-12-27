@@ -34,7 +34,8 @@ use crate::memory::{Light, Memory};
 use crate::recent::is_same;
 use crate::rules::Shield;
 use crate::start::Front;
-use crate::tab::{Counted, RequestLog, Tab};
+use crate::tab::{Counted, Tab};
+use crate::thornwall::ThornwallPage;
 use crate::tidy::Tidy;
 use crate::updates::Updates;
 use crate::{controls, look, motion, sidebar};
@@ -110,7 +111,6 @@ pub struct Browser {
     is_awake: bool,
     chrome: Chrome,
     /// All requests since the browser opened.
-    session: RequestLog,
     downloads: Downloads,
     dialogs: Dialogs,
     errands: Errands,
@@ -221,7 +221,6 @@ impl Browser {
             is_visible: true,
             is_awake: true,
             chrome: Chrome::default(),
-            session: RequestLog::default(),
             downloads: Downloads::new(Box::new(Waker(proxy.clone()))),
             dialogs: Dialogs::new(Box::new(Waker(proxy.clone()))),
             errands: Errands::new(Box::new(Waker(proxy.clone()))),
@@ -579,11 +578,15 @@ impl Browser {
                 self.chrome.toggle_sidebar(width);
             }
             Action::Settings => self.bring_to_front(Front::settings()),
+            Action::Protection => self.bring_to_front(Front::protection()),
             Action::History if self.memory.is_open() => {
                 self.bring_to_front(Front::history(&self.keeper));
             }
+            Action::Thornwall if self.memory.is_open() => {
+                self.bring_to_front(Front::Thornwall(ThornwallPage::default()));
+            }
             // The start page asks for the passphrase.
-            Action::History => self.act(Action::NewTab),
+            Action::History | Action::Thornwall => self.act(Action::NewTab),
             Action::ForgetSites => self.keeper.forget_sites(&self.engine),
             Action::SelectTab(index) => self.select_tab(|tabs| tabs.select(index)),
             Action::CloseTab(index) => self.close_tab(index),
@@ -1095,15 +1098,12 @@ impl Browser {
                         }
                     }
                     PageEvent::Requested { url, blocked, is_page } => {
-                        let counted = tab.add_request(url, blocked, is_page);
+                        let counts = self.memory.counts();
+                        let counted = tab.add_request(url, blocked, is_page, counts);
                         // The start page shows the requests of all tabs.
                         redraw |= counted != Counted::Again && (index == front || !front_has_page);
-                        match counted {
-                            Counted::New => self.session.add(blocked),
-                            Counted::BlockedLater => {
-                                blocked.into_iter().for_each(|why| self.session.count(why));
-                            }
-                            Counted::Again => {}
+                        if blocked.is_some() {
+                            self.memory.write_tally_if_due();
                         }
                     }
                     PageEvent::Crashed(reason) => {
@@ -1274,7 +1274,6 @@ impl Browser {
         self.surface.activate();
         let mut actions = Vec::new();
         let sources = Sources {
-            session: &self.session,
             downloads: &self.downloads,
             updates: &self.updates,
             keeper: &self.keeper,
@@ -1780,6 +1779,7 @@ impl ApplicationHandler<Signal> for App {
             browser.keep_tabs();
             // The engine still knows what websites stored.
             browser.keeper.finish();
+            browser.memory.write_tally();
             browser.memory.end();
             browser.updates.install(browser.starts_again);
         }

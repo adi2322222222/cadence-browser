@@ -93,7 +93,7 @@ impl Subject {
         (Self::Search, "Search", dots::SEARCH),
         (Self::Files, "Files", dots::SAVE),
         (Self::Privacy, "Privacy", dots::HOURGLASS),
-        (Self::Protection, "Protection", dots::SHIELD),
+        (Self::Protection, "Thornwall", dots::SHIELD),
         (Self::Connection, "Connection", dots::GLOBE),
         (Self::Passphrase, "Passphrase", dots::KEY),
         (Self::Agent, "Agent", dots::ROBOT),
@@ -128,6 +128,11 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The page about what is blocked.
+    pub fn protection() -> Self {
+        Self { subject: Subject::Protection, ..Self::default() }
+    }
+
     pub fn show(
         &mut self,
         root: &mut Ui,
@@ -258,7 +263,11 @@ impl Settings {
             Subject::Search => search(ui, memory),
             Subject::Files => wish = files(ui, memory),
             Subject::Privacy => wish = self.privacy(ui, memory, sources.keeper),
-            Subject::Protection => shield::settings(ui, memory, sources.session),
+            Subject::Protection => {
+                if shield::settings(ui, memory) {
+                    wish = Wish::Do(Action::Thornwall);
+                }
+            }
             Subject::Connection => self.connection.show(ui, memory),
             Subject::Passphrase => self.passphrase(ui, memory),
             Subject::Agent => {

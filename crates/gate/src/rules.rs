@@ -6,7 +6,9 @@
 use std::sync::Arc;
 
 use hedgewren_core::{Dressing, Judge, Request, RequestKind, StandIn, Unwanted, Url, Verdict};
-use net_traits::request::{self, Destination};
+use http::header::{CONTENT_SECURITY_POLICY, HeaderValue};
+use net_traits::request::{self, Destination, RequestMode};
+use net_traits::response::Response;
 use servo_base::id::WebViewId;
 use servo_url::ServoUrl;
 
@@ -168,6 +170,30 @@ pub fn dress(tab: WebViewId, address: &ServoUrl, is_whole: bool) -> Dressing {
         news::page_in(tab).and_then(|page| page.address)
     };
     rules.dress(&address, around.as_ref())
+}
+
+/// Gives a page or a frame the policy that the rules have for it. Several policies count together, so
+/// this never takes a protection away that the website chose itself.
+pub fn add_policy(request: &request::Request, response: &mut Response) {
+    if request.mode != RequestMode::Navigate {
+        return;
+    }
+    let Some(rules) = news::rules() else { return };
+    let url = request.current_url().into_url();
+    let kind = kind(request.destination);
+    let page = if kind == RequestKind::Page {
+        Some(url.clone())
+    } else {
+        request.target_webview_id.and_then(news::page_in).and_then(|page| page.address)
+    };
+    let method = request.method.as_str().to_owned();
+    let asked = Request { url, page, kind, method, asked_by_person: false };
+    let Some(policy) = rules.policy(&asked) else { return };
+    let Ok(policy) = HeaderValue::from_str(&policy) else { return };
+    if let Some(inside) = &mut response.internal_response {
+        inside.headers.append(CONTENT_SECURITY_POLICY, policy.clone());
+    }
+    response.headers.append(CONTENT_SECURITY_POLICY, policy);
 }
 
 pub fn kind(destination: Destination) -> RequestKind {

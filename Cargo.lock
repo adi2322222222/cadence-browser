@@ -2764,6 +2764,8 @@ dependencies = [
  "base64 0.22.1",
  "cssparser",
  "hedgewren-core",
+ "percent-encoding",
+ "regex",
  "serde",
  "serde_json",
 ]
@@ -2830,6 +2832,7 @@ dependencies = [
  "crossbeam-channel",
  "fontsan",
  "hedgewren-core",
+ "hedgewren-names",
  "http",
  "log",
  "mime",
@@ -2858,6 +2861,14 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "hedgewren-names"
+version = "0.0.8"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

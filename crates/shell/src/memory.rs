@@ -3,6 +3,7 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use hedgewren_core::{Preset, Route, Search, Url};
 use hedgewren_vault::{Error, FolderKey, Vault, delete, set_aside};
@@ -11,12 +12,16 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::icon::Icon;
 use crate::inks::Inks;
 use crate::mode::{self, Choice, HISTORY, Mode, SITES, VAULT};
+use crate::tally::Tally;
 
 /// The size of the file tells how many bookmarks there are, so it only grows in steps. One step
 /// has room for about ten bookmarks with an icon.
 const STEP: usize = 64 * 1024;
 /// A page chooses its own title, so it could be endless.
 const LONGEST_NAME: usize = 200;
+/// How long the numbers of what was blocked wait until they are in the file. If the browser crashes,
+/// that much is lost.
+const TALLY_WAIT: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -49,6 +54,8 @@ pub struct Contents {
     pub opens_tabs_again: bool,
     /// The version whose news the person saw last. Before the first time, it is empty.
     pub news: String,
+    /// What was blocked until the last change of the file. [`Memory::tally`] knows all of it.
+    tally: Tally,
     /// Opens the files of [`Place`]. There is none before the first one.
     key: Option<FolderKey>,
 }
@@ -71,6 +78,7 @@ impl Default for Contents {
             asks_where: false,
             opens_tabs_again: false,
             news: String::new(),
+            tally: Tally::default(),
             key: None,
         }
     }
@@ -303,6 +311,9 @@ pub struct Memory {
     contents: Contents,
     /// The sites that the person uses often. They are kept with the history and not in this file.
     familiar: Vec<String>,
+    /// What was blocked since the file has the numbers, and since when that is.
+    fresh: Tally,
+    written: Instant,
     /// With an open file, this is why the last change isn't in it.
     problem: Option<Error>,
     /// Why something that should be gone is still there.
@@ -323,6 +334,8 @@ impl Memory {
             vault: None,
             contents: Contents::default(),
             familiar: Vec::new(),
+            fresh: Tally::default(),
+            written: Instant::now(),
             problem: None,
             folder,
         };
@@ -682,6 +695,40 @@ impl Memory {
 
     pub fn set_look(&mut self, look: Look) {
         self.change(|contents| contents.look = look);
+    }
+
+    /// What was blocked in all this time.
+    pub fn tally(&self) -> Tally {
+        let mut all = self.contents.tally.clone();
+        all.add(&self.fresh);
+        all
+    }
+
+    /// Where to count what is blocked now. Nothing has to be written for that.
+    pub fn counts(&mut self) -> &mut Tally {
+        &mut self.fresh
+    }
+
+    /// Writes the numbers down if the last time is long ago.
+    pub fn write_tally_if_due(&mut self) {
+        if self.written.elapsed() > TALLY_WAIT {
+            self.write_tally();
+        }
+    }
+
+    pub fn write_tally(&mut self) {
+        self.written = Instant::now();
+        // Nobody should see a message about a file only because something was blocked.
+        if self.lasts() && self.problem.is_none() && !self.fresh.is_empty() {
+            let fresh = std::mem::take(&mut self.fresh);
+            self.change(|contents| contents.tally.add(&fresh));
+        }
+    }
+
+    /// Begins to count at zero again.
+    pub fn forget_tally(&mut self) {
+        self.fresh = Tally::default();
+        self.change(|contents| contents.tally = Tally::default());
     }
 
     /// Remembers which news the person saw.

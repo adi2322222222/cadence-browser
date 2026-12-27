@@ -15,7 +15,7 @@ These lists decide what Hedgewren blocks and hides. They are the ones that [uBlo
 **Left out:**
 
 - Peter Lowe's list, because its licence forbids commercial use.
-- The URLhaus list of harmful websites. Most of them were broken into and are repaired within days, so an old copy would warn about websites that are fine again. It can come once the lists refresh by themselves.
+- [The URLhaus list](https://gitlab.com/malware-filter/urlhaus-filter) of websites that spread harmful programs right now (CC0). Most of them were broken into and are repaired within days, so an old copy would warn about websites that are fine again. The browser gets it with the fresh lists, and forgets it if they are older than 14 days.
 - The list against AI suggestions and the ones for phones.
 
 To update them, replace the files with the copies from a newer commit, change the version above and the time in `MADE` (seconds since 1970), and run `cargo test -p hedgewren-blocker`. Browsers get newer copies every day without that ([LISTS.md](../../../docs/LISTS.md)); the ones here are what a new browser starts with.
@@ -28,4 +28,7 @@ To update them, replace the files with the copies from a newer commit, change th
 - What a rule hides on every website goes into one style sheet. Rules that only a script can find are left out there, and count only on the websites that they name.
 - A rule can't load a file or write words into a page ([why](../../../docs/LISTS.md#what-it-cant-protect-against)). Today, that leaves out five warnings on websites that pretend to belong to uBlock Origin.
 
-Our library ([adblock-rust](https://github.com/brave/adblock-rust)) leaves out rules with options that it doesn't know, such as `$urlskip`, `$replace` and `$header`. Rules with `$csp` have no effect yet.
+- Rules with `$urlskip` go on a shelf of their own. They say where a link that goes through a counter has the address of the real page, and the browser opens that one right away. Only the lists of uBlock Origin and ours may have such rules.
+- Rules with `$csp` go on a shelf, too. The page gets them as a further Content Security Policy.
+
+Our library ([adblock-rust](https://github.com/brave/adblock-rust)) leaves out rules with options that it doesn't know, such as `$replace` and `$header`.

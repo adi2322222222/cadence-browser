@@ -938,6 +938,7 @@ pub async fn main_fetch(
         return answer;
     }
     hedgewren_gate::show_text(request, &mut response);
+    hedgewren_gate::add_policy(request, &mut response);
     hedgewren_gate::report_failure(request, &response);
 
     // Step 22.

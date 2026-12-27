@@ -1,0 +1,20 @@
+[package]
+name = "hedgewren-names"
+description = "Asks the computer which names stand behind the name of a website."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_Dns"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Talking to the system needs `unsafe`, so this crate is exempt from the workspace-wide ban. Every
+# unsafe block has to say why it is sound.
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

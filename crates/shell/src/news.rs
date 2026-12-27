@@ -30,16 +30,16 @@ pub const VERSIONS: &[Version] = &[
         changes: &[
             Change {
                 icon: dots::SHIELD,
-                what: "A much stronger shield",
-                how: "It has the same lists as uBlock Origin now, and the empty places of ads close. \
-                      Click the shield next to the address to see what it blocked.",
+                what: "The shield is called Thornwall",
+                how: "It has the same lists as uBlock Origin now. Click the shield next to the \
+                      address, then \"Everything it blocked\", to see what never reached you.",
                 offers_look: false,
             },
             Change {
                 icon: dots::BOLT,
                 what: "Strict loads pages faster",
                 how: "It also removes cookie banners, social buttons and chats. Choose it in the \
-                      shield or under Protection. If a page breaks, turn the shield off there.",
+                      shield or in the settings. If a page breaks, turn the shield off there.",
                 offers_look: false,
             },
             Change {
@@ -47,6 +47,13 @@ pub const VERSIONS: &[Version] = &[
                 what: "Block lists stay fresh",
                 how: "New ads and trackers are stopped without a new version. Hedgewren gets the \
                       lists from GitHub every day. You can turn that off under Updates.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::FORWARD,
+                what: "Links skip the counter",
+                how: "Many links lead to a company first that notes who clicked. If the real address \
+                      is inside, Hedgewren opens that one right away.",
                 offers_look: false,
             },
             Change {

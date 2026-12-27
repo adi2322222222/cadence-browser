@@ -1,11 +1,12 @@
 //! Asks the server for newer lists.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use hedgewren_blocker::Blocker;
 use ureq::tls::{RootCerts, TlsConfig};
 use ureq::{Agent, Body};
 
+use crate::store::now;
 use crate::{BUNDLE, Error, LARGEST_BUNDLE, NOTE, Note, Store, ready, unbundle};
 
 const LONGEST_NOTE: u64 = 4 * 1024;
@@ -57,8 +58,7 @@ pub fn check(source: &Source, store: &Store) -> Result<Option<Blocker>, Error> {
     let agent = source.agent();
     let note = source.read(&agent, NOTE, LONGEST_NOTE)?;
     let note: Note = serde_json::from_slice(&note).map_err(|_| Error::Damaged)?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    if note.made <= store.made() || note.made > now + AHEAD {
+    if note.made <= store.made() || note.made > now() + AHEAD {
         store.has_checked()?;
         return Ok(None);
     }

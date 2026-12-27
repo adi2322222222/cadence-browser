@@ -32,7 +32,7 @@ use crate::shield;
 use crate::sidebar::{self, Sidebar};
 use crate::start::{Front, StartPage};
 use crate::suggest::{self, Suggestion};
-use crate::tab::{RequestLog, Tab};
+use crate::tab::Tab;
 use crate::updates::Updates;
 
 const FIELD_HEIGHT: f32 = 37.0;
@@ -82,6 +82,10 @@ pub enum Action {
     ToggleSidebar,
     Settings,
     History,
+    /// The page with everything that was blocked.
+    Thornwall,
+    /// The page of the settings about that.
+    Protection,
     /// Deletes what websites stored.
     ForgetSites,
     Back,
@@ -155,7 +159,6 @@ pub enum Zoom {
 
 /// What the browser's own parts only show.
 pub struct Sources<'a> {
-    pub session: &'a RequestLog,
     pub downloads: &'a Downloads,
     pub updates: &'a Updates,
     pub keeper: &'a Keeper,
@@ -453,9 +456,7 @@ impl Chrome {
                         zoomed(ui, page, actions);
                         if tab.page.is_some() {
                             ui.add_space(4.0);
-                            let address = tab.address();
-                            let site = address.as_ref().and_then(site);
-                            shield::button(ui, false, site, tab.requests(), memory, actions);
+                            shield::button(ui, false, tab, memory, actions);
                         }
                         ui.add_space(8.0);
                         if let Some(address) = tab.address() {
@@ -1010,8 +1011,7 @@ pub fn side_controls(
                 }
                 zoomed(ui, page, actions);
                 if page.is_some() {
-                    let site = current.as_ref().and_then(site);
-                    shield::button(ui, true, site, tab.requests(), memory, actions);
+                    shield::button(ui, true, tab, memory, actions);
                 }
             });
         });
@@ -1364,7 +1364,6 @@ mod tests {
             look::apply(&ctx);
             let (mut chrome, mut tabs) = (Chrome::default(), Tabs::new(Tab::default()));
             let sources = Sources {
-                session: &RequestLog::default(),
                 downloads: &Downloads::new(Box::new(Waker)),
                 updates: &Updates::new(Box::new(Waker)),
                 keeper: &Keeper::new(),
