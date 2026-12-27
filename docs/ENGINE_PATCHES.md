@@ -74,8 +74,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Why:** on Windows, Servo starts page processes with all the rights of the person.
 - **What changed:** Servo asks our crate to start the process. If a page process ends before it has said hello, that tab fails and not the whole browser. If one doesn't end when it should, it is ended after five seconds.
 - **Pages whose script never ends:** Servo asks a page to close and waits for its answer. A script such as `for (;;);` never lets the page answer, so its process stayed for as long as the browser was open, and kept a processor busy. Now the browser ends the process if every page in it had to close and didn't for five seconds. A process that still has an open page goes on, because that page would be gone too. What the page stored is safe, because that is in the browser process.
-- **Not there yet:** such a page goes on if it isn't closed but left behind, so that one can go back to it.
-- **Tests:** `a_closed_page_whose_script_never_ends_goes_away` in `crates/shell/tests/agent.rs`, and the ones in `crates/sandbox/tests`.
+- **Shared workers:** they live for as long as their process, and in Servo the process waited for them and all tabs waited for the process. So closing a website with such a worker stopped every tab, for five seconds on Windows and forever on Linux. Now the browser ends the process as soon as its pages are gone.
+- **Not there yet:** a page whose script never ends goes on if it isn't closed but left behind, so that one can go back to it.
+- **Tests:** `a_closed_page_whose_script_never_ends_goes_away` in `crates/shell/tests/agent.rs`, `a_shared_worker_holds_nobody_up` in `crates/engine/tests/web_rules.rs`, and the ones in `crates/sandbox/tests`.
 - **Delete it when:** Servo lets its host start page processes, and ends the ones that don't answer.
 
 ## 6. Safe pipes

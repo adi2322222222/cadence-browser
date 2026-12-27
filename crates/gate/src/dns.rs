@@ -280,8 +280,10 @@ mod tests {
         assert_eq!(answer(&circle, "shop.example"), None);
     }
 
-    /// An answer about HTTPS. Each part has a place, a target, and what it says.
-    fn ways(parts: &[(u8, &[u8], &[&[u8]])]) -> Vec<u8> {
+    /// A way to connect: its place, its target, and what it says.
+    type Way<'a> = (u8, &'a [u8], &'a [&'a [u8]]);
+
+    fn ways(parts: &[Way]) -> Vec<u8> {
         let mut message = vec![0, 0, 0x81, 0x80, 0, 1, 0, parts.len() as u8, 0, 0, 0, 0];
         message.extend(b"\x04shop\x07example\x00\x00\x41\x00\x01");
         for (place, target, says) in parts {
@@ -295,9 +297,7 @@ mod tests {
 
     #[test]
     fn a_website_can_have_a_key() {
-        let key = |parts: &[(u8, &[u8], &[&[u8]])]| {
-            answer(&ways(parts), "shop.example").map(|found| found.key)
-        };
+        let key = |parts: &[Way]| answer(&ways(parts), "shop.example").map(|found| found.key);
         let (first, second): (&[u8], &[u8]) = (b"\0\x05\0\x03one", b"\0\x05\0\x03two");
         let protocols: &[u8] = b"\0\x01\0\x03\x02h2";
         assert_eq!(key(&[(1, b"\0", &[protocols, first])]).unwrap(), b"one");

@@ -1,5 +1,5 @@
 //! What a website forbids its own page, and what no page may do, is never sent. It isn't enough that
-//! the page doesn't see the answer.
+//! the page doesn't see the answer. And nothing that a page does may keep others from opening.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
@@ -78,6 +78,14 @@ const FORMS: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:
 const FORM_POLICY: &str = "default-src * data: blob: 'unsafe-inline'; img-src 'none'; \
                            form-action 'self'; font-src http://caf\u{e9}.example";
 
+/// A worker like this one lives for as long as its process.
+const SHARED: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,><script>
+        const code = 'onconnect = event => event.ports[0].postMessage(`the worker runs`);';
+        const place = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+        const worker = new SharedWorker(place);
+        worker.port.onmessage = event => { document.title = event.data; };
+    </script>";
+
 /// Everything that anyone was asked for.
 static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -128,6 +136,12 @@ fn main() {
     assert_eq!(title, "refused 4");
     assert!(ASKED.lock().unwrap().iter().any(|path| path == "/allowed"));
     println!("test forms_and_pages_from_no_website_keep_to_the_rules_of_the_page ... ok");
+    // The page closes, and everybody waited for its worker.
+    assert_eq!(title_of("/shared"), "the worker runs");
+    let start = Instant::now();
+    assert_eq!(title_of("/hacked"), "tried all");
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    println!("test a_shared_worker_holds_nobody_up ... ok");
 }
 
 /// Starts a website and returns its address.
@@ -144,6 +158,7 @@ fn serve(listener: TcpListener) -> Url {
                 "/hacked" => (HACKED, POLICY),
                 "/rude" => (RUDE, "default-src * 'unsafe-inline'"),
                 "/forms" => (FORMS, FORM_POLICY),
+                "/shared" => (SHARED, "default-src blob: 'unsafe-inline'"),
                 _ => ("", "default-src 'none'"),
             };
             let status = match path.split_once("/onward?port=") {
