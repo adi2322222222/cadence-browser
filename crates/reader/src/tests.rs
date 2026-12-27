@@ -218,6 +218,26 @@ fn a_shop_with_a_grid_becomes_rows() {
     assert_eq!(rows.always, ["Buy now"]);
 }
 
+/// Some shops write the stars as signs. Then the name of the element says more, if there is one.
+#[test]
+fn stars_are_a_column() {
+    let list = |name: fn(usize) -> String| {
+        let books = (1..=5).map(|number| {
+            let signs = format!("{}{}", "★".repeat(number), "☆".repeat(5 - number));
+            let name = name(number);
+            format!("<li><h3>Book {number}</h3><p class=stars{name}>{signs}</p><p>€{number}.50</p>")
+        });
+        rows(&format!("{MENU}<h1>Books</h1><ul>{}</ul>", books.collect::<String>()))
+    };
+    let named = list(|number| format!(" aria-label='{number} out of 5 stars'"));
+    assert!(
+        named.starts_with("title | stars | price\nBook 1 | 1 out of 5 stars | €1.50\n"),
+        "{named}"
+    );
+    let signs = list(|_| String::new());
+    assert!(signs.contains("\nBook 2 | ★★☆☆☆ | €2.50\n"), "{signs}");
+}
+
 #[test]
 fn records_without_a_box_of_their_own_become_rows() {
     let titles: String = (1..=5)
