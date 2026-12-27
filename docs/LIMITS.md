@@ -14,7 +14,6 @@ Don't use Hedgewren for banking or important accounts for now.
 - **Names of websites:** Windows looks them up, usually without encryption, unless you choose a service under Connection in the settings. Even then, your internet provider or the owner of the network sees the addresses of the computers that you connect to, and mostly also the name at the start of an encrypted connection. They don't see what you read there.
 - **Your device looks special:** a website can ask for the time zone, the language, the scaling of the screen, the installed fonts, and the size of the page. Together they can point to you. Strict rounds the size of the page and changes drawings a little. Hedgewren also tells websites that it runs on Servo, and few people use that.
 - **What pages see instead of the truth**, such as the number of processor cores, comes from a script that runs before the ones of the page. A page that looks closely can find out that there is something, and an empty frame or a background worker still tells the truth.
-- **Shared connections:** two websites that load something from the same company can use one connection to it. The company could tell that both visits are yours. Cookies, stored data and cached files are separate for every website, so they don't give this away.
 - **Forms:** a new cookie without a `SameSite` rule goes along for two minutes when another website sends you to its owner with a form. The web standard allows that, and some sign-ins need it.
 - **Updates:** an installed copy asks GitHub for a newer version and newer block lists at every start and once a day, so GitHub sees your internet address and that you use Hedgewren. You can turn that off, but then security holes stay open until you update by hand, and the lists stay as they are.
 - **Trackers that no list knows:** Hedgewren blocks what is on [its lists](../crates/blocker/lists/README.md), and they are a day old at best, and as old as your version of Hedgewren if it doesn't ask for new ones. A website can also pass on by itself what you do there.
@@ -39,6 +38,7 @@ If a page doesn't work, turn the shield off for it: click the shield next to the
 - **Behind a proxy, Hedgewren can't check where a name leads**, because the proxy finds it. A website could use that to reach a device in the network of the proxy, but not in yours.
 - **Updates wait** while a proxy is on, because the question about them would go around it. Turn it off now and then, or security holes stay open.
 - **What is open stays open:** after a change, a connection that a page keeps open goes on until the page loads again.
+- **Revoked certificates:** if a website lost its certificate to a thief, its owner can revoke it. Behind a proxy, Hedgewren doesn't notice that. Windows could find out, but it would ask around the proxy.
 
 ## How fast is Strict
 
@@ -53,7 +53,7 @@ A page that has taken over its own process is locked in, but it can:
 - see and change everything on its own website, and in tabs of it that it opened or that opened it,
 - if it is an advertisement inside another page: read what you paste there within five seconds.
 
-The browser process draws the pages and reads the fonts they bring along. A mistake there could let a hacked page out of the sandbox. Bigger browsers do this work in one more locked-down process.
+The browser process draws the pages with the fonts that they bring along. It cleans each font first, but a mistake in that or in the drawing could let a hacked page out of the sandbox. Bigger browsers do this work in one more locked-down process.
 
 There is no sandbox on Linux. We only use Linux for testing.
 
