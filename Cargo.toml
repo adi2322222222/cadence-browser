@@ -135,3 +135,4 @@ servo-fonts = { path = "third_party/servo-fonts" }
 servo-fonts-traits = { path = "third_party/servo-fonts-traits" }
 servo-net = { path = "third_party/servo-net" }
 servo-paint = { path = "third_party/servo-paint" }
+servo-script = { path = "third_party/servo-script" }
