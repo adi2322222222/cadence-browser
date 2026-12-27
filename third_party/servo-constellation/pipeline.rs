@@ -240,18 +240,21 @@ impl Pipeline {
     /// does not have an active Document, it will not be unthrottled until it does.
     pub(crate) fn send_throttle_messages(&self, throttled: bool) {
         // Never unthrottle Pipelines that do not have an active Document.
-        let throttled = !self.has_active_document || throttled;
+        let paint_throttled = !self.has_active_document || throttled;
+        // Hedgewren: keep scripts unthrottled while a hidden tab is still loading,
+        // so background tabs finish loading without slowed timers or stalled rAF.
+        let script_throttled = !self.has_active_document || (throttled && self.load_finished);
 
         if let Err(error) = self
             .event_loop
-            .send(ScriptThreadMessage::SetThrottled(self.id, throttled))
+            .send(ScriptThreadMessage::SetThrottled(self.id, script_throttled))
         {
             warn!("Sending SetThrottled to script failed ({error}).");
         }
         self.paint_proxy.send(PaintMessage::SetThrottled(
             self.webview_id,
             self.id,
-            throttled,
+            paint_throttled,
         ));
     }
 }

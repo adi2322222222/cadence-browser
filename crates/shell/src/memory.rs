@@ -24,8 +24,10 @@ pub struct Contents {
     spaces: Vec<Space>,
     pub search: Search,
     pub preset: Preset,
-    /// The sites whose scripts may use the JIT.
+    /// Kept for older vault files; Standard mode now enables fast scripts by default.
     fast_sites: Vec<String>,
+    /// The sites whose scripts the person turned the JIT off for in Standard mode.
+    slow_sites: Vec<String>,
     /// Whether to look for new versions of Hedgewren.
     pub updates: bool,
     #[serde(deserialize_with = "known_look")]
@@ -42,6 +44,7 @@ impl Default for Contents {
             search: Search::default(),
             preset: Preset::default(),
             fast_sites: Vec::new(),
+            slow_sites: Vec::new(),
             updates: true,
             look: Look::default(),
             news: String::new(),
@@ -180,16 +183,19 @@ impl Contents {
         bookmarks.find(|bookmark| bookmark.space == space && bookmark.address == *address)
     }
 
-    /// The sites whose scripts may use the JIT now.
-    pub fn fast_sites(&self) -> &[String] {
+    /// The sites whose scripts the person turned off in Standard mode.
+    pub fn slow_sites(&self) -> &[String] {
         match self.preset {
-            Preset::Standard => &self.fast_sites,
+            Preset::Standard => &self.slow_sites,
             Preset::Strict => &[],
         }
     }
 
     pub fn has_fast_scripts(&self, site: &str) -> bool {
-        self.fast_sites().iter().any(|other| other == site)
+        match self.preset {
+            Preset::Standard => !self.slow_sites.iter().any(|other| other == site),
+            Preset::Strict => false,
+        }
     }
 }
 
@@ -386,10 +392,10 @@ impl Memory {
 
     pub fn set_fast_scripts(&mut self, site: &str, allowed: bool) {
         self.change(|contents| {
-            contents.fast_sites.retain(|other| other != site);
-            if allowed {
-                contents.fast_sites.push(site.to_owned());
-                contents.fast_sites.sort();
+            contents.slow_sites.retain(|other| other != site);
+            if !allowed {
+                contents.slow_sites.push(site.to_owned());
+                contents.slow_sites.sort();
             }
         });
     }
@@ -471,9 +477,9 @@ mod tests {
         memory.toggle_bookmark(0, &"One".repeat(1000), &address(1), None);
         memory.toggle_bookmark(0, "Zero", &address(0), None);
         memory.set_search(Search::Mojeek);
-        memory.set_fast_scripts("example.org", true);
-        memory.set_fast_scripts("example.com", true);
         memory.set_fast_scripts("example.org", false);
+        memory.set_fast_scripts("example.com", false);
+        memory.set_fast_scripts("example.org", true);
         let expected = memory.contents().clone();
         assert_eq!(expected.bookmarks.len(), 1);
         assert_eq!(expected.bookmarks[0].name.len(), LONGEST_NAME);
@@ -497,7 +503,7 @@ mod tests {
     #[test]
     fn strict_lets_no_site_use_the_jit() {
         let mut contents =
-            Contents { fast_sites: vec!["example.com".to_owned()], ..Contents::default() };
+            Contents { slow_sites: vec!["example.org".to_owned()], ..Contents::default() };
         assert!(contents.has_fast_scripts("example.com"));
         assert!(!contents.has_fast_scripts("example.org"));
         contents.preset = Preset::Strict;

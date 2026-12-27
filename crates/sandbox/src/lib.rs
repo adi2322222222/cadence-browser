@@ -13,12 +13,12 @@ use std::process;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{MachineCode, PageProcess, enter_page_process, take_output};
+pub use windows::{MachineCode, PageProcess, PreciseTimer, enter_page_process, take_output};
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{enter_page_process, take_output};
+pub use linux::{PreciseTimer, enter_page_process, take_output};
 
 /// Ends the whole process after the work, also if that panics. Otherwise the other threads would
 /// keep it alive.

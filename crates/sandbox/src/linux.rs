@@ -28,3 +28,24 @@ pub fn take_output() -> io::Result<File> {
     }
     Ok(output.into())
 }
+
+/// Sleeps with high resolution. Linux's `thread::sleep` already uses high-resolution timers.
+pub struct PreciseTimer;
+
+impl PreciseTimer {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn sleep(&self, duration: std::time::Duration) {
+        if !duration.is_zero() {
+            std::thread::sleep(duration);
+        }
+    }
+}
+
+impl Default for PreciseTimer {
+    fn default() -> Self {
+        Self::new()
+    }
+}

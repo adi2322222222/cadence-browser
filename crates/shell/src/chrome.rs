@@ -637,9 +637,8 @@ fn fast_scripts(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut Vec<Acti
         let title = format!("Faster scripts are {title} for {site}");
         ui.label(look::heading(title));
         ui.label(
-            "Games, editors and other heavy pages need them to run well, and some don't work \
-             without them. They also give an attacker more to work with, so turn them on only for \
-             sites you trust.",
+            "Faster scripts keep heavy sites and web apps quick, and embedded sites inside the \
+             page never get them. Turn them off here for a site you don't trust.",
         );
         if memory.contents().preset == Preset::Strict {
             ui.label(

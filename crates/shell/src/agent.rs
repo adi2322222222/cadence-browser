@@ -279,7 +279,9 @@ impl Tab {
                     self.message = None;
                 }
             }
-            PageEvent::Requested { blocked: false, .. } | PageEvent::Changed => {}
+            PageEvent::Requested { blocked: false, .. }
+            | PageEvent::Changed
+            | PageEvent::CursorChanged => {}
             // The caller deals with new and closed pages.
             _ => return,
         }

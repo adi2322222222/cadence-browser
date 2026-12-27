@@ -32,7 +32,7 @@ The browser process draws the pages and reads the fonts they bring along. A mist
 
 There is no sandbox on Linux. We only use Linux for testing.
 
-**Faster scripts:** the lightning bolt gives a website the JIT and WebAssembly, the parts that attackers use most. The sandbox stays on. A page that is already open keeps its setting until it loads again.
+**Faster scripts:** in Standard mode, the site in the tab gets the JIT and WebAssembly by default, the parts that attackers use most, while embedded third-party sites never get them and the sandbox stays on. The lightning bolt next to the address turns them off for a site you don't trust, and Strict protection keeps them off everywhere. A page that is already open keeps its setting until it loads again.
 
 ## Devices at home and at work
 
@@ -50,6 +50,7 @@ A harmful program that you run can read your bookmarks and settings, because Win
 
 - **Screen readers** can read the buttons and menus of Hedgewren, but not the pages. If you need one, you can't use Hedgewren yet.
 - **Video and sound**, 3D graphics (WebGL), video calls, and web apps that work offline.
+- **Some inline SVG graphics, AVIF images, and CSS container queries.** Servo 0.9.0 renders inline `<svg>` elements in isolation without page CSS rules, CSS custom properties, or `<use xlink:href>` sprite references, does not yet decode AVIF images, and does not yet implement CSS container queries (`container-type`, `cqw`/`cqh`). On sites that rely on these (such as Speedtest.net icons/gauges, Speedometer 3.1 charts, or GitHub homepage feature cards), vector graphics may render blank or solid black and images sized with `cqw`/`cqh` may appear zoomed-in or cropped.
 - **Encryption by websites themselves** (`crypto.subtle`). Some sign-ins, password managers and messengers need it.
 - **Choosing a file or a colour**, printing, showing PDF files, and the sign-in window that some company websites and routers use.
 - **Going back** more than three pages loads the page again, so text that you typed there is gone. Keeping more pages would need a process for each website.

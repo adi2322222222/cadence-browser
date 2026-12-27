@@ -36,13 +36,34 @@ static PAGES: LazyLock<Mutex<HashMap<PipelineId, Gate>>> = LazyLock::new(Mutex::
 /// The site that every history entry belongs to, because Servo's names for them are easy to guess.
 static HISTORY: LazyLock<Mutex<HashMap<HistoryStateId, Host>>> = LazyLock::new(Mutex::default);
 
-/// The sites whose scripts the person allows to become machine code.
-static FAST_SITES: LazyLock<Mutex<HashSet<Host>>> = LazyLock::new(Mutex::default);
+/// Which sites may compile JavaScript to machine code.
+#[derive(Default)]
+struct FastScripts {
+    default_on: bool,
+    exceptions: HashSet<Host>,
+}
 
-/// Sets the sites whose scripts may become machine code while they run. The browser then starts a
-/// new process for the next page of a site that got or lost this.
+impl FastScripts {
+    fn allows(&self, site: &Host) -> bool {
+        self.default_on ^ self.exceptions.contains(site)
+    }
+}
+
+/// The policy for whether a site's scripts may become machine code.
+static FAST_SCRIPTS: LazyLock<Mutex<FastScripts>> = LazyLock::new(Mutex::default);
+
+/// Sets whether scripts may become machine code by default, and the sites that do the opposite.
+/// The browser then starts a new process for the next page of a site whose setting changed.
+pub fn set_fast_scripts<'a>(default_on: bool, exceptions: impl IntoIterator<Item = &'a str>) {
+    *lock(&FAST_SCRIPTS) = FastScripts {
+        default_on,
+        exceptions: exceptions.into_iter().filter_map(|site| Host::parse(site).ok()).collect(),
+    };
+}
+
+/// Sets the sites whose scripts may become machine code while they run, with all others off.
 pub fn allow_fast_scripts<'a>(sites: impl IntoIterator<Item = &'a str>) {
-    *lock(&FAST_SITES) = sites.into_iter().filter_map(|site| Host::parse(site).ok()).collect();
+    set_fast_scripts(false, sites);
 }
 
 /// What a tab shows.
@@ -56,7 +77,7 @@ pub struct Tab {
 impl Tab {
     /// For a page of this site that opens in a tab.
     pub fn new(site: Host) -> Self {
-        Self { has_fast_scripts: lock(&FAST_SITES).contains(&site), site }
+        Self { has_fast_scripts: lock(&FAST_SCRIPTS).allows(&site), site }
     }
 }
 
@@ -197,7 +218,7 @@ impl Gate {
 
     /// Whether the person took the machine code back from this site after the process started.
     pub fn is_outdated(&self) -> bool {
-        self.has_fast_scripts() && !lock(&FAST_SITES).contains(&self.tab().site)
+        self.has_fast_scripts() && !lock(&FAST_SCRIPTS).allows(&self.tab().site)
     }
 
     /// Whether these pages may say that this is their address or origin.
@@ -969,5 +990,26 @@ mod tests {
         let (reply, _answer) = new_channel();
         let list = WebStorageThreadMsg::ListOrigins(reply, WebStorageType::Local);
         assert!(gate.check_storage(list).is_none());
+    }
+
+    #[test]
+    fn fast_scripts_policy_handles_default_on_and_opt_out() {
+        set_fast_scripts(true, ["shop.example"]);
+        let news = Process::in_tab(NEWS);
+        let shop = Process::in_tab(SHOP);
+        let embedded = Process::inside(WIDGET, NEWS);
+        assert!(news.gate.has_fast_scripts());
+        assert!(!shop.gate.has_fast_scripts());
+        assert!(!embedded.gate.has_fast_scripts());
+        assert!(!news.gate.is_outdated());
+
+        // Opting out a site or switching to default-off marks existing fast processes outdated.
+        set_fast_scripts(true, ["shop.example", "news.example"]);
+        assert!(news.gate.is_outdated());
+        assert!(!shop.gate.is_outdated());
+
+        set_fast_scripts(false, []);
+        assert!(news.gate.is_outdated());
+        assert!(!Process::in_tab(NEWS).gate.has_fast_scripts());
     }
 }

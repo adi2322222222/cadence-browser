@@ -102,6 +102,20 @@ fn main() {
     // Going back must not bring back the process that had it.
     page.go_back();
     wait_for(&page, "slow");
+
+    // Standard mode: fast scripts are on by default for the site in the tab, off for opted-out
+    // sites, and still never given to another site embedded inside the page.
+    engine.set_fast_scripts(true, ["127.0.0.1"]);
+    let standard = open(&fast);
+    wait_for(&standard, "fast");
+    wait_for(&open(&other), "slow");
+    wait_for(&open(&format!("{fast}/localhost")), "fast around fast");
+    wait_for(&open(&format!("{fast}/127.0.0.1")), "fast around slow");
+    wait_for(&open(&format!("{other}/localhost")), "slow around slow");
+    // Opting out a site in Standard mode takes fast scripts away on reload.
+    engine.set_fast_scripts(true, ["127.0.0.1", "localhost"]);
+    standard.reload();
+    wait_for(&standard, "slow");
     println!("test only_the_allowed_site_gets_fast_scripts ... ok");
 }
 
