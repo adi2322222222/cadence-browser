@@ -128,7 +128,8 @@ try {
     Start-Process (Join-Path (Split-Path $installed) unins000.exe) "/VERYSILENT", "/SUPPRESSMSGBOXES"
     Start-Sleep 3
     $reader.Dispose()
-    for ($wait = 0; $wait -lt 30 -and (Test-Path $installed); $wait++) { Start-Sleep 1 }
+    # After an update, the icon on the desktop goes last, a moment after the program.
+    for ($wait = 0; $wait -lt 30 -and (Test-Path (@($installed) + $icons)) -contains $true; $wait++) { Start-Sleep 1 }
     foreach ($left in @($installed) + $icons) { if (Test-Path $left) { throw "$left is still there after removing Hedgewren." } }
     "ok: removing it takes the program and both icons away"
 
