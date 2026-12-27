@@ -85,6 +85,7 @@ A harmful program that you run can read your bookmarks, settings, history and si
 
 - **Screen readers** can read the buttons and menus of Hedgewren, but not the pages. If you need one, you can't use Hedgewren yet.
 - **Video and sound**, 3D graphics (WebGL), video calls, and web apps that work offline.
+- **Some inline SVG graphics, AVIF images, and CSS container queries.** Servo 0.9.0 renders inline `<svg>` elements in isolation without page CSS rules, CSS custom properties, or `<use xlink:href>` sprite references, does not yet decode AVIF images, and does not yet implement CSS container queries (`container-type`, `cqw`/`cqh`). On sites that rely on these (such as Speedtest.net icons/gauges, Speedometer 3.1 charts, or GitHub homepage feature cards), vector graphics may render blank or solid black and images sized with `cqw`/`cqh` may appear zoomed-in or cropped.
 - **Printing**, showing PDF files, dragging files into a page, and the sign-in window that some company websites and routers use.
 - **Copying more than text**: the copy buttons of websites copy plain text, without bold words or pictures. You can copy a picture with a right click.
 - **Saving a page** saves its text and what it is made of in one file, but not its pictures.

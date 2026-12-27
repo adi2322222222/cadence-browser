@@ -43,8 +43,10 @@ pub type ControlId = EmbedderControlId;
 pub enum PageEvent {
     /// There is something new to draw. Call [`Page::paint`].
     NewFrame,
-    /// The title, address, history, cursor or loading state is different now.
+    /// The title, address, history or loading state is different now.
     Changed,
+    /// Only the pointer shape over the page changed.
+    CursorChanged,
     /// The page has another icon, or none. See [`ICON_SIZE`](crate::ICON_SIZE).
     Icon {
         /// The page that it belongs to.
@@ -632,7 +634,7 @@ impl WebViewDelegate for Listener {
     }
 
     fn notify_cursor_changed(&self, _: WebView, _: Cursor) {
-        self.push(PageEvent::Changed);
+        self.push(PageEvent::CursorChanged);
     }
 
     fn notify_load_status_changed(&self, _: WebView, status: LoadStatus) {

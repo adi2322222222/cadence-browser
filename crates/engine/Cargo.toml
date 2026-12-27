@@ -12,6 +12,7 @@ publish.workspace = true
 arboard.workspace = true
 hedgewren-core.workspace = true
 hedgewren-gate.workspace = true
+hedgewren-sandbox.workspace = true
 euclid.workspace = true
 glow.workspace = true
 http.workspace = true
@@ -41,7 +42,6 @@ libc = "0.2"
 
 # `tests/hacked_page.rs` talks to the browser the way a page process does.
 [dev-dependencies]
-hedgewren-sandbox.workspace = true
 content-security-policy = { version = "0.9", features = ["serde"] }
 embedder_traits = { package = "servo-embedder-traits", version = "=0.9.0" }
 ipc-channel = "0.23.2"
@@ -112,6 +112,10 @@ harness = false
 
 [[test]]
 name = "read_file"
+harness = false
+
+[[test]]
+name = "background_load"
 harness = false
 
 [lints]
