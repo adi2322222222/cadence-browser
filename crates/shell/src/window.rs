@@ -121,7 +121,7 @@ pub struct Browser {
     dialogs: Dialogs,
     errands: Errands,
     pub memory: Memory,
-    keeper: Keeper,
+    pub keeper: Keeper,
     updates: Updates,
     /// The connection, if this is a hidden window.
     hidden: Option<Hidden>,
@@ -322,7 +322,8 @@ impl Browser {
     pub fn note_sites(&mut self) {
         let pages = self.tabs.iter().filter(|tab| tab.page.is_some());
         let addresses = pages.filter_map(Tab::address).chain(self.aside.addresses());
-        let sites = addresses.filter_map(|address| site_name(&address));
+        let sites: Vec<_> = addresses.filter_map(|address| site_name(&address)).collect();
+        self.keeper.look_at(sites.iter().cloned());
         self.tidy.look_at(sites, Instant::now());
     }
 

@@ -1007,6 +1007,8 @@ impl Session {
 
     /// Notes that something happened to the page just now, which can show within `patience`.
     fn acts(&mut self, patience: Duration) {
+        // If the agent was stopped, the next step finds out.
+        let _ = self.ask(|browser, seat| browser.agent_used(seat));
         self.acted = Instant::now();
         self.patient_until = self.acted + patience;
     }

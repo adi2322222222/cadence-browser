@@ -39,6 +39,7 @@ These are goals. The list below is what works today, and each line has a test.
 - Websites hear that you don't want your data sold ([Global Privacy Control](https://globalprivacycontrol.org)). Another website that you go to hears at most the name of the one that you come from. All websites see the same number of processor cores and the same graphics card for almost everyone.
 - Tracking codes such as `fbclid` and `utm_source` are cut out of the links you open.
 - A link that goes through a counter first [opens the real page](crates/blocker/src/skip.rs) right away, if its address is inside of the link.
+- A website where you never click or type [forgets you](crates/shell/src/keeper.rs) ten minutes after you leave it, and nothing of it is saved. So a tracker that sends you through its own page for a moment finds no cookie of its own the next day.
 - Every website opens over HTTPS. A site that can't do that doesn't open.
 - An advertiser or widget that is part of several websites can't recognise you through cookies, stored data, cached files or [open connections](crates/shell/tests/across_sites.rs). Every website gets its own, and embedded ones get no cookies at all.
 - A website whose certificate is wrong doesn't open, and there is no way around it. That includes certificates that were made in secret: every one has to be [in public logs](docs/ENGINE_PATCHES.md#20-certificates-have-to-be-public), where the owner of the website can find it.

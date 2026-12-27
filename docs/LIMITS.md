@@ -89,6 +89,7 @@ An [AI agent that you allow](AGENTS.md) works in your window, and websites know 
 - **Files that you saved** stay where you put them, whatever you choose. Hedgewren forgets the list of them when you close it.
 - **What you copied** stays in the clipboard of the computer until you copy something else.
 - **Short memory** deletes the list of pages that you visited, but websites that you used can still have cookies here. Someone who can open Hedgewren on your computer sees where you are signed in.
+- **Websites where you only read** lose their cookies and stored data ten minutes after their last tab closes. They count as used, and keep them, once you click or press a key there. A tracker can still recognise you within these ten minutes, and if it gets you to click on its page.
 - **Deleted files** can sometimes be found on a disk with special tools. The ones of Hedgewren are encrypted. In Clean slate, the key is deleted too, but the same tools might find it, and then only your Windows account or your passphrase protects the rest.
 - **Two windows at once:** if you start Hedgewren twice and use the same website in both, what the last one saved counts.
 - **Windows and others** keep notes of their own, for example about which names of websites it looked up, and your internet provider can too.

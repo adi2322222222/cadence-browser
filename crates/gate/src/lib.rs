@@ -45,7 +45,9 @@ pub use gate::{Gate, Load, Move, Next, Tab, Way, after, allow_fast_scripts};
 pub use hedgewren_core::{Dressing, Proxy, ProxyKind, Resolver, StandIn};
 pub use hedgewren_names::behind as names_behind;
 pub use home::{close_home, is_home_closed, leads_home, learn, outdated_name, unknown_name};
-pub use kept::{CookieJar, SiteStore, cookies_changed, forget_sites, gather, keep_sites, use_jar};
+pub use kept::{
+    CookieJar, SiteStore, cookies_changed, forget_site, forget_sites, gather, keep_sites, use_jar,
+};
 pub use news::{
     Failure, File, FileAnswer, Log, Mailbox, News, Traffic, Underway, listen, report_failure,
     underway,

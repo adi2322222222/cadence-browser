@@ -49,6 +49,11 @@ impl Familiar {
         self.clean(today());
     }
 
+    /// Whether someone used the website at all.
+    pub fn knows(&self, site: &str) -> bool {
+        self.0.contains_key(site)
+    }
+
     pub fn forget(&mut self, site: &str) {
         self.0.remove(site);
     }

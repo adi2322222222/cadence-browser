@@ -1134,6 +1134,16 @@ impl Browser {
         }
     }
 
+    /// Lets the website keep what it stores, because the agent did something there. A clean page
+    /// forgets everything.
+    pub fn agent_used(&mut self, seat: Seat) {
+        if seat.desk.is_none()
+            && let Some(address) = self.agent_tab(seat).ok().and_then(|tab| tab.page_address())
+        {
+            self.keeper.count_agent(&address);
+        }
+    }
+
     /// Does something with the page of the agent.
     pub fn with_agent_page<T>(
         &mut self,

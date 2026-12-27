@@ -461,6 +461,11 @@ impl CookieStorage {
             .collect()
     }
 
+    /// Hedgewren patch 2
+    pub(crate) fn forget(&mut self, site: &str) {
+        self.cookies_map.remove(site);
+    }
+
     /// Hedgewren patch 2: puts back what [`CookieStorage::lasting`] returned for this site.
     pub(crate) fn put_back(&mut self, site: &str, cookies: Vec<String>) {
         let there = self.cookies_map.entry(site.to_owned()).or_default();

@@ -201,6 +201,12 @@ impl hedgewren_gate::CookieJar for Jar {
         }
     }
 
+    fn forget(&self, site: &str) {
+        if let Some(state) = self.0.upgrade() {
+            state.cookie_jar.write().forget(site);
+        }
+    }
+
     fn empty(&self) {
         if let Some(state) = self.0.upgrade() {
             state.cookie_jar.write().clear_storage(None);

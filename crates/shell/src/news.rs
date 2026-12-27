@@ -85,6 +85,13 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: false,
             },
             Change {
+                icon: dots::HOURGLASS,
+                what: "Websites you only pass forget you",
+                how: "A website where you never click or type loses its cookies ten minutes after \
+                      you leave, so trackers that only send you on don't know you the next day.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::GLOBE,
                 what: "Choose who finds websites",
                 how: "Under Connection, an encrypted service can do it in place of your internet \

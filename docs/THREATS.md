@@ -20,7 +20,7 @@ In this order, if two of them get in each other's way:
 |---|---|---|
 | **A website or an ad** | Scripts, and everything that the web allows | It learns nothing of other websites, and as little as possible about the computer. It can't imitate the window. |
 | **A hacked page process** | Any machine code in the process of its website, and any message to the browser | It stays in the sandbox and gets only what belongs to its own website. |
-| **A tracker on many websites** | A part in many pages, and names that hide it | It isn't asked. If no list knows it, it can't connect the visits by cookies, storage, cache or connections. |
+| **A tracker on many websites** | A part in many pages, and names that hide it | It isn't asked. If no list knows it, it can't connect the visits by cookies, storage, cache or connections, also if it sends the person through its own page for a moment. |
 | **The owner of the network** | Everything on the way: Wi-Fi, internet provider, a false service for names | They can't read or change anything. They see which computers we connect to, and mostly the name of the website. |
 | **The owner of a proxy or relay** | Every connection that goes through it | The same, and nothing goes around it. |
 | **Whoever gets into our GitHub** | New lists for ads, and the files of a new version | Lists can only block and hide. For a new version, nothing holds: see below. |

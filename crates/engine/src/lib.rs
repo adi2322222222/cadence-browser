@@ -29,7 +29,7 @@ pub use find::Found;
 use hedgewren_core::{Route, Url};
 pub use hedgewren_gate::{
     Contents, Download, Errand, Failure, File, FileAnswer, Log, PageFile, Progress, Purpose, Rules,
-    SiteName, SiteStore, Stay, gather, leads_home, read_file,
+    SiteName, SiteStore, Stay, forget_site, gather, leads_home, read_file,
 };
 pub use icon::ICON_SIZE;
 pub use page::{Control, ControlId, Page, PageEvent, Pulse};
