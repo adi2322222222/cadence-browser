@@ -1,7 +1,7 @@
 # Checks the draft that GitHub built, signs it with your key, and gives it to everyone at once. Install
 # the setup program from the draft and try it before you run this.
 #
-# With -Dev, it does the same for Hedgewren Dev.
+# With -Dev, it does the same for Hedgewren Dev, with the newest of its drafts.
 param([switch]$Dev, [string]$Folder = "$HOME\Hedgewren key")
 $repository = "adi2322222222/cadence-browser"
 $branch = if ($Dev) { "dev" } else { "Cadence" }
@@ -10,6 +10,16 @@ $branch = if ($Dev) { "dev" } else { "Cadence" }
 
 $releases = Invoke-Tool gh api "repos/$repository/releases?per_page=100" | ConvertFrom-Json
 $drafts = @($releases | Where-Object { $_.draft -and ($_.tag_name -like "*-dev.*") -eq $Dev })
+if ($Dev) {
+    # Every build of Dev leaves a draft. The newest has the highest number after "-dev.".
+    $number = { [int]($args[0] -replace '.*-dev\.(\d+).*', '$1') }
+    $drafts = @($drafts | Sort-Object { & $number $_.tag_name } | Select-Object -Last 1)
+    # Once that one is out, the drafts that are left are older, and none of them may replace it.
+    $out = $releases | Where-Object { $_.tag_name -eq "hedgewren-dev" }
+    if ($drafts -and $out.body -match '-dev\.\d+' -and (& $number $drafts[0].tag_name) -le (& $number $Matches[0])) {
+        throw "The newest draft, $($drafts[0].tag_name), is not newer than what is out."
+    }
+}
 if ($drafts.Count -ne 1) { throw "There has to be exactly one draft of it on GitHub, but there are $($drafts.Count)." }
 $tag = $drafts[0].tag_name
 

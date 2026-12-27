@@ -28,7 +28,7 @@ Do this on your own computer, not on GitHub and not in a cloud session.
 3. Download `hedgewren-setup.exe` from the draft, install it and use it for a while.
 4. Run `installer/publish.ps1`. It checks that the files belong together and that the release workflow of this repository made them. Then it signs the note and publishes the draft. Installed copies find it at their next start, or within a day.
 
-For Hedgewren Dev, there is no step 1. Choose the branch `dev` in step 2, and run `installer/publish.ps1 -Dev` in step 4. Its newest version is always in the release [hedgewren-dev](https://github.com/adi2322222222/cadence-browser/releases/tag/hedgewren-dev), which GitHub never calls "the latest", so nobody gets it by accident.
+For Hedgewren Dev, there is no step 1. Choose the branch `dev` in step 2, and run `installer/publish.ps1 -Dev` in step 4. Every build leaves a draft, and the script takes the newest one. Its newest version is always in the release [hedgewren-dev](https://github.com/adi2322222222/cadence-browser/releases/tag/hedgewren-dev), which GitHub never calls "the latest", so nobody gets it by accident.
 
 ## When a fix is urgent
 
