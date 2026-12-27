@@ -15,7 +15,7 @@ use net_traits::request::{
     RequestBuilder, RequestClient, RequestMode,
 };
 use net_traits::response::Response;
-use net_traits::{CookieSource, CoreResourceMsg, ReferrerPolicy, ResourceThreads};
+use net_traits::{CookieSource, CoreResourceMsg, FetchChannels, ReferrerPolicy, ResourceThreads};
 use servo_base::generic_channel::{GenericReceiver, GenericSend, GenericSender, channel};
 use servo_base::id::{HistoryStateId, PipelineId, WebViewId};
 use servo_url::{Host, ImmutableOrigin, ServoUrl};
@@ -24,7 +24,7 @@ use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
 
 use crate::home::is_at_home;
-use crate::{clean, kept, site};
+use crate::{clean, early, kept, site};
 
 /// Servo's limit for how often an address may lead to another one.
 const MOST_REDIRECTS: u32 = 20;
@@ -82,6 +82,9 @@ struct Pages {
     clean: Option<u64>,
     /// Servo's names for the tabs that these pages are in.
     tab_names: HashSet<WebViewId>,
+    /// The tabs that these pages opened, and from which tab. What was stored for that one still has to
+    /// be copied.
+    opened: HashMap<WebViewId, WebViewId>,
     loading: HashMap<PipelineId, Loading>,
     /// Runs when a page that is loading turns out to belong to another site.
     on_move: Arc<dyn Fn(Move) + Send + Sync>,
@@ -155,6 +158,7 @@ impl Gate {
             nameless,
             clean,
             tab_names: HashSet::new(),
+            opened: HashMap::new(),
             loading: HashMap::new(),
             on_move: Arc::new(on_move),
         })))
@@ -164,6 +168,13 @@ impl Gate {
     /// a request in the tab that the request names, so a page may only name its own.
     pub fn add_tab(&self, name: WebViewId) {
         self.pages().tab_names.insert(name);
+    }
+
+    /// Announces a tab that a page in the tab `from` opened. Pages in this process fill it at first.
+    pub fn add_opened_tab(&self, name: WebViewId, from: WebViewId) {
+        let mut pages = self.pages();
+        pages.tab_names.insert(name);
+        pages.opened.insert(name, from);
     }
 
     /// Whether these pages are in this tab.
@@ -310,12 +321,14 @@ impl Gate {
     }
 
     /// Returns what may go on to the network, or `None` if nothing may.
-    fn check_network(&self, mut message: CoreResourceMsg) -> Option<CoreResourceMsg> {
+    pub(crate) fn check_network(&self, mut message: CoreResourceMsg) -> Option<CoreResourceMsg> {
         use CoreResourceMsg::*;
         let allowed = match &mut message {
-            Fetch(request, _) => {
+            Fetch(request, channels) => {
                 let address = request.url.url();
+                let is_early = matches!(channels, FetchChannels::Prefetch);
                 self.pages().note_tab(request, &address)
+                    && (!is_early || early::add_policies(request))
             }
             FetchRedirect(request, answer, _) => match &answer.location_url {
                 Some(Ok(address)) => {
@@ -358,7 +371,9 @@ impl Gate {
                 true
             }
             ToFileManager(message) => self.check_files(message),
-            Cancel(_) | TotalSizeOfInFlightKeepAliveRecords(..) => true,
+            TotalSizeOfInFlightKeepAliveRecords(page, _) => self.may_draw(*page),
+            // Nobody can guess the names of requests.
+            Cancel(_) => true,
             // The rest is for the browser itself or belongs to features that are off.
             _ => false,
         };
@@ -403,17 +418,35 @@ impl Gate {
     }
 
     /// Returns what may go on to the storage, or `None` if nothing may.
-    fn check_storage(&self, mut message: WebStorageThreadMsg) -> Option<WebStorageThreadMsg> {
+    pub(crate) fn check_storage(
+        &self,
+        mut message: WebStorageThreadMsg,
+    ) -> Option<WebStorageThreadMsg> {
         use WebStorageThreadMsg::*;
         match &mut message {
-            Length(_, _, _, origin)
-            | Key(_, _, _, origin, _)
-            | Keys(_, _, _, origin)
-            | GetItem(_, _, _, origin, _)
-            | SetItem(_, _, _, origin, _, _)
-            | RemoveItem(_, _, _, origin, _)
-            | Clear(_, _, _, origin) => *origin = self.storage_origin(origin.clone()),
-            Clone { .. } => {}
+            Length(_, _, tab, origin)
+            | Key(_, _, tab, origin, _)
+            | Keys(_, _, tab, origin)
+            | GetItem(_, _, tab, origin, _)
+            | SetItem(_, _, tab, origin, _, _)
+            | RemoveItem(_, _, tab, origin, _)
+            | Clear(_, _, tab, origin) => {
+                // Some things are stored for a single tab.
+                if !self.has_tab(*tab) {
+                    warn!("Refused what a page asked the storage for in another tab");
+                    return None;
+                }
+                *origin = self.storage_origin(origin.clone());
+            }
+            // This replaces everything that the tab `dest` has, also of other websites. So it works only
+            // once, right after a page opened that tab.
+            Clone { src, dest, .. } => {
+                let mut pages = self.pages();
+                if !pages.tab_names.contains(src) || pages.opened.remove(dest) != Some(*src) {
+                    warn!("Refused to copy what is stored for a tab");
+                    return None;
+                }
+            }
             // The rest is for the browser itself.
             ListOrigins(..) | ClearDataForSites(..) | Exit(_) | CollectMemoryReport(_) => {
                 warn!("Refused what a page asked the storage for");
@@ -727,7 +760,8 @@ mod tests {
 
         /// What goes on to the network, or `None` if the gate refuses the request.
         fn ask(&self, request: RequestBuilder) -> Option<RequestBuilder> {
-            let message = CoreResourceMsg::Fetch(request, FetchChannels::Prefetch);
+            let answers = FetchChannels::ResponseMsg(GenericCallback::new(|_| ()).unwrap());
+            let message = CoreResourceMsg::Fetch(request, answers);
             match self.gate.check_network(message)? {
                 CoreResourceMsg::Fetch(request, _) => Some(request),
                 other => panic!("the gate turned a request into {other:?}"),
@@ -1106,6 +1140,30 @@ mod tests {
         ] {
             assert!(!real.contains(&stores(&process, SHOP)));
         }
+    }
+
+    #[test]
+    fn what_a_page_stores_for_one_tab_stays_in_it() {
+        allow_names();
+        let (gate, own) = (Process::in_tab(NEWS).gate, TEST_WEBVIEW_ID);
+        let [opened, other] = [(); 2].map(|()| WebViewId::new(PainterId::next()));
+        let may_copy = |src, dest| {
+            let (sender, _answer) = new_channel();
+            gate.check_storage(WebStorageThreadMsg::Clone { sender, src, dest }).is_some()
+        };
+        assert!(!may_copy(own, opened), "nobody opened it");
+        gate.add_opened_tab(opened, own);
+        assert!(!may_copy(own, other) && !may_copy(other, opened) && !may_copy(opened, own));
+        gate.add_opened_tab(opened, own);
+        assert!(may_copy(own, opened));
+        assert!(!may_copy(own, opened), "only a new tab begins with a copy");
+        let may_read = |tab| {
+            let (reply, _answer) = new_channel();
+            let session = WebStorageType::Session;
+            gate.check_storage(WebStorageThreadMsg::Keys(reply, session, tab, origin(NEWS)))
+                .is_some()
+        };
+        assert!(may_read(own) && may_read(opened) && !may_read(other));
     }
 
     #[test]

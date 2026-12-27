@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 # The relay is a program of its own. Its libraries turn parts of ours on that Servo doesn't build with, and
 # they have no place in the browser anyway.
-exclude = ["relay", "third_party", "tools"]
+exclude = ["fuzz", "relay", "third_party", "tools"]
 
 [workspace.package]
 version = "0.0.8"
@@ -74,6 +74,8 @@ zeroize = "1.9"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+# The programs in `fuzz` set this.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [profile.release]
 debug = false

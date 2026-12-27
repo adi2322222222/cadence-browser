@@ -113,6 +113,10 @@ name = "sheets"
 harness = false
 
 [[test]]
+name = "web_rules"
+harness = false
+
+[[test]]
 name = "route"
 harness = false
 

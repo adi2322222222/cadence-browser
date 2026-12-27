@@ -14,7 +14,7 @@ use servo_url::{Host, ImmutableOrigin, ServoUrl};
 
 use crate::news::{self, Failure, News, Page};
 use crate::route::aliases;
-use crate::{Asker, clean, errand, site};
+use crate::{Asker, clean, early, errand, site};
 
 /// The browser's own rules.
 pub type Rules = Arc<dyn Judge>;
@@ -187,9 +187,13 @@ pub fn dress(tab: WebViewId, address: &ServoUrl, is_whole: bool) -> Dressing {
 /// Gives a page or a frame the policy that the rules have for it. Several policies count together, so
 /// this never takes a protection away that the website chose itself.
 pub fn add_policy(request: &request::Request, response: &mut Response) {
-    if request.mode != RequestMode::Navigate {
-        return;
+    if request.mode == RequestMode::Navigate {
+        add_own_policy(request, response);
+        early::note(request, response);
     }
+}
+
+fn add_own_policy(request: &request::Request, response: &mut Response) {
     let Some(rules) = news::rules() else { return };
     let url = request.current_url().into_url();
     let kind = kind(request.destination);

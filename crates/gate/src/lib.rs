@@ -13,9 +13,12 @@ mod cookies;
 pub mod dns;
 mod download;
 pub mod drawing;
+mod early;
 mod errand;
 mod files;
 mod font;
+#[cfg(fuzzing)]
+pub mod fuzz;
 mod gate;
 mod home;
 mod kept;
@@ -23,7 +26,7 @@ mod news;
 mod page_file;
 mod route;
 mod rules;
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 mod test_requests;
 
 use net_traits::pub_domains::{Site, reg_suffix};

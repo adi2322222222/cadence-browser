@@ -2828,17 +2828,22 @@ dependencies = [
 name = "hedgewren-gate"
 version = "0.0.8"
 dependencies = [
+ "content-security-policy",
  "cookie 0.18.4",
  "crossbeam-channel",
  "fontsan",
+ "headers",
  "hedgewren-core",
  "hedgewren-names",
  "http",
+ "ipc-channel",
  "log",
  "mime",
+ "postcard",
  "serde",
  "serde_json",
  "servo-base",
+ "servo-config",
  "servo-default-resources",
  "servo-embedder-traits",
  "servo-net-traits",
