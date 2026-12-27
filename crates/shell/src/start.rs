@@ -456,7 +456,7 @@ impl StartPage {
             if chip(ui, "Start afresh", help, dots::RELOAD, 22.0) {
                 actions.push(Action::StartAfresh);
             }
-        } else if chip(ui, "Hidden window", hidden::HELP, dots::MOON, 20.0) {
+        } else if chip(ui, "Hidden window", hidden::HELP, dots::MASK, 20.0) {
             actions.push(Action::OpenHidden(None));
         }
         let look = &memory.contents().look;

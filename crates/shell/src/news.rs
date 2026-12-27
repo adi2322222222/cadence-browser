@@ -50,7 +50,7 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: false,
             },
             Change {
-                icon: dots::MOON,
+                icon: dots::MASK,
                 what: "Hidden windows, an experiment",
                 how: "They connect through the Tor network, open .onion addresses and forget \
                       everything. Press Ctrl+Shift+N. They don't make you anonymous.",

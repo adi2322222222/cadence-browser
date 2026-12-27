@@ -64,9 +64,8 @@ pub const SHIELD_OFF: Icon =
 /// The earth, for the way to the internet.
 pub const GLOBE: Icon =
     &["..###..", ".#.#.#.", "#..#..#", "#######", "#..#..#", ".#.#.#.", "..###.."];
-/// The moon, for a hidden window.
-pub const MOON: Icon =
-    &["..###..", ".##....", "##.....", "##.....", "##....#", ".##..##", "..####."];
+/// A mask, for a hidden window.
+pub const MASK: Icon = &["#.......#", "#########", "#..###..#", "#..#.#..#", ".##...##."];
 pub const KEY: Icon = &[".##.....", "#..#....", "#..#####", "#..#.#.#", ".##....."];
 pub const CLOCK: Icon = &[
     "..####..", ".#....#.", "#..#...#", "#..#...#", "#..###.#", "#......#", ".#....#.", "..####..",
@@ -491,6 +490,7 @@ mod tests {
             ROBOT,
             WREN,
             NOTE,
+            MASK,
             MOON,
             ROWS,
         ] {
