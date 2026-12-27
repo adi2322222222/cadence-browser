@@ -49,6 +49,12 @@ pub(crate) fn preferences() -> Preferences {
         // no page reads what the person copied elsewhere.
         dom_async_clipboard_enabled: true,
 
+        // Servo leaves these off, because they are new there. Without the first one, websites that
+        // wait until something is on the screen stay empty. Without the second one, bold text looks
+        // like any other where a font has its weights in one file.
+        dom_intersection_observer_enabled: true,
+        layout_css_font_variations_enabled: true,
+
         // Pages can't ask about devices or places. Most of these are off in Servo already. They are
         // listed so that an upgrade can't switch one on unnoticed.
         devtools_server_enabled: false,

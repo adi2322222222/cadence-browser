@@ -124,6 +124,17 @@ pub enum Light {
     Computer,
 }
 
+impl Light {
+    /// `is_dark` says whether the other programs are dark.
+    pub fn is_night(self, is_dark: bool) -> bool {
+        match self {
+            Self::Day => false,
+            Self::Night => true,
+            Self::Computer => is_dark,
+        }
+    }
+}
+
 /// What is above the address on the start page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Title {

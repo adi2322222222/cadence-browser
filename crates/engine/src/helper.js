@@ -1,6 +1,6 @@
 // Runs in every page before its own scripts, and adds what Servo 0.9.0 leaves out: links that save
-// a file, the files and colours that someone chose, links that open with the middle button, and the
-// ways to copy that the "Copy" buttons of websites use.
+// a file, the files and colours that someone chose, links that open with the middle button, the ways
+// to copy that the "Copy" buttons of websites use, and night that comes while a page is open.
 //
 // A page can change or break all of this for itself. It gains nothing: the browser asks its own
 // rules about every file, and a page can copy only right after the person did something in it.
@@ -186,6 +186,21 @@
         const link = event.composedPath().find(node =>
             node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement);
         if (link && /^https?:$/.test(link.protocol)) open(link.href, '_blank', 'noopener');
+    });
+
+    // --- Night ---
+
+    // When night comes, Servo looks for other styles only below the part of the page that changed
+    // last, so most of an open page stays light. A style sheet that goes and comes back at once
+    // makes it look at the whole page.
+    const night = matchMedia('(prefers-color-scheme: dark)');
+    night.addEventListener('change', () => {
+        // Servo throws `night` away if nothing here speaks of it.
+        const [sheet] = night.media ? document.styleSheets : [];
+        if (!sheet) return;
+        const { disabled } = sheet;
+        sheet.disabled = !disabled;
+        sheet.disabled = disabled;
     });
 
     // --- Copying ---

@@ -13,8 +13,8 @@ use servo::{
     CreateNewWebViewRequest, Cursor, DeviceIntPoint, DeviceIntRect, DevicePoint, EmbedderControl,
     EmbedderControlId, ImeEvent, InputEvent, InputEventId, InputEventResult, LoadStatus,
     MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest,
-    RenderingContext, ScreenGeometry, WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate,
-    WheelDelta, WheelEvent, WheelMode,
+    RenderingContext, ScreenGeometry, Theme, WebResourceLoad, WebView, WebViewBuilder,
+    WebViewDelegate, WheelDelta, WheelEvent, WheelMode,
 };
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton};
@@ -332,6 +332,12 @@ impl Page {
 
     pub fn set_zoom(&self, zoom: f32) {
         self.view.set_page_zoom(zoom);
+    }
+
+    /// Tells the page whether to look like night. Websites that have dark colours use them then.
+    /// Until the first call, it is day, or as in the page that opened this one.
+    pub fn set_night(&self, is_night: bool) {
+        self.view.notify_theme_change(if is_night { Theme::Dark } else { Theme::Light });
     }
 
     /// The pointer that the page wants, or `None` if it hides it.
