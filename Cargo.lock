@@ -6635,8 +6635,6 @@ dependencies = [
 [[package]]
 name = "servo-canvas"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be975c7ab3c4ffa64e5209bdf1689e91eb3b5e1c92c8136b3eb25b889fd7c2f4"
 dependencies = [
  "bytemuck",
  "crossbeam-channel",
