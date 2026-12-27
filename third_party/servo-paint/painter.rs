@@ -382,6 +382,9 @@ impl Painter {
         self.webrender_api.notify_memory_pressure();
         self.webrender_api
             .send_debug_cmd(webrender::DebugCommand::GenerateFrame);
+        // WebRender tells about this picture like about any other. If nobody expected it, Servo would
+        // never again believe that all pictures are there, and `take_screenshot` waits for that.
+        self.pending_frames.set(self.pending_frames.get() + 1);
         // The old picture has lost its parts. If the page was drawn before the new one is there, it
         // would be empty for a moment. WebRender answers this only after it made the new one.
         self.webrender_api
