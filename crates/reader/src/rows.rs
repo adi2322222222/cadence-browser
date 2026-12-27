@@ -199,7 +199,10 @@ fn read_part(document: &Document, root: Id, start: String, record: &mut Record) 
                     {
                         own = format!("{own}={}", trimmed(label));
                     }
-                    read_attributes(document, id, element, &own, record);
+                    if read_attributes(document, id, element, &own, record) {
+                        walk.leave_out(id);
+                        continue;
+                    }
                     let (has_text, has_inner) = shape(document, id);
                     if whole.is_none() && has_text && has_inner {
                         let text = words::line(tree, id, MOST_IN_VALUE);
@@ -240,8 +243,14 @@ fn shape(document: &Document, id: Id) -> (bool, bool) {
     (has_text, has_inner)
 }
 
-/// What an element has besides its text.
-fn read_attributes(document: &Document, id: Id, element: &Element, way: &str, record: &mut Record) {
+/// What an element has besides its text. Returns whether that says all of it.
+fn read_attributes(
+    document: &Document,
+    id: Id,
+    element: &Element,
+    way: &str,
+    record: &mut Record,
+) -> bool {
     let tree = &document.tree;
     if element.name() == "a"
         && let Some(address) = element.get("href").and_then(|address| document.join(address))
@@ -254,25 +263,33 @@ fn read_attributes(document: &Document, id: Id, element: &Element, way: &str, re
         }
         let name = element.get("alt").unwrap_or_default();
         record.add(&format!("{way}/alt"), Kind::Text, words::shorten(name, MOST_IN_VALUE), 0);
-        return;
+        return false;
     }
-    // A row of stars, for example, has no text. Its name says how many there are.
-    let has_text = tree.walk(id).take(MOST_STEPS).any(|step| match step {
-        Step::In(id) => matches!(tree.what(id), What::Text(text) if !text.trim().is_empty()),
-        Step::Out(_) => false,
-    });
-    if has_text {
-        return;
+    // A row of stars, for example, has no words. Its name says how many there are.
+    let mut has_signs = false;
+    for step in tree.walk(id).take(MOST_STEPS) {
+        if let Step::In(id) = step
+            && let What::Text(text) = tree.what(id)
+        {
+            if text.contains(char::is_alphanumeric) {
+                return false;
+            }
+            has_signs |= !text.trim().is_empty();
+        }
     }
     if let Some(name) = element.get("aria-label").or(element.get("title")) {
         record.add(&format!("{way}/label"), Kind::Text, words::shorten(name, MOST_IN_VALUE), 0);
-    } else if let Some(all) = element.get("class")
+        return has_signs;
+    }
+    if !has_signs
+        && let Some(all) = element.get("class")
         && let Some(name) = class(element)
         && ["rating", "stars"].iter().any(|word| name.to_ascii_lowercase().contains(word))
     {
         let others: Vec<_> = all.split_ascii_whitespace().filter(|other| *other != name).collect();
         record.add(way, Kind::Text, others.join(" "), 0);
     }
+    false
 }
 
 /// Where a picture is. Some websites load it only once it is in sight, and say it somewhere else until
@@ -572,7 +589,8 @@ fn leave_out(columns: &mut Vec<Column>, count: usize) {
     columns.retain(|column| {
         let is_rare = count >= 20 && column.cells.len() < 2;
         let has_words = column.cells.values().any(|cell| cell.contains(char::is_alphanumeric));
-        !is_rare && has_words
+        let has_stars = column.differ() > 1 && column.cells.values().all(|cell| cell.contains('★'));
+        !is_rare && (has_words || has_stars)
     });
     // The same address for "Buy" and "Look at it" counts once, and so does a title that is also the
     // name of the picture.

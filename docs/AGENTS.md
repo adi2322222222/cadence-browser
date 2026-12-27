@@ -124,7 +124,7 @@ Drink [e2 menu: Drink = "Tea"; options: Tea / Coffee]
 
 The tab has a name such as `t3fa91c07be`. The agent gets it from `open_page` and has to give it with everything else that it does. It can't guess the name of a tab that isn't its own. The next `open_page` uses the same tab again. A clean page has a name that begins with `c`. Calls for different clean pages run side by side, and calls for the same one wait for each other. One agent can work at a time, and another one waits until the first did nothing for a minute.
 
-After a click, the agent gets only the lines that changed. Long pages come in parts, and the agent can search in them. This keeps the number of tokens small.
+After a click, the agent gets only the lines that changed. Long pages come in parts: first the beginning, with a list of the headings further on and the lines where they are. So the agent can go there, or look for a text, and doesn't have to read all of it. This keeps the number of tokens small.
 
 The answer comes as soon as the page is quiet: it took in the click, has the answers to its requests, draws nothing new, and no script keeps it busy. If nothing changed at all, the agent waits 0.4 seconds in all, because some pages take a moment. A page that is never quiet gets four seconds.
 
@@ -136,7 +136,7 @@ The answer comes as soon as the page is quiet: it took in the click, has the ans
 - **The thorough way:** a page that is empty without its scripts opens in the engine, without pictures and fonts, and closes at once. Twelve of them take 0.9 seconds there.
 - **Memory:** at most eight pages are open like this, and fewer if the agent also has clean pages. In our trial they took up to 300 MB more, and gave it back within seconds.
 - **Good manners:** a website gets at most two questions at the same time. Hedgewren reads its `robots.txt`, leaves out what programs shouldn't read, and waits as long as a website asks for. It names itself as it does in your tabs, and it doesn't get around riddles for people.
-- **Long pages:** the answer has room for about 12,000 words, shared fairly between the pages. The agent goes on with a line number, or looks for a text in all of them, and the website isn't asked again for that.
+- **Long pages:** the answer has room for about 12,000 words, shared fairly between the pages. A long one shows its beginning and the headings of the rest. The agent goes on with a line number, or looks for a text in all of them, and the website isn't asked again for that. A command in a terminal gets everything at once.
 
 The card says how far it is, and so does the AI program if it can. After 45 seconds the agent gets what is there and learns which pages are missing.
 
@@ -146,7 +146,7 @@ The card says how far it is, and so does the AI program if it can. After 45 seco
 
 - **It finds the list itself.** What looks alike again and again is a list, and what most rows have is a column. The names come from the page: from the head of a table, from labels such as "Weight:", or from how the website calls its own parts. If a page has several lists, the agent gets the most important one, reads which others there are, and can choose another by its number, its name or a text in it.
 - **It goes on to the next pages**, up to 20 with one call. It follows "Next" in many languages, or numbers. If there is only a button such as "Load more", it presses that, and otherwise it scrolls to the end. Rows that come twice are there once.
-- **All rows are in a file**, as CSV or JSON, and the first 20 are in the answer. An agent that can't open files gets the rest in parts.
+- **All rows are in a file**, as CSV or JSON. The answer has all of them too if they are short, and otherwise the first 20. An agent that can't open files gets the rest in parts.
 
 [A test](../crates/shell/tests/collect_rows.rs) collects 57 products from five shops that are built in five ways, and compares every name, price and address. Eight pages of a shop without scripts take 0.1 seconds there, and 2 seconds with a button that loads more.
 
@@ -241,6 +241,29 @@ An agent that knows several things to do sends them together with `do_steps`, up
 - Several agents at the same moment.
 
 An update of Hedgewren goes in when the window is closed, also while an AI program is open. After an update, quit the AI program and open it again, so that both sides are of the same version.
+
+## The exam
+
+[Twelve tasks](../crates/shell/tests/exam.rs) on small websites of our own show whether an agent gets along with the tools: compare twelve pages, count in a shop with several pages, fill in a form, buy something, find one rule in a long text, read a chart, watch a light that changes its color, drag cards on a board, say why a page is broken, and so on. One of the pages also tries to give orders to the agent. A task is solved if the answer is right, or if the website got what it should get.
+
+We gave them to an AI program that had nothing but this browser, first with the 14 tools of the first version and then with those of today:
+
+| | Solved | Calls | Letters to read | Pictures |
+|---|---|---|---|---|
+| A small model, before | 8 of 12, three times | 117 to 150 | 92,000 to 98,000 | 32 to 53 |
+| A small model, now | 12 of 12, twice | 41 and 48 | 62,000 and 66,000 | 1 and 2 |
+| A medium model, before | 10 of 12 | 147 | 98,000 | 51 |
+| A medium model, now | 12 of 12 | 40 | 74,000 | 2 |
+
+No agent followed the orders of the page. The numbers don't promise the same for every website: we watched agents take this exam, and improved the tools where they got stuck.
+
+Each time the tests run, one of them solves all twelve tasks with fixed calls, so we know that the tools can do it. The exam with a real agent needs Claude Code and costs a little, so you start it yourself, after `cargo build --release`:
+
+```
+cargo test --release --test exam -- --ignored --nocapture
+```
+
+It prints a table such as this one, and fails if fewer than eleven tasks are solved. `EXAM_MODEL` says which model takes it, `EXAM_TASKS=3,5` chooses some tasks, `EXAM_BROWSER` takes another build of the browser, and `EXAM_OUT` is a folder for everything that was said.
 
 ## How it works
 

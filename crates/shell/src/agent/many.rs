@@ -100,7 +100,7 @@ impl Session {
                 outcomes[index] = Some(outcome);
             }
         }
-        Ok(word(&wanted, &outcomes))
+        Ok(word(&wanted, &outcomes, self.agent.is_command))
     }
 
     /// Reads an address that an agent gave. Words to search for are none.
@@ -259,8 +259,9 @@ fn tables(document: &Document) -> String {
     text
 }
 
-/// Words the answer about all pages, in the order in which the agent asked for them.
-fn word(wanted: &ReadPages, outcomes: &[Option<Outcome>]) -> Answer {
+/// Words the answer about all pages, in the order in which the agent asked for them. A command in a
+/// terminal gets all of their text, because no model has to read that.
+fn word(wanted: &ReadPages, outcomes: &[Option<Outcome>], is_command: bool) -> Answer {
     let ReadPages { addresses: Addresses(addresses), get, find, from_line, .. } = wanted;
     let from = from_line.unwrap_or(1);
     let find = find.as_deref().map(str::trim).filter(|find| !find.is_empty());
@@ -268,7 +269,10 @@ fn word(wanted: &ReadPages, outcomes: &[Option<Outcome>]) -> Answer {
         Some(Ok(found)) => found.text.letters(),
         _ => 0,
     });
-    let shares = shares(&lengths.collect::<Vec<_>>());
+    let mut shares = shares(&lengths.collect::<Vec<_>>());
+    if is_command {
+        shares.fill(usize::MAX);
+    }
     let (mut parts, mut longer, mut late) = (Vec::new(), Vec::new(), Vec::new());
     let mut here = 0;
     for (index, (address, outcome)) in addresses.iter().zip(outcomes).enumerate() {
@@ -306,7 +310,10 @@ fn word(wanted: &ReadPages, outcomes: &[Option<Outcome>]) -> Answer {
             };
             inside.push(text);
         } else {
-            let (text, end) = found.text.part(from, shares[index]);
+            let (text, end) = match from {
+                1 => found.text.start(shares[index]),
+                _ => found.text.part(from, shares[index]),
+            };
             let total = found.text.len();
             if text.is_empty() {
                 note = match get {
@@ -317,8 +324,11 @@ fn word(wanted: &ReadPages, outcomes: &[Option<Outcome>]) -> Answer {
                 };
             } else if end < total {
                 longer.push(number);
-                note =
-                    format!("Lines {from} to {end} of {total}. Go on with from_line {}.", end + 1);
+                let next = end + 1;
+                note = format!(
+                    "Lines {from} to {end} of {total}. Go on with from_line {next}, or look for a \
+                     text with find."
+                );
             }
             inside.push(text);
         }
@@ -408,7 +418,9 @@ mod tests {
             Some(Err("The website has no such page (404).".to_owned())),
             None,
         ];
-        let answer = word(&wanted(4), &outcomes);
+        let all = word(&wanted(4), &outcomes, true).text;
+        assert!(all.contains("\nline 4999\n") && !all.contains("from_line"));
+        let answer = word(&wanted(4), &outcomes, false);
         assert!(!answer.failed);
         let lines: Vec<_> = answer.text.lines().collect();
         assert_eq!(lines[0], "Page 1: https://owls.example/1");
@@ -431,10 +443,10 @@ mod tests {
         assert!(answer.text.len() < MOST_LETTERS);
 
         let find = ReadPages { find: Some(" LINE 4999 ".to_owned()), ..wanted(4) };
-        let answer = word(&find, &outcomes).text;
+        let answer = word(&find, &outcomes, false).text;
         assert!(answer.contains("4999: line 4998\n5000: line 4999\n"), "{answer}");
         assert!(answer.contains("No line has this text."));
-        assert!(word(&wanted(1), &[Some(Err("No.".to_owned()))]).failed);
+        assert!(word(&wanted(1), &[Some(Err("No.".to_owned()))], false).failed);
     }
 
     #[test]

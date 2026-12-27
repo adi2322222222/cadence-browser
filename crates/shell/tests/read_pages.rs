@@ -233,7 +233,7 @@ fn an_agent_gets_links_and_tables_and_the_rest_of_a_page() {
     let start = "# Owls\nName | Weight\nOwl 1 | 10 g\nOwl 2 | 20 g\n";
     assert!(tables.text.contains(start), "{}", tables.text);
     let next = tables.text.split("Go on with from_line ").nth(1).expect("it is longer");
-    let next: usize = next.split('.').next().unwrap().parse().unwrap();
+    let next: usize = next.split(',').next().unwrap().parse().unwrap();
     assert!(next > 100, "{next}");
 
     // For the rest, the agent needs no website.

@@ -293,8 +293,9 @@ fn five_different_shops_come_as_complete_rows() {
         let text = collect(&mut agent, json!({ "address": address, "pages": 20 }));
         println!("{shop} took {:?}", start.elapsed());
         assert!(text.contains("Title: Shop\nList 1"), "{text}");
-        let count = format!("Rows 1 to 20 of {PRODUCTS}, from {PAGES} pages.");
+        let count = format!("All {PRODUCTS} rows, from {PAGES} pages.\n");
         assert!(text.contains(&count), "{shop}: {text}");
+        assert!(text.contains("The list ends there."), "{shop}: {text}");
         assert!(!text.contains("ended early") && !text.contains("goes on"), "{text}");
         let rows = fs::read_to_string(file(&text)).unwrap();
         println!("{}", rows.lines().take(8).collect::<Vec<_>>().join("\n"));
@@ -328,14 +329,14 @@ fn an_agent_chooses_the_list_the_columns_and_the_rows() {
         text.contains("Also in this page:\nList 2 \"What is new\", 4 rows: date, title"),
         "{text}"
     );
-    assert!(text.contains("Owl 20 | 2000 g") && !text.contains("Owl 23"), "{text}");
-    assert!(text.contains("ask for the next rows with from_row 21."), "{text}");
+    assert!(text.contains("Owl 20 | 2000 g") && text.contains("All 30 rows"), "{text}");
 
-    // The rest comes without asking the website again.
+    // A part of them comes without asking the website again.
     let _ = site.all_paths();
     let text = collect(&mut agent, json!({ "address": address, "from_row": 21 }));
     assert!(text.contains("title | text | link\nOwl 21, \"grey\" | 2100 g"), "{text}");
-    assert!(text.ends_with("Rows 21 to 30 of 30, from one page."), "{text}");
+    let end = "Rows 21 to 30 of 30, from one page.\nThe list ends there.";
+    assert!(text.ends_with(end), "{text}");
     assert!(site.all_paths().is_empty());
 
     let fields = json!({ "address": address, "fields": ["Text", "title"], "format": "json" });
@@ -394,7 +395,7 @@ fn an_open_page_loads_more_only_if_agents_may_click() {
         let mut agent = agent!(&json!({ "acts": acts }), Some(&address("table")));
         let tab = agent.call("read_open_page", json!({})).tab();
         let text = collect(&mut agent, json!({ "tab": tab, "pages": 20 }));
-        assert!(text.contains(&format!("of {PRODUCTS}, from {PAGES} pages.")), "{text}");
+        assert!(text.contains(&format!("{PRODUCTS} rows, from {PAGES} pages.")), "{text}");
         // The person sees where it is now.
         let page = agent.call("read_page", json!({ "tab": tab }));
         assert!(page.text.contains(&address("table?page=8")), "{}", page.text);
@@ -402,7 +403,7 @@ fn an_open_page_loads_more_only_if_agents_may_click() {
         let open = json!({ "address": address("button"), "clean": true });
         let tab = agent.call("open_page", open).tab();
         let text = collect(&mut agent, json!({ "tab": tab, "pages": 3 }));
-        let count = if acts { "of 24, from 3 pages." } else { "All 8 rows, from one page." };
+        let count = if acts { "All 24 rows, from 3 pages." } else { "All 8 rows, from one page." };
         assert!(text.contains(count), "{text}");
 
         // Nobody orders something by collecting rows.
