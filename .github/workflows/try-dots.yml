@@ -1,0 +1,32 @@
+name: Try the dots
+on:
+  push:
+    branches: [claude/project-thread-ky2l8x]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the public Dev build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download hedgewren-dev -p hedgewren-setup.exe -p update.json
+          Get-Content update.json
+          Start-Process ./hedgewren-setup.exe "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
+          Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter hedgewren.exe | ForEach-Object FullName
+      - name: Press buttons
+        run: |
+          $program = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter hedgewren.exe | Select-Object -First 1
+          Get-Process hedgewren* -ErrorAction SilentlyContinue | Stop-Process -Force
+          trial/dots.ps1 $program.FullName
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: pictures
+          path: pictures
