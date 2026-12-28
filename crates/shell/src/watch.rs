@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align, Layout, Margin, PaintCallback, Panel, Rect, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
-    WidgetType, pos2, vec2,
+    Align, Id, Layout, Margin, PaintCallback, Panel, Rect, Stroke, Ui, Vec2, WidgetInfo,
+    WidgetType, vec2,
 };
 use egui_glow::CallbackFn;
 use hedgewren_agent::TabId;
@@ -186,21 +186,57 @@ pub enum SidebarButton {
     None,
 }
 
-/// Shows the page as large as it fits into `room`. Returns where it is.
+/// Which part of a watched page is in the window.
+#[derive(Clone, Copy)]
+struct View {
+    id: TabId,
+    /// Where it begins, in pixels of the page. Until something moves it, that is in the middle from
+    /// left to right, and at the top.
+    start: Option<Vec2>,
+    /// Where the agent pointed last.
+    pointer: Option<(f32, f32)>,
+}
+
+/// Shows the page as it is now. It fills `room`, and what doesn't fit is out of sight on two sides:
+/// the wheel leads there, and the window goes there with the agent.
 pub fn show_page(root: &Ui, room: Rect, page: &CleanPage) -> Rect {
     let painter = root.painter().with_clip_rect(room);
-    painter.rect_filled(room, 0.0, ground());
-    let scale = root.ctx().pixels_per_point();
+    painter.rect_filled(room, 0.0, paper());
     let size = page.tab.page.as_ref().map(Page::size).unwrap_or_default();
-    let place = fit(room.shrink(LINE), vec2(size.width as f32, size.height as f32), scale);
-    painter.rect_filled(place, 0.0, paper());
-    painter.rect_stroke(place, 0.0, Stroke::new(LINE, ink()), StrokeKind::Outside);
-    let copy = page.tab.page.as_ref().filter(|_| page.has_picture).and_then(Page::copy_picture);
+    let whole = vec2(size.width as f32, size.height as f32);
+    let pointer = page.tab.agent.as_ref().and_then(|held| held.pointer);
+    let key = Id::new("watched page");
+    let view = root.data(|data| data.get_temp::<View>(key)).filter(|view| view.id == page.id);
+    let mut view = view.unwrap_or(View { id: page.id, start: None, pointer: None });
+    let (seen, by) = fill(room.size(), whole);
+    let mut start = view.start.unwrap_or(vec2((whole.x - seen.x) / 2.0, 0.0));
+    if root.rect_contains_pointer(room) && by > 0.0 {
+        // A page is only cut on two sides, so any wheel is good for them.
+        let turned = root.input(|input| input.smooth_scroll_delta());
+        let turned = turned.x + turned.y;
+        if turned != 0.0 {
+            start -= Vec2::splat(turned / by);
+            view.start = Some(start);
+        }
+    }
+    if let Some((x, y)) = pointer.filter(|_| view.pointer != pointer) {
+        let shown = go_with(start, seen, vec2(x, y));
+        if shown != start {
+            (start, view.start) = (shown, Some(shown));
+        }
+    }
+    let start = start.min(whole - seen).max(Vec2::ZERO);
+    view.start = view.start.map(|_| start);
+    view.pointer = pointer;
+    root.data_mut(|data| data.insert_temp(key, view));
+
+    let part = [start.x, start.y, seen.x, seen.y].map(|length| length.round() as i32);
+    let copy = page.tab.page.as_ref().filter(|_| page.has_picture);
     if page.tab.crashed {
-        say(root, place, "This page crashed.");
-    } else if let Some(copy) = copy {
+        say(root, room, "This page crashed.");
+    } else if let Some(copy) = copy.and_then(|page| page.copy_picture(part)) {
         painter.add(PaintCallback {
-            rect: place,
+            rect: room,
             callback: Arc::new(CallbackFn::new(move |info, painter| {
                 let place = info.viewport_in_pixels();
                 let place = [place.left_px, place.from_bottom_px, place.width_px, place.height_px];
@@ -208,13 +244,13 @@ pub fn show_page(root: &Ui, room: Rect, page: &CleanPage) -> Rect {
             })),
         });
     } else {
-        say(root, place, "This page is on its way.");
+        say(root, room, "This page is on its way.");
     }
-    if let Some((x, y)) = page.tab.agent.as_ref().and_then(|held| held.pointer) {
-        let place = place.min + vec2(x, y) * (place.width() / size.width.max(1) as f32);
-        dots::pointer(&painter.with_clip_rect(room), place);
+    if let Some((x, y)) = pointer {
+        dots::pointer(&painter, room.min + (vec2(x, y) - start) * by);
     }
-    place
+    painter.hline(room.x_range(), room.top() + LINE / 2.0, Stroke::new(LINE, ink()));
+    room
 }
 
 fn say(ui: &Ui, place: Rect, words: &str) {
@@ -225,41 +261,44 @@ fn say(ui: &Ui, place: Rect, words: &str) {
     parts::text(ui, middle, words, look::row(), faded());
 }
 
-/// The largest place at the top of `room` with the shape of a page of this size, in whole pixels.
-fn fit(room: Rect, page: Vec2, scale: f32) -> Rect {
-    let by = (room.width() / page.x.max(1.0)).min(room.height() / page.y.max(1.0)).max(0.0);
-    let size = (page * by * scale).floor() / scale;
-    let corner = pos2(room.center().x - size.x / 2.0, room.top()) * scale;
-    Rect::from_min_size(corner.round() / scale, size)
+/// How much of a page of this size is in a room if it fills it, and how large a pixel of the page is
+/// there.
+fn fill(room: Vec2, page: Vec2) -> (Vec2, f32) {
+    let by = (room.x / page.x.max(1.0)).max(room.y / page.y.max(1.0));
+    if by > 0.0 { ((room / by).min(page), by) } else { (Vec2::ZERO, 0.0) }
+}
+
+/// Where the part of the page begins that has `point` in it, and not only at its edge. It moves as
+/// little as it can.
+fn go_with(start: Vec2, seen: Vec2, point: Vec2) -> Vec2 {
+    let edge = seen * 0.1;
+    start.max(point + edge - seen).min(point - edge)
 }
 
 #[cfg(test)]
 mod tests {
-    use egui::Pos2;
-
     use super::*;
 
     #[test]
-    fn a_page_keeps_its_shape_and_stays_in_its_room() {
+    fn a_page_fills_its_room_and_keeps_its_shape() {
         let page = vec2(1280.0, 800.0);
-        for (room, scale) in [
-            (vec2(1000.0, 706.0), 1.0),
-            (vec2(420.0, 700.0), 1.25),
-            (vec2(2400.0, 500.0), 1.5),
-            (vec2(1280.0, 800.0), 2.0),
-        ] {
-            let room = Rect::from_min_size(pos2(240.0, 59.0), room);
-            let place = fit(room, page, scale);
-            assert!(room.expand(0.51).contains_rect(place), "{place:?} in {room:?}");
-            assert!((place.width() / place.height() - 1.6).abs() < 0.01, "{place:?}");
-            let fills = room.width() - place.width() < 2.0 || room.height() - place.height() < 2.0;
-            assert!(fills, "{place:?} in {room:?}");
-            for side in [place.left(), place.top(), place.width(), place.height()] {
-                assert!((side * scale - (side * scale).round()).abs() < 0.01, "{side}");
-            }
+        for room in [(1000.0, 706.0), (420.0, 700.0), (2400.0, 500.0), (1280.0, 800.0)] {
+            let room = Vec2::from(room);
+            let (seen, by) = fill(room, page);
+            assert!((seen * by - room).length() < 0.1, "{seen:?} in {room:?}");
+            assert!(seen.x <= page.x && seen.y <= page.y, "{seen:?} in {room:?}");
+            assert!(seen.x == page.x || seen.y == page.y, "{seen:?} in {room:?}");
         }
         // A minimized window has no room at all.
-        assert!(!fit(Rect::from_min_size(Pos2::ZERO, Vec2::ZERO), page, 1.0).is_positive());
+        assert_eq!(fill(Vec2::ZERO, page), (Vec2::ZERO, 0.0));
+    }
+
+    #[test]
+    fn the_part_in_sight_goes_with_the_agent() {
+        let (start, seen) = (vec2(70.0, 0.0), vec2(1000.0, 800.0));
+        assert_eq!(go_with(start, seen, vec2(600.0, 400.0)), start);
+        assert_eq!(go_with(start, seen, vec2(1200.0, 400.0)).x, 300.0);
+        assert_eq!(go_with(start, seen, vec2(10.0, 400.0)).x, -90.0);
     }
 
     #[test]

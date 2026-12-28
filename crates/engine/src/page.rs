@@ -293,10 +293,11 @@ impl Page {
         true
     }
 
-    /// Returns a function that copies the last picture of the page into the window. The page has to
-    /// have a surface of its own there.
-    pub fn copy_picture(&self) -> Option<CopyPage> {
-        surface::copy_picture(&*self.surface)
+    /// Returns a function that copies a part of the last picture of the page into the window. The
+    /// four numbers are its left, top, width and height, in pixels from the top left corner of the
+    /// page. The page has to have a surface of its own there.
+    pub fn copy_picture(&self, part: [i32; 4]) -> Option<CopyPage> {
+        surface::copy_picture(&*self.surface, Some(part))
     }
 
     /// How bright the last picture of the page is in each of `columns` by `rows` parts, row by row,

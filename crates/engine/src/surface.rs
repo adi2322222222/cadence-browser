@@ -169,22 +169,28 @@ impl WindowSurface {
 
     /// Returns a function that copies the last picture of the page into the window.
     pub fn copy_page(&self) -> Option<CopyPage> {
-        copy_picture(&*self.pages)
+        copy_picture(&*self.pages, None)
     }
 }
 
-/// Returns a function that copies what is on `pages` into the window that it belongs to. If the
-/// place there has another size, the picture gets that size too.
-pub(crate) fn copy_picture(pages: &dyn RenderingContext) -> Option<CopyPage> {
+/// Returns a function that copies what is on `pages` into the window that it belongs to, or only the
+/// part with this left, top, width and height. If the place there has another size, the picture gets
+/// that size too.
+pub(crate) fn copy_picture(
+    pages: &dyn RenderingContext,
+    part: Option<[i32; 4]>,
+) -> Option<CopyPage> {
     pages.make_current().ok()?;
     pages.prepare_for_rendering();
     let size = pages.size();
-    let size = [size.width as i32, size.height as i32];
+    let [across, down] = [size.width as i32, size.height as i32];
+    let [from_left, from_top, wide, high] = part.unwrap_or([0, 0, across, down]);
+    let from_bottom = down - from_top - high;
     let gl = pages.glow_gl_api();
     // SAFETY: the context is current on this thread, and this only asks it something.
     let page = unsafe { gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING) }?;
     Some(Box::new(move |gl, [left, bottom, width, height]| {
-        let how = if [width, height] == size { glow::NEAREST } else { glow::LINEAR };
+        let how = if [width, height] == [wide, high] { glow::NEAREST } else { glow::LINEAR };
         // SAFETY: the window that this belongs to is current, and the page has its picture in the
         // same context until it closes or gets another size. Then the window is laid out again,
         // with another function or none.
@@ -192,10 +198,10 @@ pub(crate) fn copy_picture(pages: &dyn RenderingContext) -> Option<CopyPage> {
             let window = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(page));
             gl.blit_framebuffer(
-                0,
-                0,
-                size[0],
-                size[1],
+                from_left,
+                from_bottom,
+                from_left + wide,
+                from_bottom + high,
                 left,
                 bottom,
                 left + width,

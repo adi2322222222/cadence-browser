@@ -64,7 +64,7 @@ The clean pages of an agent are in the sidebar too, below your tabs. A robot is 
 
 - **Click a page there**, or its small picture on the card, and you see it in your window as it is at that moment: what the agent types, where it clicks and how the page scrolls.
 - **Watch** on the card shows the page in which the agent works, and goes on to the next one with it.
-- **You only look.** Your mouse and keyboard don't get into the page, so you can't disturb the agent by accident. The page keeps the size that the agent knows, and is made smaller or larger for your window.
+- **You only look.** Your mouse and keyboard don't get into the page, so you can't disturb the agent by accident. The page keeps the size that the agent knows, and fills your window. If the two have different shapes, a little of the page is out of sight at two edges. Turn the wheel to see it. When the agent points there, the window goes there too.
 - **Esc** or **Back to my tab** leads back. So does everything that you do with your own tabs. The agent goes on.
 - **The X** next to a page closes only that one. The agent learns that it is gone.
 
