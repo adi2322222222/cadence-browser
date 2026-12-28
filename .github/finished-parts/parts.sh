@@ -2,11 +2,11 @@
 # `parts.sh use` comes after fetching the finished parts, and `parts.sh trim` before saving them.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-known=target/third_party.txt
+known=target/crates.txt
 
-# One line for each crate in `third_party`. The first word changes if anything in that crate does.
+# One line for each crate of ours. The first word changes if anything in that crate does.
 list() {
-    git ls-tree HEAD third_party/ | awk '{ print $3, $4 }'
+    git ls-tree HEAD crates/ third_party/ | awk '{ print $3, $4 }'
 }
 
 case $1 in
@@ -24,14 +24,14 @@ use)
     done
     ;;
 trim)
-    # Our own crates change all the time, and the 50 test programs are huge.
+    # The finished programs would be most of it: each of the 50 test programs has all of Servo inside.
     for folder in target/* relay/target/*; do
         [ -d "$folder/deps" ] || continue
         find "$folder" -maxdepth 1 -type f -delete
-        rm -rf "$folder/examples" "$folder/incremental" "$folder"/{build,.fingerprint}/hedgewren*
-        rm -f "$folder"/deps/*hedgewren* "$folder"/deps/*.exe
+        rm -rf "$folder/examples" "$folder/incremental"
+        rm -f "$folder"/deps/*.exe
     done
     list > "$known"
-    du -sh target relay/target
+    du -sh target relay/target || true
     ;;
 esac

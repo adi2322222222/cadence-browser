@@ -1,8 +1,8 @@
 # Fetches the finished parts of an earlier build, so that Cargo only builds what changed since then.
 #
-# Those are Servo, our changed copies of its crates in `third_party`, and all other libraries. The branches
-# `dev` and `Cadence` save them after each merge that changes one, and every pull request starts from there.
-# A release never uses them.
+# Those are Servo with our changed copies of its crates, all other libraries, and our own crates that are
+# still the same. The branches `dev` and `Cadence` save them after a merge that changes a library, and every
+# pull request starts from there. A release never uses them.
 name: Finished parts
 description: Fetches what an earlier build finished
 outputs:
