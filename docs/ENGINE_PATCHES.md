@@ -333,6 +333,14 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - A window loses its name when its page moves to another process.
 - **Delete it when:** Servo does this.
 
+## 25. Colours that go around a point
+
+- **Where:** `canvas.rs` in `third_party/servo-canvas-traits` and `webidls/CanvasRenderingContext2D.webidl` and `codegen/Bindings.conf` in `third_party/servo-script-bindings` (copies of the published 0.9.0), `peniko_conversions.rs` and `vello_cpu_backend.rs` in `third_party/servo-canvas`, and the files under `dom/canvas/2d` in `third_party/servo-script`, marked "Hedgewren patch 25".
+- **Why:** Servo has no `createConicGradient` on a canvas. Dials and rings that fill are often drawn with it, and the page's script stopped there with an error.
+- **What changed:** the method is there, for canvases on the page, off the screen and in paint worklets. The drawing library only sweeps from the right, so `stops_from_the_right` turns the colours to where the page wants them to start.
+- **Tests:** `crates/engine/tests/drawings.rs`.
+- **Delete it when:** Servo has `createConicGradient`.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
@@ -341,9 +349,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why. With `--security` it runs the ones about what websites may do to each other, and compares the numbers with `tests/web-platform/security.txt`.
 
-### How to move patches 2, 3, 4 and 8 to 24 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 25 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patch 18 changes, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patch 21 changes, it is "Copy servo-script 0.9.0 into the project".
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patch 18 changes, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patch 21 changes, it is "Copy servo-script 0.9.0 into the project". For `servo-canvas-traits` and `servo-script-bindings`, which patch 25 changes, it is "Copy servo-canvas-traits and servo-script-bindings 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 

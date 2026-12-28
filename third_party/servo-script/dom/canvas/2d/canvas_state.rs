@@ -1391,6 +1391,27 @@ impl CanvasState {
         ))
     }
 
+    /// Hedgewren patch 25.
+    /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-createconicgradient>
+    pub(super) fn create_conic_gradient(
+        &self,
+        global: &GlobalScope,
+        cx: &mut JSContext,
+        angle: Finite<f64>,
+        x: Finite<f64>,
+        y: Finite<f64>,
+    ) -> DomRoot<CanvasGradient> {
+        CanvasGradient::new(
+            global,
+            cx,
+            CanvasGradientStyle::Conic {
+                angle: *angle,
+                x: *x,
+                y: *y,
+            },
+        )
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#dom-context-2d-createpattern>
     pub(super) fn create_pattern(
         &self,
