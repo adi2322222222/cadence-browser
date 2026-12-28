@@ -250,6 +250,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - The layout writes the source of a drawing itself, with what the style sheets say about each part. It does that again when something in the drawing or its style changes, for example at night, under the mouse, or when a script draws a chart, and draws the new one at once, so that it isn't gone for a moment. Servo let the script write the source, missed what changed deep inside, and drew it one layout later.
   - Elements and attributes that XML doesn't know, such as `@click` or `<sodipodi:namedview>`, are left out. Before, one of them made the whole icon disappear.
   - `<use>` also works with the older `xlink:href`, inside of what another `<use>` shows, and if the drawing with that part comes later.
+  - `url(#name)`, and the `href` of a gradient or pattern, also reach a part of another drawing on the page. Many websites keep all of their gradients in one hidden drawing, and what used them wasn't drawn.
   - Words in a drawing have the font of the page. All drawings of a page share their fonts now. Before, only the first drawing with words showed them.
   - Equal drawings share one picture, and it stays until the last one is gone. Drawings that nobody shows any more go after a second.
   - `mask-image` and what belongs to it work with pictures and gradients. All layers of an element are put together into one grey picture, and the element is cut to that.
