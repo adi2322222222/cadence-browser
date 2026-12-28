@@ -40,7 +40,7 @@ use crate::tab::{Counted, Tab};
 use crate::thornwall::ThornwallPage;
 use crate::tidy::Tidy;
 use crate::updates::Updates;
-use crate::{controls, look, motion, sidebar};
+use crate::{controls, look, sidebar};
 
 /// How far one notch of a mouse wheel scrolls.
 const PIXELS_PER_LINE: f64 = 76.0;
@@ -998,8 +998,8 @@ impl Browser {
             }
         }
         self.memory.set_familiar(self.keeper.familiar());
-        self.set_movement();
         let contents = self.memory.contents();
+        self.ui.motion.set_still(contents.look.is_still);
         let spaces: Vec<_> = contents.spaces().iter().map(|space| space.id).collect();
         if self.tabs.keep_spaces(&spaces) {
             self.request_redraw();
@@ -1042,11 +1042,6 @@ impl Browser {
         // them would go around a proxy.
         let may_ask = contents.updates && contents.route.proxy.is_none();
         self.updates.allow(self.memory.is_open() && may_ask);
-    }
-
-    /// Lets as much move as the person wants, here and in Windows.
-    fn set_movement(&mut self) {
-        self.ui.motion.set_amount(motion::amount(&self.memory.contents().look));
     }
 
     /// Goes back, forward or reloads, whether the tab shows a page or a message about it.
@@ -1535,7 +1530,6 @@ impl Browser {
             }
             WindowEvent::Focused(true) => {
                 self.guests.show_door();
-                self.set_movement();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let pages = self.tabs.iter().filter_map(|tab| tab.page.as_ref());

@@ -112,8 +112,6 @@ pub struct Look {
     pub hides_recent: bool,
     /// Whether everything changes at once, without moving dots.
     pub is_still: bool,
-    /// Whether the whole window moves although Windows' own animations are off.
-    pub moves_anyway: bool,
 }
 
 /// What is behind the start page.
@@ -1315,6 +1313,17 @@ mod tests {
         let folders: Vec<_> = contents.folders(0).map(|folder| folder.name.as_str()).collect();
         assert_eq!(folders, ["Games", "Work"]);
         assert_eq!(Contents::read(&contents.write()), Some(contents));
+    }
+
+    /// Until 0.0.8, Hedgewren stood still if Windows' own animations were off.
+    #[test]
+    fn dots_move_from_the_start_and_after_an_update() {
+        assert!(!Contents::default().look.is_still);
+        let old = br#"{"look":{"is_still":false,"moves_anyway":false}}"#;
+        assert!(!Contents::read(old).unwrap().look.is_still);
+        // Whoever turned them off here still wants that.
+        let still = br#"{"look":{"is_still":true,"moves_anyway":false}}"#;
+        assert!(Contents::read(still).unwrap().look.is_still);
     }
 
     #[test]

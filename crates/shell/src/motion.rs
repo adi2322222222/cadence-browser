@@ -11,7 +11,6 @@ use egui::{Context, Event, Id, Key, Plugin, PointerButton, Pos2, Rect, Ui};
 
 use crate::inks::Colours;
 use crate::look;
-use crate::memory::Look;
 
 /// How long the dots take. Nobody should have to wait for them.
 const LETTER: Duration = Duration::from_millis(90);
@@ -28,16 +27,6 @@ const STEP: Duration = Duration::from_micros(16_600);
 const LARGEST_STEP: Duration = Duration::from_millis(50);
 /// Something that can be clicked and is larger than this doesn't change under the pointer.
 const LARGEST: f32 = 60_000.0;
-
-/// How much of the window may move.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Amount {
-    Nothing,
-    /// What someone presses, points at, types or opens, but never the whole window.
-    Small,
-    #[default]
-    Everything,
-}
 
 /// One part of the window that turns over, at this moment.
 #[derive(Clone, Copy, Debug)]
@@ -149,7 +138,8 @@ pub struct Motion {
     colours: Option<Colours>,
     /// Whether the last thing that someone used was the keyboard.
     pub is_typing: bool,
-    amount: Amount,
+    /// Whether the person wants everything to change at once.
+    is_still: bool,
 }
 
 /// Says that something is drawn at `area` that no widget stands for. `state` is another number
@@ -172,8 +162,10 @@ pub fn point_out(ctx: &Context, area: Rect) {
 struct PointedOut(Option<Rect>);
 
 impl Motion {
-    pub fn set_amount(&mut self, amount: Amount) {
-        if std::mem::replace(&mut self.amount, amount) != amount {
+    /// Lets everything change at once, or not any more.
+    pub fn set_still(&mut self, is_still: bool) {
+        self.is_still = is_still;
+        if is_still {
             self.stop();
         }
     }
@@ -203,9 +195,6 @@ impl Motion {
     }
 
     fn turn(&mut self, ctx: &Context, takes: Duration, spared: Option<Rect>) -> bool {
-        if self.amount != Amount::Everything {
-            return false;
-        }
         let area = ctx.content_rect();
         // One is enough, however many things a click does.
         let covers = |spared: Option<Rect>, other| spared.is_none() || spared == other;
@@ -232,7 +221,7 @@ impl Motion {
     }
 
     fn add(&mut self, ctx: &Context, area: Rect, takes: Duration, spared: Option<Rect>) -> bool {
-        if self.amount == Amount::Nothing || !area.is_positive() {
+        if self.is_still || !area.is_positive() {
             return false;
         }
         let pointer = ctx.pointer_latest_pos().filter(|_| !self.is_typing);
@@ -254,7 +243,7 @@ impl Motion {
         let before = std::mem::replace(&mut self.things, things.clone());
         let old_caret = std::mem::replace(&mut self.caret, caret);
         let colours = self.colours.replace(look::colours());
-        if self.amount == Amount::Nothing {
+        if self.is_still {
             return false;
         }
         // What follows the hand has to do so at once.
@@ -435,38 +424,6 @@ fn things(ctx: &Context) -> Vec<Thing> {
         add(id, what, area);
     }
     things
-}
-
-/// How much may move, as the person wants it here and in Windows. There, it is about large things
-/// that move, so it doesn't count for the dots of a button. Many people also never chose it: some
-/// computers and programs for tidying up turn it off to be faster.
-pub fn amount(look: &Look) -> Amount {
-    if look.is_still {
-        Amount::Nothing
-    } else if is_unwanted() && !look.moves_anyway {
-        Amount::Small
-    } else {
-        Amount::Everything
-    }
-}
-
-/// Whether the person told Windows that they don't want programs to move things.
-#[cfg(windows)]
-#[expect(unsafe_code, reason = "Windows has no other way to ask")]
-pub fn is_unwanted() -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
-    };
-    let mut moves: i32 = 1;
-    // SAFETY: for this question, Windows writes one BOOL to the address, and there is room for it.
-    let answered =
-        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut moves).cast(), 0) };
-    answered != 0 && moves == 0
-}
-
-#[cfg(not(windows))]
-pub fn is_unwanted() -> bool {
-    false
 }
 
 #[cfg(test)]
@@ -665,30 +622,12 @@ mod tests {
     #[test]
     fn nothing_moves_for_someone_who_wants_that() {
         let mut window = Window::new();
-        window.motion.set_amount(Amount::Nothing);
+        window.motion.set_still(true);
         assert!(window.click(BUTTON).is_empty());
         assert!(!window.motion.turn_window(&window.ctx, None) && !window.motion.is_moving());
-        window.motion.set_amount(Amount::Everything);
+        window.motion.set_still(false);
         // What happened in the meantime is over.
         assert!(window.draw(vec![]).is_empty());
-    }
-
-    /// Windows can say that nothing should move, and then a press still has to be seen.
-    #[test]
-    fn a_button_answers_even_if_the_window_stays() {
-        let mut window = Window::new();
-        window.motion.set_amount(Amount::Small);
-        window.click(BUTTON);
-        // The menu that it opens is there one picture later.
-        window.draw(vec![]);
-        let moves = &window.motion.moves;
-        assert!(moves.iter().any(|part| part.is_wave) && moves.len() > 1);
-        assert!(moves.iter().all(|part| part.area.width() < 500.0));
-        assert!(!window.motion.turn_window(&window.ctx, None));
-        let looks = |is_still, moves_anyway| Look { is_still, moves_anyway, ..Look::default() };
-        assert_eq!(amount(&looks(true, true)), Amount::Nothing);
-        assert_eq!(amount(&looks(false, true)), Amount::Everything);
-        assert_ne!(amount(&looks(false, false)), Amount::Nothing);
     }
 
     #[test]

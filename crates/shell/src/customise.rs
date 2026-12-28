@@ -9,7 +9,6 @@ use crate::birds;
 use crate::inks::{Inks, TONES};
 use crate::look::{self, CONTROL, LINE, faded, ink, shade};
 use crate::memory::{Bar, Flock, Light, Look, Memory, Picture, Side, Title};
-use crate::motion;
 use crate::parts::{self, GAP, check, segments, side_panel};
 use crate::scenery::{SCENES, SMALL, Scenery};
 
@@ -122,12 +121,6 @@ pub fn choices(ui: &mut Ui, look: &mut Look, scenery: &mut Scenery) {
     let mut moves = !look.is_still;
     if check(ui, &mut moves, "Dots move when I do something") {
         look.is_still = !moves;
-    }
-    if moves && motion::is_unwanted() {
-        check(ui, &mut look.moves_anyway, "The whole window too");
-        let why = "Animations are turned off in Windows, so only what you press, point at or open \
-                   moves here.";
-        ui.label(RichText::new(why).small().color(faded()));
     }
 
     ui.add_space(8.0);
