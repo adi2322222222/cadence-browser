@@ -12,11 +12,13 @@ use egui::{
     Shape, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_glow::CallbackFn;
+use hedgewren_agent::TabId;
 use hedgewren_core::{AddressError, Preset, Tabs, Url, is_onion, parse_address, site};
 use hedgewren_engine::{CopyPage, Failure, Found, Page};
 use winit::dpi::PhysicalSize;
 
 use crate::agent_card::AgentCard;
+use crate::aside::CleanPage;
 use crate::controls;
 use crate::dots;
 use crate::downloads::Downloads;
@@ -36,8 +38,11 @@ use crate::start::{Front, StartPage};
 use crate::suggest::{self, Suggestion};
 use crate::tab::Tab;
 use crate::updates::Updates;
+use crate::watch::{self, SidebarButton};
 
-const FIELD_HEIGHT: f32 = 37.0;
+pub const FIELD_HEIGHT: f32 = 37.0;
+/// The row below the address with one line for each request.
+pub const TICKS_HEIGHT: f32 = 15.0;
 /// How wide the address in the sidebar gets at most while someone types in it.
 const WIDEST_FIELD: f32 = 640.0;
 /// How wide the list of suggestions is at least. In the sidebar, the field is too short for most
@@ -154,12 +159,38 @@ pub enum Action {
     AgentRefuse,
     AgentStop,
     CloseCleanPages,
+    CloseCleanPage(TabId),
+    /// Shows this clean page of the agent, or the one that it uses at the moment.
+    Watch(Option<TabId>),
+    /// Goes back to the tab in front.
+    StopWatching,
     /// Changes something about remote agents.
     Remote(remote::Wish),
     /// Goes to the tab that the agent uses.
     GoToAgent,
     /// Closes the window, installs the new version and opens that.
     Update,
+}
+
+impl Action {
+    /// Whether this is about the page of the person, so that they have to see it.
+    pub fn needs_own_page(&self) -> bool {
+        matches!(
+            self,
+            Self::Back
+                | Self::Forward
+                | Self::Reload
+                | Self::OpenAnyway
+                | Self::Bookmark
+                | Self::Zoom(_)
+                | Self::FillScreen
+                | Self::StartFinding
+                | Self::FastScripts(_)
+                | Self::Shield { .. }
+                | Self::Protect(_)
+                | Self::SavePage
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,6 +230,8 @@ pub struct Chrome {
     questions: Questions,
     /// Where the page goes, in egui's units.
     page_area: Rect,
+    /// Where the clean page is that the person watches.
+    watched_area: Rect,
     /// Whether the page got a new picture that the window doesn't show yet.
     pub is_page_new: bool,
     find: FindBar,
@@ -280,6 +313,7 @@ impl Default for Chrome {
             questions: Questions { files: Vec::new(), asked: Instant::now() },
             // Until the window is drawn, nobody knows the real place.
             page_area: Rect::from_min_size(Pos2::ZERO, ROUND_SIZE * 5.0),
+            watched_area: Rect::NOTHING,
             is_page_new: false,
             find: FindBar {
                 is_open: false,
@@ -295,6 +329,10 @@ impl Default for Chrome {
 impl Chrome {
     pub fn page_area(&self) -> Rect {
         self.page_area
+    }
+
+    pub fn watched_area(&self) -> Rect {
+        self.watched_area
     }
 
     /// The size of the page in pixels.
@@ -376,7 +414,9 @@ impl Chrome {
         sources: &Sources,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
-        let has_page = tabs.front().is_some_and(|tab| tab.page.is_some());
+        let sight = &sources.sight;
+        let watched = sight.pages.iter().find(|page| Some(page.id) == sight.watched);
+        let has_page = watched.is_some() || tabs.front().is_some_and(|tab| tab.page.is_some());
         let is_alone = has_page && self.fills_screen;
         self.sidebar.follow(&memory.contents().look);
         let has_sidebar = !is_alone && self.sidebar.is_shown(root.ctx().content_rect().width());
@@ -392,7 +432,10 @@ impl Chrome {
             sidebar.show(root, tabs, memory, sources, start, address, letters, &mut actions);
         }
         let space = tabs.space();
-        if let Some(tab) = tabs.front_mut() {
+        if let Some(page) = watched {
+            self.start.put_away();
+            self.watch(root, page, memory, sources, &mut actions);
+        } else if let Some(tab) = tabs.front_mut() {
             if tab.page.is_none() && Trouble::with(tab).is_none() {
                 // The scene also goes behind the toolbar, so it comes first.
                 self.start.show_aside(root, memory);
@@ -411,6 +454,29 @@ impl Chrome {
         self.show_notice(root.ctx());
         self.agent.show(root, self.page_area, &sources.sight, &mut self.letters, &mut actions);
         actions
+    }
+
+    /// Shows a clean page of an agent in place of the tab in front.
+    fn watch(
+        &mut self,
+        root: &mut Ui,
+        page: &CleanPage,
+        memory: &Memory,
+        sources: &Sources,
+        actions: &mut Vec<Action>,
+    ) {
+        let button = match memory.contents().look.side {
+            _ if self.address.is_in_sidebar => SidebarButton::None,
+            Side::Left => SidebarButton::Left,
+            Side::Right => SidebarButton::Right,
+        };
+        watch::show_bar(root, page, &sources.sight, button, &mut self.letters, actions);
+        if self.wants_to_close {
+            // Only the question belongs here, and not what the tab behind it offers.
+            self.files(root, &Tab::default(), sources.downloads, actions);
+        }
+        self.page_area = root.available_rect_before_wrap();
+        self.watched_area = watch::show_page(root, self.page_area, page);
     }
 
     fn toolbar(
@@ -486,8 +552,8 @@ impl Chrome {
                         address.show(ui, Spot::Toolbar(tab), memory, sources, letters, actions);
                     });
                 });
-                let (row, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 15.0), Sense::hover());
+                let (row, _) = ui
+                    .allocate_exact_size(vec2(ui.available_width(), TICKS_HEIGHT), Sense::hover());
                 if tab.page.is_some() {
                     ticks(ui.painter(), row, tab.requests().latest(), 4.0);
                 }

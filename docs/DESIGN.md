@@ -107,13 +107,13 @@ From top to bottom, and each thing is in only one of these places:
 1. **The picture and the name of the space.** The picture ends in dots that get fewer, from `dots::rise`. In a low window it makes room for the rest. The name has the menu of the space.
 2. **The search bar**, if someone chose to have it here, on a card of paper with the buttons for the page. It shows whose page it is. While someone types, it grows over the page as far as the text needs.
 3. **The trail**: the icons of the six websites that were opened last, with dots between them. A new one comes first, and the others keep their order, because nobody finds an icon that moves.
-4. **Tabs**, on the bare ground, because they come and go. A right click shows what can be done with one.
+4. **Tabs**, on the bare ground, because they come and go. A right click shows what can be done with one. Below them are the clean pages of an agent, if it has any, under its name.
 5. **What someone keeps**, on sheets of paper with a folded corner: one for the bookmarks, and one for each folio. They are at the bottom and grow upwards. A closed folio shows the icons of its first four pages, and has the edges of more sheets below it if there are more pages. While a bookmark is open, its row is also the row of its tab.
 6. **New tab**, the downloads, the history and the settings.
 
 Someone who doesn't want it turns it off in Settings, under Look. Then F9 and the button at the top bring it back for as long as it is needed, and the next start is without it again.
 
-The wren of the app icon sits on the row of the page in front. The start page is no tab, so there it sits on "New tab". It is the only wren in the window, and it never moves by itself.
+The wren of the app icon sits on the row of the page in front, also if that is a page of an agent. The start page is no tab, so there it sits on "New tab". It is the only wren in the window, and it never moves by itself.
 
 An icon looks the way its website drew it. If it can't be seen on the ground, such as a black one at night, it gets a tile in ink behind it. A website without an icon gets the first letter of its name.
 
@@ -134,8 +134,9 @@ A page that is known to do harm doesn't open, and a message says why. There, "Go
 While an AI agent uses the browser, a card lies over the page, at the bottom in the middle. It is on the ground with a line in ink, like a menu, and always in the same place:
 
 - **Before it starts**, the card asks. The buttons wake up after a moment, so that nobody presses one by accident who was about to click in the page.
-- **While it works**, the card has the name of the program, its last three steps, and "Stop". The newest step is in ink, and older ones are faded. If the agent is in another tab, "Go there" is next to "Stop".
-- **Clean pages** are small pictures below the steps, four in a row, 48 by 30 dots each, in the four inks between paper and ink. The name of the website is under each. The line around a picture is in ink while something happens in that page, and otherwise faded. A picture changes only when its page does.
+- **While it works**, the card has the name of the program, its last three steps, and "Stop". The newest step is in ink, and older ones are faded. If the agent is in another tab, "Go there" is next to "Stop", and if it has clean pages, "Watch" is there.
+- **Clean pages** are small pictures below the steps, four in a row, 48 by 30 dots each, in the four inks between paper and ink. The name of the website is under each. The line around a picture is in ink while something happens in that page, and otherwise faded. A picture changes only when its page does, and a click on it shows the page itself.
+- **While someone watches a clean page**, it takes the place of their own page, in its own colours, and fills the window down to its edges, with a line in ink above it. There is never an empty strip next to it: what doesn't fit is out of sight, the wheel leads there, and so does the arrow of the agent. The row above has the robot, whose page it is and what the agent does, then "Stop" and "Back to my tab". The card would say the same, so it is away. The row is as high as the one with the address, so nothing jumps on the way back.
 - **A line in ink goes around its page**, an arrow of dots shows where it points, and its tab has a robot in the sidebar.
 
 The card goes away half a minute after the last step. After a command from a terminal, it goes after five seconds, because nothing else is to come. The accent isn't in it, because nothing is blocked.

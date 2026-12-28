@@ -148,6 +148,13 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: false,
             },
             Change {
+                icon: dots::SCREEN,
+                what: "Watch what an agent does",
+                how: "Its pages are in the sidebar, below your tabs. Click one, or press Watch on \
+                      the card, and you see it live in your window. Esc leads back to your tab.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::FOLIO,
                 what: "Clean pages for agents",
                 how: "Your AI program can look things up in pages of its own, up to eight at once. \

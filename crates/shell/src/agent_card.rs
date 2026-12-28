@@ -6,7 +6,7 @@ use egui::{
     StrokeKind, Ui, pos2, vec2,
 };
 
-use crate::aside::{COLUMNS, Print, ROWS};
+use crate::aside::{COLUMNS, CleanPage, ROWS};
 use crate::chrome::{Action, TIME_TO_READ};
 use crate::dots;
 use crate::guest::{Guest, MOST_STEPS, Question, Sight, Wish};
@@ -52,7 +52,9 @@ impl AgentCard {
         actions: &mut Vec<Action>,
     ) {
         let before = std::mem::replace(&mut self.area, Rect::NOTHING);
-        if sight.question.is_none() && sight.guest.is_none() {
+        // While someone watches a clean page, the row above it says the same.
+        let guest = sight.guest.filter(|_| sight.watched.is_none());
+        if sight.question.is_none() && guest.is_none() {
             return;
         }
         if sight.is_here {
@@ -77,7 +79,7 @@ impl AgentCard {
             frame.show(ui, |ui| {
                 ui.set_width(width - 24.0 - 2.0 * LINE);
                 ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-                match (sight.question, sight.guest) {
+                match (sight.question, guest) {
                     (Some(question), _) => ask(ui, question, letters, actions),
                     (None, Some(guest)) => tell(ui, guest, sight, letters, actions),
                     (None, None) => {}
@@ -191,7 +193,7 @@ fn tell(
     let program = &guest.program;
     letters.load_for(ui.ctx(), program);
     // An agent that just started waits for a moment in which the person doesn't use the tab in front.
-    let place = match (guest.main.tab, sight.prints.len()) {
+    let place = match (guest.main.tab, sight.pages.len()) {
         (_, 1) if guest.is_aside() => "a clean page",
         (_, 2..) if guest.is_aside() => "clean pages",
         _ if is_here => "this tab",
@@ -204,7 +206,7 @@ fn tell(
         let what = if guest.is_afar() {
             "Stops the agent, closes its clean pages and turns remote agents off, until you turn them \
              on again in the settings."
-        } else if sight.prints.is_empty() {
+        } else if sight.pages.is_empty() {
             "Stops the agent. The page stays open."
         } else {
             "Stops the agent and closes its clean pages. Your tabs stay open."
@@ -215,16 +217,14 @@ fn tell(
         if !is_here && guest.main.tab.is_some() && ui.button("Go there").clicked() {
             actions.push(Action::GoToAgent);
         }
+        if !sight.pages.is_empty()
+            && ui.button("Watch").on_hover_text("Shows its clean pages in the window.").clicked()
+        {
+            actions.push(Action::Watch(None));
+        }
     });
-    let waits = if guest.is_over { "Done".to_owned() } else { format!("Waiting for {program}") };
-    let now = if guest.main.needs_front {
-        Some("Waiting for you to go to its tab")
-    } else if guest.is_at_work() {
-        None
-    } else {
-        Some(waits.as_str())
-    };
-    let steps: Vec<&str> = guest.steps.iter().map(String::as_str).chain(now).collect();
+    let now = guest.waits_for();
+    let steps: Vec<&str> = guest.steps.iter().chain(&now).map(String::as_str).collect();
     let steps = &steps[steps.len().saturating_sub(MOST_STEPS)..];
     for (index, step) in steps.iter().enumerate() {
         letters.load_for(ui.ctx(), step);
@@ -234,30 +234,39 @@ fn tell(
         parts::text(ui, row.with_min_x(row.left() + LEFT), step, look::row(), color);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, *step));
     }
-    for row in sight.prints.chunks(PRINTS) {
+    for row in sight.pages.chunks(PRINTS) {
         ui.add_space(GAP);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
-            row.iter().for_each(|print| show_print(ui, print, letters));
+            row.iter().for_each(|page| show_print(ui, page, letters, actions));
         });
     }
 }
 
 /// A clean page as a small picture, with the name of its website below. The one in which something
-/// happens has a line in ink around it.
-fn show_print(ui: &mut Ui, print: &Print, letters: &mut look::MoreLetters) {
+/// happens has a line in ink around it. A click shows the page itself.
+fn show_print(
+    ui: &mut Ui,
+    page: &CleanPage,
+    letters: &mut look::MoreLetters,
+    actions: &mut Vec<Action>,
+) {
+    let print = page.print;
     letters.load_for(ui.ctx(), &print.name);
     let size = vec2(COLUMNS as f32, ROWS as f32) * dots::DOT;
-    let (rect, response) = ui.allocate_exact_size(size + vec2(0.0, STEP), egui::Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(size + vec2(0.0, STEP), egui::Sense::click());
     let picture = Rect::from_min_size(rect.min, size);
     let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     ui.painter().image(print.texture(ui.ctx()), picture, whole, Color32::WHITE);
-    let line = if print.is_at_work { ink() } else { faded() };
+    let is_wanted = response.hovered() || response.has_focus();
+    let line = if print.is_at_work || is_wanted { ink() } else { faded() };
     ui.painter().rect_stroke(picture, 0.0, Stroke::new(LINE, line), StrokeKind::Outside);
     parts::text(ui, rect.with_min_y(picture.bottom()), &print.name, look::small(), line);
-    let about = format!("A clean page with {}. Nobody is signed in there.", print.name);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, &about));
-    response.on_hover_text(about);
+    let about = format!("Watch the agent on {}. Nobody is signed in there.", print.name);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &about));
+    if response.on_hover_text(about).clicked() {
+        actions.push(Action::Watch(Some(page.id)));
+    }
 }
 
 /// The robot and one bold line, with buttons at the end.

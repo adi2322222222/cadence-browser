@@ -52,7 +52,7 @@ impl Default for AgentPage {
 impl AgentPage {
     /// Returns what someone wants the window to do.
     pub fn show(&mut self, ui: &mut Ui, sources: &Sources) -> Option<Action> {
-        let clean_pages = sources.sight.prints.len();
+        let clean_pages = sources.sight.pages.len();
         let before = self.rights;
         ui.label(
             "An agent is an AI program, such as Claude, that uses websites for you. It works here \

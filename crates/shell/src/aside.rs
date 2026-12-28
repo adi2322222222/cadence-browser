@@ -1,7 +1,7 @@
 //! Clean pages: what an agent opens beside the tabs of the person. They are signed in nowhere and
 //! know nothing about the person, because the engine keeps everything apart that websites store in
-//! them. They are in no tab and in no history, and the person sees them as small pictures on the
-//! card of the agent.
+//! them. They are in no tab and in no history. The person sees them as small pictures on the card of
+//! the agent and as rows in the sidebar, and can watch each of them in the window (`watch.rs`).
 
 use std::cell::RefCell;
 use std::num::NonZero;
@@ -14,9 +14,11 @@ use hedgewren_engine::{Control, Page, PageEvent, Purpose, leads_home};
 use winit::dpi::PhysicalSize;
 
 use crate::guest::{Guests, Held, Opening, Seat, is_same_page};
+use crate::icon::Icon;
 use crate::inks::{self, Colours};
 use crate::tab::Tab;
 use crate::tally::Tally;
+use crate::watch::Watch;
 use crate::window::Browser;
 use crate::{dots, look};
 
@@ -45,6 +47,17 @@ const PACE: [Duration; 2] = [Duration::from_millis(30), Duration::from_millis(25
 #[derive(Default)]
 pub struct Aside {
     places: Vec<Place>,
+    /// The one that the window shows in place of the tab in front.
+    pub watch: Option<Watch>,
+}
+
+/// A clean page as the person sees it.
+pub struct CleanPage<'a> {
+    pub id: TabId,
+    pub tab: &'a Tab,
+    pub print: &'a Print,
+    /// Whether it was drawn already.
+    pub has_picture: bool,
 }
 
 struct Place {
@@ -58,6 +71,22 @@ struct Place {
     print: Print,
     /// Whether the page looks different than its small picture.
     is_outdated: bool,
+    has_picture: bool,
+    /// Whether it looks different than in the window, if the person watches it.
+    is_new: bool,
+}
+
+impl Place {
+    /// Whether the person can see this page, and it has this name.
+    fn is(&self, id: TabId) -> bool {
+        !self.is_to_read && self.tab.held_as() == Some(id)
+    }
+
+    fn in_sight(&self) -> Option<CleanPage<'_>> {
+        let Self { tab, print, has_picture, .. } = self;
+        let id = tab.held_as().filter(|_| !self.is_to_read)?;
+        Some(CleanPage { id, tab, print, has_picture: *has_picture })
+    }
 }
 
 /// A small picture of a page, printed in dots.
@@ -78,8 +107,65 @@ impl Aside {
         self.places.iter().filter_map(|place| place.tab.agent.as_ref())
     }
 
-    pub fn prints(&self) -> Vec<&Print> {
-        self.places.iter().filter(|place| !place.is_to_read).map(|place| &place.print).collect()
+    /// The pages that the person can see.
+    pub fn in_sight(&self) -> Vec<CleanPage<'_>> {
+        self.places.iter().filter_map(Place::in_sight).collect()
+    }
+
+    /// Whether this is a page that the person can see.
+    pub fn shows(&self, id: TabId) -> bool {
+        self.places.iter().any(|place| place.is(id))
+    }
+
+    pub fn is_at_work(&self, id: TabId) -> bool {
+        self.places.iter().any(|place| place.is(id) && place.print.is_at_work)
+    }
+
+    /// The newest page in which the agent does something right now.
+    pub fn at_work(&self) -> Option<TabId> {
+        let is_at_work = |place: &&Place| !place.is_to_read && place.print.is_at_work;
+        self.places.iter().rev().find(is_at_work)?.tab.held_as()
+    }
+
+    /// The page to watch first.
+    pub fn busiest(&self) -> Option<TabId> {
+        let newest = || self.places.iter().rev().find(|place| !place.is_to_read)?.tab.held_as();
+        self.at_work().or_else(newest)
+    }
+
+    /// Shows the last picture of a page in the window again.
+    pub fn renew(&mut self, id: TabId) {
+        for place in self.places.iter_mut().filter(|place| place.is(id)) {
+            place.is_new = true;
+        }
+    }
+
+    /// The page begins again with nothing on its surface.
+    fn forget_picture(&mut self, id: TabId) {
+        for place in self.places.iter_mut().filter(|place| place.is(id)) {
+            place.has_picture = false;
+        }
+    }
+
+    /// Whether there is a picture of the page that the person watches.
+    fn has_watched_picture(&self) -> bool {
+        let Some(watch) = &self.watch else { return false };
+        self.places.iter().any(|place| place.is(watch.id) && place.has_picture)
+    }
+
+    /// The tab that the person watches.
+    pub fn watched(&self) -> Option<&Tab> {
+        let watch = self.watch.as_ref()?;
+        self.places.iter().find(|place| place.is(watch.id)).map(|place| &place.tab)
+    }
+
+    /// Whether that has a new picture since the last call.
+    pub fn take_new_picture(&mut self) -> bool {
+        let Some(watch) = &self.watch else { return false };
+        let mut places = self.places.iter_mut();
+        places
+            .find(|place| place.is(watch.id))
+            .is_some_and(|place| std::mem::take(&mut place.is_new))
     }
 
     /// The addresses of all pages.
@@ -121,28 +207,34 @@ impl Aside {
             drawn: now,
             print,
             is_outdated,
+            has_picture: false,
+            is_new: false,
         });
     }
 
     /// Lets the pages go on that the agent uses, and the others rest. Returns when the next one has
     /// something to do.
-    fn rouse(&mut self, guests: &mut Guests, now: Instant) -> Option<Instant> {
+    fn rouse(&mut self, guests: &mut Guests, now: Instant, is_visible: bool) -> Option<Instant> {
         let mut next = None;
+        let watched = self.watch.as_ref().map(|watch| watch.id).filter(|_| is_visible);
         for place in &mut self.places {
             let Some(desk) = place.tab.agent.as_ref().and_then(|held| guests.desk(held.seat))
             else {
                 continue;
             };
-            place.print.is_at_work = desk.is_at_work;
+            // One page may have opened another, and the agent is only in one of them.
+            place.print.is_at_work = desk.is_at_work && desk.tab == place.tab.held_as();
             let rests = desk.used + AWAKE;
-            let is_awake = desk.is_at_work || now < rests;
+            let is_watched = watched.is_some_and(|id| place.is(id));
+            let is_awake = desk.is_at_work || is_watched || now < rests;
             if std::mem::replace(&mut place.is_awake, is_awake) != is_awake
                 && let Some(page) = &place.tab.page
             {
                 if is_awake { page.show() } else { page.hide() }
             }
-            let time = if is_awake { rests } else { desk.used + KEPT };
-            next = next.into_iter().chain([time]).min();
+            let time = if now < rests { rests } else { desk.used + KEPT };
+            // One that is at work says so when it is done.
+            next = next.into_iter().chain(Some(time).filter(|time| now < *time)).min();
         }
         next
     }
@@ -150,14 +242,17 @@ impl Aside {
     /// Draws the pages that have something new. Returns when the next one is due.
     fn draw(&mut self, now: Instant) -> Option<Instant> {
         let mut next = None;
+        let watched = self.watch.as_ref().map(|watch| watch.id);
         let to_draw = |place: &&mut Place| place.has_news && place.is_awake && !place.is_to_read;
         for place in self.places.iter_mut().filter(to_draw) {
-            let due = place.drawn + PACE[usize::from(!place.print.is_at_work)];
+            let is_watched = watched.is_some_and(|id| place.is(id));
+            let due = place.drawn + PACE[usize::from(!place.print.is_at_work && !is_watched)];
             if now < due {
                 next = next.into_iter().chain([due]).min();
             } else if let Some(page) = &place.tab.page {
                 page.paint();
                 (place.has_news, place.drawn, place.is_outdated) = (false, now, true);
+                (place.has_picture, place.is_new) = (true, true);
             }
         }
         next
@@ -181,6 +276,7 @@ impl Browser {
             tab.controls.clear();
             let stays = tab.address().is_some_and(|now| is_same_page(&now, url));
             tab.ask_for(url.clone());
+            let is_new = is_stuck || tab.page.is_none();
             match tab.page.as_ref().filter(|_| !is_stuck) {
                 Some(page) => page.load(url.clone()),
                 None => {
@@ -196,6 +292,10 @@ impl Browser {
             }
             if let Some(held) = &mut tab.agent {
                 held.goes_on(!stays);
+            }
+            if let Some(id) = id.filter(|_| is_new) {
+                self.aside.forget_picture(id);
+                self.request_redraw();
             }
             return Opening::Done;
         }
@@ -253,6 +353,12 @@ impl Browser {
             desk.tab = Some(id);
         }
         self.request_redraw();
+        // Whoever watches the page sees what comes out of it.
+        if let Some(watch) = self.aside.watch
+            && opener == Some(watch.id)
+        {
+            self.show_clean_page(id, watch.follows);
+        }
     }
 
     /// Decides whether clean pages of this computer and the home network open. One that is there
@@ -273,6 +379,11 @@ impl Browser {
 
     pub fn close_aside(&mut self, closes: impl Fn(&Held) -> bool) {
         let before = self.aside.places.len();
+        let is_lost = self.aside.watched().and_then(|tab| tab.agent.as_ref()).is_some_and(&closes);
+        if is_lost {
+            // The window needs its picture for the last time.
+            self.turn_page();
+        }
         // Their pictures are in the memory of the graphics card.
         self.surface.activate();
         self.aside.places.retain(|place| !place.tab.agent.as_ref().is_some_and(&closes));
@@ -280,6 +391,9 @@ impl Browser {
             self.tidy.page_ended(Instant::now());
             self.note_sites();
             self.request_redraw();
+        }
+        if is_lost {
+            self.lose_watched();
         }
     }
 
@@ -289,6 +403,7 @@ impl Browser {
         let mut closed = Vec::new();
         let mut redraw = false;
         let mut has_new_address = false;
+        let mut has_new_title = false;
         let mut visited = Vec::new();
         for Place { tab, has_news, print, is_to_read, .. } in &mut self.aside.places {
             let events = tab.page.as_ref().map(Page::take_events).unwrap_or_default();
@@ -297,7 +412,10 @@ impl Browser {
                 held.take_in(&event);
                 match event {
                     PageEvent::NewFrame => *has_news = true,
-                    PageEvent::Changed => tab.page_changed(),
+                    PageEvent::Changed => {
+                        tab.page_changed();
+                        has_new_title |= !*is_to_read;
+                    }
                     PageEvent::CursorChanged => {}
                     PageEvent::Loaded => tab.arrived(),
                     PageEvent::Leaving(address) => {
@@ -319,6 +437,7 @@ impl Browser {
                     PageEvent::Crashed(reason) => {
                         eprintln!("hedgewren: a clean page crashed: {reason}");
                         tab.crashed = true;
+                        redraw |= !*is_to_read;
                         tab.controls.clear();
                         self.tidy.page_ended(Instant::now());
                     }
@@ -339,7 +458,11 @@ impl Browser {
                             page.leave_full_screen();
                         }
                     }
-                    PageEvent::Icon { .. } => {}
+                    PageEvent::Icon { icon, .. } => {
+                        // Only the row in the sidebar has it, and nobody saves it.
+                        tab.icon = icon.and_then(Icon::new);
+                        redraw |= !*is_to_read;
+                    }
                 }
             }
             let address = tab.address();
@@ -384,6 +507,8 @@ impl Browser {
         }
         if redraw {
             self.request_redraw();
+        } else if has_new_title {
+            self.redraw_soon();
         }
     }
 
@@ -405,9 +530,19 @@ impl Browser {
         if !old.is_empty() {
             self.close_aside(|held| old.contains(&held.id));
         }
-        let rouse = self.aside.rouse(&mut self.guests, now);
-        let next = rouse.into_iter().chain(self.aside.draw(now)).min();
-        if !self.is_visible || self.guests.shown().is_none() {
+        let rouse = self.aside.rouse(&mut self.guests, now, self.is_visible);
+        let follow = self.follow_agent(now);
+        let had_picture = self.aside.has_watched_picture();
+        let next = rouse.into_iter().chain(self.aside.draw(now)).chain(follow).min();
+        if self.aside.has_watched_picture() != had_picture {
+            // Until now, the window only said that the page is on its way.
+            self.request_redraw();
+        }
+        if self.aside.watch.is_some() {
+            self.show_new_picture();
+        }
+        // The card isn't there while someone watches a page.
+        if !self.is_visible || self.guests.shown().is_none() || self.aside.watch.is_some() {
             return next;
         }
         let mut is_new = false;

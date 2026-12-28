@@ -46,7 +46,7 @@ Hedgewren Dev calls itself `hedgewren-dev` there, so a program can know both.
 1. The agent asks. A card at the bottom of the window says which program it is, and nothing happens until you press **Allow**.
 2. It opens its page in the tab that you have in front, or in a clean page. If you say "this page" to your AI program, it takes the page that is open already.
 3. The card says what it does, such as "Clicking “Save”". A line goes around the page, an arrow shows where it clicks, and the tab has a robot in the sidebar.
-4. Each clean page is a small picture on the card, with the name of its website below. The ones in which something happens have a dark line around them.
+4. Each clean page is a small picture on the card, with the name of its website below. The ones in which something happens have a dark line around them. You can [watch each of them](#watch-its-pages) in the window.
 5. **Stop** ends it at once. The page in your tab stays open for you, and clean pages close. The agent learns that you stopped it, and has to ask again.
 
 You can go on using the browser in the meantime:
@@ -57,6 +57,18 @@ You can go on using the browser in the meantime:
 - **Clean pages** never need to be in front, so you can do what you like in all your tabs.
 
 If no window is open, the agent opens one. An agent that did nothing for half an hour loses its tab and asks again. A clean page closes ten minutes after the agent used it last. The settings say how many are open, and you can close them there.
+
+### Watch its pages
+
+The clean pages of an agent are in the sidebar too, below your tabs. A robot is next to the ones in which something happens.
+
+- **Click a page there**, or its small picture on the card, and you see it in your window as it is at that moment: what the agent types, where it clicks and how the page scrolls.
+- **Watch** on the card shows the page in which the agent works, and goes on to the next one with it.
+- **You only look.** Your mouse and keyboard don't get into the page, so you can't disturb the agent by accident. The page keeps the size that the agent knows, and fills your window. If the two have different shapes, a little of the page is out of sight at two edges. Turn the wheel to see it. When the agent points there, the window goes there too.
+- **Esc** or **Back to my tab** leads back. So does everything that you do with your own tabs. The agent goes on.
+- **The X** next to a page closes only that one. The agent learns that it is gone.
+
+This works the same for an agent on this computer and for one from afar. Pages that an agent only reads, up to 20 at once with `read_pages`, are never drawn, so there is nothing to watch. The card says how many it has read.
 
 ## Decide what agents may do
 
