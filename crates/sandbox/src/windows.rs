@@ -649,12 +649,13 @@ pub fn usage(process: u32) -> Option<Usage> {
 
 /// The number in the column "Memory" of the Task Manager.
 fn memory(process: &OwnedHandle) -> Option<u64> {
+    // Versions of Windows from before 2023 don't know that number. Some refuse the question, others
+    // leave a zero there. What they do know also counts what lies in the page file.
     let mut sizes = PROCESS_MEMORY_COUNTERS_EX2::default();
     if ask_memory(process, &mut sizes) {
-        return Some(sizes.PrivateWorkingSetSize as u64);
+        let known = [sizes.PrivateWorkingSetSize, sizes.PrivateUsage];
+        return known.into_iter().find(|size| *size > 0).map(|size| size as u64);
     }
-    // Versions of Windows 10 before 2023 don't know that number. This one also counts what lies in the
-    // page file.
     let mut sizes = PROCESS_MEMORY_COUNTERS_EX::default();
     ask_memory(process, &mut sizes).then_some(sizes.PrivateUsage as u64)
 }
