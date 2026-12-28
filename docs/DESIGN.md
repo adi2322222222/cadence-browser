@@ -159,7 +159,7 @@ Whatever someone does, the window answers in dots: the old picture turns into th
 - **What follows the hand has no dots.** Scrolling, dragging and changing the width of the sidebar happen at once, or they would feel slow.
 - **A website is never part of it**, except when the browser shows another page in its place.
 - **A press is the ink picked**, which spreads from the pointer. On a sheet of paper, where that is already what is under the pointer, it is paper.
-- **It can be turned off**, in Customise and in Settings, under Look. If someone turned off animations in Windows, Hedgewren follows that and says so there. Whoever ticks the box anyway gets the dots only here.
+- **It is on from the start, and can be turned off**, in Customise and in Settings, under Look. Hedgewren doesn't ask whether animations are turned off in Windows: some computers and programs for tidying up do that without asking, and then nobody would know that there are dots.
 
 New parts don't have to do anything for this. [`motion.rs`](../crates/shell/src/motion.rs) sees after every drawing what the person did and what came or went, and the graphics card does the rest in [`dissolve.rs`](../crates/shell/src/dissolve.rs). Something that is only painted, without a widget or an area of its own, needs one line with `motion::mark`.
 

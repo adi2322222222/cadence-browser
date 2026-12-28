@@ -21,7 +21,6 @@ use crate::history_page::HistoryPage;
 use crate::keeper::Keeper;
 use crate::look::{self, LARGE, ground, ink};
 use crate::memory::{Flock, Look, Memory, Title};
-use crate::motion;
 use crate::news::{self, Version};
 use crate::parts::{chip, forget_typing, note, secret, side_panel};
 use crate::scenery::{SCENES, Scenery};
@@ -399,7 +398,7 @@ impl StartPage {
                     flock: look.birds,
                     letters: address.letters(),
                     ink: self.scenery.title().unwrap_or(ink()),
-                    is_still: motion::is_still(look),
+                    is_still: look.is_still,
                 };
                 if self.birds.show(ui, &stage) {
                     address.keep_keyboard(ui);
