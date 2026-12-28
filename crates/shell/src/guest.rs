@@ -9,6 +9,10 @@
 //! has to ask before it starts, gets only the tab that is in front then, and why the person sees
 //! every step and can stop it.
 //!
+//! An agent from afar gets tabs only if the person chose that in the settings. Then it opens tabs of
+//! its own, and the person decides about each website that it uses there. Those tabs draw in a place of
+//! their own, so the agent goes on behind the one that the person has in front.
+//!
 //! It can also open clean pages, which are signed in nowhere and in no tab. `aside.rs` keeps them.
 //! An agent can work in several of them at once, so each has a seat of its own.
 
@@ -30,6 +34,7 @@ use winit::window::UserAttentionType;
 use crate::aside::CleanPage;
 use crate::bridge::DOOR;
 use crate::remote::Remote;
+use crate::rights::Rights;
 use crate::tab::Tab;
 use crate::window::{Browser, Signal};
 use crate::{agent, mode};
@@ -128,6 +133,8 @@ pub enum Wish {
     Pair,
     /// To run this script, and others on the same website.
     Script { site: String, code: String },
+    /// To use this website in a real tab, from afar.
+    Site(String),
 }
 
 /// One of the places in which an agent does one thing after the other. What it does in two of them
@@ -141,9 +148,8 @@ pub struct Seat {
 }
 
 impl Seat {
-    /// Whether this is a place where the agent has no business: remote agents only get clean pages.
-    /// `agent.rs` keeps them there, and this is for the case that it makes a mistake.
-    fn is_out_of_bounds(self) -> bool {
+    /// Whether the agent works from afar in a real tab.
+    fn is_afar_in_tab(self) -> bool {
         self.session >= REMOTE && self.desk.is_none()
     }
 }
@@ -163,6 +169,14 @@ pub struct Guest {
     script_sites: HashSet<String>,
     /// The ones where they didn't, and when.
     refused_sites: HashMap<String, Instant>,
+    /// Whether it gets real tabs, and not only clean pages.
+    has_tabs: bool,
+    /// Whether the person decides about each website that it uses in a real tab, if it is from afar.
+    asks_sites: bool,
+    /// The websites that they allowed until it is done.
+    sites: HashSet<String>,
+    /// The ones that they didn't allow, and when.
+    closed_sites: HashMap<String, Instant>,
     /// Whether this was a command in a terminal that has ended.
     pub is_over: bool,
 }
@@ -209,6 +223,10 @@ impl Guest {
             clean: HashMap::new(),
             script_sites: HashSet::new(),
             refused_sites: HashMap::new(),
+            has_tabs: false,
+            asks_sites: true,
+            sites: HashSet::new(),
+            closed_sites: HashMap::new(),
             is_over: false,
         }
     }
@@ -301,8 +319,10 @@ pub struct Held {
     pub id: TabId,
     pub seat: Seat,
     /// The tab whose page opened this one. Without it, the tab is one of the person's, or the agent
-    /// opened it as a clean page.
+    /// opened it.
     pub opener: Option<TabId>,
+    /// Whether the agent opened this tab in the window.
+    pub is_own: bool,
     pub is_loading: bool,
     /// When a page opened this tab, until it goes to an address.
     empty_since: Option<Instant>,
@@ -328,6 +348,7 @@ impl Held {
             id: TabId::random(seat.desk.is_some()),
             seat,
             opener,
+            is_own: false,
             is_loading: tab.page.as_ref().is_none_or(Page::is_loading),
             empty_since: opener.map(|_| Instant::now()),
             visits: 0,
@@ -412,6 +433,8 @@ pub struct State {
     pub has_crashed: bool,
     pub has_failed: bool,
     pub visits: usize,
+    /// Whether the person has to say first that the agent may use this website.
+    pub is_closed: bool,
     active: Instant,
     pulse: Pulse,
 }
@@ -474,7 +497,7 @@ pub enum Opening {
     Done,
     /// The person is doing something in the tab at the moment.
     Busy,
-    /// The agent has as many clean pages as it can have.
+    /// The agent has as many tabs or clean pages as it can have.
     TooMany,
     Failed,
 }
@@ -485,6 +508,26 @@ pub enum Gone {
     /// The person stopped the agent.
     Stopped,
     Closed,
+    /// The person didn't say that it may use the website there.
+    NotAllowed,
+}
+
+/// Whether an agent may use a website in a real tab.
+pub enum Pass {
+    Open,
+    /// The person has to decide first.
+    Asking,
+    /// They said no.
+    Refused(String),
+}
+
+/// What the person answers to a question of an agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    /// Also from now on, for a website.
+    Always,
+    No,
 }
 
 /// Whether an agent may run a script.
@@ -673,6 +716,26 @@ impl Browser {
             && desk.tab == self.tabs.front().and_then(Tab::held_as)
     }
 
+    /// Lets a tab that draws in a place of its own go on behind the one in front, as long as an agent
+    /// uses it. The others rest there.
+    pub fn rouse_behind(&mut self) {
+        let front = self.tabs.front_index();
+        let desk = self.guests.guest.as_ref().map(|guest| &guest.main);
+        let desk = desk.filter(|desk| desk.is_at_work || desk.used.elapsed() < AWAKE);
+        let used = desk.and_then(|desk| desk.tab);
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            if index == front || !tab.draws_alone() {
+                continue;
+            }
+            let is_awake = used.is_some() && tab.held_as() == used;
+            if std::mem::replace(&mut tab.goes_on_behind, is_awake) != is_awake
+                && let Some(page) = &tab.page
+            {
+                if is_awake { page.show() } else { page.hide() }
+            }
+        }
+    }
+
     /// Whether the agent points or types in the page in front, so that the person can't do that.
     pub fn agent_has_hands(&self) -> bool {
         self.guests.guest.as_ref().is_some_and(|guest| guest.main.has_hands)
@@ -692,7 +755,7 @@ impl Browser {
         if self.guests.refused.contains_key(&seat.session) {
             return Err(Gone::Stopped);
         }
-        if seat.is_out_of_bounds() {
+        if self.is_out_of_bounds(seat) {
             return Err(Gone::Closed);
         }
         let id = self.guests.desk(seat).and_then(|desk| desk.tab).ok_or(Gone::Closed)?;
@@ -701,6 +764,79 @@ impl Browser {
         }
         let place = self.place_of(seat.session, Some(id)).ok_or(Gone::Closed)?;
         self.tabs.get_mut(place).ok_or(Gone::Closed)
+    }
+
+    /// Whether this is a place where the agent has no business. `agent.rs` keeps it out of there, and
+    /// this is for the case that it makes a mistake.
+    fn is_out_of_bounds(&self, seat: Seat) -> bool {
+        let guest = self.guests.guest.as_ref().filter(|guest| guest.session == seat.session);
+        seat.is_afar_in_tab() && !guest.is_some_and(|guest| guest.has_tabs)
+    }
+
+    /// The same as [`Browser::agent_tab`] for everything that has to do with what is in the page.
+    fn agent_page_tab(&mut self, seat: Seat) -> Result<&mut Tab, Gone> {
+        let address = self.agent_tab(seat)?.page_address();
+        if address.is_some_and(|address| self.closed_site(seat, &address).is_some()) {
+            return Err(Gone::NotAllowed);
+        }
+        self.agent_tab(seat)
+    }
+
+    /// The website at this address, if the person has to say first that the agent may use it.
+    fn closed_site(&self, seat: Seat, address: &Url) -> Option<String> {
+        if !seat.is_afar_in_tab() {
+            return None;
+        }
+        let place = site(address).unwrap_or(address.scheme());
+        let guest = self.guests.guest.as_ref().filter(|guest| guest.session == seat.session);
+        let is_open = guest.is_some_and(|guest| {
+            !guest.asks_sites
+                || guest.sites.contains(place)
+                || self.memory.contents().agent_sites().iter().any(|other| other == place)
+        });
+        (!is_open).then(|| place.to_owned())
+    }
+
+    /// Asks the person whether the agent may use the website at this address, or without one, the one
+    /// that is in its tab.
+    pub fn agent_asks_for_site(&mut self, seat: Seat, address: Option<&Url>) -> Result<Pass, Gone> {
+        let address = match address {
+            Some(address) => Some(address.clone()),
+            None => self.agent_tab(seat)?.page_address(),
+        };
+        let place = address.and_then(|address| self.closed_site(seat, &address));
+        let Some(place) = place else {
+            self.agent_asks_no_more(seat.session);
+            return Ok(Pass::Open);
+        };
+        if self.guests.refused.contains_key(&seat.session) {
+            return Err(Gone::Stopped);
+        }
+        let guest = self.guests.guest(seat.session).ok_or(Gone::Closed)?;
+        if guest.closed_sites.get(&place).is_some_and(|since| since.elapsed() < QUIET) {
+            return Ok(Pass::Refused(place));
+        }
+        let program = guest.program.clone();
+        let is_asked = self.guests.question.as_ref().is_some_and(|question| {
+            // Another agent comes first.
+            question.session != seat.session
+                || matches!(&question.wish, Wish::Site(site) if *site == place)
+        });
+        if !is_asked {
+            self.ask_person(seat.session, program, Wish::Site(place));
+        }
+        Ok(Pass::Asking)
+    }
+
+    /// Takes in what the person lets this agent do.
+    pub fn agent_may(&mut self, session: u64, rights: Rights) {
+        let has_tabs = if session >= REMOTE { rights.tabs_afar } else { rights.tabs };
+        let Some(guest) = self.guests.guest(session) else { return };
+        guest.asks_sites = rights.asks_sites;
+        if std::mem::replace(&mut guest.has_tabs, has_tabs) && !has_tabs {
+            self.agent_leaves_tabs(session);
+        }
+        self.close_home_to(session, !rights.home || session >= REMOTE);
     }
 
     /// Lets an agent start, or asks the person first.
@@ -741,7 +877,7 @@ impl Browser {
         Entry::Open
     }
 
-    /// An agent opens an address in a clean page. For remote agents, the settings say later which
+    /// An agent opens an address. For remote agents, the settings say later which
     /// websites that were.
     pub fn agent_visits(&mut self, session: u64, address: &Url) {
         if let Some(remote) = self.guests.remote.as_mut().filter(|_| session >= REMOTE) {
@@ -760,7 +896,7 @@ impl Browser {
     /// Runs a script in the page of the agent. In a tab of the person, they have to allow it first, for
     /// each website.
     pub fn agent_scripts(&mut self, seat: Seat, code: &str, form: Form) -> Result<Permit, Gone> {
-        let tab = self.agent_tab(seat)?;
+        let tab = self.agent_page_tab(seat)?;
         let address = tab.page.as_ref().ok_or(Gone::Closed)?.address();
         let place = match &address {
             Some(address) => site(address).unwrap_or(address.scheme()).to_owned(),
@@ -789,10 +925,11 @@ impl Browser {
         Ok(Permit::Asking)
     }
 
-    /// Takes back the question about a script, because it doesn't matter any more.
+    /// Takes back the question about a script or a website, because it doesn't matter any more.
     pub fn agent_asks_no_more(&mut self, session: u64) {
         let is_its = |question: &mut Question| {
-            question.session == session && matches!(question.wish, Wish::Script { .. })
+            question.session == session
+                && matches!(question.wish, Wish::Script { .. } | Wish::Site(_))
         };
         if self.guests.question.take_if(is_its).is_some() {
             self.request_redraw();
@@ -806,8 +943,24 @@ impl Browser {
     }
 
     /// The person answers the question.
-    pub fn answer_agent(&mut self, allows: bool) {
+    pub fn answer_agent(&mut self, answer: Answer) {
         let Some(question) = self.guests.question.take() else { return };
+        let allows = answer != Answer::No;
+        if let Wish::Site(site) = question.wish {
+            if answer == Answer::Always {
+                self.memory.set_agent_site(&site, true);
+            }
+            let Some(guest) = self.guests.guest(question.session) else { return };
+            if allows {
+                guest.closed_sites.remove(&site);
+                // If nobody can save it, it counts at least until the agent is done.
+                guest.sites.insert(site);
+                self.guests.touched = None;
+            } else {
+                guest.closed_sites.insert(site, Instant::now());
+            }
+            return;
+        }
         if let Wish::Pair = question.wish {
             return self.decide_on_remote(allows);
         }
@@ -872,12 +1025,17 @@ impl Browser {
 
     /// Takes all tabs away from an agent, and closes its clean pages.
     pub fn take_tabs(&mut self, session: u64) {
+        self.agent_leaves_tabs(session);
+        self.close_aside(|held| held.seat.session == session);
+    }
+
+    /// Takes the tabs in the window away from an agent. They stay open for the person.
+    fn agent_leaves_tabs(&mut self, session: u64) {
         self.agent_asks_no_more(session);
         let is_its = |held: &Held| held.seat.session == session;
         for tab in self.tabs.iter_mut().filter(|tab| tab.agent.as_ref().is_some_and(is_its)) {
             tab.take_back();
         }
-        self.close_aside(|held| held.seat.session == session);
         if let Some(guest) = self.guests.guest(session) {
             guest.main.tab = None;
         }
@@ -927,14 +1085,14 @@ impl Browser {
         &mut self,
         seat: Seat,
         tab: Option<TabId>,
-        opens_home: bool,
+        rights: Rights,
         step: String,
         shows: bool,
     ) -> Result<(), Gone> {
-        if seat.is_out_of_bounds() {
+        self.agent_may(seat.session, rights);
+        if self.is_out_of_bounds(seat) {
             return Err(Gone::Closed);
         }
-        let opens_home = opens_home && seat.session < REMOTE;
         let is_there = |id| match seat.desk {
             Some(_) => self.aside.has(seat, id),
             None => self.place_of(seat.session, Some(id)).is_some(),
@@ -950,7 +1108,6 @@ impl Browser {
             guest.is_over = false;
             guest.shows(step);
         }
-        self.close_home_to(seat.session, !opens_home);
         if shows {
             self.comes_in_sight(seat);
         }
@@ -1002,7 +1159,8 @@ impl Browser {
     }
 
     /// Brings the tab of the agent to the front, unless the person is using another one. Returns
-    /// whether it is in front now. A clean page never gets there, and doesn't have to.
+    /// whether the agent can click and look there now. A clean page never gets to the front, and
+    /// doesn't have to. Neither does a tab that draws in a place of its own.
     fn comes_in_sight(&mut self, seat: Seat) -> bool {
         if seat.desk.is_some() {
             return true;
@@ -1011,7 +1169,7 @@ impl Browser {
         let Some(index) = self.place_of(seat.session, id) else { return false };
         if index != self.tabs.front_index() {
             if self.is_person_here() {
-                return false;
+                return self.tabs.get(index).is_some_and(Tab::draws_alone);
             }
             self.select_tab(|tabs| tabs.select(index));
         }
@@ -1039,15 +1197,25 @@ impl Browser {
     }
 
     /// Opens an address in the tab that the agent uses, in the one in front, or in a clean page. A
-    /// page that is stuck has to go first.
-    pub fn agent_opens(&mut self, seat: Seat, url: &Url, is_stuck: bool) -> Opening {
+    /// page that is stuck has to go first. If the agent is from afar and named no tab, it `wants_tab`:
+    /// then this opens a new one.
+    pub fn agent_opens(
+        &mut self,
+        seat: Seat,
+        url: &Url,
+        is_stuck: bool,
+        wants_tab: bool,
+    ) -> Opening {
         // What happened before has nothing to do with the new page.
         self.take_page_events();
         if seat.desk.is_some() {
             return self.open_aside(seat, url, is_stuck);
         }
-        if seat.is_out_of_bounds() {
+        if self.is_out_of_bounds(seat) || self.closed_site(seat, url).is_some() {
             return Opening::Failed;
+        }
+        if wants_tab && seat.is_afar_in_tab() {
+            return self.agent_opens_tab(seat, url);
         }
         let id = self.guests.desk(seat).and_then(|desk| desk.tab);
         let index = match self.place_of(seat.session, id) {
@@ -1067,6 +1235,35 @@ impl Browser {
         Opening::Done
     }
 
+    /// Opens an address in a new tab next to the one in front. It comes to the front if nobody uses
+    /// the window at the moment, or if there is nothing but the start page.
+    fn agent_opens_tab(&mut self, seat: Seat, url: &Url) -> Opening {
+        let count = self.tabs.iter().filter(|tab| tab.agent.is_some()).count();
+        if count >= MOST_TABS {
+            return Opening::TooMany;
+        }
+        let mut tab = Tab::default();
+        let held = Held { is_own: true, ..Held::new(seat, None, &tab) };
+        let id = held.id;
+        tab.agent = Some(held);
+        self.tabs.open_behind(self.tabs.front_index(), tab);
+        let Some(index) = self.place_of(seat.session, Some(id)) else { return Opening::Failed };
+        if let Some(desk) = self.guests.desk(seat) {
+            desk.tab = Some(id);
+        }
+        if self.opens_in(index, seat.session, url, false).is_none() {
+            return Opening::Failed;
+        }
+        let is_busy = self.guests.touched.is_some_and(|touched| touched.elapsed() < TOUCH);
+        let is_start = self.tabs.front().is_some_and(Tab::is_start);
+        if !self.is_person_here() || is_start && !is_busy {
+            self.select_tab(|tabs| tabs.select(index));
+        }
+        self.rouse();
+        self.request_redraw();
+        Opening::Done
+    }
+
     fn opens_in(&mut self, index: usize, session: u64, url: &Url, is_stuck: bool) -> Option<()> {
         let opens_home = self.guests.guest(session)?.opens_home;
         let tab = self.tabs.get_mut(index)?;
@@ -1074,6 +1271,8 @@ impl Browser {
         tab.controls.clear();
         let stays = tab.address().is_some_and(|now| is_same_page(&now, url));
         if is_stuck {
+            // Its picture can be in the memory of the graphics card.
+            self.surface.activate();
             tab.page = None;
         }
         self.load(index, url.clone());
@@ -1091,13 +1290,18 @@ impl Browser {
 
     /// Lets the agent use the page in front. Fails if there is none that it may read.
     pub fn agent_takes_front(&mut self, session: u64) -> Result<(), NoPage> {
-        if session >= REMOTE {
+        let seat = Seat { session, desk: None };
+        if self.is_out_of_bounds(seat) {
             return Err(NoPage::None);
         }
         let opens_home = self.guests.guest(session).is_some_and(|guest| guest.opens_home);
         let tab = self.tabs.front().filter(|tab| tab.page.is_some()).ok_or(NoPage::None)?;
         if !opens_home && tab.address().is_some_and(|address| leads_home(&address)) {
             return Err(NoPage::AtHome);
+        }
+        // Without an address, nobody can say whose page it is.
+        if seat.is_afar_in_tab() && tab.page_address().is_none() {
+            return Err(NoPage::None);
         }
         self.give_front_tab(session).ok_or(NoPage::None)?;
         self.close_home_to(session, !opens_home);
@@ -1191,12 +1395,12 @@ impl Browser {
             desk.tab = opener;
         }
         let is_front = index == self.tabs.front_index();
-        // A page opened it for the agent, so nobody misses it.
+        // The agent opened it, or one of its pages did, so nobody misses it.
         let closes = self
             .tabs
             .get(index)
             .and_then(|tab| tab.agent.as_ref())
-            .is_some_and(|held| held.opener.is_some());
+            .is_some_and(|held| held.is_own || held.opener.is_some());
         if closes {
             self.close_tab(index);
             if is_front && let Some(place) = self.place_of(session, opener) {
@@ -1210,6 +1414,8 @@ impl Browser {
     }
 
     pub fn agent_state(&mut self, seat: Seat) -> Result<State, Gone> {
+        let address = self.agent_tab(seat)?.page_address();
+        let is_closed = address.is_some_and(|address| self.closed_site(seat, &address).is_some());
         let tab = self.agent_tab(seat)?;
         let has_message = tab.controls.iter().any(|control| message(control).is_some());
         let has_crashed = tab.crashed;
@@ -1222,13 +1428,14 @@ impl Browser {
             has_crashed,
             has_failed: held.failure.is_some(),
             visits: held.visits,
+            is_closed,
             active: held.active,
             pulse: tab.page.as_ref().map(Page::pulse).unwrap_or_default(),
         })
     }
 
     pub fn agent_looks(&mut self, seat: Seat) -> Result<Look, Gone> {
-        let tab = self.agent_tab(seat)?;
+        let tab = self.agent_page_tab(seat)?;
         let page = tab.page.as_ref();
         let (address, title) = (page.and_then(Page::address), page.and_then(Page::title));
         let message = tab.controls.iter().rev().find_map(message);
@@ -1278,7 +1485,7 @@ impl Browser {
         seat: Seat,
         act: impl FnOnce(&Page) -> T,
     ) -> Result<T, Gone> {
-        let tab = self.agent_tab(seat)?;
+        let tab = self.agent_page_tab(seat)?;
         tab.page.as_ref().map(act).ok_or(Gone::Closed)
     }
 
@@ -1290,7 +1497,7 @@ impl Browser {
         pointer: Option<(f32, f32)>,
         act: impl FnOnce(&Page) -> T,
     ) -> Result<Option<T>, Gone> {
-        let tab = self.agent_tab(seat)?;
+        let tab = self.agent_page_tab(seat)?;
         if let (Some(held), Some(pointer)) = (&mut tab.agent, pointer) {
             held.pointer = Some(pointer);
         }
@@ -1312,8 +1519,8 @@ impl Browser {
         seat: Seat,
         look: impl FnOnce(&Page) -> T,
     ) -> Result<Option<T>, Gone> {
-        self.agent_tab(seat)?;
-        if seat.desk.is_none() && !self.has_agent_in_sight() {
+        let draws_alone = self.agent_tab(seat)?.draws_alone();
+        if seat.desk.is_none() && !draws_alone && !self.has_agent_in_sight() {
             return Ok(None);
         }
         self.with_agent_page(seat, look).map(Some)
@@ -1337,7 +1544,7 @@ impl Browser {
         seat: Seat,
         moves: impl FnOnce(&Page) -> bool,
     ) -> Result<bool, Gone> {
-        let tab = self.agent_tab(seat)?;
+        let tab = self.agent_page_tab(seat)?;
         if !tab.page.as_ref().is_some_and(moves) {
             return Ok(false);
         }
@@ -1357,7 +1564,7 @@ impl Browser {
         accepts: bool,
         text: Option<String>,
     ) -> Result<bool, Gone> {
-        let tab = self.agent_tab(seat)?;
+        let tab = self.agent_page_tab(seat)?;
         let is_message = |control: &Control| message(control).is_some();
         let Some(index) = tab.controls.iter().rposition(is_message) else { return Ok(false) };
         let Control::SimpleDialog(mut message) = tab.controls.remove(index) else {

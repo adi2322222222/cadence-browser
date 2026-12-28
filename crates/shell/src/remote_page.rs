@@ -33,9 +33,9 @@ impl RemotePage {
         heading(ui, "Remote agents");
         ui.label(
             "Claude can also use Hedgewren from somewhere else, such as your phone, without the Claude \
-             app on this computer. It only gets clean pages, where nobody is signed in: not your tabs, \
-             not your files and not your home network. The card shows every step here, and its Stop \
-             button turns remote agents off.",
+             app on this computer. It gets clean pages, where nobody is signed in, or real tabs if you \
+             choose that above. It never gets your files or your home network. The card shows every \
+             step here, and its Stop button turns remote agents off.",
         );
         ui.add_space(4.0);
         let Some(address) = saved.address() else {

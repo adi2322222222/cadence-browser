@@ -44,6 +44,8 @@ pub struct Contents {
     fast_sites: Vec<String>,
     /// The sites whose scripts may not, however often the person comes back.
     slow_sites: Vec<String>,
+    /// The websites that agents from afar may always use in real tabs, in the order of the alphabet.
+    agent_sites: Vec<String>,
     /// Whether to look for new versions of Hedgewren.
     pub updates: bool,
     #[serde(deserialize_with = "known_look")]
@@ -73,6 +75,7 @@ impl Default for Contents {
             fast_scripts: None,
             fast_sites: Vec::new(),
             slow_sites: Vec::new(),
+            agent_sites: Vec::new(),
             updates: true,
             look: Look::default(),
             asks_where: false,
@@ -300,6 +303,11 @@ impl Contents {
     /// The websites where the protection is off, in the order of the alphabet.
     pub fn open_sites(&self) -> &[String] {
         &self.open_sites
+    }
+
+    /// The websites that agents from afar may always use in real tabs.
+    pub fn agent_sites(&self) -> &[String] {
+        &self.agent_sites
     }
 
     /// Takes back what a hidden window must not have.
@@ -721,6 +729,17 @@ impl Memory {
             if is_open {
                 contents.open_sites.push(site.to_owned());
                 contents.open_sites.sort_unstable();
+            }
+        });
+    }
+
+    /// Lets agents from afar always use a website in real tabs, or not any more.
+    pub fn set_agent_site(&mut self, site: &str, allowed: bool) {
+        self.change(|contents| {
+            contents.agent_sites.retain(|other| other != site);
+            if allowed {
+                contents.agent_sites.push(site.to_owned());
+                contents.agent_sites.sort_unstable();
             }
         });
     }
