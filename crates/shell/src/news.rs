@@ -50,13 +50,6 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: false,
             },
             Change {
-                icon: dots::SEARCH,
-                what: "Search with Google",
-                how: "Choose it in the settings, under Search. DuckDuckGo stays the one you start \
-                      with, because Google can use your searches to show you ads.",
-                offers_look: false,
-            },
-            Change {
                 icon: dots::DISSOLVE,
                 what: "Every press answers",
                 how: "A wave of dots goes over what you press, everywhere in the window. It is \
@@ -96,6 +89,13 @@ pub const VERSIONS: &[Version] = &[
                 what: "Try to break in",
                 how: "Watch a hacked page attack your computer in 16 ways, first without the lock \
                       around pages and then behind it. It is in the settings, under Thornwall.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::SEARCH,
+                what: "Search with Google",
+                how: "Choose it in the settings, under Search. DuckDuckGo stays the one you start \
+                      with, because Google can use your searches to show you ads.",
                 offers_look: false,
             },
             Change {
