@@ -32,7 +32,7 @@ The browser process draws the pages and reads the fonts they bring along. A mist
 
 There is no sandbox on Linux. We only use Linux for testing.
 
-**Faster scripts:** in Standard mode, the site in the tab gets the JIT and WebAssembly by default, the parts that attackers use most, while embedded third-party sites never get them and the sandbox stays on. The lightning bolt next to the address turns them off for a site you don't trust, and Strict protection keeps them off everywhere. A page that is already open keeps its setting until it loads again.
+**Faster scripts:** the lightning bolt gives a website the JIT and WebAssembly, the parts that attackers use most. The sandbox stays on. A page that is already open keeps its setting until it loads again.
 
 ## Devices at home and at work
 

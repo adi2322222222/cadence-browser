@@ -116,11 +116,11 @@ If Servo no longer compiles against the new source, the engine's interface chang
 ## 9. The JIT is a setting of each page process
 
 - **Where:** `constellation.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, marked "Hedgewren patch 9". Which sites get it is decided in `crates/gate`. (`pipeline.rs` and `constellation.rs` also keep a hidden tab's script thread unthrottled until its initial load finishes, while keeping painting throttled.)
-- **Why:** Servo has one JIT setting for the whole browser. We want the top-level site in a tab to run fast in Standard mode, while never giving the JIT to embedded third-party frames, keeping it off for opted-out sites and Strict mode, and keeping it off for `--agent`/`--check`.
+- **Why:** Servo has one JIT setting for the whole browser. We keep the JIT off, but a few pages need it.
 - **What changed:**
-  - `crates/gate` supports a default-on or default-off JIT policy with per-site exceptions (`set_fast_scripts`). Interactive browsing starts with Standard mode (default on for the site in the tab, per-site opt-out via the lightning bolt); Strict mode and non-interactive modes keep it off everywhere. Another website embedded inside the page never gets the JIT or WebAssembly.
-  - Only a process with fast scripts enabled may create machine code. For all others, Windows forbids it.
-  - Servo uses one process for all pages of a website that belong together. Now it starts a new one if the setting has changed since. An open page keeps what it had until it loads again, so the browser reloads open pages of a site when its JIT setting changes or when switching to Strict mode.
+  - A page process gets the JIT and WebAssembly only if the person allowed them for its website, and only if that website is the one in the tab. Another website inside the page never gets them.
+  - Only such a process may create machine code. For all others, Windows forbids it.
+  - Servo uses one process for all pages of a website that belong together. Now it starts a new one if the setting has changed since. An open page keeps what it had until it loads again, so the browser loads the pages of a site again when the site loses the JIT.
   - Going back to a page that has the JIT and may no longer have it loads the page again, without sending a form for a second time. Servo would show the old page with its old process.
 - **What it is worth:** on the Linux build computer, a page that only calculates went from 947 to 38 ms, one that makes many objects from 104 to 37 ms, and one that changes its own content from 9 to 6 ms. These are single runs of a small test and not a benchmark.
 - **Tests:** `crates/engine/tests/fast_scripts.rs`, `crates/engine/tests/background_load.rs`, and `crates/sandbox/tests/escape.rs`, which checks that a process with the JIT can still do nothing else.

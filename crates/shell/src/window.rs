@@ -25,7 +25,7 @@ use winit::window::{Theme, Window, WindowId};
 use crate::chrome::{Action, Chrome, Sources, wants_pointer};
 use crate::downloads::{Downloads, State};
 use crate::icon::Icon;
-use crate::memory::{Light, Memory, Preset};
+use crate::memory::{Light, Memory};
 use crate::tab::{Counted, RequestLog, Tab};
 use crate::updates::Updates;
 use crate::{controls, look, rules};
@@ -69,8 +69,8 @@ struct App {
 struct Browser {
     tabs: Tabs<Tab>,
     engine: Engine,
-    /// The JIT policy (default-on flag and exception sites), as the engine knows it.
-    fast_scripts: Option<(bool, Vec<String>)>,
+    /// The sites whose scripts may use the JIT, as the engine knows them.
+    fast_sites: Vec<String>,
     /// Whether the title bar is light or dark.
     light: Light,
     ui: EguiGlow,
@@ -148,7 +148,7 @@ impl Browser {
         let mut browser = Self {
             tabs: Tabs::new(Tab::default()),
             engine,
-            fast_scripts: None,
+            fast_sites: Vec::new(),
             light: Light::default(),
             ui,
             surface,
@@ -351,6 +351,9 @@ impl Browser {
                 {
                     self.memory.set_fast_scripts(site, allowed);
                     self.apply_settings();
+                    if allowed {
+                        self.move_in_tab(Page::reload);
+                    }
                 }
             }
             Action::LeaveAddress => self.page_has_keyboard = self.page().is_some(),
@@ -415,35 +418,14 @@ impl Browser {
                 Light::Computer => None,
             });
         }
-        let fast_scripts = match contents.preset {
-            Preset::Standard => (true, contents.slow_sites().to_vec()),
-            Preset::Strict => (false, Vec::new()),
-        };
-        if self.fast_scripts.as_ref() != Some(&fast_scripts) {
-            let before = self.fast_scripts.replace(fast_scripts);
-            let (default_on, exceptions) = self.fast_scripts.as_ref().expect("just set");
-            self.engine.set_fast_scripts(*default_on, exceptions.iter().map(String::as_str));
+        if self.fast_sites != contents.fast_sites() {
+            let before = std::mem::replace(&mut self.fast_sites, contents.fast_sites().to_vec());
+            self.engine.allow_fast_scripts(self.fast_sites.iter().map(String::as_str));
             // An open page keeps its JIT until it loads again.
-            if let Some((was_on, previous)) = before {
-                match (was_on, *default_on) {
-                    (true, false) => {
-                        for tab in self.tabs.iter_mut() {
-                            tab.load_again();
-                        }
-                    }
-                    (true, true) => {
-                        let changed: Vec<_> = previous
-                            .iter()
-                            .filter(|site| !exceptions.contains(site))
-                            .chain(exceptions.iter().filter(|site| !previous.contains(site)))
-                            .cloned()
-                            .collect();
-                        for tab in self.tabs.iter_mut().filter(|tab| tab.may_be_of(&changed)) {
-                            tab.load_again();
-                        }
-                    }
-                    (false, true) | (false, false) => {}
-                }
+            let lost: Vec<_> =
+                before.into_iter().filter(|site| !self.fast_sites.contains(site)).collect();
+            for tab in self.tabs.iter_mut().filter(|tab| tab.may_be_of(&lost)) {
+                tab.load_again();
             }
         }
         // Until the file is open, nobody knows whether the person wants updates.
