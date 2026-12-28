@@ -105,6 +105,7 @@ use crate::http_cache::{
     invalidate_cached_resources, refresh,
 };
 use crate::resource_thread::{AuthCache, AuthCacheEntry};
+use crate::upload::Upload;
 use crate::websocket_loader::start_websocket;
 
 #[cfg(feature = "devtools")]
@@ -577,7 +578,25 @@ async fn obtain_response(
     // https://url.spec.whatwg.org/#percent-encoded-bytes
     let encoded_url = utf8_percent_encode(url.as_str(), FRAGMENT).to_string();
 
-    let request = if let Some(chunk_requester) = body_sender {
+    // Hedgewren patch 25: if the length is known, the body goes out while it arrives from the page.
+    let length = fetch_params
+        .request
+        .body
+        .as_ref()
+        .filter(|_| !source_is_null)
+        .and_then(|body| body.len());
+
+    let request = if let (Some(page), Some(length)) = (&body_sender, length) {
+        // If something goes wrong with the body, the connection fails.
+        let _ = fetch_terminated.send(false);
+        let upload = Upload::start(page, length as u64)
+            .await
+            .ok_or_else(|| request_body_stream_closed_error("start with the request body"))?;
+        HyperRequest::builder()
+            .method(method)
+            .uri(encoded_url)
+            .body(BoxBody::new(upload))
+    } else if let Some(chunk_requester) = body_sender {
         let (sink, stream) = if source_is_null {
             // Step 4.2 of https://fetch.spec.whatwg.org/#concept-http-network-fetch
             // TODO: this should not be set for HTTP/2(currently not supported?).

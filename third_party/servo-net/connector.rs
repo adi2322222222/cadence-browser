@@ -14,7 +14,7 @@ use std::{fmt, io};
 use futures::task::{Context, Poll};
 use futures::{Future, TryFutureExt};
 use headers::{Authorization, HeaderMapExt};
-use hedgewren_gate::{Proxy, ProxyKind, WayOut};
+use hedgewren_gate::{Doors, Proxy, ProxyKind, WayOut};
 use http::uri::{Authority, Uri as Destination};
 use http_body_util::combinators::BoxBody;
 use hyper::body::Bytes;
@@ -23,7 +23,7 @@ use hyper_rustls::{HttpsConnector as HyperRustlsHttpsConnector, MaybeHttpsStream
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::proxy::{SocksV5, Tunnel};
 use hyper_util::client::legacy::connect::{
-    Connected, Connection, HttpConnector as HyperHttpConnector,
+    Connected, Connection, HttpConnector as HyperHttpConnector, capture_connection,
 };
 use hyper_util::client::legacy::connect::dns::Name;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -1028,15 +1028,51 @@ impl Clients {
     }
 }
 
-pub type ServoClient = Client<InstrumentedConnector<ProxyConnector>, BoxedBody>;
+#[derive(Clone)]
+pub struct ServoClient {
+    client: Client<InstrumentedConnector<ProxyConnector>, BoxedBody>,
+    /// Hedgewren patch 25: who may open a connection already.
+    doors: Arc<Doors>,
+}
+
+impl ServoClient {
+    /// Hedgewren patch 25: sends a request, and doesn't open more connections than it needs.
+    pub async fn request(
+        &self,
+        mut request: hyper::Request<BoxedBody>,
+    ) -> Result<hyper::Response<hyper::body::Incoming>, hyper_util::client::legacy::Error> {
+        // Without encryption, every request needs a connection of its own anyway.
+        let server = request.uri().authority().filter(|_| request.uri().scheme_str() == Some("https"));
+        let ahead = match server.map(ToString::to_string) {
+            Some(server) => self.doors.enter(&server).await,
+            None => None,
+        };
+        let Some(ahead) = ahead else { return self.client.request(request).await };
+        let mut connection = capture_connection(&mut request);
+        let mut response = self.client.request(request);
+        tokio::select! {
+            biased;
+            _ = connection.wait_for_connection_metadata() => {},
+            response = &mut response => return response,
+        }
+        if connection.connection_metadata().is_some() {
+            ahead.open();
+        }
+        response.await
+    }
+}
 
 pub fn create_http_client(tls_config: TlsConfig, tab: Option<Host>) -> ServoClient {
     let connector = InstrumentedConnector::new(tls_config, ProxyConnector::new(tab.clone()), tab);
 
-    Client::builder(TokioExecutor {})
+    let client = Client::builder(TokioExecutor {})
         .http1_title_case_headers(true)
         // The default 16 KiB size is insufficient for certain sites like YouTube
         .http2_max_header_list_size(HTTP2_MAX_HEADER_LIST_SIZE)
+        // Hedgewren patch 25: how much a server may send before it has to wait for us. The defaults,
+        // 2 and 5 MB, hold up a fast connection to a server that is far away. Chrome has these numbers.
+        .http2_initial_stream_window_size(6 * 1024 * 1024)
+        .http2_initial_connection_window_size(15 * 1024 * 1024)
         // This is necessary to allow hyper to perform various background tasks for HTTP/2.
         .timer(TokioTimer::new())
         // This is necessary for hyper to reap unused idle keep-alive connections.
@@ -1046,5 +1082,6 @@ pub fn create_http_client(tls_config: TlsConfig, tab: Option<Host>) -> ServoClie
         // limit controls the maximum idle connections per host, which we still don't want to grow
         // without bound.
         .pool_max_idle_per_host(6)
-        .build(connector)
+        .build(connector);
+    ServoClient { client, doors: Arc::default() }
 }

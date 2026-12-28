@@ -4,6 +4,8 @@
 
 use std::io::Cursor;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{fs, ptr, str};
 
 use encoding_rs::{Encoding, UTF_8};
@@ -22,6 +24,7 @@ use mime::{self, Mime};
 use net_traits::request::{
     BodyChunkRequest, BodyChunkResponse, BodySource as NetBodySource, RequestBody,
 };
+use parking_lot::Mutex;
 use script_bindings::reflector::DomObject;
 use servo_base::generic_channel::GenericSharedMemory;
 use servo_constellation_traits::BlobImpl;
@@ -97,7 +100,8 @@ pub(crate) enum BodySource {
 enum SendableBody {
     InMemory {
         data: GenericSharedMemory,
-        done: bool,
+        /// Hedgewren patch 25: how much of `data` the network asked for so far.
+        given: usize,
     },
     Stream {
         stream: Trusted<ReadableStream>,
@@ -115,29 +119,41 @@ enum SendableBody {
 struct TransmitBodyConnectHandler {
     body: SendableBody,
     bytes_sender: Option<IpcSender<BodyChunkResponse>>,
+    /// Hedgewren patch 25: how much the network got so far.
+    given: Arc<AtomicU64>,
+    on_progress: Option<OnProgress>,
 }
 
+/// Hedgewren patch 25: how much of a body the network gets at once. Small enough for a page to see that a
+/// slow connection moves, and large enough for a fast one.
+const PART: usize = 128 * 1024;
+
+/// Hedgewren patch 25: hears how much of a body is on its way.
+pub(crate) type OnProgress = Arc<Mutex<dyn FnMut(u64) + Send>>;
+
 impl TransmitBodyConnectHandler {
-    fn new(body: SendableBody) -> TransmitBodyConnectHandler {
+    fn new(body: SendableBody, on_progress: Option<OnProgress>) -> TransmitBodyConnectHandler {
         TransmitBodyConnectHandler {
             body,
             bytes_sender: None,
+            given: Arc::default(),
+            on_progress,
         }
     }
 
-    /// Reset the `done` flag when this is an in-memory body, called when a stream is
-    /// re-extracted from the source to support a re-direct.
-    fn reset_in_memory_done(&mut self) {
-        if let SendableBody::InMemory { done, .. } = &mut self.body {
-            *done = false;
+    /// Start again with the first byte when this is an in-memory body, called whenever the network wants
+    /// the body, and that can be more than once in case of a re-direct.
+    fn reset_in_memory(&mut self) {
+        if let SendableBody::InMemory { given, .. } = &mut self.body {
+            *given = 0;
         }
+        self.given = Arc::default();
     }
 
     /// Re-extract the source to support streaming it again for a re-direct.
     /// TODO: actually re-extract the source, instead of just cloning data, to support Blob.
     fn re_extract(&mut self, chunk_request_receiver: IpcReceiver<BodyChunkRequest>) {
         let mut body_handler = self.clone();
-        body_handler.reset_in_memory_done();
 
         ROUTER.add_typed_route(
             chunk_request_receiver,
@@ -157,26 +173,14 @@ impl TransmitBodyConnectHandler {
     }
 
     /// In case of re-direct, and of a source available in memory,
-    /// send it all in one chunk.
+    /// send it again.
     ///
     /// TODO: this method should be deprecated
     /// in favor of making `re_extract` actually re-extract a stream from the source.
     /// See #26686
     fn transmit_source(&mut self) {
         match &mut self.body {
-            SendableBody::InMemory { done: true, .. } => {
-                // Step 5.1.3
-                self.stop_reading();
-            },
-            SendableBody::InMemory { data, done } => {
-                // The memoized bytes are sent so we mark it as done again
-                *done = true;
-                let _ = self
-                    .bytes_sender
-                    .as_ref()
-                    .expect("No bytes sender to transmit source.")
-                    .send(BodyChunkResponse::Chunk(data.clone()));
-            },
+            SendableBody::InMemory { .. } => self.transmit_body_chunk(),
             SendableBody::Stream { source, .. } => {
                 assert_ne!(
                     *source,
@@ -192,6 +196,9 @@ impl TransmitBodyConnectHandler {
     /// Also the entry point to <https://fetch.spec.whatwg.org/#concept-request-transmit-body>
     fn start_reading(&mut self, sender: IpcSender<BodyChunkResponse>) {
         self.bytes_sender = Some(sender);
+        // Hedgewren patch 25: when a form is sent on to another address, the network asks a second time.
+        // Servo said that it was done, so the form arrived empty.
+        self.reset_in_memory();
 
         // If we're using an actual ReadableStream, acquire a reader for it.
         if let SendableBody::Stream {
@@ -227,23 +234,35 @@ impl TransmitBodyConnectHandler {
 
     /// Step 4 and following of <https://fetch.spec.whatwg.org/#concept-request-transmit-body>
     fn transmit_body_chunk(&mut self) {
-        let bytes_sender = self
-            .bytes_sender
-            .clone()
-            .expect("No bytes sender to transmit chunk.");
+        // Hedgewren patch 25: nobody waits for more if a request that was sent on elsewhere still asks.
+        let Some(bytes_sender) = self.bytes_sender.clone() else {
+            return;
+        };
+
+        // Hedgewren patch 25: whoever asks for the next chunk has sent the ones before.
+        let sent = self.given.load(Ordering::Relaxed);
+        if let Some(on_progress) = self.on_progress.as_ref().filter(|_| sent > 0) {
+            on_progress.lock()(sent);
+        }
 
         match &mut self.body {
-            SendableBody::InMemory { done: true, .. } => {
+            SendableBody::InMemory { data, given } if *given > 0 && *given >= data.len() => {
                 // Step 5.1.3
                 self.stop_reading();
             },
-            SendableBody::InMemory { data, done } => {
-                // In case of the data being in-memory, send everything in one chunk,
-                // by-passing SpiderMonkey.
-                let _ = bytes_sender.send(BodyChunkResponse::Chunk(data.clone()));
-                // Mark this body as `done` so that we can stop reading in the next tick,
-                // matching the behavior of the promise-based flow
-                *done = true;
+            SendableBody::InMemory { data, given } => {
+                // In case of the data being in-memory, by-pass SpiderMonkey.
+                // Hedgewren patch 25: Servo sent everything in one chunk.
+                let end = data.len().min(*given + PART);
+                let part = if *given == 0 && end == data.len() {
+                    data.clone()
+                } else {
+                    GenericSharedMemory::from_bytes(&data[*given..end])
+                };
+                let _ = bytes_sender.send(BodyChunkResponse::Chunk(part));
+                // An empty body is done after its only, empty chunk.
+                *given = end.max(1);
+                self.given.store(end as u64, Ordering::Relaxed);
             },
             SendableBody::Stream {
                 stream,
@@ -251,6 +270,7 @@ impl TransmitBodyConnectHandler {
                 ..
             } => {
                 let stream = stream.clone();
+                let given = self.given.clone();
                 task_source.queue(task!(setup_native_body_promise_handler: move |cx| {
                     let rooted_stream = stream.root();
                     let global = rooted_stream.global();
@@ -264,6 +284,7 @@ impl TransmitBodyConnectHandler {
                     rooted!(&in(cx) let mut promise_handler = Some(TransmitBodyPromiseHandler {
                         bytes_sender: bytes_sender.clone(),
                         stream: Dom::from_ref(&rooted_stream),
+                        given,
                     }));
 
                     rooted!(&in(cx) let mut rejection_handler =
@@ -297,6 +318,10 @@ struct TransmitBodyPromiseHandler {
     #[no_trace]
     bytes_sender: IpcSender<BodyChunkResponse>,
     stream: Dom<ReadableStream>,
+    /// Hedgewren patch 25
+    #[no_trace]
+    #[ignore_malloc_size_of = "Only a number"]
+    given: Arc<AtomicU64>,
 }
 
 impl js::gc::Rootable for TransmitBodyPromiseHandler {}
@@ -329,6 +354,8 @@ impl Callback for TransmitBodyPromiseHandler {
                 return self.stream.stop_reading(cx);
             },
         };
+
+        self.given.fetch_add(chunk.len() as u64, Ordering::Relaxed);
 
         // Step 5.1 and 5.2, transmit chunk.
         // Send the chunk to the body transmitter in net::http_loader::obtain_response.
@@ -390,6 +417,16 @@ impl ExtractedBody {
         self,
         cx: &mut JSContext,
     ) -> (RequestBody, DomRoot<ReadableStream>) {
+        self.into_watched_net_request_body(cx, None)
+    }
+
+    /// Hedgewren patch 25: the same, and `on_progress` hears how much is on its way. It is called on
+    /// the thread that receives messages.
+    pub(crate) fn into_watched_net_request_body(
+        self,
+        cx: &mut JSContext,
+        on_progress: Option<OnProgress>,
+    ) -> (RequestBody, DomRoot<ReadableStream>) {
         let ExtractedBody {
             stream,
             total_bytes,
@@ -417,7 +454,7 @@ impl ExtractedBody {
         };
 
         let body = match in_memory {
-            Some(data) => SendableBody::InMemory { data, done: false },
+            Some(data) => SendableBody::InMemory { data, given: 0 },
             None => {
                 let global = stream.global();
                 let task_manager = global.task_manager();
@@ -430,7 +467,7 @@ impl ExtractedBody {
             },
         };
 
-        let mut body_handler = TransmitBodyConnectHandler::new(body);
+        let mut body_handler = TransmitBodyConnectHandler::new(body, on_progress);
         ROUTER.add_typed_route(
             chunk_request_receiver,
             Box::new(move |message| match message.unwrap() {
