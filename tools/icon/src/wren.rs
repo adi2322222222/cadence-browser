@@ -1,201 +1,67 @@
-//! The wren: its shape, and which family of inks is where.
-//!
-//! Units: the body is about one unit long. Seen from the bird, x is its side, y is above it, and z
-//! is in front of it.
+//! The wren: a round bird in one piece, with its tail up. Everything is in a square of 512 by 512.
 
-use crate::inks::Family;
-use crate::math::{Axes, Point, at, egg, join, mix, rod, step, turn};
+/// The colours of one icon, each from light to dark.
+pub struct Inks {
+    /// The tail, the back and the head.
+    pub back: [&'static str; 3],
+    pub wing: [&'static str; 2],
+}
 
-/// What differs between the sizes of the icon. In a small one, what tells a wren from other birds
-/// has to be larger, and what nobody could see is left out.
-#[derive(Clone, Copy, Debug)]
+pub const HEDGEWREN: Inks =
+    Inks { back: ["#9BEF6B", "#22BF70", "#067A5E"], wing: ["#0C9F73", "#04473F"] };
+pub const DEV: Inks =
+    Inks { back: ["#FF9AD0", "#B14BE0", "#6A22B8"], wing: ["#7B34D6", "#2F0E70"] };
+
+/// What changes with the size, so that a small icon isn't just a shrunk one.
 pub struct Look {
-    /// How large the bird is, and where the middle of its body is in the icon.
-    pub size: f64,
-    pub x: f64,
-    pub y: f64,
-    /// How large the eye is.
-    pub eye: f64,
-    /// Where the light in the eye is, seen from its middle, and how large it is.
-    pub light: Option<[f64; 3]>,
-    /// Half the height of the stripe over the eye, and how far it is above the eye.
+    /// The middle of the eye and its radius.
+    pub eye: [f64; 3],
+    pub has_light: bool,
+    /// How much wider the stripe over the eye is, above and below.
     pub brow: [f64; 2],
-    /// How thick the beak is.
+    /// How much larger the beak is.
     pub beak: f64,
-    /// How wide the tail is.
-    pub tail: f64,
-    /// Whether the tail has bars, and the wing has feathers.
-    pub has_bars: bool,
-    pub has_feathers: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Part {
-    Body,
-    Head,
-    Wing,
-    Tail,
-    Beak,
-}
-
-pub struct Wren {
-    pub look: Look,
-    middle: Point,
-    axes: Axes,
-}
-
-/// Where the head is, seen from the body, and how far it is lifted.
-const HEAD: (f64, f64) = (0.265, 0.215);
-const LIFTED: f64 = 0.16;
-/// Where the eye is, seen from the middle of the head.
-const EYE: (f64, f64) = (0.030, 0.140);
-
-impl Wren {
-    pub fn new(look: Look) -> Self {
-        // It looks to the right, and a little at us.
-        let axes = Axes::new(102.0, 0.30, 0.0, 1.0);
-        Self { look, middle: at(look.x, look.y, 0.0), axes }
-    }
-
-    /// Where the middle of the eye is in the icon.
-    pub fn eye(&self) -> (f64, f64) {
-        let (y, z) = turn(EYE.0, EYE.1, -LIFTED);
-        let eye = at(0.29, y + HEAD.0, z + HEAD.1);
-        let place = self.middle + self.axes.outside(eye) * self.look.size;
-        (place.x, place.y)
-    }
-
-    fn inside(&self, point: Point) -> Point {
-        self.axes.inside(point - self.middle) * (1.0 / self.look.size)
-    }
-
-    /// How near the bird is to a point of the world, and which part of it.
-    pub fn near(&self, point: Point) -> (f64, Part) {
-        let point = self.inside(point);
-        let in_head = in_head(point);
-        let (body, head) = (body(point), head(in_head));
-        let skin = join(body, head, 0.22);
-        let mut near = (skin, if body < head { Part::Body } else { Part::Head });
-        let mut add = |distance: f64, part| {
-            if distance < near.0 {
-                near = (distance, part);
-            }
-        };
-        add(self.beak(in_head), Part::Beak);
-        if point.x > 0.0 {
-            add(wing(point, skin).0, Part::Wing);
-        }
-        add(self.tail(point).0, Part::Tail);
-        (near.0 * self.look.size, near.1)
-    }
-
-    fn beak(&self, point: Point) -> f64 {
-        let (long, thick) = (0.27, self.look.beak);
-        let bend = at(0.0, -0.028, 0.27 + long * 0.5);
-        let base = rod(point, at(0.0, -0.030, 0.25), bend, [thick, thick * 0.60]);
-        base.min(rod(point, bend, at(0.0, -0.055, 0.27 + long), [thick * 0.60, 0.012]))
-    }
-
-    /// Also returns the place on it: from the back at 0 to its end at 1, and from one edge at -1 to
-    /// the other at 1.
-    fn tail(&self, point: Point) -> (f64, f64, f64) {
-        let (z, y) = turn(point.z + 0.43, point.y - 0.06, 0.06);
-        let long = 0.70;
-        let along = (y / long).clamp(0.0, 1.0);
-        let wide = self.look.tail * mix(0.62, 1.0, along.powf(0.8));
-        // Three feathers with round ends. The outer ones are a little shorter.
-        let across = z / wide;
-        let feather = (across * 1.5).round().clamp(-1.0, 1.0);
-        let off = across * 1.5 - feather;
-        let end = long - 0.030 * feather.abs() - 0.09 * wide * (2.0 * off).powi(2);
-        let out = at(
-            (point.x.abs() - 0.030).max(0.0),
-            ((y - end / 2.0).abs() - (end / 2.0 - 0.018)).max(0.0),
-            (z.abs() - (wide - 0.018)).max(0.0),
-        );
-        ((out.long() - 0.018) * 0.75, y / long, across)
-    }
-
-    /// The family of inks at a point of the world, and how light the bird is there by itself.
-    pub fn paint(&self, point: Point, part: Part) -> (Family, f64) {
-        // The eye is a circle for us, and not on the round head.
-        let (x, y) = self.eye();
-        let eye = [point.x - x, point.y - y].map(|way| way / self.look.size);
-        let point = self.inside(point);
-        let in_head = in_head(point);
-        match part {
-            Part::Beak => (Family::Beak, if in_head.y > -0.036 { 0.66 } else { 1.0 }),
-            Part::Tail => {
-                let (_, along, across) = self.tail(point);
-                let arc = along + 0.05 * across * across;
-                let is_bar = arc > 0.25 && ((0.96 - arc).max(0.0) * 4.4 + 0.45).fract() < 0.26;
-                (Family::Rust, if self.look.has_bars && is_bar { 0.50 } else { 0.78 })
-            }
-            Part::Wing => {
-                let (_, along, across) = wing(point, 0.0);
-                // Small feathers in front, a line, and long feathers behind it.
-                let row = along - 0.05 * across;
-                let is_line =
-                    row > 0.42 && (row < 0.455 || (across * 1.7 + 0.55).rem_euclid(1.0) < 0.20);
-                (Family::Rust, if self.look.has_feathers && is_line { 0.36 } else { 0.60 })
-            }
-            Part::Body | Part::Head => self.feathers(point, in_head, eye),
-        }
-    }
-
-    fn feathers(&self, point: Point, in_head: Point, eye: [f64; 2]) -> (Family, f64) {
-        let look = &self.look;
-        if eye[0].hypot(eye[1]) < look.eye {
-            let is_light =
-                look.light.is_some_and(|[x, y, size]| (eye[0] - x).hypot(eye[1] - y) < size);
-            return if is_light { (Family::Light, 1.0) } else { (Family::Eye, 0.0) };
-        }
-        let Point { y, z, .. } = in_head;
-        let [brow, above] = look.brow;
-        let line = EYE.0 + look.eye + above + brow - 0.20 * (z - EYE.1).abs().powf(1.5);
-        // It gets thin towards the neck.
-        let thin = brow * ((z + 0.24) / 0.20).clamp(0.0, 1.0).powf(0.6);
-        if (y - line).abs() < thin && in_head.long() < 0.37 {
-            return (Family::Cream, 1.0);
-        }
-        let is_throat =
-            y < -0.055 - 0.10 * step(0.16, -0.12, z) && z > -0.16 && in_head.long() < 0.42;
-        let is_belly = point.y < (0.80 * (point.z - 0.06) - 0.03).min(0.30) && point.z > -0.45;
-        if is_throat || is_belly { (Family::Cream, 1.0) } else { (Family::Rust, 0.80) }
-    }
-}
-
-/// A point that is seen from the bird, now seen from its head.
-fn in_head(point: Point) -> Point {
-    let (y, z) = turn(point.y - HEAD.0, point.z - HEAD.1, LIFTED);
-    at(point.x, y, z)
-}
-
-fn body(Point { x, y, z }: Point) -> f64 {
-    let belly = egg(at(x, y + 0.02, z), at(0.42, 0.42, 0.475));
-    join(belly, egg(at(x, y - 0.02, z + 0.32), at(0.22, 0.22, 0.30)), 0.16)
-}
-
-/// Takes a point that is seen from the head.
-fn head(point: Point) -> f64 {
-    egg(point, at(0.315, 0.305, 0.328))
-}
-
-/// A folded wing is a drop that lies on the body: round at the shoulder, and pointed at the end.
-/// `skin` is how far the body is. Also returns the place on it: along from the shoulder at 0 to the
-/// end at 1, and across from the lower edge at -1 to the upper one at 1.
-fn wing(point: Point, skin: f64) -> (f64, f64, f64) {
-    let (y, z) = turn(point.y + 0.045, point.z - 0.005, 0.31);
-    let (long, round) = (0.55, 0.196);
-    let part = (-z / long).clamp(0.0, 1.0);
-    // The upper edge is straighter than the lower one.
-    let middle = 0.10 * part * part;
-    let wide = round * (1.0 - part.powf(1.7)) + 0.012;
-    let drop = ((y - middle).hypot(z + part * long) - wide) * 0.80;
-    let distance = -join(0.040 * (1.0 - 0.4 * part) - skin, -drop, 0.03);
-    (
-        distance,
-        ((round - z) / (long + round)).clamp(0.0, 1.0),
-        ((y - middle) / wide).clamp(-1.0, 1.0),
+/// The icon as an SVG.
+pub fn drawing(inks: &Inks, look: &Look) -> String {
+    let [back0, back1, back2] = inks.back;
+    let [wing0, wing1] = inks.wing;
+    let [x, y, radius] = look.eye;
+    let light = if look.has_light {
+        let (x, y, radius) = (x + radius / 3.0, y - radius * 0.36, radius / 3.0);
+        format!(r##"<circle cx="{x:.1}" cy="{y:.1}" r="{radius:.1}" fill="#fff"/>"##)
+    } else {
+        String::new()
+    };
+    let [above, below] = look.brow;
+    let (top, bottom) = (106.0 - above, 156.0 + below);
+    let (upper, lower) = (154.0 - look.beak, 243.0 + look.beak);
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs>
+<linearGradient id="back" gradientUnits="userSpaceOnUse" x1="70" y1="30" x2="390" y2="400"><stop stop-color="{back0}"/><stop offset=".45" stop-color="{back1}"/><stop offset="1" stop-color="{back2}"/></linearGradient>
+<linearGradient id="wing" gradientUnits="userSpaceOnUse" x1="30" y1="250" x2="300" y2="470"><stop stop-color="{wing0}"/><stop offset="1" stop-color="{wing1}"/></linearGradient>
+<linearGradient id="breast" gradientUnits="userSpaceOnUse" x1="430" y1="210" x2="230" y2="505"><stop stop-color="#FFF3CC"/><stop offset="1" stop-color="#FFBE3D"/></linearGradient>
+<linearGradient id="beak" gradientUnits="userSpaceOnUse" x1="440" y1="175" x2="500" y2="230"><stop stop-color="#FFC845"/><stop offset="1" stop-color="#FF8A1F"/></linearGradient>
+<filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="13"/></filter>
+<clipPath id="bird"><path d="M14 284C14 190 34 98 84 20Q92 10 97 22C100 104 122 176 156 200Q177 215 184 192A131 131 0 0 1 436 196C443 226 466 238 466 284A226 226 0 0 1 14 284Z"/></clipPath>
+<clipPath id="belly"><path d="M470 226C398 226 336 246 320 310C300 390 200 440 40 440L60 530H530V226Z"/></clipPath>
+</defs>
+<path d="M415 {upper:.1}Q466 170 504 199Q511 205 503 211Q470 229 420 {lower:.1}Z" fill="url(#beak)"/>
+<g clip-path="url(#bird)">
+<rect width="512" height="512" fill="url(#back)"/>
+<g clip-path="url(#belly)">
+<rect width="512" height="512" fill="url(#breast)"/>
+<path d="M0 262C70 344 204 348 332 264C348 404 244 498 110 498C40 440 0 340 0 262Z" fill="#B45309" opacity=".5" filter="url(#soft)"/>
+</g>
+<path d="M0 246C66 330 200 338 328 264C340 396 226 494 84 468C30 430 0 340 0 246Z" fill="url(#wing)"/>
+</g>
+<path d="M427 208C390 {top:.1} 262 {top_back:.1} 200 208C264 {bottom_back:.1} 364 {bottom:.1} 427 208Z" fill="#fff"/>
+<circle cx="{x:.1}" cy="{y:.1}" r="{radius:.1}" fill="#14161A"/>{light}
+</svg>
+"##,
+        top_back = top - 12.0,
+        bottom_back = bottom - 6.0,
     )
 }

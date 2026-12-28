@@ -1,116 +1,101 @@
-//! Draws the icons of Hedgewren and Hedgewren Dev: a wren that looks out of its hedge.
+//! Draws the icons of Hedgewren and Hedgewren Dev: a wren with its tail up.
 //!
 //! `cargo run --release` writes them into `installer`, with the small picture in the setup program.
-//! `cargo run --release -- FOLDER` writes a PNG of every size somewhere else, and a large one for
-//! websites and posts.
+//! `cargo run --release -- FOLDER` writes a PNG of every size somewhere else, a large one for
+//! websites and posts, and an SVG.
 
-mod inks;
-#[path = "../../birds/src/math.rs"]
-#[expect(dead_code, reason = "the other birds need more of it")]
-mod math;
-mod print;
 mod wren;
 
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use print::{Picture, in_dots, smooth};
-use wren::{Look, Wren};
+use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::usvg::{Options, Tree};
+use wren::{DEV, HEDGEWREN, Inks, Look};
+
+/// Red, green, blue and alpha of each pixel, from the upper left.
+type Picture = Vec<[u8; 4]>;
 
 /// The sizes that Windows shows in a title bar, on the taskbar, in lists and on the desktop, if a
 /// screen has a scale of 100 to 200 %, so that it never has to shrink one. 256 is for everything
 /// larger.
-const SIZES: [usize; 18] =
-    [16, 20, 24, 28, 30, 32, 36, 40, 42, 48, 56, 60, 64, 72, 80, 84, 96, 256];
-/// From here on, an icon has dots. Smaller ones are smooth.
-const DOTS_FROM: usize = 64;
+const SIZES: [u32; 18] = [16, 20, 24, 28, 30, 32, 36, 40, 42, 48, 56, 60, 64, 72, 80, 84, 96, 256];
+
+/// How wide the picture in the setup program is.
+const BMP: u32 = 128;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let folder = std::env::args().nth(1).map(PathBuf::from);
     let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../installer");
-    for (name, row) in [("hedgewren", &inks::MOSS), ("hedgewren-dev", &inks::ROSEHIP)] {
-        let icons = SIZES.map(|size| (size, draw(row, size)));
+    for (name, inks) in [("hedgewren", &HEDGEWREN), ("hedgewren-dev", &DEV)] {
         if let Some(folder) = &folder {
             fs::create_dir_all(folder)?;
-            for (size, icon) in &icons {
-                fs::write(folder.join(format!("{name}-{size}.png")), png(icon, *size)?)?;
+            for size in SIZES.into_iter().chain([1024]) {
+                let icon = draw(inks, &look(size), size)?;
+                fs::write(folder.join(format!("{name}-{size}.png")), png(&icon, size)?)?;
             }
-            let large = larger(&in_dots(&Wren::new(look(256)), row, 128), 128, 8);
-            fs::write(folder.join(format!("{name}-1024.png")), png(&large, 1024)?)?;
+            fs::write(folder.join(format!("{name}.svg")), wren::drawing(inks, &look(1024)))?;
         } else {
+            let mut icons = Vec::new();
+            for size in SIZES {
+                icons.push((size, draw(inks, &look(size), size)?));
+            }
             fs::write(ours.join(format!("{name}.ico")), ico(&icons)?)?;
-            fs::write(ours.join(format!("{name}.bmp")), bmp(row))?;
+            fs::write(ours.join(format!("{name}.bmp")), bmp(&draw(inks, &look(48), BMP)?))?;
         }
     }
     Ok(())
 }
 
-fn draw(row: &[u32; 5], size: usize) -> Picture {
-    let wren = Wren::new(look(size));
-    match size {
-        DOTS_FROM.. => larger(&in_dots(&wren, row, dots(size)), dots(size), size / dots(size)),
-        _ => smooth(&wren, row, size),
-    }
-}
-
-/// How many dots or pixels wide an icon is. In the large one, a dot is as wide as in the window.
-fn dots(size: usize) -> usize {
-    if size < 128 { size } else { size / 2 }
-}
-
-fn look(size: usize) -> Look {
-    let dot = 2.0 / dots(size) as f64;
-    // In dots: how wide the eye is, and where the light in it is and how wide. Then, in parts of the
-    // bird, the stripe over the eye and the beak, which are stronger in a smaller icon.
-    let (eye, light, brow, beak) = match size {
-        128.. => (14.6, Some([2.0, 2.0, 5.0]), [0.034, 0.030], 0.068),
-        90.. => (11.0, Some([2.0, 2.0, 3.2]), [0.034, 0.030], 0.068),
-        76.. => (9.0, Some([1.5, 1.5, 1.8]), [0.034, 0.030], 0.070),
-        64.. => (8.0, Some([1.0, 1.0, 1.8]), [0.036, 0.030], 0.072),
-        56.. => (7.2, Some([1.0, 1.0, 2.2]), [0.036, 0.028], 0.074),
-        44.. => (6.0, Some([1.0, 1.0, 1.9]), [0.038, 0.026], 0.078),
-        34.. => (5.0, Some([1.0, 1.0, 1.1]), [0.040, 0.024], 0.082),
-        28.. => (4.4, Some([0.5, 0.5, 1.1]), [0.042, 0.022], 0.086),
-        22.. => (3.4, None, [0.046, 0.018], 0.096),
-        18.. => (3.0, None, [0.048, 0.016], 0.104),
-        _ => (2.4, None, [0.056, 0.014], 0.110),
+/// In a small icon, the eye, the stripe over it and the beak are larger, or they would be gone.
+fn look(size: u32) -> Look {
+    let pixel = 512.0 / f64::from(size);
+    // How many pixels wide the eye is. Then, in parts of the bird, the stripe and the beak.
+    let (eye, brow, beak) = match size {
+        44.. => (54.0 / pixel, [0.0, 0.0], 0.0),
+        34.. => (4.6, [2.0, 4.0], 2.0),
+        28.. => (4.0, [4.0, 6.0], 4.0),
+        22.. => (3.2, [6.0, 8.0], 8.0),
+        18.. => (3.0, [8.0, 6.0], 12.0),
+        _ => (2.4, [10.0, 4.0], 16.0),
     };
-    // The smallest one has no room for a margin of half a pixel.
-    let (large, x) = if size < 18 { (1.24, 0.12) } else { (1.28, 0.065) };
-    let part = dot / large;
-    let mut look = Look {
-        size: large,
-        x,
-        y: -0.17,
-        eye: eye / 2.0 * part,
-        light: light.map(|[x, y, wide]| [x * part, y * part, wide / 2.0 * part]),
-        brow,
-        beak,
-        tail: if size < 28 { 0.150 } else { 0.140 },
-        has_bars: size >= DOTS_FROM,
-        has_feathers: size >= 128,
+    // The eye of a small icon sits right on the pixels, or it would be a crooked spot. If it is an
+    // odd number of them wide, its middle is in the middle of one.
+    let odd = if eye.round() as u32 % 2 == 1 { 0.5 } else { 0.0 };
+    let place = |at: f64| if size < 64 { ((at / pixel - odd).round() + odd) * pixel } else { at };
+    Look { eye: [place(358.0), place(217.0), eye / 2.0 * pixel], has_light: size >= 28, brow, beak }
+}
+
+/// Draws the icon eight times as large and shrinks it, so that all edges are smooth.
+fn draw(inks: &Inks, look: &Look, size: u32) -> Result<Picture, Box<dyn Error>> {
+    const TIMES: u32 = 8;
+    let tree = Tree::from_str(&wren::drawing(inks, look), &Options::default())?;
+    let mut large = Pixmap::new(size * TIMES, size * TIMES).ok_or("no such size")?;
+    let scale = (size * TIMES) as f32 / 512.0;
+    resvg::render(&tree, Transform::from_scale(scale, scale), &mut large.as_mut());
+    let pixel = |index: u32| {
+        let (left, top) = (index % size * TIMES, index / size * TIMES);
+        let mut sum = [0; 4];
+        for part in 0..TIMES * TIMES {
+            // The colours are already multiplied by the alpha.
+            let from = large.pixel(left + part % TIMES, top + part / TIMES).expect("inside");
+            let from = [from.red(), from.green(), from.blue(), from.alpha()];
+            sum.iter_mut().zip(from).for_each(|(sum, part)| *sum += u32::from(part));
+        }
+        let [colours @ .., alpha] = sum;
+        let [red, green, blue] = colours.map(|part| match alpha {
+            0 => 0,
+            _ => ((part * 255 + alpha / 2) / alpha) as u8,
+        });
+        [red, green, blue, ((alpha + TIMES * TIMES / 2) / (TIMES * TIMES)) as u8]
     };
-    // The eye sits right on the pixels, or it would be a crooked spot. If it is an odd number of
-    // them wide, its middle is in the middle of one.
-    let odd = if eye.round() as usize % 2 == 1 { 0.5 } else { 0.0 };
-    let (x, y) = Wren::new(look).eye();
-    let to_dots = |place: f64| ((place / dot - odd).round() + odd) * dot - place;
-    look.x += to_dots(x);
-    look.y += to_dots(y);
-    look
+    Ok((0..size * size).map(pixel).collect())
 }
 
-/// Every pixel as a square of `times` by `times`.
-fn larger(picture: &Picture, size: usize, times: usize) -> Picture {
-    let wide = size * times;
-    let pixels = 0..wide * wide;
-    pixels.map(|index| picture[index / wide / times * size + index % wide / times]).collect()
-}
-
-fn png(picture: &Picture, size: usize) -> Result<Vec<u8>, png::EncodingError> {
+fn png(picture: &[[u8; 4]], size: u32) -> Result<Vec<u8>, png::EncodingError> {
     let mut data = Vec::new();
-    let mut png = png::Encoder::new(&mut data, size as u32, size as u32);
+    let mut png = png::Encoder::new(&mut data, size, size);
     png.set_color(png::ColorType::Rgba);
     png.set_compression(png::Compression::High);
     png.write_header()?.write_image_data(picture.as_flattened())?;
@@ -118,7 +103,7 @@ fn png(picture: &Picture, size: usize) -> Result<Vec<u8>, png::EncodingError> {
 }
 
 /// All sizes in one file of Windows.
-fn ico(icons: &[(usize, Picture)]) -> Result<Vec<u8>, png::EncodingError> {
+fn ico(icons: &[(u32, Picture)]) -> Result<Vec<u8>, png::EncodingError> {
     let mut head = Vec::new();
     head.extend([0, 1, icons.len() as u16].map(u16::to_le_bytes).as_flattened());
     let mut body = Vec::new();
@@ -135,20 +120,14 @@ fn ico(icons: &[(usize, Picture)]) -> Result<Vec<u8>, png::EncodingError> {
 }
 
 /// The picture in the setup program, which is white behind it and shrinks it for most screens.
-fn bmp(row: &[u32; 5]) -> Vec<u8> {
-    const SIZE: usize = 128;
-    let picture = smooth(&Wren::new(Look { has_bars: true, ..look(48) }), row, SIZE);
-    let length = SIZE * SIZE * 3;
+fn bmp(picture: &[[u8; 4]]) -> Vec<u8> {
+    let length = BMP * BMP * 3;
     let mut data = b"BM".to_vec();
-    data.extend(
-        [54 + length as u32, 0, 54, 40, SIZE as u32, SIZE as u32]
-            .map(u32::to_le_bytes)
-            .as_flattened(),
-    );
+    data.extend([54 + length, 0, 54, 40, BMP, BMP].map(u32::to_le_bytes).as_flattened());
     data.extend([1_u16, 24].map(u16::to_le_bytes).as_flattened());
-    data.extend([0, length as u32, 0, 0, 0, 0].map(u32::to_le_bytes).as_flattened());
+    data.extend([0, length, 0, 0, 0, 0].map(u32::to_le_bytes).as_flattened());
     // The lowest row comes first.
-    for line in picture.chunks(SIZE).rev() {
+    for line in picture.chunks(BMP as usize).rev() {
         for [r, g, b, alpha] in line {
             let on_white = |part: u8| {
                 let (part, alpha) = (u32::from(part), u32::from(*alpha));

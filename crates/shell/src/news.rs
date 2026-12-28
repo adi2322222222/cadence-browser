@@ -38,8 +38,8 @@ pub const VERSIONS: &[Version] = &[
             Change {
                 icon: dots::WREN,
                 what: "A new icon",
-                how: "A wren looks out of its hedge, on your desktop and on the taskbar. It is drawn \
-                      for each size, so it is sharp on every screen.",
+                how: "The wren on your desktop and on the taskbar is a round one now, with its tail \
+                      up. It is drawn for each size, so it is sharp on every screen.",
                 offers_look: false,
             },
             Change {

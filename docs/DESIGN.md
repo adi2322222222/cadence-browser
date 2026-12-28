@@ -173,13 +173,13 @@ The pictures show famous places and fish. They are drawn in [`tools/scenes`](../
 
 ## The app icon
 
-A wren looks out of the leaves of its hedge, with its tail up, the way everyone knows a wren. It is one 3D model, from [`tools/icon`](../tools/icon), and it fills the icon from one side to the other, because most people see it only 24 or 32 pixels wide.
+A round wren with its tail up, the way everyone knows a wren. It stands among the icons of other browsers, on a desktop that isn't ours, so it follows their rules and not those of the window: one simple shape, a few strong colours that flow into each other, and no dots, no background and no square around it. [`tools/icon`](../tools/icon) draws it.
 
-- **The ground and the leaves have the inks of a set**: Moss for Hedgewren, and Rosehip for Hedgewren Dev. The wren has natural colours and is the same in both, like the other [birds](#the-birds).
-- **Large icons are made of dots**, which are 2 pixels wide in the largest one. Below 64 pixels nobody could see dots, and they would only look dirty. So those icons are smooth.
-- **Each size is drawn for itself**, and Windows never has to shrink one. The smaller the icon, the stronger the stripe over the eye and the beak, and the eye always sits right on the pixels.
+- **Everything is one circle.** The back, the wing and the breast fill it, and only the tail and the beak come out. Someone should know it by its outline alone.
+- **Hedgewren is green, and Hedgewren Dev purple.** No other large browser is a green one. The golden breast, the beak and the white stripe over the eye are the same in both.
+- **Each size is drawn for itself**, and Windows never has to shrink one. The smaller the icon, the larger the eye, the stripe and the beak, and the eye always sits right on the pixels.
 
-After a change, look at it at its real size, on a light and on a dark taskbar.
+After a change, look at it at its real size next to other browsers, on a light and on a dark taskbar.
 
 ## The birds
 

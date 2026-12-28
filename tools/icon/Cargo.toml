@@ -8,5 +8,6 @@ publish = false
 
 [dependencies]
 png = "0.18"
+resvg = { version = "0.50", default-features = false }
 
 [workspace]
