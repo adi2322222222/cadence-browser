@@ -173,13 +173,13 @@ The pictures show famous places and fish. They are drawn in [`tools/scenes`](../
 
 ## The app icon
 
-A round wren with its tail up, the way everyone knows a wren. It stands among the icons of other browsers, on a desktop that isn't ours, so it follows their rules and not those of the window: one simple shape, a few strong colours that flow into each other, and no dots, no background and no square around it. [`tools/icon`](../tools/icon) draws it.
+A round wren with its tail up, the way everyone knows a wren. It stands among the icons of other browsers, so it is as simple as they are: one shape in a few strong colours, with no background and no square around it. And it belongs to this window, so it is printed like the birds on the start page: hard dots, a few inks for each part, and a line in the darkest ink around it. [`tools/icon`](../tools/icon) draws it.
 
 - **Everything is one circle.** The back, the wing and the breast fill it, and only the tail and the beak come out. Someone should know it by its outline alone.
-- **Hedgewren is green, and Hedgewren Dev purple.** No other large browser is a green one. The golden breast, the beak and the white stripe over the eye are the same in both.
-- **Each size is drawn for itself**, and Windows never has to shrink one. The smaller the icon, the larger the eye, the stripe and the beak, and the eye always sits right on the pixels.
+- **Hedgewren has the green of Moss, and Hedgewren Dev the purple of Rosehip**, both as strong as the colours of the birds. The golden breast, the orange beak and the white stripe over the eye are the same in both.
+- **Each size is drawn for itself, dot by dot**, and Windows never has to shrink one. In a large icon, a dot is 2 pixels wide, otherwise 1. The smaller the icon, the larger the eye, the stripe and the beak, and the fewer dots mix two inks. Below 44 pixels each part has a line in its own darkest ink, because one dark line would be most of what someone sees.
 
-After a change, look at it at its real size next to other browsers, on a light and on a dark taskbar.
+After a change, look at it at its real size next to other browsers, on a light and on a dark taskbar, and next to the start page.
 
 ## The birds
 
