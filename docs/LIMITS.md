@@ -117,4 +117,4 @@ If a page doesn't work, "Open in system browser" in the menu at the end of the t
 
 ## Found another one?
 
-Please [report a security hole in private](../SECURITY.md). Anything else is welcome as an [issue](https://github.com/adi2322222222/cadence-browser/issues).
+Please [report a security hole in private](../SECURITY.md). Anything else is welcome as an [issue](https://github.com/hedgewren/hedgewren/issues).

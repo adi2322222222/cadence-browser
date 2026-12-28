@@ -1,6 +1,6 @@
 # Hedgewren
 
-A private, lightweight web browser for Windows, written in Rust on the [Servo](https://servo.org) engine. Its working name was Cadence, so the repository still has that name.
+A private, lightweight web browser for Windows, written in Rust on the [Servo](https://servo.org) engine. Its working name was Cadence.
 
 > **Status: early experiment.** You can build it and look around the web with it. Pages run in a sandbox, but nobody outside this project has checked it, so don't use it for banking or important accounts.
 
@@ -8,7 +8,7 @@ A private, lightweight web browser for Windows, written in Rust on the [Servo](h
 
 You need a 64-bit PC with Windows 10 (version 1809 or newer) or Windows 11.
 
-1. [Download Hedgewren](https://github.com/adi2322222222/cadence-browser/releases/latest/download/hedgewren-setup.exe) and open the file.
+1. [Download Hedgewren](https://github.com/hedgewren/hedgewren/releases/latest/download/hedgewren-setup.exe) and open the file.
 2. Press **Install**. The browser opens by itself.
 
 You don't need administrator rights or anything else. To remove it, open **Settings**, **Apps**, **Installed apps** in Windows.

@@ -28,7 +28,7 @@
 AppId={#Id}
 AppName={#Name}
 AppVersion={#Version}
-AppPublisherURL=https://github.com/adi2322222222/cadence-browser
+AppPublisherURL=https://github.com/hedgewren/hedgewren
 VersionInfoVersion={#Number}
 DefaultDirName={userpf}\{#Name}
 PrivilegesRequired=lowest
