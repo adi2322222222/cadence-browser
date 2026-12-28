@@ -108,11 +108,15 @@ The wren of the app icon sits on the row of the page in front. The start page is
 
 An icon looks the way its website drew it. If it can't be seen on the ground, such as a black one at night, it gets a tile in ink behind it. A website without an icon gets the first letter of its name.
 
-## The shield
+## Thornwall
+
+Thornwall is the name of the shield: a wall of thorns, for the hedge that the wren lives in. Say "Thornwall" when it does something, and "the shield" for the button. The code says `shield`.
 
 The shield is next to the address, with the number of requests that it blocked on this page, in the accent. If nothing was blocked, it is faded. If someone turned it off for the website, a line goes through it and it says "Off". Where there is little room, only the number stays.
 
-A click opens what the number is made of: one line for each kind of request, with everyday names such as "Ads" and "Cross-site trackers", and only the kinds that this page had. Below are the two presets, which count for all websites, and one button that turns the shield off or on for this one.
+A click opens what the number is made of: one line for each kind of request, with everyday names such as "Ads" and "Cross-site trackers", and only the kinds that this page had. Then come the well-known companies that wanted something, and the other websites that did hear about the page. Below are the two presets, which count for all websites, and one button that turns the shield off or on for this one.
+
+Its page counts everything since the beginning. A branch goes across it, and grows a thorn in the accent for so and so many requests. Where there is no thorn yet, it has leaves. Each kind and each company has a bar whose end runs out in dots. Every number there is one of requests that never left the computer: nothing is an estimate, such as time or money, and no website that someone visited is named.
 
 A page that is known to do harm doesn't open, and a message says why. There, "Go back" comes before "Open anyway".
 

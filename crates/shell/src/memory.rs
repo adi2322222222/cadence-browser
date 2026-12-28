@@ -3,6 +3,7 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use hedgewren_core::{Preset, Route, Search, Url};
 use hedgewren_vault::{Error, FolderKey, Vault, delete, set_aside};
@@ -11,12 +12,16 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::icon::Icon;
 use crate::inks::Inks;
 use crate::mode::{self, Choice, HISTORY, Mode, SITES, VAULT};
+use crate::tally::Tally;
 
 /// The size of the file tells how many bookmarks there are, so it only grows in steps. One step
 /// has room for about ten bookmarks with an icon.
 const STEP: usize = 64 * 1024;
 /// A page chooses its own title, so it could be endless.
 const LONGEST_NAME: usize = 200;
+/// How long the numbers of what was blocked wait until they are in the file. If the browser crashes,
+/// that much is lost.
+const TALLY_WAIT: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -49,6 +54,8 @@ pub struct Contents {
     pub opens_tabs_again: bool,
     /// The version whose news the person saw last. Before the first time, it is empty.
     pub news: String,
+    /// What was blocked until the last change of the file. [`Memory::tally`] knows all of it.
+    tally: Tally,
     /// Opens the files of [`Place`]. There is none before the first one.
     key: Option<FolderKey>,
 }
@@ -71,6 +78,7 @@ impl Default for Contents {
             asks_where: false,
             opens_tabs_again: false,
             news: String::new(),
+            tally: Tally::default(),
             key: None,
         }
     }
@@ -292,6 +300,15 @@ impl Contents {
         &self.open_sites
     }
 
+    /// Takes back what a hidden window must not have.
+    fn stay_hidden(&mut self) {
+        self.preset = Preset::Strict;
+        self.fast_scripts = Some(false);
+        self.fast_sites.clear();
+        self.updates = false;
+        self.route = Route { is_hidden: true, ..Route::default() };
+    }
+
     /// Whether sites that the person uses often get faster scripts.
     pub fn has_fast_scripts(&self) -> bool {
         self.fast_scripts.unwrap_or(self.preset == Preset::Standard)
@@ -314,10 +331,15 @@ pub struct Memory {
     contents: Contents,
     /// The sites that the person uses often. They are kept with the history and not in this file.
     familiar: Vec<String>,
+    /// What was blocked since the file has the numbers, and since when that is.
+    fresh: Tally,
+    written: Instant,
     /// With an open file, this is why the last change isn't in it.
     problem: Option<Error>,
     /// Why something that should be gone is still there.
     leftover: Option<io::Error>,
+    /// Whether this is for a hidden window. Then some settings are always the same.
+    is_hidden: bool,
 }
 
 impl Memory {
@@ -334,8 +356,11 @@ impl Memory {
             vault: None,
             contents: Contents::default(),
             familiar: Vec::new(),
+            fresh: Tally::default(),
+            written: Instant::now(),
             problem: None,
             folder,
+            is_hidden: false,
         };
         if memory.choice.mode == Mode::CleanSlate {
             memory.vault = Some(Vault::new(&memory.folder.join(VAULT)));
@@ -346,6 +371,39 @@ impl Memory {
             memory.load(None);
         }
         memory
+    }
+
+    /// For a hidden window. It knows nothing of what the other windows remember, and forgets
+    /// everything. `folder` is a temporary one.
+    pub fn hidden(folder: PathBuf) -> Self {
+        let choice = Choice { mode: Mode::CleanSlate, ..Choice::default() };
+        let look = Look {
+            // Nobody should mix it up with another window.
+            picture: Picture::Nothing,
+            inks: Some(Inks::Sloe),
+            light: Light::Night,
+            birds: Flock::Nobody,
+            hides_strip: true,
+            ..Look::default()
+        };
+        let mut contents = Contents { look, ..Contents::default() };
+        contents.stay_hidden();
+        Self {
+            vault: Some(Vault::new(&folder.join(VAULT))),
+            folder,
+            choice,
+            contents,
+            familiar: Vec::new(),
+            fresh: Tally::default(),
+            written: Instant::now(),
+            problem: None,
+            leftover: None,
+            is_hidden: true,
+        }
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.is_hidden
     }
 
     fn load(&mut self, passphrase: Option<&str>) {
@@ -394,7 +452,7 @@ impl Memory {
     /// Changes what stays the next time. Nothing is deleted before the browser closes, so the
     /// person can still change their mind.
     pub fn set_mode(&mut self, mode: Mode) {
-        if !self.is_open() || mode == self.mode() {
+        if !self.is_open() || mode == self.mode() || self.is_hidden {
             return;
         }
         let was = self.mode();
@@ -695,6 +753,40 @@ impl Memory {
         self.change(|contents| contents.look = look);
     }
 
+    /// What was blocked in all this time.
+    pub fn tally(&self) -> Tally {
+        let mut all = self.contents.tally.clone();
+        all.add(&self.fresh);
+        all
+    }
+
+    /// Where to count what is blocked now. Nothing has to be written for that.
+    pub fn counts(&mut self) -> &mut Tally {
+        &mut self.fresh
+    }
+
+    /// Writes the numbers down if the last time is long ago.
+    pub fn write_tally_if_due(&mut self) {
+        if self.written.elapsed() > TALLY_WAIT {
+            self.write_tally();
+        }
+    }
+
+    pub fn write_tally(&mut self) {
+        self.written = Instant::now();
+        // Nobody should see a message about a file only because something was blocked.
+        if self.lasts() && self.problem.is_none() && !self.fresh.is_empty() {
+            let fresh = std::mem::take(&mut self.fresh);
+            self.change(|contents| contents.tally.add(&fresh));
+        }
+    }
+
+    /// Begins to count at zero again.
+    pub fn forget_tally(&mut self) {
+        self.fresh = Tally::default();
+        self.change(|contents| contents.tally = Tally::default());
+    }
+
     /// Remembers which news the person saw.
     pub fn set_news(&mut self, version: &str) {
         self.change(|contents| version.clone_into(&mut contents.news));
@@ -744,6 +836,11 @@ impl Memory {
 
     fn change(&mut self, change: impl FnOnce(&mut Contents)) {
         if !self.is_open() {
+            return;
+        }
+        if self.is_hidden {
+            change(&mut self.contents);
+            self.contents.stay_hidden();
             return;
         }
         // Another window may have chosen to forget everything, and may have done it already.
@@ -862,6 +959,31 @@ mod tests {
         memory.start_over();
         assert!(memory.is_open());
         assert_eq!(memory.contents(), &Contents::default());
+    }
+
+    #[test]
+    fn a_hidden_window_stays_strict_and_writes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut memory = Memory::hidden(folder.path().to_owned());
+        assert!(memory.is_open() && !memory.lasts() && memory.place().is_none());
+        let before = memory.contents().clone();
+        memory.set_preset(Preset::Standard);
+        memory.set_fast_scripts_often(true);
+        memory.set_fast_scripts("example.org", true);
+        memory.set_familiar(vec!["example.org".to_owned()]);
+        memory.set_updates(true);
+        memory.set_mode(Mode::Everyday);
+        memory.set_route(Route::default());
+        assert!(memory.contents().route.is_hidden && memory.fast_sites().is_empty());
+        assert_eq!(memory.contents(), &before);
+        // This changes nothing for anyone else.
+        memory.set_search(Search::Mojeek);
+        memory.set_open("example.org", true);
+        memory.toggle_bookmark(0, "Zero", &address(0), None);
+        assert!(memory.contents().has_bookmark(0, &address(0)));
+        memory.write_tally();
+        memory.end();
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
     }
 
     /// What someone sees who starts the browser again.
@@ -1031,7 +1153,7 @@ mod tests {
         let mut memory = open();
         memory.set_passphrase(Some(PASSPHRASE)).unwrap();
         let proxy = Proxy::parse(ProxyKind::Socks5, "me:secret@proxy.example:1080").unwrap();
-        let route = Route { names: Names::Quad9, proxy: Some(proxy) };
+        let route = Route { names: Names::Quad9, proxy: Some(proxy), ..Route::default() };
         memory.set_route(route.clone());
         let public = mode::without_password(&route);
 

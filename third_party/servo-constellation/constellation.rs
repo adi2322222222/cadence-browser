@@ -4091,7 +4091,7 @@ where
                 },
             };
         // Hedgewren patch 4
-        script_sender.gate().add_tab(new_webview_id);
+        script_sender.gate().add_opened_tab(new_webview_id, opener_webview_id);
         let new_pipeline_id = PipelineId::new();
         // Hedgewren patch 16
         fence::begins(

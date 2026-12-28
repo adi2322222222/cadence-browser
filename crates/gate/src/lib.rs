@@ -13,18 +13,22 @@ mod cookies;
 pub mod dns;
 mod download;
 pub mod drawing;
+mod early;
 mod errand;
 pub mod fence;
 mod files;
 mod font;
+#[cfg(fuzzing)]
+pub mod fuzz;
 mod gate;
 mod home;
 mod kept;
 mod news;
+pub mod opaque;
 mod page_file;
 mod route;
 mod rules;
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 mod test_requests;
 
 use net_traits::pub_domains::{Site, reg_suffix};
@@ -40,18 +44,24 @@ pub use files::{FileCache, SiteName, forget_files_except, site_name, use_cache};
 pub use font::clean_font;
 pub use gate::{Gate, Load, Move, Next, Tab, Way, after, allow_fast_scripts};
 pub use hedgewren_core::{Dressing, Proxy, ProxyKind, Resolver, StandIn};
+pub use hedgewren_names::behind as names_behind;
 pub use home::{close_home, is_home_closed, leads_home, learn, outdated_name, unknown_name};
-pub use kept::{CookieJar, SiteStore, cookies_changed, forget_sites, gather, keep_sites, use_jar};
+pub use kept::{
+    CookieJar, SiteStore, cookies_changed, forget_site, forget_sites, gather, keep_sites, use_jar,
+};
 pub use news::{
     Failure, File, FileAnswer, Log, Mailbox, News, Traffic, Underway, listen, report_failure,
     underway,
 };
 pub use page_file::{Contents, PageFile};
 pub use route::{
-    has_alias, has_proxy, is_never_asked, proxy_to, remember, remembered, resolver_of,
-    route_number, use_route,
+    WayOut, has_alias, has_proxy, is_hidden, is_never_asked, may_connect, remember, remember_key,
+    remembered, remembered_key, resolver_of, route_number, use_route, way_to,
 };
-pub use rules::{Decision, Reply, Rules, check_part, decide, dress, kind, shorten_referrer};
+pub use rules::{
+    Decision, Reply, Rules, add_policy, check_part, decide, dress, hides_origin, kind,
+    shorten_referrer,
+};
 
 /// The part of an origin that belongs to one owner: `example.co.uk` for
 /// `https://shop.example.co.uk`. Pages without an address, such as `data:` pages, have none.

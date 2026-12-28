@@ -1,17 +1,19 @@
 //! What the browser remembers about one tab.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
 use hedgewren_agent::TabId;
 use hedgewren_core::{Position, Unwanted, Url, site};
 use hedgewren_engine::{Control, Download, Failure, Page};
 
+use crate::companies::company;
 use crate::guest::Held;
 use crate::history::Visit;
 use crate::icon::Icon;
 use crate::left::LeftTab;
+use crate::tally::Tally;
 
 /// How many of the latest requests the row of ticks can show.
 const REMEMBERED: usize = 2000;
@@ -88,9 +90,30 @@ struct PageLog {
     /// The addresses that were asked for as the page itself and not as a part of it. There are
     /// several if one led to the next.
     pages: Vec<Url>,
+    /// The well-known companies that something was blocked of.
+    kept_out: Vec<&'static str>,
 }
 
 impl PageLog {
+    /// Whether this company isn't on the list yet, and the page isn't its own.
+    fn keeps_out(&self, name: &str) -> bool {
+        !self.kept_out.contains(&name)
+            && self.pages.last().and_then(company).is_none_or(|own| own != name)
+    }
+
+    /// The other websites that heard about this page, in the order of the alphabet.
+    fn others(&self) -> Vec<&str> {
+        let own = self.pages.last().and_then(site);
+        let sent = self.seen.iter().filter(|(url, (_, blocked))| {
+            !blocked
+                && matches!(url.scheme(), "http" | "https" | "ws" | "wss")
+                && !self.pages.contains(url)
+        });
+        let sites: BTreeSet<_> =
+            sent.filter_map(|(url, _)| site(url)).filter(|site| Some(*site) != own).collect();
+        sites.into_iter().collect()
+    }
+
     fn is_for(&self, address: Option<&Url>) -> bool {
         // The part behind the `#` never goes to a site.
         let sent = |url: &Url| url[..Position::AfterQuery].to_owned();
@@ -112,14 +135,22 @@ struct PageLogs {
 
 impl PageLogs {
     /// Counts a request, unless the page asked for the same address before. Servo looks for
-    /// addresses while a page is still arriving and often asks again later.
-    fn add(&mut self, url: Url, blocked: Option<Unwanted>, is_page: bool) -> Counted {
+    /// addresses while a page is still arriving and often asks again later. What was blocked also
+    /// goes into `tally`.
+    fn add(
+        &mut self,
+        url: Url,
+        blocked: Option<Unwanted>,
+        is_page: bool,
+        tally: &mut Tally,
+    ) -> Counted {
         if is_page {
             self.current.pages.push(url.clone());
         }
+        let company = blocked.and_then(|_| company(&url));
         let PageLog { log, seen, .. } = &mut self.current;
         let has_room = seen.len() < MOST_ADDRESSES;
-        match seen.entry(url) {
+        let counted = match seen.entry(url) {
             Entry::Vacant(entry) => {
                 log.add(blocked);
                 if has_room {
@@ -136,7 +167,18 @@ impl PageLogs {
                 log.block(*total, why);
                 Counted::BlockedLater
             }
+        };
+        if let Some(why) = blocked {
+            tally.count(why);
+            if self.current.log.blocked == 1 {
+                tally.count_page();
+            }
+            if let Some(company) = company.filter(|company| self.current.keeps_out(company)) {
+                self.current.kept_out.push(company);
+                tally.count_company(company);
+            }
         }
+        counted
     }
 
     fn keep(&mut self, address: Url, log: PageLog) {
@@ -373,8 +415,24 @@ impl Tab {
     }
 
     /// Counts a request, unless this page asked for the same address before.
-    pub fn add_request(&mut self, url: Url, blocked: Option<Unwanted>, is_page: bool) -> Counted {
-        self.logs.add(url, blocked, is_page)
+    pub fn add_request(
+        &mut self,
+        url: Url,
+        blocked: Option<Unwanted>,
+        is_page: bool,
+        tally: &mut Tally,
+    ) -> Counted {
+        self.logs.add(url, blocked, is_page, tally)
+    }
+
+    /// The well-known companies that something was blocked of on the page that is open now.
+    pub fn kept_out(&self) -> &[&'static str] {
+        &self.logs.current.kept_out
+    }
+
+    /// The other websites that heard about the page that is open now.
+    pub fn others(&self) -> Vec<&str> {
+        self.logs.current.others()
     }
 
     /// The requests of the page that is open now.
@@ -430,11 +488,11 @@ mod tests {
 
     fn visit(logs: &mut PageLogs, address: &str, requests: usize) {
         logs.leave();
-        logs.add(Url::parse(address).unwrap(), None, true);
+        logs.add(Url::parse(address).unwrap(), None, true, &mut Tally::default());
         for number in 0..requests {
             let url = Url::parse(&format!("https://ads.example/{number}")).unwrap();
-            assert_eq!(logs.add(url.clone(), AD, false), Counted::New);
-            assert_eq!(logs.add(url, AD, false), Counted::Again);
+            assert_eq!(logs.add(url.clone(), AD, false, &mut Tally::default()), Counted::New);
+            assert_eq!(logs.add(url, AD, false, &mut Tally::default()), Counted::Again);
         }
         move_to(logs, address);
     }
@@ -448,7 +506,7 @@ mod tests {
         let mut logs = PageLogs::default();
         let mut add = |number: usize, blocked| {
             let url = Url::parse(&format!("https://nas.example/{number}")).unwrap();
-            (logs.add(url, blocked, false), logs.current.log.blocked)
+            (logs.add(url, blocked, false, &mut Tally::default()), logs.current.log.blocked)
         };
         for number in 0..=REMEMBERED {
             assert_eq!(add(number, None), (Counted::New, 0));
@@ -484,9 +542,9 @@ mod tests {
         visit(&mut logs, "https://a.example/", 3);
         visit(&mut logs, "https://b.example/", 1);
         logs.leave();
-        logs.add(Url::parse("https://slow.example/").unwrap(), AD, true);
+        logs.add(Url::parse("https://slow.example/").unwrap(), AD, true, &mut Tally::default());
         // It can also show the page before in a frame.
-        logs.add(Url::parse("https://a.example/").unwrap(), None, false);
+        logs.add(Url::parse("https://a.example/").unwrap(), None, false, &mut Tally::default());
         move_to(&mut logs, "https://a.example/");
         assert_eq!(logs.current.log.blocked, 3);
         move_to(&mut logs, "https://b.example/");
@@ -530,7 +588,7 @@ mod tests {
         assert_eq!(logs.earlier.len(), MOST_EARLIER);
         visit(&mut logs, "https://chat.example/", MOST_ADDRESSES - 1);
         let url = Url::parse("https://chat.example/one-more").unwrap();
-        assert_eq!(logs.add(url, AD, false), Counted::New);
+        assert_eq!(logs.add(url, AD, false, &mut Tally::default()), Counted::New);
         assert_eq!(logs.current.log.total, MOST_ADDRESSES + 1);
         assert_eq!(logs.current.seen.len(), MOST_ADDRESSES);
     }

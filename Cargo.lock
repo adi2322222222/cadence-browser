@@ -3056,6 +3056,7 @@ dependencies = [
  "hedgewren-lists",
  "hedgewren-reader",
  "hedgewren-sandbox",
+ "hedgewren-transparency",
  "hedgewren-updater",
  "hedgewren-vault",
  "image",
@@ -3090,6 +3091,8 @@ dependencies = [
  "base64 0.22.1",
  "cssparser",
  "hedgewren-core",
+ "percent-encoding",
+ "regex",
  "serde",
  "serde_json",
 ]
@@ -3116,11 +3119,13 @@ dependencies = [
  "arboard",
  "aws-lc-rs",
  "content-security-policy",
+ "dwrote",
  "euclid",
  "glow",
  "hedgewren-core",
  "hedgewren-gate",
  "hedgewren-sandbox",
+ "hedgewren-typeface",
  "http",
  "image",
  "ipc-channel",
@@ -3154,16 +3159,22 @@ dependencies = [
 name = "hedgewren-gate"
 version = "0.0.8"
 dependencies = [
+ "content-security-policy",
  "cookie 0.18.4",
  "crossbeam-channel",
  "fontsan",
+ "headers",
  "hedgewren-core",
+ "hedgewren-names",
  "http",
+ "ipc-channel",
  "log",
  "mime",
+ "postcard",
  "serde",
  "serde_json",
  "servo-base",
+ "servo-config",
  "servo-default-resources",
  "servo-embedder-traits",
  "servo-net-traits",
@@ -3182,10 +3193,19 @@ dependencies = [
  "flate2",
  "hedgewren-blocker",
  "hedgewren-core",
+ "hedgewren-transparency",
  "serde",
  "serde_json",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "hedgewren-names"
+version = "0.0.8"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3206,6 +3226,20 @@ dependencies = [
  "libc",
  "serde",
  "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "hedgewren-transparency"
+version = "0.0.8"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "webpki-roots",
  "windows-sys 0.61.2",
 ]
 
@@ -7182,8 +7216,6 @@ dependencies = [
 [[package]]
 name = "servo-canvas"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be975c7ab3c4ffa64e5209bdf1689e91eb3b5e1c92c8136b3eb25b889fd7c2f4"
 dependencies = [
  "bytemuck",
  "crossbeam-channel",
@@ -7888,6 +7920,7 @@ dependencies = [
  "futures-util",
  "headers",
  "hedgewren-gate",
+ "hedgewren-transparency",
  "http",
  "http-body-util",
  "hyper",
@@ -8120,8 +8153,6 @@ dependencies = [
 [[package]]
 name = "servo-script"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3fc8f877264cb7ff9371003223bbca36fee826d06a0c5937c930af57f3c95208"
 dependencies = [
  "accesskit",
  "app_units",

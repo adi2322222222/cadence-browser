@@ -17,6 +17,7 @@ hedgewren-engine.workspace = true
 hedgewren-lists.workspace = true
 hedgewren-reader.workspace = true
 hedgewren-sandbox.workspace = true
+hedgewren-transparency.workspace = true
 hedgewren-updater.workspace = true
 hedgewren-vault.workspace = true
 dirs.workspace = true
@@ -47,3 +48,8 @@ winresource = "0.1"
 
 [lints]
 workspace = true
+
+# It is also the relay that the browser starts, so it decides itself what to do.
+[[test]]
+name = "hidden"
+harness = false

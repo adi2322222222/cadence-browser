@@ -2,15 +2,19 @@
 //!
 //! Websites change something with almost every click, so a thread writes it all down a while later.
 //! It sleeps for as long as nothing changes.
+//!
+//! A website that nobody used keeps nothing. Trackers send people through a page of their own for a
+//! moment, on the way from one website to another. There, they can recognise everyone who was there
+//! before.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use hedgewren_core::{Url, site};
-use hedgewren_engine::{Engine, SiteStore};
+use hedgewren_engine::{Engine, SiteName, SiteStore};
 use hedgewren_vault::{SealedFolder, delete};
 
 use crate::familiar::Familiar;
@@ -23,6 +27,9 @@ use crate::recent::Recent;
 
 /// How long something new waits until it is written down. If the browser crashes, that much is lost.
 const WAIT: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(20) };
+/// How long after its last tab a website that nobody used loses what it stored. Someone may go back.
+const STAY: Duration =
+    if cfg!(test) { Duration::from_millis(150) } else { Duration::from_secs(10 * 60) };
 /// How many websites may keep something. The ones that nobody used for the longest time go first.
 const MOST_SITES: usize = 1000;
 /// The names of the files in the folder for the history: the pages, the websites that someone opened
@@ -44,6 +51,8 @@ pub struct Keeper {
 
 struct Shared {
     gather: Gather,
+    /// Makes the engine forget what a site stored.
+    forget: fn(&str),
     /// Never locked for long, because the network waits for it.
     state: Mutex<State>,
     has_changed: Condvar,
@@ -57,6 +66,12 @@ struct State {
     mode: Mode,
     /// The websites whose files are out of date.
     sites: BTreeSet<String>,
+    /// The websites that stored something though nobody used them, and since when no tab shows them.
+    strangers: BTreeMap<String, Option<Instant>>,
+    /// The websites that someone used since the start. The person may delete them from `familiar`.
+    used: BTreeSet<String>,
+    /// The websites that are in a tab.
+    open: BTreeSet<String>,
     /// The visits that aren't in the file.
     visits: History,
     /// The websites that someone opened last, and whether the file has them.
@@ -111,12 +126,13 @@ impl State {
 
 impl Keeper {
     pub fn new() -> Self {
-        Self::with(hedgewren_engine::gather)
+        Self::with(hedgewren_engine::gather, hedgewren_engine::forget_site)
     }
 
-    fn with(gather: Gather) -> Self {
+    fn with(gather: Gather, forget: fn(&str)) -> Self {
         let shared = Arc::new(Shared {
             gather,
+            forget,
             state: Mutex::default(),
             has_changed: Condvar::new(),
             files: Mutex::default(),
@@ -180,10 +196,38 @@ impl Keeper {
     pub fn count_day(&self, address: &Url) {
         let Some(site) = site(address) else { return };
         let mut state = lock(&self.shared.state);
+        state.meet(site);
         if state.familiar.add(site) {
             state.has_new_familiar = true;
-            self.shared.write_soon(&mut state);
         }
+        self.shared.write_soon(&mut state);
+    }
+
+    /// Lets the website of this page keep what it stores, because an agent works there. It doesn't
+    /// count as one that the person uses.
+    pub fn count_agent(&self, address: &Url) {
+        let Some(site) = site(address) else { return };
+        let mut state = lock(&self.shared.state);
+        state.meet(site);
+        self.shared.write_soon(&mut state);
+    }
+
+    /// Notes which websites are in a tab now.
+    pub fn look_at(&self, open: impl IntoIterator<Item = SiteName>) {
+        let open: BTreeSet<_> = open.into_iter().map(|site| plain(&site.to_string())).collect();
+        let mut state = lock(&self.shared.state);
+        if state.open == open {
+            return;
+        }
+        for (site, left) in &mut state.strangers {
+            if open.contains(site) {
+                *left = None;
+            } else {
+                left.get_or_insert_with(Instant::now);
+            }
+        }
+        state.open = open;
+        self.shared.has_changed.notify_one();
     }
 
     /// The websites that someone uses often.
@@ -297,6 +341,7 @@ impl Keeper {
     pub fn forget_sites(&self, engine: &Engine) {
         self.shared.delete(|state| {
             state.sites.clear();
+            state.strangers.clear();
             let folders = state.folders.clone();
             move || {
                 let result = folders.map_or(Ok(()), |folders| delete(&folders.place.sites));
@@ -327,13 +372,17 @@ impl Shared {
     fn work(&self) {
         let mut state = lock(&self.state);
         while !state.ends {
-            let left = state.due.map(|due| due.saturating_duration_since(Instant::now()));
-            state = match left {
+            let now = Instant::now();
+            let next = state.due.into_iter().chain(state.next_farewell()).min();
+            state = match next.map(|next| next.saturating_duration_since(now)) {
                 None => self.has_changed.wait(state).unwrap_or_else(PoisonError::into_inner),
                 Some(Duration::ZERO) => {
-                    state.due = None;
+                    let is_due = state.due.take_if(|due| *due <= now).is_some();
                     drop(state);
-                    self.save();
+                    if is_due {
+                        self.save();
+                    }
+                    self.forget_strangers(now);
                     lock(&self.state)
                 }
                 Some(left) => {
@@ -354,7 +403,7 @@ impl Shared {
     /// Writes everything that is new and that should stay.
     fn save(&self) {
         let _turn = lock(&self.files);
-        let (folders, sites, visits, recent, familiar, tabs) = {
+        let (folders, sites, strangers, visits, recent, familiar, tabs) = {
             let mut state = lock(&self.state);
             if !state.has_work() {
                 return;
@@ -368,16 +417,26 @@ impl Shared {
             let is_new = keeps_history && std::mem::take(&mut state.has_new_familiar);
             let familiar = is_new.then(|| state.familiar.clone());
             let tabs = if keeps_history { state.tabs.take() } else { None };
-            (folders, std::mem::take(&mut state.sites), visits, recent, familiar, tabs)
+            let strangers: BTreeSet<_> = state.strangers.keys().cloned().collect();
+            let sites = std::mem::take(&mut state.sites);
+            (folders, sites, strangers, visits, recent, familiar, tabs)
         };
 
         let mut problem = None;
-        let mut left = BTreeSet::new();
+        let (mut left, mut known) = (BTreeSet::new(), Vec::new());
         let has_sites = !sites.is_empty();
         for site in sites {
             // Without an answer, the network isn't ready yet.
             let result = (self.gather)(&site).map(|kept| {
-                folders.sites.change(&site, |_| Some(kept).filter(|kept| !kept.is_empty()))
+                folders.sites.change(&site, |before| {
+                    // It has a file, so someone used it before.
+                    if before.is_none() && strangers.contains(&site) {
+                        left.insert(site.clone());
+                        return None;
+                    }
+                    known.push(site.clone());
+                    Some(kept).filter(|kept| !kept.is_empty())
+                })
             });
             if !matches!(result, Some(Ok(()))) {
                 left.insert(site);
@@ -433,10 +492,30 @@ impl Shared {
         state.has_new_familiar |= has_new_familiar;
         // They get another try once something else changes.
         state.sites.extend(left);
+        state.strangers.retain(|site, _| !known.contains(site));
         if let Some(visits) = unsaved {
             state.visits.merge(visits);
         }
         state.set_problem(problem);
+    }
+
+    /// Makes the engine forget the websites that nobody used and that no tab shows any more.
+    fn forget_strangers(&self, now: Instant) {
+        let _turn = lock(&self.files);
+        let (folders, gone) = {
+            let mut state = lock(&self.state);
+            let is_gone = |left: &Option<Instant>| left.is_some_and(|left| now >= left + STAY);
+            let gone: Vec<_> = state.strangers.extract_if(.., |_, left| is_gone(left)).collect();
+            (state.folders.clone(), gone)
+        };
+        for (site, _) in gone {
+            // This one only had nothing new to write down.
+            if folders.as_ref().is_some_and(|folders| folders.sites.read(&site).is_some()) {
+                continue;
+            }
+            lock(&self.state).sites.remove(&site);
+            (self.forget)(&site);
+        }
     }
 
     /// Deletes something. `prepare` takes it out of what waits, and returns what to do with files.
@@ -449,6 +528,18 @@ impl Shared {
 }
 
 impl State {
+    /// Notes that someone uses a website.
+    fn meet(&mut self, site: &str) {
+        let site = plain(site);
+        self.strangers.remove(&site);
+        self.used.insert(site);
+    }
+
+    /// When the next website has to go that nobody used.
+    fn next_farewell(&self) -> Option<Instant> {
+        self.strangers.values().flatten().min().map(|left| *left + STAY)
+    }
+
     fn set_problem(&mut self, problem: Option<io::Error>) {
         if let Some(error) = &problem {
             eprintln!("hedgewren: can't change the history or the data of websites: {error}");
@@ -468,8 +559,19 @@ impl SiteStore for Shared {
         if !state.sites.contains(site) {
             state.sites.insert(site.to_owned());
         }
+        let is_known = state.used.contains(site) || state.familiar.knows(site);
+        if !is_known && !state.strangers.contains_key(site) {
+            let left = (!state.open.contains(site)).then(Instant::now);
+            state.strangers.insert(site.to_owned(), left);
+            self.has_changed.notify_one();
+        }
         self.write_soon(&mut state);
     }
+}
+
+/// The name of a site the way that the engine writes it, which is without the brackets of an address.
+fn plain(site: &str) -> String {
+    site.trim_matches(['[', ']']).to_owned()
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -478,6 +580,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
+    use hedgewren_engine::site_name;
     use hedgewren_vault::FolderKey;
     use tempfile::TempDir;
 
@@ -489,6 +592,17 @@ mod tests {
             "slow.example" => None,
             site => Some(format!("what {site} stored").into_bytes()),
         }
+    }
+
+    /// What the engine had to forget, in all tests.
+    static FORGOTTEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    fn forget(site: &str) {
+        lock(&FORGOTTEN).push(site.to_owned());
+    }
+
+    fn is_forgotten(site: &str) -> bool {
+        lock(&FORGOTTEN).iter().any(|other| other == site)
     }
 
     fn visit(name: &str) -> Visit {
@@ -516,7 +630,7 @@ mod tests {
     }
 
     fn keeper(place: &Place, mode: Mode) -> Keeper {
-        let mut keeper = Keeper::with(stored);
+        let mut keeper = Keeper::with(stored, forget);
         assert!(keeper.set(Some(place.clone()), mode));
         assert!(!keeper.set(Some(place.clone()), mode));
         keeper
@@ -565,8 +679,9 @@ mod tests {
     fn a_crash_loses_only_the_last_moments() {
         let (_folder, place) = place();
         let keeper = keeper(&place, Mode::Everyday);
-        for site in ["one.example", "empty.example", "slow.example"] {
-            keeper.store().changed(site);
+        for name in ["one", "empty", "slow"] {
+            keeper.store().changed(&format!("{name}.example"));
+            keeper.count_agent(&visit(name).address);
         }
         keeper.visit(visit("one"));
         wait_for(RECENT, &keeper, &place);
@@ -580,6 +695,45 @@ mod tests {
         let state = lock(&keeper.shared.state);
         assert_eq!(state.sites.iter().collect::<Vec<_>>(), ["slow.example"]);
         assert!(state.due.is_none() && state.visits.is_empty());
+    }
+
+    #[test]
+    fn who_only_sends_someone_on_keeps_nothing() {
+        let (_folder, place) = place();
+        let mut keeper = keeper(&place, Mode::Everyday);
+        let site = |name: &str| site_name(&visit(name).address).unwrap();
+        // Someone clicks in the first one, reads the second one, and the third one only sends them on.
+        keeper.look_at([site("used"), site("read")]);
+        for name in ["used", "read", "bounce"] {
+            keeper.store().changed(&format!("{name}.example"));
+        }
+        keeper.count_day(&visit("used").address);
+        let end = Instant::now() + Duration::from_secs(30);
+        while !is_forgotten("bounce.example") {
+            assert!(Instant::now() < end, "it still knows who was there");
+            thread::sleep(STAY / 5);
+        }
+        assert!(!is_forgotten("read.example"), "its tab is still open");
+        keeper.look_at([]);
+        while !is_forgotten("read.example") {
+            assert!(Instant::now() < end, "it still knows who was there");
+            thread::sleep(STAY / 5);
+        }
+        assert!(!is_forgotten("used.example"));
+        // Nobody clicks this time, but the website already has a file.
+        keeper.finish();
+        let next = self::keeper(&place, Mode::ShortMemory);
+        lock(&next.shared.state).familiar = Familiar::default();
+        next.store().changed("used.example");
+        next.store().changed("new.example");
+        while !is_forgotten("new.example") {
+            assert!(Instant::now() < end, "it still knows who was there");
+            thread::sleep(STAY / 5);
+        }
+        assert!(!is_forgotten("used.example"));
+        let loads = |name| next.store().load(name).is_some();
+        assert!(loads("used.example") && !loads("read.example") && !loads("bounce.example"));
+        assert!(!loads("new.example"));
     }
 
     #[test]
@@ -663,6 +817,7 @@ mod tests {
         let (_folder, place) = place();
         let mut keeper = keeper(&place, Mode::CleanSlate);
         keeper.store().changed("one.example");
+        keeper.count_day(&visit("one").address);
         keeper.visit(visit("one"));
         thread::sleep(WAIT * 10);
         assert!(!place.sites.exists() && !place.history.exists());

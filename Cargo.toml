@@ -1,7 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["third_party", "tools"]
+# The relay is a program of its own. Its libraries turn parts of ours on that Servo doesn't build with, and
+# they have no place in the browser anyway.
+exclude = ["fuzz", "relay", "third_party", "tools"]
 
 [workspace.package]
 version = "0.0.8"
@@ -23,8 +25,11 @@ hedgewren-core = { path = "crates/core" }
 hedgewren-engine = { path = "crates/engine" }
 hedgewren-gate = { path = "crates/gate" }
 hedgewren-lists = { path = "crates/lists" }
+hedgewren-names = { path = "crates/names" }
 hedgewren-reader = { path = "crates/reader" }
 hedgewren-sandbox = { path = "crates/sandbox" }
+hedgewren-transparency = { path = "crates/transparency" }
+hedgewren-typeface = { path = "crates/typeface" }
 hedgewren-updater = { path = "crates/updater" }
 hedgewren-vault = { path = "crates/vault" }
 dirs = "6"
@@ -46,6 +51,8 @@ percent-encoding = "2.3"
 png = "0.18"
 # The public suffix list, which says that example.co.uk is a site and co.uk is not.
 psl = "2.1"
+# The lists have patterns for the addresses inside of links.
+regex = "1.13"
 # The windows of Windows in which someone chooses a file.
 rfd = { version = "0.18.0", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
@@ -70,6 +77,8 @@ zeroize = "1.9"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+# The programs in `fuzz` set this.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [profile.release]
 debug = false
@@ -95,6 +104,9 @@ overflow-checks = true
 [profile.release.package.hedgewren-sandbox]
 overflow-checks = true
 
+[profile.release.package.hedgewren-transparency]
+overflow-checks = true
+
 [profile.release.package.hedgewren-updater]
 overflow-checks = true
 
@@ -117,9 +129,11 @@ codegen-units = 16
 [patch.crates-io]
 ipc-channel = { path = "third_party/ipc-channel" }
 mozjs = { path = "third_party/mozjs" }
+servo-canvas = { path = "third_party/servo-canvas" }
 servo-constellation = { path = "third_party/servo-constellation" }
 servo-fonts = { path = "third_party/servo-fonts" }
 servo-fonts-traits = { path = "third_party/servo-fonts-traits" }
 servo-layout = { path = "third_party/servo-layout" }
 servo-net = { path = "third_party/servo-net" }
 servo-paint = { path = "third_party/servo-paint" }
+servo-script = { path = "third_party/servo-script" }

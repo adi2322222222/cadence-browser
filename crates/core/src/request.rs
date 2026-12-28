@@ -129,6 +129,12 @@ pub trait Judge: Send + Sync {
         Dressing::default()
     }
 
+    /// What the page or frame that this request is for may not do, in the words of a Content Security
+    /// Policy. The website's own policy still counts.
+    fn policy(&self, _request: &Request) -> Option<String> {
+        None
+    }
+
     /// Whether a website doesn't hear which other website someone comes from. Which page of it they
     /// come from, it never hears.
     fn hides_referrer(&self) -> bool {

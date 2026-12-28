@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
 use hedgewren_core::{Request, Url, Verdict};
-use hedgewren_engine::{Engine, EventLoopWaker, Page, SiteStore, Surface, gather};
+use hedgewren_engine::{Engine, EventLoopWaker, Page, SiteStore, Surface, forget_site, gather};
 use winit::dpi::PhysicalSize;
 
 const TIME_LIMIT: Duration = Duration::from_secs(50);
@@ -66,6 +66,8 @@ fn main() {
     browse(&main, &["hidden, nothing, nothing"]);
     // So can the person.
     browse(&main, &[everything, "forget", nothing]);
+    browse(&main, &[everything, "forget 127.0.0.2", now]);
+    browse(&main, &[everything, "forget 127.0.0.1", nothing]);
     println!("test a_website_finds_what_it_stored ... ok");
 }
 
@@ -85,6 +87,10 @@ fn browse(folder: &Path, address: &str, titles: &[String]) {
     for title in titles {
         if title == "forget" {
             engine.forget_sites();
+            continue;
+        }
+        if let Some(site) = title.strip_prefix("forget ") {
+            forget_site(site);
             continue;
         }
         // A new tab every time, so that nothing is left of the page before.

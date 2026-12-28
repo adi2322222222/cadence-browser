@@ -49,6 +49,7 @@ impl Fresh {
         let state = Arc::new(Mutex::new(State::default()));
         let store = Store::new(folder(), VERSION);
         let loaded = store.load();
+        use_logs(&store);
         *lock(&state) = State { made: store.made(), last_check: store.last_check() };
         match loaded {
             Some(blocker) => shield.use_lists(blocker),
@@ -110,7 +111,10 @@ impl Fresh {
                     }
                     is_start = false;
                     match check(&source, &store) {
-                        Ok(Some(blocker)) => shield.use_lists(blocker),
+                        Ok(Some(blocker)) => {
+                            shield.use_lists(blocker);
+                            use_logs(&store);
+                        }
                         Ok(None) => {}
                         Err(error) => eprintln!("hedgewren: {error}"),
                     }
@@ -127,6 +131,13 @@ impl Fresh {
         if let Some(worker) = &self.worker {
             let _ = worker.send(());
         }
+    }
+}
+
+/// Uses the list of logs for certificates, if a newer one came with the block lists.
+fn use_logs(store: &Store) {
+    if let Some(logs) = store.logs() {
+        hedgewren_transparency::use_list(&logs);
     }
 }
 

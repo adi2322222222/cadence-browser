@@ -7,6 +7,7 @@ mod css;
 mod dressing;
 pub mod pack;
 mod scripts;
+mod skip;
 mod stand_ins;
 
 use std::borrow::Cow;
@@ -20,6 +21,7 @@ use hedgewren_core::{Dressing, Preset, Request, RequestKind, StandIn, Unwanted, 
 
 use dressing::Wardrobe;
 pub use pack::Packed;
+use skip::Skips;
 
 /// When the lists that came with the browser were made, in seconds since 1970.
 pub fn built_in_made() -> u64 {
@@ -34,8 +36,9 @@ macro_rules! shelf {
 }
 
 /// The most exact kind comes first, because a request can be on several shelves.
-const SHELVES: [(Unwanted, &str, &[u8]); 6] = [
+const SHELVES: [(Unwanted, &str, &[u8]); 7] = [
     shelf!(Harmful, "harmful"),
+    shelf!(Harmful, "harmful-now"),
     shelf!(Miner, "miners"),
     shelf!(Fingerprinter, "fingerprinters"),
     shelf!(Social, "social"),
@@ -46,6 +49,12 @@ const SHELVES: [(Unwanted, &str, &[u8]); 6] = [
 /// Counts only with the preset "Strict".
 const STRICT_SHELVES: [(Unwanted, &str, &[u8]); 2] =
     [shelf!(Social, "strict-social"), shelf!(Nuisance, "strict-nuisances")];
+
+/// The rules that forbid a page something.
+const POLICY_RULES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/policies.rules"));
+/// The rules about links with another address inside, and the ways to it.
+const SKIP_RULES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/skips.rules"));
+const WAYS: &str = include_str!(concat!(env!("OUT_DIR"), "/ways"));
 
 /// The rules that came with the browser and may put any text into a page, one in each line.
 const POWERFUL: &str = include_str!(concat!(env!("OUT_DIR"), "/powerful"));
@@ -71,11 +80,16 @@ struct Shelf {
 
 impl Shelf {
     fn new(kind: Unwanted, rules: &[u8]) -> Result<Self, String> {
-        let mut engine = Engine::default();
-        engine.deserialize(rules).map_err(|error| format!("the rules are damaged: {error}"))?;
+        let mut engine = load(rules)?;
         engine.use_resource_storage(Shared);
         Ok(Self { kind, engine })
     }
+}
+
+fn load(rules: &[u8]) -> Result<Engine, String> {
+    let mut engine = Engine::default();
+    engine.deserialize(rules).map_err(|error| format!("the rules are damaged: {error}"))?;
+    Ok(engine)
 }
 
 /// The scripts and stand-ins that the rules name. All shelves use the same ones.
@@ -100,6 +114,15 @@ pub struct Blocker {
     /// Loaded once someone wants it.
     strict_shelves: OnceLock<Vec<Shelf>>,
     wardrobe: Wardrobe,
+    policies: Engine,
+    skips: Skips,
+}
+
+impl Packed {
+    /// Leaves out what is only true for some days.
+    pub fn forget_passing(&mut self) {
+        self.shelves.insert(pack::RIGHT_NOW.to_owned(), Engine::default().serialize());
+    }
 }
 
 impl Default for Blocker {
@@ -116,6 +139,8 @@ impl Default for Blocker {
                 .collect(),
             strict_shelves: OnceLock::new(),
             wardrobe: Wardrobe::default(),
+            policies: load(POLICY_RULES).expect("the build script wrote these rules, too"),
+            skips: Skips::new(SKIP_RULES, WAYS).expect("the build script wrote these rules, too"),
         }
     }
 }
@@ -123,7 +148,7 @@ impl Default for Blocker {
 impl Blocker {
     /// With other lists, packed by [`pack`].
     pub fn from_packed(packed: Packed) -> Result<Self, String> {
-        let Packed { mut shelves, hidden, strict_hidden, .. } = packed;
+        let Packed { mut shelves, hidden, strict_hidden, ways, .. } = packed;
         let mut rules =
             |name: &str| shelves.remove(name).ok_or_else(|| format!("the shelf {name} is missing"));
         let loaded = SHELVES
@@ -138,6 +163,8 @@ impl Blocker {
             strict_rules.push((kind, rules.into()));
         }
         Ok(Self {
+            policies: load(&rules(pack::POLICIES)?)?,
+            skips: Skips::new(&rules(pack::SKIPS)?, &ways)?,
             shelves: loaded,
             strict_rules,
             strict_shelves: OnceLock::new(),
@@ -234,6 +261,17 @@ impl Blocker {
         let trackers = self.shelves.iter().find(|shelf| shelf.kind == Unwanted::Tracker)?;
         let clean = trackers.engine.check_network_request(&question).rewritten_url?;
         Url::parse(&clean).ok().filter(|clean| *clean != request.url)
+    }
+
+    /// The page that this link leads to in the end, if its address says so. `is_blocked` says whether
+    /// the first page is on a list.
+    pub fn end(&self, request: &Request, is_blocked: bool) -> Option<Url> {
+        self.skips.end(request, is_blocked)
+    }
+
+    /// What a page may not do, in the words of a Content Security Policy.
+    pub fn policy(&self, request: &Request) -> Option<String> {
+        self.policies.get_csp_directives(&question(request)?)
     }
 
     /// What a page at this address has to hide, and the scripts that disarm it.
@@ -390,6 +428,33 @@ mod tests {
     }
 
     #[test]
+    fn links_lead_to_the_page_inside_them() {
+        let blocker = Blocker::default();
+        let end = |is_blocked, url: &str| {
+            let request = request(RequestKind::Page, url, url);
+            blocker.end(&request, is_blocked).map(String::from)
+        };
+        let shop = Some("https://shop.example/a".to_owned());
+        for link in [
+            "https://go.skimresources.com/?id=1&url=https%3A%2F%2Fshop.example%2Fa",
+            "https://www.google.com/url?sa=t&source=web&cd=&ved=2a&url=https://shop.example/a",
+            "https://prf.hn/click/camref:1a/destination:https%3A%2F%2Fshop.example%2Fa",
+        ] {
+            assert_eq!(end(false, link), shop, "{link}");
+            assert_eq!(end(true, link), None, "{link}");
+        }
+        assert_eq!(end(false, "https://shop.example/?url=https://other.example/"), None);
+    }
+
+    #[test]
+    fn some_pages_get_a_policy() {
+        let blocker = Blocker::default();
+        let policy = |url: &str| blocker.policy(&request(RequestKind::Page, url, url));
+        assert_eq!(policy("https://steamplay.com/a").as_deref(), Some("worker-src 'none';"));
+        assert_eq!(policy("https://en.wikipedia.org/wiki/Rust"), None);
+    }
+
+    #[test]
     fn requests_that_belong_to_no_page_are_still_checked() {
         let url = "https://www.google-analytics.com/analytics.js";
         assert!(check(Preset::Standard, RequestKind::Script, url, "").is_some());
@@ -468,8 +533,11 @@ mod tests {
     /// The lists in the repository, with `extra` at the end of the list `changed`.
     fn packed(changed: &str, extra: &str) -> Packed {
         pack(|list| {
-            let mut text = std::fs::read_to_string(format!("lists/{list}.txt"))
-                .map_err(|error| error.to_string())?;
+            let path = format!("lists/{list}.txt");
+            let mut text = match list {
+                pack::PASSING => String::new(),
+                _ => std::fs::read_to_string(path).map_err(|error| error.to_string())?,
+            };
             if list == changed {
                 text.push('\n');
                 text.push_str(extra);

@@ -2270,7 +2270,7 @@ async fn http_network_fetch(
                 context.ignore_certificate_errors,
                 context.state.override_manager.clone(),
             );
-            tls_config.alpn_protocols = vec!["http/1.1".into()];
+            tls_config.plain.alpn_protocols = vec!["http/1.1".into()];
 
             let response = match start_websocket(
                 context.state.clone(),
@@ -2844,6 +2844,11 @@ fn serialize_request_origin(request: &Request) -> headers::Origin {
 
     // Step 2. If request’s redirect-taint is not "same-origin", then return "null".
     if request.redirect_taint_for_request() != RedirectTaint::SameOrigin {
+        return headers::Origin::NULL;
+    }
+
+    // Hedgewren patch 14: nobody else hears the name of an onion site.
+    if hedgewren_gate::hides_origin(origin, &request.current_url()) {
         return headers::Origin::NULL;
     }
 

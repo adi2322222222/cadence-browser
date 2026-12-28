@@ -50,6 +50,7 @@ const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["Ctrl", "T"], "New tab"),
     (&["Ctrl", "W"], "Close the tab"),
     (&["Ctrl", "Shift", "T"], "Reopen the closed tab"),
+    (&["Ctrl", "Shift", "N"], "New hidden window"),
     (&["Ctrl", "Tab"], "Next tab"),
     (&["Ctrl", "Shift", "Tab"], "Tab before"),
     (&["Ctrl", "1"], "First tab, and so on up to 8"),
@@ -93,7 +94,7 @@ impl Subject {
         (Self::Search, "Search", dots::SEARCH),
         (Self::Files, "Files", dots::SAVE),
         (Self::Privacy, "Privacy", dots::HOURGLASS),
-        (Self::Protection, "Protection", dots::SHIELD),
+        (Self::Protection, "Thornwall", dots::SHIELD),
         (Self::Connection, "Connection", dots::GLOBE),
         (Self::Passphrase, "Passphrase", dots::KEY),
         (Self::Agent, "Agent", dots::ROBOT),
@@ -101,6 +102,20 @@ impl Subject {
         (Self::Shortcuts, "Shortcuts", dots::KEYBOARD),
         (Self::About, "About", dots::WREN),
     ];
+
+    /// Whether there is something to choose about this in a hidden window. The rest is fixed there, or
+    /// belongs to the other windows.
+    fn is_for_hidden(self) -> bool {
+        matches!(
+            self,
+            Self::Look
+                | Self::Search
+                | Self::Files
+                | Self::Protection
+                | Self::Shortcuts
+                | Self::About
+        )
+    }
 }
 
 /// What the person wants after they saw the settings.
@@ -128,6 +143,11 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The page about what is blocked.
+    pub fn protection() -> Self {
+        Self { subject: Subject::Protection, ..Self::default() }
+    }
+
     pub fn show(
         &mut self,
         root: &mut Ui,
@@ -160,7 +180,7 @@ impl Settings {
                 ui.horizontal(|ui| {
                     ui.add_space(side);
                     ui.allocate_ui(vec2(width, 0.0), |ui| {
-                        ui.horizontal_wrapped(|ui| self.subjects(ui, false));
+                        ui.horizontal_wrapped(|ui| self.subjects(ui, false, memory.is_hidden()));
                     });
                 });
             }
@@ -179,7 +199,7 @@ impl Settings {
                         ui.add_space(side);
                         ui.vertical(|ui| {
                             ui.set_max_width(LIST);
-                            self.subjects(ui, true);
+                            self.subjects(ui, true, memory.is_hidden());
                         });
                     });
                 });
@@ -213,9 +233,12 @@ impl Settings {
     }
 
     /// The subjects, below each other or next to each other.
-    fn subjects(&mut self, ui: &mut Ui, is_list: bool) {
+    fn subjects(&mut self, ui: &mut Ui, is_list: bool, is_hidden: bool) {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         for (subject, name, icon) in Subject::ALL {
+            if is_hidden && !subject.is_for_hidden() {
+                continue;
+            }
             let is_front = subject == self.subject;
             let width =
                 if is_list { LIST } else { 36.0 + parts::width(ui, name, look::row()) + 12.0 };
@@ -258,7 +281,14 @@ impl Settings {
             Subject::Search => search(ui, memory),
             Subject::Files => wish = files(ui, memory),
             Subject::Privacy => wish = self.privacy(ui, memory, sources.keeper),
-            Subject::Protection => shield::settings(ui, memory, sources.session),
+            Subject::Protection => {
+                if shield::settings(ui, memory) {
+                    wish = Wish::Do(Action::Thornwall);
+                }
+                if !memory.is_hidden() && lock(ui) {
+                    wish = Wish::Do(Action::BreakIn);
+                }
+            }
             Subject::Connection => self.connection.show(ui, memory),
             Subject::Passphrase => self.passphrase(ui, memory),
             Subject::Agent => {
@@ -564,6 +594,17 @@ fn ago(time: SystemTime) -> String {
         _ => (minutes / 1440, "day"),
     };
     format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" })
+}
+
+/// Returns whether the person wants to see the break-in test.
+fn lock(ui: &mut Ui) -> bool {
+    ui.add_space(8.0);
+    ui.label(look::heading("The lock around pages"));
+    ui.label(
+        "Every website is locked in a process of its own. That keeps a page that somebody has hacked \
+         away from your files. You can watch one try.",
+    );
+    ui.button("Break-in test").clicked()
 }
 
 fn shortcuts(ui: &mut Ui) {

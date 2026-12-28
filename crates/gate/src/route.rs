@@ -33,11 +33,23 @@ static WAY: LazyLock<Mutex<Current>> = LazyLock::new(Mutex::default);
 /// Which way this is. It is another one after every change.
 static NUMBER: AtomicU64 = AtomicU64::new(0);
 
+/// How to reach a website.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WayOut {
+    Direct,
+    Through(Arc<Proxy>),
+    /// Not at all. Going there directly would show who is there.
+    Nowhere,
+}
+
 #[derive(Default)]
 struct Current {
+    is_hidden: bool,
     proxy: Option<Arc<Proxy>>,
     resolver: Option<Arc<Resolver>>,
     found: HashMap<String, (Found, Instant)>,
+    /// The keys that hide names of websites.
+    keys: HashMap<String, (Vec<u8>, Instant)>,
 }
 
 fn way() -> MutexGuard<'static, Current> {
@@ -47,9 +59,11 @@ fn way() -> MutexGuard<'static, Current> {
 /// From now on, all new connections take this way.
 pub fn use_route(route: &Route) {
     let mut way = way();
+    way.is_hidden = route.is_hidden;
     way.proxy = route.proxy.clone().map(Arc::new);
     way.resolver = route.names.resolver().map(Arc::new);
     way.found.clear();
+    way.keys.clear();
     NUMBER.fetch_add(1, Ordering::Release);
 }
 
@@ -59,19 +73,44 @@ pub fn route_number() -> u64 {
     NUMBER.load(Ordering::Acquire)
 }
 
-/// The proxy that a connection to `host` has to go through.
-pub fn proxy_to(host: &Host) -> Option<Arc<Proxy>> {
-    way().proxy.clone().filter(|_| !is_nearby(host))
+/// The way that a connection to `host` has to take. `tab` is the site in the tab that it is for.
+pub fn way_to(host: &Host, tab: Option<&Host>) -> WayOut {
+    let way = way();
+    match &way.proxy {
+        _ if way.is_hidden && is_nearby(host) => WayOut::Nowhere,
+        None if way.is_hidden => WayOut::Nowhere,
+        Some(proxy) if way.is_hidden => {
+            // The proxy keeps connections with different names apart. An empty one isn't allowed.
+            let user = tab.map_or("-".to_owned(), Host::to_string);
+            WayOut::Through(Arc::new(Proxy { user, ..Proxy::clone(proxy) }))
+        }
+        Some(proxy) if !is_nearby(host) => WayOut::Through(proxy.clone()),
+        _ => WayOut::Direct,
+    }
 }
 
 /// Whether someone wants to hide behind a proxy. Then nothing may ask the internet around it.
 pub fn has_proxy() -> bool {
-    way().proxy.is_some()
+    let way = way();
+    way.is_hidden || way.proxy.is_some()
+}
+
+/// Whether the computer may open a connection to this place by itself. In a hidden window, only the
+/// proxy is such a place. The question comes right before every connection, whoever wants it.
+pub fn may_connect(host: &str, port: Option<u16>) -> bool {
+    let way = way();
+    let is_proxy = |proxy: &Arc<Proxy>| proxy.host == host && Some(proxy.port) == port;
+    !way.is_hidden || way.proxy.as_ref().is_some_and(is_proxy)
+}
+
+/// Whether nobody may look up a name here, because that would tell others what a hidden window does.
+pub fn is_hidden() -> bool {
+    way().is_hidden
 }
 
 pub(crate) fn is_proxied(request: &Request) -> bool {
     let url = request.current_url();
-    url.host().is_some_and(|host| proxy_to(&host.to_owned()).is_some())
+    url.host().is_some_and(|host| way_to(&host.to_owned(), None) != WayOut::Direct)
 }
 
 /// The service that has to find this name, or nothing if the computer does. There is no other way
@@ -97,18 +136,37 @@ pub fn is_never_asked(name: &str) -> bool {
 /// Remembers where a name leads. `number` is the way on which the browser found it.
 pub fn remember(name: &str, found: Found, number: u64) {
     let mut way = way();
-    if number != route_number() {
-        return;
+    if number == route_number() {
+        let fresh = found.fresh;
+        keep(&mut way.found, name, found, fresh);
     }
+}
+
+/// Remembers the key that hides the name of a website, or that there is none. `place` is what the
+/// browser asked for, and `number` the way on which it asked.
+pub fn remember_key(place: &str, key: Vec<u8>, fresh: Duration, number: u64) {
+    let mut way = way();
+    if number == route_number() {
+        keep(&mut way.keys, place, key, fresh);
+    }
+}
+
+/// The key for a place, if the browser asked a moment ago. It is empty if there is none.
+pub fn remembered_key(place: &str) -> Option<Vec<u8>> {
+    let way = way();
+    let (key, until) = way.keys.get(place)?;
+    (*until > Instant::now()).then(|| key.clone())
+}
+
+fn keep<T>(all: &mut HashMap<String, (T, Instant)>, name: &str, what: T, fresh: Duration) {
     let now = Instant::now();
-    if way.found.len() >= MOST_NAMES {
-        way.found.retain(|_, (_, until)| *until > now);
-        if way.found.len() >= MOST_NAMES {
-            way.found.clear();
+    if all.len() >= MOST_NAMES {
+        all.retain(|_, (_, until)| *until > now);
+        if all.len() >= MOST_NAMES {
+            all.clear();
         }
     }
-    let until = now + found.fresh.clamp(SHORTEST, LONGEST);
-    way.found.insert(name.to_owned(), (found, until));
+    all.insert(name.to_owned(), (what, now + fresh.clamp(SHORTEST, LONGEST)));
 }
 
 /// Where a name leads, if the browser asked a moment ago.
@@ -155,14 +213,14 @@ mod tests {
     #[test]
     fn what_is_at_home_never_goes_outside() {
         let domain = |name: &str| Host::Domain(name.to_owned());
-        assert!(proxy_to(&domain("news.example")).is_none());
+        assert_eq!(way_to(&domain("news.example"), None), WayOut::Direct);
         assert!(resolver_of("news.example").is_none());
 
         let proxy = Proxy::parse(ProxyKind::Socks5, "127.0.0.1:9050").ok();
-        use_route(&Route { names: Names::Quad9, proxy });
-        assert!(proxy_to(&domain("news.example")).is_some());
+        use_route(&Route { names: Names::Quad9, proxy, ..Route::default() });
+        assert_ne!(way_to(&domain("news.example"), None), WayOut::Direct);
         for name in ["localhost", "printer", "nas.local"] {
-            assert!(proxy_to(&domain(name)).is_none(), "{name}");
+            assert_eq!(way_to(&domain(name), None), WayOut::Direct, "{name}");
         }
         assert!(resolver_of("news.example").is_some());
         // The computer has to find the service itself.
@@ -182,11 +240,53 @@ mod tests {
         assert_eq!(aliases_of("a.news.example"), ["x.tracker.example"]);
         assert_eq!(remembered("a.news.example"), Some(vec![]));
         assert_eq!(remembered("news.example"), None);
+        remember_key("a.news.example", vec![1], Duration::ZERO, number);
+        assert_eq!(remembered_key("a.news.example"), Some(vec![1]));
 
         use_route(&Route::default());
         assert!(aliases_of("a.news.example").is_empty());
+        assert_eq!(remembered_key("a.news.example"), None);
         // The answer to a question from before the change comes too late.
         remember("a.news.example", found, number);
         assert_eq!(remembered("a.news.example"), None);
+
+        // In a hidden window, there is no way at all before there is a proxy.
+        let mut route = Route { is_hidden: true, ..Route::default() };
+        use_route(&route);
+        assert!(has_proxy() && is_hidden());
+        for name in ["news.example", "news.onion", "localhost", "printer"] {
+            assert_eq!(way_to(&domain(name), None), WayOut::Nowhere, "{name}");
+        }
+        assert!(!may_connect("127.0.0.1", Some(9050)) && !may_connect("192.0.2.1", Some(443)));
+
+        route.proxy = Proxy::parse(ProxyKind::Socks5, "me:secret@127.0.0.1:9050").ok();
+        use_route(&route);
+        let user = |tab: Option<&str>| {
+            let tab = tab.map(domain);
+            match way_to(&domain("cdn.example"), tab.as_ref()) {
+                WayOut::Through(proxy) => {
+                    assert_eq!(
+                        (proxy.address(), &*proxy.password),
+                        ("127.0.0.1:9050".into(), "secret")
+                    );
+                    proxy.user.clone()
+                }
+                way => panic!("{way:?}"),
+            }
+        };
+        assert_eq!(user(Some("news.example")), "news.example");
+        assert_eq!(user(Some("shop.onion")), "shop.onion");
+        assert_eq!(user(None), "-");
+        for name in ["localhost", "printer", "nas.local"] {
+            assert_eq!(way_to(&domain(name), None), WayOut::Nowhere, "{name}");
+        }
+        assert!(may_connect("127.0.0.1", Some(9050)));
+        for (host, port) in
+            [("127.0.0.1", Some(9051)), ("127.0.0.1", None), ("192.0.2.1", Some(9050))]
+        {
+            assert!(!may_connect(host, port), "{host} {port:?}");
+        }
+        use_route(&Route::default());
+        assert!(may_connect("192.0.2.1", Some(443)) && !is_hidden());
     }
 }

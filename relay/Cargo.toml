@@ -1,0 +1,41 @@
+[package]
+name = "hedgewren-relay"
+description = "Carries the connections of a hidden window through the Tor network."
+version = "0.0.8"
+edition = "2024"
+license = "MPL-2.0"
+repository = "https://github.com/adi2322222222/cadence-browser"
+rust-version = "1.99"
+publish = false
+
+# Not a part of the browser's workspace. See there.
+[workspace]
+
+[dependencies]
+# Pinned exactly: a new version comes every month, and the older ones get no fixes.
+arti-client = { version = "=0.49.0", default-features = false, features = [
+    "compression",
+    "onion-service-client",
+    "rustls",
+    "static-sqlite",
+    "tokio",
+    "vanguards",
+] }
+aws-lc-rs = "1"
+futures = { version = "0.3", default-features = false }
+hedgewren-core = { path = "../crates/core" }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
+# The version that goes with Arti.
+tor-rtcompat = { version = "=0.49.0", default-features = false }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3.27"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[profile.release]
+# Numbers from the network end up here.
+overflow-checks = true
+strip = true

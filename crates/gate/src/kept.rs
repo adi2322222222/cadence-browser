@@ -44,6 +44,9 @@ pub trait CookieJar: Send + Sync {
     /// Puts cookies back. One that is there already is newer, so it stays.
     fn put_back(&self, site: &str, cookies: Vec<String>);
 
+    /// Forgets all cookies of a site.
+    fn forget(&self, site: &str);
+
     fn empty(&self);
 }
 
@@ -172,6 +175,18 @@ pub fn gather(site: &str) -> Option<Vec<u8>> {
 
 /// Deletes the cookies and the stored data of all websites. Whoever keeps them has to do the same.
 pub fn forget_sites() {
+    forget(|jar| jar.empty(), |_| true);
+}
+
+/// Deletes the cookies and the stored data of one website, as in [`forget_sites`]. This doesn't reach
+/// what it stored inside of other ones, because that is gone once they close.
+pub fn forget_site(site: &str) {
+    let is_own =
+        |origin: &ImmutableOrigin| self::site(origin).is_some_and(|own| name(&own) == site);
+    forget(|jar| jar.forget(site), is_own);
+}
+
+fn forget(cookies: impl FnOnce(&dyn CookieJar), is_meant: impl Fn(&ImmutableOrigin) -> bool) {
     // Nothing may come back in the meantime.
     let _loaded = lock(&LOADED);
     let (jar, storage) = {
@@ -179,10 +194,10 @@ pub fn forget_sites() {
         (parts.jar.clone(), parts.storage.clone())
     };
     if let Some(jar) = jar {
-        jar.empty();
+        cookies(&*jar);
     }
     let Some(storage) = storage else { return };
-    for origin in origins(&storage, LOCAL).unwrap_or_default() {
+    for origin in origins(&storage, LOCAL).unwrap_or_default().into_iter().filter(is_meant) {
         let _ =
             ask(&storage, |reply| WebStorageThreadMsg::Clear(reply, LOCAL, NO_TAB, origin.clone()));
     }

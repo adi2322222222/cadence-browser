@@ -14,7 +14,7 @@ use std::{fmt, io};
 use futures::task::{Context, Poll};
 use futures::{Future, TryFutureExt};
 use headers::{Authorization, HeaderMapExt};
-use hedgewren_gate::{Proxy, ProxyKind};
+use hedgewren_gate::{Proxy, ProxyKind, WayOut};
 use http::uri::{Authority, Uri as Destination};
 use http_body_util::combinators::BoxBody;
 use hyper::body::Bytes;
@@ -31,10 +31,17 @@ use log::warn;
 use net_traits::request::Request;
 use parking_lot::Mutex;
 use rustls::client::danger::ServerCertVerifier;
-use rustls::client::{ClientConnection, EchStatus, Resumption, WebPkiServerVerifier};
+use rustls::client::{
+    ClientConnection, EchConfig, EchStatus, Resumption, WebPkiServerVerifier,
+};
 use rustls::crypto::CryptoProvider;
-use rustls::{CipherSuite, ClientConfig, NamedGroup, ProtocolVersion};
-use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::crypto::aws_lc_rs::hpke::ALL_SUPPORTED_SUITES;
+use rustls::internal::msgs::codec::Codec;
+use rustls::{
+    CertificateError, CipherSuite, ClientConfig, NamedGroup, OtherError, PeerIncompatible,
+    ProtocolVersion,
+};
+use rustls_pki_types::{CertificateDer, EchConfigListBytes, ServerName, UnixTime};
 use servo_config::pref;
 use servo_url::Host;
 use tokio::net::TcpStream;
@@ -142,6 +149,11 @@ impl Service<Destination> for ServoHttpConnector {
             }
         }
 
+        // Hedgewren patch 13: whoever forgot to ask for the way finds a closed door here.
+        if !hedgewren_gate::may_connect(new_dest.host().unwrap_or_default(), new_dest.port_u16()) {
+            return Box::pin(async { Err(nowhere()) });
+        }
+
         Box::pin(
             self.inner
                 .call(new_dest)
@@ -159,18 +171,27 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 #[derive(Clone)]
 pub struct InstrumentedConnector<T> {
     inner: HyperRustlsHttpsConnector<T>,
+    /// Hedgewren patch 22: for connections that hide the name of the website, and the website in the
+    /// tab.
+    tls: Arc<TlsConfig>,
+    tcp: T,
+    tab: Option<Host>,
 }
 
-impl<T> InstrumentedConnector<T> {
-    fn new(inner: HyperRustlsHttpsConnector<T>) -> Self {
-        Self { inner }
+impl<T: Clone> InstrumentedConnector<T> {
+    fn new(tls: TlsConfig, tcp: T, tab: Option<Host>) -> Self {
+        let inner = encrypt(tls.plain.clone(), tcp.clone());
+        Self { inner, tls: Arc::new(tls), tcp, tab }
     }
 }
 
-impl<T> From<HyperRustlsHttpsConnector<T>> for InstrumentedConnector<T> {
-    fn from(inner: HyperRustlsHttpsConnector<T>) -> Self {
-        Self::new(inner)
-    }
+fn encrypt<T>(tls: ClientConfig, tcp: T) -> HyperRustlsHttpsConnector<T> {
+    hyper_rustls::HttpsConnectorBuilder::new()
+        .with_tls_config(tls)
+        .https_or_http()
+        .enable_http1()
+        .enable_http2()
+        .wrap_connector(tcp)
 }
 
 pub struct InstrumentedStream<T> {
@@ -328,7 +349,7 @@ where
 
 impl<T> Service<Destination> for InstrumentedConnector<T>
 where
-    T: Service<Destination>,
+    T: Service<Destination> + Clone + Send + 'static,
     T::Response: Connection + hyper::rt::Read + hyper::rt::Write + Send + Unpin + 'static,
     T::Future: Send + 'static,
     T::Error: Into<BoxError>,
@@ -344,16 +365,109 @@ where
     }
 
     fn call(&mut self, dst: Destination) -> Self::Future {
-        let future = self.inner.call(dst);
+        let Self { mut inner, tls, tcp, tab } = self.clone();
         Box::pin(async move {
-            let stream = future.await.map_err(|error| -> BoxError { error })?;
-            Ok(InstrumentedStream::from_maybe_https_stream(stream))
+            // Hedgewren patch 22
+            let mut hidden = Hidden::new(tls, &dst, tab.as_ref()).await;
+            let stream = loop {
+                let result = match hidden.config() {
+                    Some(tls) => encrypt(tls, tcp.clone()).call(dst.clone()).await,
+                    None => break inner.call(dst).await,
+                };
+                match result {
+                    Err(error) if hidden.may_try_again(&*error) => {},
+                    result => break result,
+                }
+            };
+            Ok(InstrumentedStream::from_maybe_https_stream(stream?))
         })
     }
 }
 
+/// How the browser speaks with encryption.
+#[derive(Clone)]
+pub struct TlsConfig {
+    pub plain: ClientConfig,
+    /// Hedgewren patch 22: the one that `plain` has, which doesn't show it.
+    verifier: Arc<dyn ServerCertVerifier>,
+}
+
+/// Hedgewren patch 22: starts connections without showing the name of the website to everyone on the
+/// way (Encrypted Client Hello, RFC 9849). The name service has the key of the website. There is no
+/// key if the computer finds the names, because then everyone can read them anyway.
+pub(crate) struct Hidden {
+    tls: Arc<TlsConfig>,
+    key: Vec<u8>,
+    has_new_key: bool,
+}
+
+impl Hidden {
+    pub(crate) async fn new(tls: Arc<TlsConfig>, to: &Destination, tab: Option<&Host>) -> Self {
+        Self { tls, key: key_of(to, tab).await.unwrap_or_default(), has_new_key: false }
+    }
+
+    /// How to connect, or nothing if the name can't be hidden.
+    pub(crate) fn config(&self) -> Option<ClientConfig> {
+        if self.key.is_empty() {
+            return None;
+        }
+        let key = EchConfigListBytes::from(&*self.key);
+        // This fails if the key is for something newer.
+        let key = EchConfig::new(key, ALL_SUPPORTED_SUITES).ok()?;
+        let builder = ClientConfig::builder_with_provider(CRYPTO_PROVIDER_CACHE.clone());
+        let mut config = builder
+            .with_ech(key.into())
+            .ok()?
+            .dangerous()
+            .with_custom_certificate_verifier(self.tls.verifier.clone())
+            .with_no_client_auth();
+        config.resumption = self.tls.plain.resumption.clone();
+        Some(config)
+    }
+
+    /// Whether to connect again after `error`. The company behind the website says that the key is
+    /// too old, and gives a new one, or none if it can't do this any more. Only this company can say
+    /// so, because it shows its certificate. The new key counts only once, or it could be a mark to
+    /// recognise someone by.
+    pub(crate) fn may_try_again(&mut self, error: &(dyn Error + 'static)) -> bool {
+        let mut error = Some(error);
+        let refused = loop {
+            let Some(current) = error else { return false };
+            if let Some(rustls::Error::PeerIncompatible(
+                PeerIncompatible::ServerRejectedEncryptedClientHello(keys),
+            )) = current.downcast_ref()
+            {
+                break keys;
+            }
+            // `source` leaves out what is right inside of such an error.
+            let inside = current.downcast_ref::<io::Error>().and_then(io::Error::get_ref);
+            error = inside.map(|inside| inside as _).or_else(|| current.source());
+        };
+        self.key.clear();
+        if let Some(keys) = refused.as_ref().filter(|keys| !keys.is_empty()) {
+            if self.has_new_key {
+                return false;
+            }
+            keys.encode(&mut self.key);
+        }
+        self.has_new_key = true;
+        true
+    }
+}
+
+/// Hedgewren patch 22: the key of the website at this address, if nothing is between it and us.
+async fn key_of(to: &Destination, tab: Option<&Host>) -> Option<Vec<u8>> {
+    let is_secret = matches!(to.scheme_str(), Some("https" | "wss"));
+    let Host::Domain(name) = Host::parse(to.host()?).ok()? else { return None };
+    let is_direct = hedgewren_gate::way_to(&Host::Domain(name.clone()), tab) == WayOut::Direct &&
+        proxy_matcher().intercept(to).is_none();
+    if !is_secret || !is_direct || replace_host(&name) != name {
+        return None;
+    }
+    crate::names::key(&name, to.port_u16().unwrap_or(443)).await
+}
+
 pub type Connector = InstrumentedConnector<ServoHttpConnector>;
-pub type TlsConfig = ClientConfig;
 
 #[derive(Clone, Debug, Default)]
 struct CertificateErrorOverrideManagerInternal {
@@ -428,12 +542,14 @@ pub fn create_tls_config(
         ignore_certificate_errors,
         override_manager,
     );
+    let verifier: Arc<dyn ServerCertVerifier> = Arc::new(verifier);
     // TODO: After <https://github.com/rustls/rustls-platform-verifier/pull/204> is merged,
     // `dangerous` can be removed.
-    rustls::ClientConfig::builder()
+    let plain = rustls::ClientConfig::builder()
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(verifier))
-        .with_no_client_auth()
+        .with_custom_certificate_verifier(verifier.clone())
+        .with_no_client_auth();
+    TlsConfig { plain, verifier }
 }
 
 #[derive(Clone)]
@@ -631,13 +747,19 @@ impl rustls::client::danger::ServerCertVerifier for CertificateVerificationOverr
         let is_quiet = self.asks_around && hedgewren_gate::has_proxy();
         let verifier: &dyn ServerCertVerifier =
             if is_quiet { &**QUIET_VERIFIER } else { &*self.main_verifier };
-        let error = match verifier.verify_server_cert(
+        let verified = verifier.verify_server_cert(
             end_entity,
             intermediates,
             server_name,
             ocsp_response,
             now,
-        ) {
+        );
+        // Hedgewren patch 20: the authority may have made it in secret.
+        let error = match verified.and_then(|result| {
+            hedgewren_transparency::check(end_entity, intermediates, now, !is_quiet)
+                .map(|()| result)
+                .map_err(|why| CertificateError::Other(OtherError(Arc::new(why))).into())
+        }) {
             Ok(result) => return Ok(result),
             Err(error) => error,
         };
@@ -695,6 +817,13 @@ pub struct ProxyConnector {
     client: ServoHttpConnector,
     /// Matcher to see if we should forward to the proxy or not.
     matcher: std::sync::Arc<hyper_util::client::proxy::matcher::Matcher>,
+    /// Hedgewren patch 13: the website in the tab that these connections are for.
+    tab: Option<Host>,
+}
+
+/// Hedgewren patch 13
+fn nowhere() -> ConnectionError {
+    ConnectionError::ProxyError("a hidden window has no way there".into())
 }
 
 fn proxy_matcher() -> hyper_util::client::proxy::matcher::Matcher {
@@ -706,8 +835,9 @@ fn proxy_matcher() -> hyper_util::client::proxy::matcher::Matcher {
 }
 
 impl ProxyConnector {
-    fn new() -> Self {
+    fn new(tab: Option<Host>) -> Self {
         ProxyConnector {
+            tab,
             client: ServoHttpConnector::new(),
             matcher: std::sync::Arc::new(proxy_matcher()),
         }
@@ -731,8 +861,12 @@ impl Service<Destination> for ProxyConnector {
         // Hedgewren patch 13: the proxy that the person chose. If it doesn't answer, nothing goes
         // around it.
         let host = req.host().and_then(|host| Host::parse(host).ok());
-        if let Some(proxy) = host.and_then(|host| hedgewren_gate::proxy_to(&host)) {
-            return Box::pin(through(proxy, req, self.client.clone()));
+        match host.map(|host| hedgewren_gate::way_to(&host, self.tab.as_ref())) {
+            Some(WayOut::Through(proxy)) => {
+                return Box::pin(through(proxy, req, self.client.clone()));
+            },
+            Some(WayOut::Nowhere) => return Box::pin(async { Err(nowhere()) }),
+            Some(WayOut::Direct) | None => {},
         }
         match self.matcher.intercept(&req) {
             Some(intercept) => {
@@ -792,9 +926,13 @@ async fn through(
 }
 
 /// Hedgewren patch 13: opens a connection for a WebSocket.
-pub(crate) async fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
+pub(crate) async fn connect(host: &str, port: u16, tab: Option<Host>) -> io::Result<TcpStream> {
     let host = Host::parse(host).map_err(io::Error::other)?;
-    if let Some(proxy) = hedgewren_gate::proxy_to(&host) {
+    let way = hedgewren_gate::way_to(&host, tab.as_ref());
+    if way == WayOut::Nowhere {
+        return Err(io::Error::other(nowhere()));
+    }
+    if let WayOut::Through(proxy) = way {
         let address = Destination::builder()
             .scheme("https")
             .authority(format!("{host}:{port}"))
@@ -805,12 +943,15 @@ pub(crate) async fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
         return Ok(stream.map_err(io::Error::other)?.into_inner());
     }
     // Hedgewren patch 4: the same rules about names as for any other connection.
-    let mut addresses = match host {
-        Host::Domain(name) => look_up(&name).await?,
-        Host::Ipv4(address) => vec![(address, port).into()],
-        Host::Ipv6(address) => vec![(address, port).into()],
+    let mut addresses = match &host {
+        Host::Domain(name) => look_up(name).await?,
+        Host::Ipv4(address) => vec![(*address, port).into()],
+        Host::Ipv6(address) => vec![(*address, port).into()],
     };
     addresses.iter_mut().for_each(|address| address.set_port(port));
+    if !hedgewren_gate::may_connect(&host.to_string(), Some(port)) {
+        return Err(io::Error::other(nowhere()));
+    }
     TcpStream::connect(&*addresses).await
 }
 
@@ -866,8 +1007,8 @@ impl Clients {
                 }
                 let mut tls = self.tls.clone();
                 // A copy of the settings would share the tickets of the original.
-                tls.resumption = Resumption::in_memory_sessions(MOST_TICKETS);
-                (tab, create_http_client(tls))
+                tls.plain.resumption = Resumption::in_memory_sessions(MOST_TICKETS);
+                (tab.clone(), create_http_client(tls, tab))
             },
         };
         let client = entry.1.clone();
@@ -889,13 +1030,8 @@ impl Clients {
 
 pub type ServoClient = Client<InstrumentedConnector<ProxyConnector>, BoxedBody>;
 
-pub fn create_http_client(tls_config: TlsConfig) -> ServoClient {
-    let connector = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_tls_config(tls_config)
-        .https_or_http()
-        .enable_http1()
-        .enable_http2()
-        .wrap_connector(ProxyConnector::new());
+pub fn create_http_client(tls_config: TlsConfig, tab: Option<Host>) -> ServoClient {
+    let connector = InstrumentedConnector::new(tls_config, ProxyConnector::new(tab.clone()), tab);
 
     Client::builder(TokioExecutor {})
         .http1_title_case_headers(true)
@@ -910,5 +1046,5 @@ pub fn create_http_client(tls_config: TlsConfig) -> ServoClient {
         // limit controls the maximum idle connections per host, which we still don't want to grow
         // without bound.
         .pool_max_idle_per_host(6)
-        .build(InstrumentedConnector::from(connector))
+        .build(connector)
 }
