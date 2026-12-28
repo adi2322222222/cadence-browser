@@ -12,10 +12,11 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 use std::{env, process, thread};
 
-use crate::{cannot_start, work_and_end};
+use crate::{Usage, cannot_start, work_and_end};
 use ipc_channel::platform::cloakroom;
 use windows_sys::Win32::Foundation::{
-    HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    FILETIME, HANDLE, HANDLE_FLAG_INHERIT, STILL_ACTIVE, SetHandleInformation, WAIT_FAILED,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile,
@@ -32,18 +33,23 @@ use windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW;
 use windows_sys::Win32::System::Power::{
     ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
 };
+use windows_sys::Win32::System::ProcessStatus::{
+    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
+};
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateProcessW,
     CreateWaitableTimerExW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, ExitThread, GetCurrentProcess, GetCurrentThread,
-    GetExitCodeProcess, GetProcessMitigationPolicy, INFINITE, InitializeProcThreadAttributeList,
+    GetExitCodeProcess, GetProcessMitigationPolicy, GetProcessTimes, INFINITE,
+    InitializeProcThreadAttributeList, OpenProcess,
     PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, PROCESS_NAME_WIN32,
-    ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy, ProcessSystemCallDisablePolicy,
-    QueryFullProcessImageNameW, STARTF_USESTDHANDLES, STARTUPINFOEXW, SetProcessMitigationPolicy,
-    SetWaitableTimer, TIMER_ALL_ACCESS, UpdateProcThreadAttribute, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION, ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy,
+    ProcessSystemCallDisablePolicy, QueryFullProcessImageNameW, STARTF_USESTDHANDLES,
+    STARTUPINFOEXW, SetProcessMitigationPolicy, SetWaitableTimer, TIMER_ALL_ACCESS,
+    UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows_sys::Win32::System::WindowsProgramming::{
     PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT, PROCESS_CREATION_CHILD_PROCESS_RESTRICTED,
@@ -620,4 +626,53 @@ impl Drop for Awake {
         // SAFETY: as above. The thread needs nothing any more.
         unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
     }
+}
+
+pub fn usage(process: u32) -> Option<Usage> {
+    // SAFETY: this takes only numbers.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process) };
+    if process.is_null() {
+        return None;
+    }
+    // SAFETY: Windows just gave us this handle.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let mut code = 0;
+    // SAFETY: `process` is open, and `code` is a valid place for the result.
+    check(unsafe { GetExitCodeProcess(raw(&process), &mut code) }).ok()?;
+    // A program that ended stays known for as long as anyone has it open.
+    if code != STILL_ACTIVE as u32 {
+        return None;
+    }
+    Some(Usage { memory: memory(&process)?, work: work(&process)? })
+}
+
+/// The number in the column "Memory" of the Task Manager.
+fn memory(process: &OwnedHandle) -> Option<u64> {
+    let mut sizes = PROCESS_MEMORY_COUNTERS_EX2::default();
+    if ask_memory(process, &mut sizes) {
+        return Some(sizes.PrivateWorkingSetSize as u64);
+    }
+    // Versions of Windows 10 before 2023 don't know that number. This one also counts what lies in the
+    // page file.
+    let mut sizes = PROCESS_MEMORY_COUNTERS_EX::default();
+    ask_memory(process, &mut sizes).then_some(sizes.PrivateUsage as u64)
+}
+
+/// `sizes` has to be one of the structures that Windows fills here.
+fn ask_memory<T>(process: &OwnedHandle, sizes: &mut T) -> bool {
+    let size = size_of::<T>() as u32;
+    let sizes: *mut T = sizes;
+    // SAFETY: `sizes` is as large as this says, and Windows writes no more than that.
+    unsafe { K32GetProcessMemoryInfo(raw(process), sizes.cast(), size) != 0 }
+}
+
+fn work(process: &OwnedHandle) -> Option<Duration> {
+    let [mut start, mut end, mut system, mut own] = [FILETIME::default(); 4];
+    // SAFETY: all four are valid places for the results.
+    check(unsafe { GetProcessTimes(raw(process), &mut start, &mut end, &mut system, &mut own) })
+        .ok()?;
+    let steps =
+        |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+    // Windows counts in steps of 100 nanoseconds.
+    Some(Duration::from_nanos((steps(system) + steps(own)) * 100))
 }

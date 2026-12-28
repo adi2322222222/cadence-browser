@@ -55,7 +55,8 @@ const DRESSINGS: usize = 8;
 type Canvas = (Sender<ConstellationCanvasMsg>, GenericSender<CanvasMsg>);
 
 /// Hedgewren patch 8: a memory profiler that nobody hears. The real one tells whoever asks how much
-/// every open page takes, together with its address. We don't use it for pages at all.
+/// every open page takes, together with its address. So page processes get one of their own, in their
+/// gate, and the `canvas`es get this one.
 fn deaf_profiler() -> ProfilerChan {
     let (sender, _) = servo_base::generic_channel::channel().expect("Memory profiler chan");
     ProfilerChan(sender)
@@ -126,7 +127,7 @@ impl EventLoop {
             servo_base::generic_channel::channel().expect("Constellation chan");
         let sender = constellation.script_sender.clone();
         let sender_gate = gate.clone();
-        let (resource_threads, storage_threads) =
+        let (resource_threads, storage_threads, memory_profiler_sender) =
             gate.connect(resource_threads, storage_threads, orders, move |order| {
                 let order = FromPages::Order(event_loop_id, sender_gate.clone(), order);
                 let _ = sender.send(order);
@@ -154,7 +155,7 @@ impl EventLoop {
             storage_threads,
             time_profiler_sender: constellation.time_profiler_chan.clone(),
             // Hedgewren patch 8
-            memory_profiler_sender: deaf_profiler(),
+            memory_profiler_sender,
             constellation_to_script_sender: script_chan,
             constellation_to_script_receiver: script_port,
             pipeline_namespace_id: constellation.next_pipeline_namespace_id(),
@@ -260,6 +261,8 @@ impl EventLoop {
                 broken_image_icon_data: constellation.broken_image_icon_data.clone(),
             }),
         )?;
+        // Hedgewren patch 8
+        gate.note_process(process.pid());
 
         let crossbeam_receiver = lifeline_receiver.route_preserving_errors();
         constellation

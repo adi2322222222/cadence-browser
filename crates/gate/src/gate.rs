@@ -17,6 +17,7 @@ use net_traits::request::{
 };
 use net_traits::response::Response;
 use net_traits::{CookieSource, CoreResourceMsg, FetchChannels, ReferrerPolicy, ResourceThreads};
+use profile_traits::mem::ProfilerChan;
 use servo_base::generic_channel::{GenericReceiver, GenericSend, GenericSender, channel};
 use servo_base::id::{HistoryStateId, PipelineId, WebViewId};
 use servo_url::{Host, ImmutableOrigin, ServoUrl};
@@ -25,7 +26,7 @@ use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
 
 use crate::home::is_at_home;
-use crate::{apart, clean, early, fence, kept, site};
+use crate::{apart, clean, early, fence, kept, running, site};
 
 /// Servo's limit for how often an address may lead to another one.
 const MOST_REDIRECTS: u32 = 20;
@@ -215,6 +216,21 @@ impl Gate {
         pages.name() == pages.tab.site
     }
 
+    /// Servo's names for all the tabs that these pages are or were in.
+    pub(crate) fn tabs(&self) -> HashSet<WebViewId> {
+        self.pages().tab_names.clone()
+    }
+
+    /// The site of these pages in letters, if they have an address.
+    pub(crate) fn site(&self) -> Option<String> {
+        self.pages().own.as_ref().map(Host::to_string)
+    }
+
+    /// Announces the number that the system gave the process.
+    pub fn note_process(&self, process: u32) {
+        running::note_process(self.number, process);
+    }
+
     /// Announces that a page runs in this process.
     pub fn add_page(&self, page: PipelineId) {
         lock(&PAGES).insert(page, self.clone());
@@ -293,7 +309,7 @@ impl Gate {
         storage: StorageThreads,
         orders: GenericReceiver<T>,
         pass_on: impl Fn(T) + Send + 'static,
-    ) -> (ResourceThreads, StorageThreads)
+    ) -> (ResourceThreads, StorageThreads, ProfilerChan)
     where
         T: Send + 'static + serde::Serialize + for<'de> serde::Deserialize<'de>,
     {
@@ -305,12 +321,15 @@ impl Gate {
         }
         let (to_network, from_network) = new_channel();
         let (to_storage, from_storage) = new_channel();
+        let (to_profiler, from_profiler) = new_channel();
+        running::begin(self);
         let gate = self.clone();
         let mut from_network = from_network.route_preserving_errors();
         let mut from_storage = from_storage.route_preserving_errors();
         let mut orders = orders.route_preserving_errors();
+        let mut from_profiler = from_profiler.route_preserving_errors();
         let watch = move || {
-            let mut open = 3;
+            let mut open = 4;
             while open > 0 {
                 select! {
                     recv(from_network) -> message => {
@@ -340,8 +359,14 @@ impl Gate {
                             pass_on(message);
                         }
                     },
+                    recv(from_profiler) -> message => {
+                        if let Some(message) = read(message, &mut from_profiler, &mut open) {
+                            running::hear(gate.number, message);
+                        }
+                    },
                 }
             }
+            running::end(gate.number);
             let mine = |_: &PipelineId, other: &mut Gate| other.number != gate.number;
             lock(&LOADING).retain(mine);
             lock(&PAGES).retain(mine);
@@ -349,7 +374,7 @@ impl Gate {
         // A thread for every page process, so that a slow one can't hold up the others.
         thread::Builder::new().name("Gate".into()).spawn(watch).expect("can start a thread");
         let storage = StorageThreads::new(nowhere(), nowhere(), to_storage, nowhere());
-        (ResourceThreads::new(to_network), storage)
+        (ResourceThreads::new(to_network), storage, ProfilerChan(to_profiler))
     }
 
     /// Returns what may go on to the network, or `None` if nothing may.
@@ -746,7 +771,7 @@ pub(crate) fn client(origin: Origin) -> RequestClient {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

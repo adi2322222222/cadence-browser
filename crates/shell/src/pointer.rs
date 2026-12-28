@@ -87,6 +87,7 @@ mod tests {
     use crate::keeper::Keeper;
     use crate::left::LeftTab;
     use crate::memory::{Bar, Look, Memory};
+    use crate::meter::Meter;
     use crate::start::Front;
     use crate::tab::Tab;
     use crate::updates::Updates;
@@ -210,6 +211,7 @@ mod tests {
         let keeper = Keeper::new();
         let downloads = Downloads::new(Box::new(Waker));
         let updates = Updates::new(Box::new(Waker));
+        let meter = Meter::new(Box::new(Waker));
         let mut chrome = Chrome::default();
         chrome.bring_to_front(front(&keeper));
         let mut shown = Shown::new(|root| {
@@ -220,6 +222,7 @@ mod tests {
                 hidden: None,
                 remote: None,
                 sight: Sight::default(),
+                meter: &meter,
                 copy_page: &|| None,
             };
             chrome.show(root, &mut tabs, &mut memory, &sources);

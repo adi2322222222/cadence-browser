@@ -75,6 +75,11 @@ impl Front {
         Self::Settings(Box::new(Settings::about(Subject::Protection)))
     }
 
+    /// The settings, with the page about what takes RAM.
+    pub fn developer() -> Self {
+        Self::Settings(Box::new(Settings::about(Subject::Developer)))
+    }
+
     pub fn history(keeper: &Keeper) -> Self {
         Self::History(HistoryPage::new(keeper))
     }
@@ -257,6 +262,9 @@ impl StartPage {
             _ if !memory.is_open() => {}
             Front::Start => {}
             Front::Settings(settings) => {
+                for row in sources.meter.rows() {
+                    letters.load_for(root.ctx(), &row.name);
+                }
                 match settings.show(root, memory, &mut self.scenery, sources) {
                     Wish::Stay => {}
                     Wish::Leave => self.bring_to_front(Front::Start),

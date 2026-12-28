@@ -201,6 +201,11 @@ const THINGS: &[Thing] = &[
     ),
     near(Subject::Updates, "Read what's new", "", "news changes release notes patch notes"),
     near(Subject::Shortcuts, "Keyboard shortcuts", "", "keys hotkeys"),
+    thing(
+        Subject::Developer,
+        "RAM and CPU",
+        "memory usage processor developer tools task manager performance slow which tab uses",
+    ),
     near(Subject::About, "Version of Hedgewren", "", "about number build"),
     thing(
         Subject::About,
@@ -399,6 +404,7 @@ mod tests {
     use crate::guest::Sight;
     use crate::keeper::Keeper;
     use crate::memory::Memory;
+    use crate::meter::Meter;
     use crate::mode::Mode;
     use crate::scenery::Scenery;
     use crate::settings::{Settings, Wish};
@@ -429,6 +435,7 @@ mod tests {
         scenery: Scenery,
         downloads: Downloads,
         updates: Updates,
+        meter: Meter,
         keeper: Keeper,
         has_left: bool,
     }
@@ -447,6 +454,7 @@ mod tests {
                 scenery: Scenery::default(),
                 downloads: Downloads::new(Box::new(Waker)),
                 updates: Updates::new(Box::new(Waker)),
+                meter: Meter::new(Box::new(Waker)),
                 keeper: Keeper::new(),
                 has_left: false,
             }
@@ -463,6 +471,7 @@ mod tests {
                 hidden: None,
                 remote: None,
                 sight: Sight::default(),
+                meter: &self.meter,
                 copy_page: &|| None,
             };
             let mut output = self.ctx.run_ui(input, |root| {
