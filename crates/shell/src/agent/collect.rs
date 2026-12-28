@@ -290,7 +290,9 @@ impl Session {
         let CollectRows { from_row, format, .. } = collected.wish.1;
         let rows = &collected.rows;
         let mut file = None;
-        if format.is_some() || rows.rows.len() > FIRST_ROWS || self.agent.is_command {
+        let is_long = format.is_some() || rows.rows.len() > FIRST_ROWS || self.agent.is_command;
+        // An agent that works somewhere else asks for the rows part by part.
+        if is_long && !self.agent.is_afar {
             let (kind, text) = match format.unwrap_or_default() {
                 Format::Csv => ("csv", csv(rows)),
                 Format::Json => ("json", json(rows)),

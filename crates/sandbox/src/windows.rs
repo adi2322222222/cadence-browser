@@ -2,6 +2,7 @@
 
 use std::ffi::{OsStr, OsString, c_void};
 use std::io::{self, Error};
+use std::marker::PhantomData;
 use std::mem::size_of;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
@@ -28,6 +29,9 @@ use windows_sys::Win32::System::JobObjects::{
     TerminateJobObject,
 };
 use windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW;
+use windows_sys::Win32::System::Power::{
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+};
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateProcessW,
     CreateWaitableTimerExW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
@@ -596,5 +600,24 @@ impl PreciseTimer {
 impl Default for PreciseTimer {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Keeps this computer from going to sleep by itself, until this is dropped. The screen can still turn
+/// off. Windows counts this for each thread, so it has to stay on the one that made it.
+pub struct Awake(PhantomData<*const ()>);
+
+impl Awake {
+    pub fn stay() -> Self {
+        // SAFETY: this only tells Windows what the thread needs.
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+        Self(PhantomData)
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        // SAFETY: as above. The thread needs nothing any more.
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
     }
 }

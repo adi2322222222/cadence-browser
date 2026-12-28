@@ -19,7 +19,7 @@ mod queue;
 mod script;
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -91,6 +91,13 @@ const LOOKING: Duration = Duration::from_millis(500);
 /// How often to look what the page does.
 const TICK: Duration = Duration::from_millis(16);
 
+/// Works for an AI program that is somewhere else, until that is gone. See `remote.rs`.
+pub fn serve_afar(number: u64, program: String, connection: Connection, window: Handle) {
+    let input = BufReader::new(connection.input);
+    let guest = Guest { number, program, is_command: false, is_afar: true };
+    work_for(guest, input, connection.output, window);
+}
+
 /// Works for one AI program, or for one command in a terminal, until that closes the line. `number` is
 /// one that no other has.
 pub fn serve(number: u64, connection: Connection, window: Handle) {
@@ -107,24 +114,43 @@ pub fn serve(number: u64, connection: Connection, window: Handle) {
     let is_command = hello["command"] == true;
     let number = if is_command { COMMANDS } else { number };
     let _turn = is_command.then(|| COMMAND.lock().unwrap_or_else(PoisonError::into_inner));
+    let guest = Guest { number, program, is_command, is_afar: false };
+    work_for(guest, input, connection.output, window);
+}
+
+/// Who an agent is for the window.
+struct Guest {
+    number: u64,
+    program: String,
+    is_command: bool,
+    is_afar: bool,
+}
+
+fn work_for(
+    Guest { number, program, is_command, is_afar }: Guest,
+    mut input: BufReader<Box<dyn Read + Send>>,
+    output: Box<dyn Write + Send>,
+    window: Handle,
+) {
     let line = Arc::new(Line {
-        output: Mutex::new(connection.output),
+        output: Mutex::new(output),
         waiting: Mutex::default(),
         ended: AtomicBool::new(false),
     });
     let (sender, calls) = channel();
     thread::spawn({
         let line = line.clone();
-        move || line.listen(&mut input, |call| drop(sender.send(call)))
+        move || line.listen(&mut input, is_afar, |call| drop(sender.send(call)))
     });
     let settings = mode::folder();
     let agent = Agent {
         number,
         is_command,
+        is_afar,
         program,
         window,
         line,
-        files: Mutex::new(Files::new(&settings)),
+        files: Mutex::new(if is_afar { Files::none(&settings) } else { Files::new(&settings) }),
         collected: Mutex::default(),
         settings,
         next: AtomicU32::new(1),
@@ -145,6 +171,8 @@ struct Agent {
     number: u64,
     /// Whether this is a command in a terminal. Those only work in clean pages.
     is_command: bool,
+    /// Whether this is a remote agent. Those only get clean pages too, and nothing of this computer.
+    is_afar: bool,
     program: String,
     window: Handle,
     line: Arc<Line>,
@@ -177,6 +205,18 @@ struct Desks {
 }
 
 impl Agent {
+    /// Why an address of this computer or the home network doesn't open.
+    fn at_home(&self) -> &'static str {
+        if self.is_afar { AT_HOME_FROM_AFAR } else { AT_HOME }
+    }
+
+    fn explain(&self, address: &Url, why: Failure) -> String {
+        match why {
+            Failure::Blocked if leads_home(address) => self.at_home().to_owned(),
+            _ => explain(address, why),
+        }
+    }
+
     /// Passes every call on to the thread that has the page, until there are no more.
     fn work(self: &Arc<Self>, calls: Receiver<Call>) {
         let (main, own) = channel();
@@ -272,14 +312,15 @@ struct Line {
 
 impl Line {
     /// Reads what the agent says until it closes the line.
-    fn listen(&self, input: &mut impl BufRead, mut pass_on: impl FnMut(Call)) {
+    fn listen(&self, input: &mut impl BufRead, is_afar: bool, mut pass_on: impl FnMut(Call)) {
+        let read = if is_afar { hedgewren_agent::read_from_afar } else { hedgewren_agent::read };
         let mut bytes = Vec::new();
         while !self.ended.load(Ordering::Relaxed) {
             bytes.clear();
             if !matches!(input.read_until(b'\n', &mut bytes), Ok(1..)) {
                 break;
             }
-            match hedgewren_agent::read(&String::from_utf8_lossy(&bytes)) {
+            match read(&String::from_utf8_lossy(&bytes)) {
                 Incoming::Reply(reply) => self.send(&reply),
                 Incoming::Call(call) => {
                     self.waiting().push(call.id.to_string());
@@ -508,6 +549,8 @@ impl Session {
     fn look_at_rights(&mut self) -> Done<()> {
         self.looked = Instant::now();
         let before = std::mem::replace(&mut self.rights, Rights::read(&self.agent.settings));
+        // Someone who turned this on for a program on this computer didn't mean one that is far away.
+        self.rights.home &= !self.agent.is_afar;
         if !self.rights.allowed {
             self.ask(|browser, seat| browser.forget(seat.session))?;
             return Err(TURNED_OFF.into());
@@ -525,7 +568,9 @@ impl Session {
         let deciding = if is_command { DECIDING_ON_COMMANDS } else { DECIDING };
         let (start, mut is_said) = (Instant::now(), false);
         loop {
-            let (program, asks) = (self.agent.program.clone(), self.rights.asks);
+            // The person allowed a remote agent when they paired it.
+            let asks = self.rights.asks && !self.agent.is_afar;
+            let program = self.agent.program.clone();
             match self.ask(move |browser, seat| browser.let_in(seat.session, &program, asks))? {
                 Entry::Open => {
                     self.agent.has_worked.store(true, Ordering::Relaxed);
@@ -568,6 +613,17 @@ impl Session {
 
     fn obey(&mut self, Order { tab, tool }: Order) -> Done {
         self.look_at_rights()?;
+        if self.agent.is_afar {
+            if self.seat.desk.is_none() {
+                return Err(LOST_ASIDE.into());
+            }
+            let counts = |browser: &mut Browser, seat: Seat| {
+                browser.guests.remote.as_mut().is_some_and(|remote| remote.counts(seat.session))
+            };
+            if !self.ask(counts)? {
+                return Err(TOO_MANY_CALLS.into());
+            }
+        }
         if self.agent.is_command && self.seat.desk.is_none() {
             return Err(ONLY_CLEAN.into());
         }
@@ -836,7 +892,7 @@ impl Session {
         let search = self.ask(|browser, _| browser.chosen_search())?;
         let url = parse_address(address, search).map_err(|error| error.to_string())?;
         if !self.rights.home && leads_home(&url) {
-            return Err(AT_HOME.into());
+            return Err(self.agent.at_home().into());
         }
         self.visit(&url)?;
         self.whole_page()
@@ -1272,7 +1328,7 @@ impl Session {
         }
         let failed = failure.is_some() || has_crashed;
         if let Some((address, why)) = &failure {
-            notes.push(explain(address, *why));
+            notes.push(self.agent.explain(address, *why));
         } else if has_crashed {
             notes.push("The page crashed. Use go_to with reload to try again.".to_owned());
         }
@@ -1281,7 +1337,12 @@ impl Session {
             inside.push(format!("[{kind}: {}]", clean(&message)));
         }
         if !files.is_empty() {
-            notes.push(if tab.is_clean { FILE_ASIDE } else { FILE }.to_owned());
+            let note = match tab.is_clean {
+                true if self.agent.is_afar => FILE_FROM_AFAR,
+                true => FILE_ASIDE,
+                false => FILE,
+            };
+            notes.push(note.to_owned());
             inside.extend(files.iter().map(|name| format!("[file: {}]", clean(name))));
         }
         inside.extend(text.filter(|text| !text.is_empty()).map(str::to_owned));
@@ -1298,6 +1359,8 @@ impl Session {
 const AT_HOME: &str = "This address belongs to the person's own computer or network, which stays \
                        closed to agents. The person can change that in the settings of Hedgewren, \
                        under Agent.";
+const AT_HOME_FROM_AFAR: &str = "This address belongs to the person's own computer or network, which \
+                                 agents from afar can't open.";
 const TURNED_OFF: &str = "The person turned agents off in the settings of Hedgewren, under Agent. \
                           Don't try again unless they ask you to.";
 const STOPPED: &str = "The person stopped you. The page stays open for them. Tell them how far you \
@@ -1315,7 +1378,7 @@ const LOST: &str = "This tab is not open for you any more. The person may have c
                     there themselves. Ask them before you go on.";
 const LOST_ASIDE: &str = "This clean page is not open any more. Clean pages close when you are done \
                           with them, and after ten minutes in which you didn't use them. Open a new \
-                          one with open_page and clean.";
+                          one.";
 const BUSY: &str = "The person is using Hedgewren for something else at the moment, and this only \
                     works with your page in front. Try again later, or ask them to go to your tab.";
 const ELSEWHERE: &str = "The person went to another tab, so this didn't happen. Look at your page \
@@ -1325,6 +1388,8 @@ const WAITS: &str = "The page asked its website for something and has no answer 
 const FILE: &str = "The website sent a file. Hedgewren asks the person whether to save it.";
 const FILE_ASIDE: &str = "The website sent a file, but clean pages save none. If the person wants it, \
                           open its address in their tab.";
+const FILE_FROM_AFAR: &str = "The website sent a file, but clean pages save none.";
+const TOO_MANY_CALLS: &str = "This was too much for one day. Hedgewren goes on for you tomorrow.";
 
 const ONLY_CLEAN: &str = "Commands only work in clean pages, and not in the tabs of the person.";
 const PRESS_ALLOW: &str = "Waiting for someone to press Allow in the window of Hedgewren";

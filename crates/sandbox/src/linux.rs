@@ -33,3 +33,12 @@ impl PreciseTimer {
         }
     }
 }
+
+/// Keeps the computer awake on Windows. Linux is there for development.
+pub struct Awake;
+
+impl Awake {
+    pub fn stay() -> Self {
+        Self
+    }
+}

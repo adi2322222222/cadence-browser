@@ -3052,6 +3052,7 @@ dependencies = [
  "hedgewren-blocker",
  "hedgewren-core",
  "hedgewren-engine",
+ "hedgewren-frontdesk",
  "hedgewren-gate",
  "hedgewren-lists",
  "hedgewren-reader",
@@ -3153,6 +3154,25 @@ dependencies = [
  "webrender_api",
  "windows",
  "winit",
+]
+
+[[package]]
+name = "hedgewren-frontdesk"
+version = "0.0.8"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "bytes",
+ "form_urlencoded",
+ "hedgewren-core",
+ "hedgewren-sandbox",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "ipc-channel",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

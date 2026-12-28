@@ -218,6 +218,7 @@ mod tests {
                 updates: &updates,
                 keeper: &keeper,
                 hidden: None,
+                remote: None,
                 sight: Sight::default(),
                 copy_page: &|| None,
             };

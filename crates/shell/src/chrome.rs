@@ -29,6 +29,7 @@ use crate::look::{self, CARD, CONTROL, LARGE, LINE, accent, faded, ground, ink, 
 use crate::memory::{Bar, Kept, Memory, Side};
 use crate::motion;
 use crate::parts::{self, BUTTON, ROW_HEIGHT, field_menu, icon_button, menu, menu_item, popup};
+use crate::remote::{self, Remote};
 use crate::shield;
 use crate::sidebar::{self, Sidebar};
 use crate::start::{Front, StartPage};
@@ -153,6 +154,8 @@ pub enum Action {
     AgentRefuse,
     AgentStop,
     CloseCleanPages,
+    /// Changes something about remote agents.
+    Remote(remote::Wish),
     /// Goes to the tab that the agent uses.
     GoToAgent,
     /// Closes the window, installs the new version and opens that.
@@ -175,6 +178,8 @@ pub struct Sources<'a> {
     pub hidden: Option<&'a Hidden>,
     /// The agent that uses the browser.
     pub sight: Sight<'a>,
+    /// The agents that work somewhere else. A hidden window has none.
+    pub remote: Option<&'a Remote>,
     /// Returns a function that copies the last picture of the page into the window.
     pub copy_page: &'a dyn Fn() -> Option<CopyPage>,
 }
@@ -1422,6 +1427,7 @@ mod tests {
                 updates: &Updates::new(Box::new(Waker)),
                 keeper: &Keeper::new(),
                 hidden: None,
+                remote: None,
                 sight: Sight::default(),
                 copy_page: &|| None,
             };

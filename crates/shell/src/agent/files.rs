@@ -26,20 +26,32 @@ pub struct Files {
     folder: PathBuf,
     count: usize,
     size: usize,
+    /// Whether there are none, because the agent works somewhere else and couldn't open them.
+    is_afar: bool,
 }
 
 impl Files {
+    /// For an agent that works somewhere else.
+    pub fn none(settings: &Path) -> Self {
+        let mut files = Self::new(settings);
+        files.is_afar = true;
+        files
+    }
+
     pub fn new(settings: &Path) -> Self {
         static START: Once = Once::new();
         // Nobody could delete these if the browser was killed.
         START.call_once(|| forget(settings));
         let folder =
             settings.join(AGENT_FILES).join(format!("{:016x}", RandomState::new().hash_one(0)));
-        Self { settings: settings.to_owned(), folder, count: 0, size: 0 }
+        Self { settings: settings.to_owned(), folder, count: 0, size: 0, is_afar: false }
     }
 
     /// Writes a file and returns where it is. The name begins with `name`, and `kind` is its ending.
     pub fn write(&mut self, name: &str, kind: &str, file: &[u8]) -> Result<PathBuf, String> {
+        if self.is_afar {
+            return Err("There is no file, because you work from afar.".to_owned());
+        }
         if file.len() > MOST_IN_FILE || self.size + file.len() > MOST_IN_ALL {
             return Err("There is no room for a file as large as that.".to_owned());
         }
@@ -102,6 +114,8 @@ mod tests {
     #[test]
     fn an_agent_cant_fill_the_disk() {
         let place = tempfile::tempdir().unwrap();
+        assert!(Files::none(place.path()).write("rows", "csv", b"a").is_err());
+        assert!(!place.path().join(AGENT_FILES).exists());
         let mut files = Files::new(place.path());
         assert!(files.write("rows", "csv", &vec![0; MOST_IN_FILE + 1]).is_err());
         files.size = MOST_IN_ALL;

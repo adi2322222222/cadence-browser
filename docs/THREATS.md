@@ -22,6 +22,7 @@ In this order, if two of them get in each other's way:
 | **A hacked page process** | Any machine code in the process of its website, and any message to the browser | It stays in the sandbox and gets only what belongs to its own website. |
 | **A tracker on many websites** | A part in many pages, and names that hide it | It isn't asked. If no list knows it, it can't connect the visits by cookies, storage, cache or connections, also if it sends the person through its own page for a moment. |
 | **The owner of the network** | Everything on the way: Wi-Fi, internet provider, a false service for names | They can't read or change anything. They see which computers we connect to, and mostly the name of the website. |
+| **Anyone on the internet, while remote agents are on** | The address of the front desk, and any bytes | They get no page and no key, and can't reach the browser. |
 | **The owner of a proxy or relay** | Every connection that goes through it | The same, and nothing goes around it. |
 | **Whoever gets into our GitHub** | New lists for ads, and the files of a new version | Lists can only block and hide. For a new version, nothing holds: see below. |
 | **A page that speaks to an AI agent** | Text that the agent reads | The agent can't leave its tab, and the person sees and stops it. |
@@ -74,6 +75,14 @@ Everything that arrives is made by someone else: answers about names, headers, c
 - **Holds:** a door for AI agents with a place that nobody can guess, which only this Windows account can open and no page process can.
 - **Missing:** nothing can hold against a harmful program in the same account.
 
+### From an agent somewhere else to the window
+
+Only while the person has [remote agents](AGENTS.md#from-your-phone-or-any-other-place) on. They are off at first, and end by themselves after eight hours.
+
+- **Holds:** [the front desk](../crates/frontdesk/src/lib.rs), which speaks with the internet in a process of its own. It has the same sandbox as a page, so no files, no network and no window. The browser opens a port that only this computer can reach, and passes bytes on. It gets single lines back, and only for programs that the person paired. A program needs a code of eight numbers from the window, which works for five minutes, once, and for five tries, and then the person has to press Allow. Only addresses of Claude can get the key. A key works for an hour, and its renewal once: if someone uses an old one, that program is out. The disk has only fingerprints of keys. Remote agents get clean pages and nothing of the person: no tab, no file, no home network, and that is checked in the browser and not at the front desk.
+- **Tests:** [`visitors.rs`](../crates/frontdesk/tests/visitors.rs) comes as Claude and as an attacker, [`remote.rs`](../crates/shell/tests/remote.rs) does it with a whole window, and `visitor` in [`fuzz`](../fuzz/README.md) sends broken questions.
+- **Missing:** the address isn't secret, because its certificate is in public logs. Anyone who knows it can take up all connections, or use up the tries of a code, so that the person has to make a new one. Whoever gets into the person's Claude account can use the clean pages too, as long as remote agents are on. A stranger could talk the person into typing the code for the stranger's Claude, and only the words on the page and the card warn of that. On a computer with several accounts, another one could take the port while Hedgewren is closed. It would get what Claude sends then, but no page. Whoever breaks into the front desk can do what a paired program can do. On Linux it has no sandbox yet.
+
 ### From the window to the person
 
 - **Holds:** the address is always in letters that can be told apart, a question appears only a moment before it can be answered, and a frame can't ask in the name of the page.
@@ -108,7 +117,7 @@ Most of these are in the engine. "Ours" means that a test in this repository fai
 | Names over HTTPS | there, off at first | |
 | Memory safety | Rust. `unsafe` is forbidden except in four crates of ours. | the script engine and the drawing library are C++ |
 | ASLR, DEP, Control Flow Guard, shadow stack | there, and checked in the finished program | |
-| Fuzzing | nine programs send broken input to our own code, on every change ([`fuzz`](../fuzz/README.md)) | the parts of Servo, such as its scripts and layout |
+| Fuzzing | ten programs send broken input to our own code, on every change ([`fuzz`](../fuzz/README.md)) | the parts of Servo, such as its scripts and layout |
 | Static analysis | clippy, on every change | |
 | Known holes in packages | checked on every change | most packages were never read by anyone we trust |
 | Updates | over HTTPS, newer, and checked twice against their note | a signature, an end date |

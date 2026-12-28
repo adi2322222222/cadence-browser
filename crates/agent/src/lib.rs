@@ -10,7 +10,9 @@ mod text;
 mod tools;
 
 pub use guide::guide;
-pub use protocol::{Answer, Call, Incoming, Picture, answer, file, program, progress, read, token};
+pub use protocol::{
+    Answer, Call, Incoming, Picture, answer, file, program, progress, read, read_from_afar, token,
+};
 pub use text::{Outline, page_block, visible};
 pub use tools::{
     Action, Addresses, Click, Code, CollectRows, Count, Direction, Extent, Format, INSTRUCTIONS,

@@ -86,6 +86,32 @@ These choices are in a small file of their own, `%LOCALAPPDATA%\Hedgewren\agent`
 
 The pages that it opens in your tab are in your history, like yours. Clean pages are in no history. What it reads goes to the AI program, and usually to the company behind it.
 
+## From your phone, or any other place
+
+Claude can use Hedgewren on your computer although you are somewhere else, for example from the Claude app on your phone. Your computer doesn't need any program of Claude for that. It has to be on, with a window of Hedgewren open.
+
+This is off at first. A remote agent gets **only clean pages**: never your tabs, your sign-ins, your files or your home network, whatever else you allow agents. The card shows every step, and says "from afar".
+
+You need a way from the internet to your computer. [Tailscale](https://tailscale.com) has one that costs nothing. It is called Funnel, and Tailscale passes on what goes through it without being able to read it.
+
+1. Install Tailscale on the computer and sign in.
+2. In Hedgewren, open the settings with Ctrl+comma, go to **Agent** and find **Remote agents**. Press **Copy command**, paste the command into a terminal and press Enter. The first time, Tailscale gives you a link on which you allow Funnel. Then it says your address, such as `https://my-pc.tail1234.ts.net`.
+3. Paste that address into the field **Address** and press Enter.
+4. Turn on **Let paired programs in from afar**, and press **Show code**.
+5. On [claude.ai](https://claude.ai), open the settings and go to **Connectors**. Add a custom connector with the address that Hedgewren shows, which ends with `/mcp`. The phone app can use a connector, but not add one, so do this in a browser.
+6. Press **Connect** there, and type the code on the page that opens. Then press **Allow** on the card in Hedgewren.
+
+Now ask Claude on your phone for something like "Use Hedgewren to look up the opening hours of the library".
+
+- **It ends by itself** after eight hours, unless you choose **Until I turn it off**. **Stop** on the card turns it off at once, for all programs.
+- **The code** works once and for five minutes. After five wrong tries it is worth nothing. Never give it to anyone who asks for it.
+- **Remove** next to a program takes its keys away. A program that didn't come for 30 days has to be paired again.
+- **A sleeping computer** lets nobody in. **Keep this computer awake meanwhile** helps, and the screen can still turn off.
+- **To take the way away** as well, run `tailscale funnel reset`.
+- A program can ask for 2,000 things a day.
+
+[Who attacks, and what holds](THREATS.md#from-an-agent-somewhere-else-to-the-window) says how this is protected, and what isn't.
+
 ## Commands for a terminal
 
 The same tools are there as commands, for scripts, for your own programs, and for agents that only have a terminal:

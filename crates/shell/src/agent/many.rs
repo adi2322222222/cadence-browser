@@ -13,7 +13,7 @@ use hedgewren_reader::{Document, plain_text};
 
 use super::fetch::{Reader, Source};
 use super::queue::{Job, Queue};
-use super::{AT_HOME, Done, LOOKING, Session, Stop, clean, shorten, shown};
+use super::{Done, LOOKING, Session, Stop, clean, shorten, shown};
 
 /// How many pages are read at the same time.
 const MOST_AT_ONCE: usize = 8;
@@ -114,7 +114,7 @@ impl Session {
             return Err("This is no address of a page.".to_owned());
         }
         if !self.rights.home && leads_home(&url) {
-            return Err(AT_HOME.to_owned());
+            return Err(self.agent.at_home().to_owned());
         }
         Ok(url)
     }

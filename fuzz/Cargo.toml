@@ -15,6 +15,7 @@ cargo-fuzz = true
 cssparser = "0.38"
 hedgewren-blocker = { path = "../crates/blocker" }
 hedgewren-core = { path = "../crates/core" }
+hedgewren-frontdesk = { path = "../crates/frontdesk" }
 hedgewren-gate = { path = "../crates/gate" }
 hedgewren-reader = { path = "../crates/reader" }
 hedgewren-transparency = { path = "../crates/transparency" }
@@ -88,6 +89,13 @@ bench = false
 [[bin]]
 name = "storage"
 path = "fuzz_targets/storage.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "visitor"
+path = "fuzz_targets/visitor.rs"
 test = false
 doc = false
 bench = false

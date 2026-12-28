@@ -11,7 +11,7 @@ use hedgewren_engine::{Contents, Page, Stay, read_file};
 use hedgewren_reader::{Document, Robots};
 
 use super::queue::{Job, Open, Queue};
-use super::{ANSWERING, Done, QUIET, REACTING, Session, Stop, clean, explain};
+use super::{ANSWERING, Done, QUIET, REACTING, Session, Stop, clean};
 use crate::guest::Opening;
 
 /// How long the file of a page may take.
@@ -84,6 +84,8 @@ impl<'a, T> Reader<'a, T> {
             return Err(CLOSED_TO_PROGRAMS.into());
         }
         if asks_file {
+            let url = job.url.clone();
+            self.session.ask(move |browser, seat| browser.agent_visits(seat.session, &url))?;
             match self.page(&job.url)? {
                 File::Page(document) if is_enough(&document) => return Ok(Source::Page(document)),
                 File::Page(_) => {}
@@ -137,7 +139,11 @@ impl<'a, T> Reader<'a, T> {
     fn page(&mut self, address: &Url) -> Done<File> {
         let contents = self.file(address)?;
         if let Some(why) = contents.failure {
-            return Err(explain(contents.address.as_ref().unwrap_or(address), why).into());
+            return Err(self
+                .session
+                .agent
+                .explain(contents.address.as_ref().unwrap_or(address), why)
+                .into());
         }
         match contents.status {
             200..300 => {}
@@ -206,7 +212,7 @@ impl<'a, T> Reader<'a, T> {
         session.settle(QUIET)?;
         let look = session.ask_there(|browser, seat| browser.agent_looks(seat))?;
         if let Some((address, why)) = &look.failure {
-            return Err(explain(address, *why).into());
+            return Err(self.session.agent.explain(address, *why).into());
         }
         if look.has_crashed {
             return Err("The page crashed.".into());

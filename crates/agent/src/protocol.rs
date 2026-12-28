@@ -71,8 +71,19 @@ pub struct Picture {
     pub data: String,
 }
 
-/// Reads one line from an agent.
+/// Reads one line from an agent on this computer.
 pub fn read(line: &str) -> Incoming {
+    read_from(line, false)
+}
+
+/// Reads one line from an agent that works somewhere else. It only gets clean pages, so it learns
+/// nothing of the rest.
+pub fn read_from_afar(line: &str) -> Incoming {
+    read_from(line, true)
+}
+
+fn read_from(line: &str, is_afar: bool) -> Incoming {
+    let instructions = if is_afar { tools::INSTRUCTIONS_AFAR } else { tools::INSTRUCTIONS };
     if line.trim().is_empty() {
         return Incoming::Nothing;
     }
@@ -114,7 +125,7 @@ pub fn read(line: &str) -> Incoming {
             let found = json!({
                 "supportedVersions": [VERSION],
                 "capabilities": { "tools": {} },
-                "instructions": tools::INSTRUCTIONS,
+                "instructions": instructions,
                 "_meta": { SERVER_KEY: server() },
                 "ttlMs": LASTING,
                 "cacheScope": "public",
@@ -128,13 +139,14 @@ pub fn read(line: &str) -> Incoming {
                 "protocolVersion": version.unwrap_or(VERSIONS_WITH_GREETING[0]),
                 "capabilities": { "tools": {} },
                 "serverInfo": server(),
-                "instructions": tools::INSTRUCTIONS,
+                "instructions": instructions,
             });
             result(id, greeting, is_modern)
         }
         "ping" if !is_modern => result(id, json!({}), is_modern),
         "tools/list" => {
-            let mut list = json!({ "tools": tools::list() });
+            let list = if is_afar { tools::list_afar() } else { tools::list() };
+            let mut list = json!({ "tools": list });
             if is_modern {
                 list["ttlMs"] = json!(LASTING);
                 list["cacheScope"] = json!("public");
@@ -143,7 +155,11 @@ pub fn read(line: &str) -> Incoming {
         }
         "tools/call" => {
             let name = parameters["name"].as_str().unwrap_or_default();
-            match Order::read(name, &parameters["arguments"]) {
+            let order = match is_afar {
+                true => Order::read_afar(name, &parameters["arguments"]),
+                false => Order::read(name, &parameters["arguments"]),
+            };
+            match order {
                 Some(order) => {
                     let progress = parameters["_meta"].get("progressToken").cloned();
                     Incoming::Call(Call { id: id.clone(), order, is_modern, progress })
@@ -284,6 +300,41 @@ mod tests {
         let list = reply(&modern("tools/list", VERSION, json!({})));
         assert_eq!(list["result"]["cacheScope"], "public");
         assert!(list["result"]["tools"].as_array().unwrap().len() > 5);
+    }
+
+    #[test]
+    fn an_agent_from_afar_knows_only_clean_pages() {
+        let reply = |line: &str| match read_from_afar(line) {
+            Incoming::Reply(line) => line,
+            other => panic!("{other:?}"),
+        };
+        let greeting = reply(r#"{"id":1,"method":"initialize","params":{}}"#);
+        assert!(greeting.contains("clean page") && !greeting.contains("read_open_page"));
+        let list = reply(r#"{"id":1,"method":"tools/list"}"#);
+        assert!(!list.contains("read_open_page") && !list.contains(r#""clean":{"#), "{list}");
+        // Nothing here can open a file on that computer.
+        assert!(!list.contains("in a file") && !list.contains("as a file"), "{list}");
+
+        let call = |name: &str, arguments: Value| {
+            let parameters = json!({ "name": name, "arguments": arguments });
+            let line = json!({ "id": 1, "method": "tools/call", "params": parameters });
+            match read_from_afar(&line.to_string()) {
+                Incoming::Call(call) => call.order,
+                other => panic!("{other:?}"),
+            }
+        };
+        for arguments in
+            [json!({ "address": "a.example" }), json!({ "address": "a.example", "clean": false })]
+        {
+            let order = call("open_page", arguments).unwrap();
+            assert!(matches!(order.tool, tools::Tool::OpenPage { clean: true, .. }));
+        }
+        assert!(call("click", json!({ "tab": "c1", "ref": "e1" })).is_ok());
+        // The tab of the person.
+        assert!(call("click", json!({ "tab": "t1", "ref": "e1" })).is_err());
+        assert!(call("open_page", json!({ "tab": "t1", "address": "a.example" })).is_err());
+        let open = r#"{"id":1,"method":"tools/call","params":{"name":"read_open_page"}}"#;
+        assert!(reply(open).contains("Unknown tool"));
     }
 
     #[test]
