@@ -798,11 +798,87 @@ impl SurfaceStyle {
     }
 }
 
+/// Hedgewren patch 25: colours that go around a point.
+#[derive(Clone, Debug, Deserialize, Serialize, MallocSizeOf)]
+pub struct ConicGradientStyle {
+    pub x: f64,
+    pub y: f64,
+    /// Where offset 0 is, clockwise from the right, in turns from 0 to 1.
+    pub start: f64,
+    pub stops: Vec<CanvasGradientStop>,
+}
+
+impl ConicGradientStyle {
+    pub fn new(
+        start_angle: f64,
+        x: f64,
+        y: f64,
+        stops: Vec<CanvasGradientStop>,
+    ) -> ConicGradientStyle {
+        ConicGradientStyle {
+            x,
+            y,
+            start: (start_angle / std::f64::consts::TAU).rem_euclid(1.0),
+            stops,
+        }
+    }
+
+    /// The same colours, with the offsets counted from the right. The drawing library sweeps
+    /// from there only, and doesn't turn around: what would be past the end comes first.
+    pub fn stops_from_the_right(&self) -> Vec<CanvasGradientStop> {
+        let mut stops = self.stops.clone();
+        // Stops at the same offset keep the order in which the page added them.
+        stops.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+        let (Some(first), Some(last)) = (stops.first().cloned(), stops.last().cloned()) else {
+            return stops;
+        };
+        // The colour before the first stop and after the last one stays theirs.
+        stops.insert(0, CanvasGradientStop { offset: 0.0, ..first });
+        stops.push(CanvasGradientStop { offset: 1.0, ..last });
+        // The offset that lands on the right, and the colour there.
+        let cut = 1.0 - self.start;
+        let after = stops.partition_point(|stop| stop.offset < cut);
+        let (before, next) = (&stops[after.saturating_sub(1)], &stops[after]);
+        let span = next.offset - before.offset;
+        let share = if span > 0.0 {
+            (cut - before.offset) / span
+        } else {
+            1.0
+        };
+        let color = mix(before.color, next.color, share as f32);
+
+        let mut turned = vec![CanvasGradientStop { offset: 0.0, color }];
+        turned.extend(stops[after..].iter().map(|stop| CanvasGradientStop {
+            offset: stop.offset - cut,
+            color: stop.color,
+        }));
+        turned.extend(stops[..after].iter().map(|stop| CanvasGradientStop {
+            offset: stop.offset + self.start,
+            color: stop.color,
+        }));
+        turned.push(CanvasGradientStop { offset: 1.0, color });
+        turned
+    }
+}
+
+fn mix(a: AbsoluteColor, b: AbsoluteColor, share: f32) -> AbsoluteColor {
+    let a = a.into_srgb_legacy();
+    let b = b.into_srgb_legacy();
+    let between = |a: f32, b: f32| a + (b - a) * share;
+    AbsoluteColor::srgb_legacy(
+        (between(a.components.0, b.components.0) * 255.0).round() as u8,
+        (between(a.components.1, b.components.1) * 255.0).round() as u8,
+        (between(a.components.2, b.components.2) * 255.0).round() as u8,
+        between(a.alpha, b.alpha),
+    )
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, MallocSizeOf)]
 pub enum FillOrStrokeStyle {
     Color(AbsoluteColor),
     LinearGradient(LinearGradientStyle),
     RadialGradient(RadialGradientStyle),
+    ConicGradient(ConicGradientStyle),
     Surface(SurfaceStyle),
 }
 
@@ -817,6 +893,7 @@ impl FillOrStrokeStyle {
             Self::LinearGradient(pattern) => {
                 (pattern.x0, pattern.y0) == (pattern.x1, pattern.y1) || pattern.stops.is_empty()
             },
+            Self::ConicGradient(pattern) => pattern.stops.is_empty(),
             Self::Color(..) | Self::Surface(..) => false,
         }
     }
@@ -830,7 +907,10 @@ impl FillOrStrokeStyle {
                     Some(pattern.surface_size.width)
                 }
             },
-            Self::Color(..) | Self::LinearGradient(..) | Self::RadialGradient(..) => None,
+            Self::Color(..) |
+            Self::LinearGradient(..) |
+            Self::RadialGradient(..) |
+            Self::ConicGradient(..) => None,
         }
     }
 
@@ -843,7 +923,10 @@ impl FillOrStrokeStyle {
                     Some(pattern.surface_size.height)
                 }
             },
-            Self::Color(..) | Self::LinearGradient(..) | Self::RadialGradient(..) => None,
+            Self::Color(..) |
+            Self::LinearGradient(..) |
+            Self::RadialGradient(..) |
+            Self::ConicGradient(..) => None,
         }
     }
 }

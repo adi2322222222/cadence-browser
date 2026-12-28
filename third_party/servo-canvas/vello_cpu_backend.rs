@@ -576,6 +576,14 @@ impl Convert<vello_cpu::PaintType> for FillOrStrokeStyle {
                 gradient.stops = style.stops.convert();
                 vello_cpu::PaintType::Gradient(gradient)
             },
+            // Hedgewren patch 25
+            ConicGradient(style) => {
+                let center = kurbo::Point::new(style.x, style.y);
+                let mut gradient =
+                    peniko::Gradient::new_sweep(center, 0.0, std::f32::consts::TAU);
+                gradient.stops = style.stops_from_the_right().convert();
+                vello_cpu::PaintType::Gradient(gradient)
+            },
             Surface(surface_style) => {
                 let pixmap = snapshot_as_pixmap(surface_style.surface_data.to_owned());
                 vello_cpu::PaintType::Image(vello_cpu::Image {
