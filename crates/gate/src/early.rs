@@ -63,7 +63,8 @@ pub(crate) fn add_policies(request: &mut RequestBuilder) -> bool {
     true
 }
 
-fn policies(headers: &HeaderMap) -> CspList {
+/// What a page says about itself.
+pub(crate) fn policies(headers: &HeaderMap) -> CspList {
     let mut all = CspList(Vec::new());
     let mut add = |name: HeaderName, disposition| {
         for value in headers.get_all(name) {

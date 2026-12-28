@@ -592,9 +592,17 @@ pub(crate) fn determine_creation_sandboxing_flags(
     match element {
         // If embedder is null, then: the flags set on browsing context's
         // popup sandboxing flag set.
+        // Hedgewren patch 21: what the page in a tab says about itself is only about that page. If the
+        // element is in another process, nobody here knows it.
         None => browsing_context
-            .and_then(|browsing_context| browsing_context.document())
-            .map(|document| document.active_sandboxing_flag_set())
+            .and_then(|browsing_context| {
+                let document = browsing_context.document()?;
+                Some(if browsing_context.parent().is_none() {
+                    document.creation_sandboxing_flag_set()
+                } else {
+                    document.active_sandboxing_flag_set()
+                })
+            })
             .unwrap_or(SandboxingFlagSet::empty()),
         Some(element) => {
             // If embedder is an element, then: the flags set on embedder's

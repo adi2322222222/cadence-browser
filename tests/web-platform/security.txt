@@ -1,0 +1,31 @@
+# Results of `run.sh --security`, 28 December 2026. Columns: folder, passes, tests.
+#
+# `docs/THREATS.md` says what is missing. Three kinds of tests fail on purpose:
+#
+# - Other websites learn only the name of the website someone comes from, not the whole address.
+# - A website inside of another one gets no cookies.
+# - Service workers are off.
+clear-site-data	22	51
+content-security-policy	3329	4711
+cookies	1131	1288
+cors	421	463
+fetch/corb	69	77
+fetch/cross-origin-resource-policy	97	98
+fetch/metadata	1335	2150
+fetch/nosniff	66	69
+fetch/orb	131	173
+fetch/origin	43	43
+html/browsers/origin	448	971
+html/browsers/sandboxing	30	43
+html/cross-origin-embedder-policy	199	598
+html/cross-origin-opener-policy	458	610
+html/semantics/embedded-content/the-iframe-element	168	236
+mixed-content	1825	2206
+permissions-policy	54	639
+referrer-policy	8056	8377
+sanitizer-api	1139	2513
+secure-contexts	76	86
+subresource-integrity	333	525
+trusted-types	3535	3722
+upgrade-insecure-requests	681	980
+x-frame-options	153	164

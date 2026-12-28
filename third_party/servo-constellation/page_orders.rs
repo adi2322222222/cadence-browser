@@ -8,7 +8,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use hedgewren_gate::drawing::{Drawing, Drawings, Kind};
-use hedgewren_gate::{Gate, Load, Move, Way, clean_font};
+use hedgewren_gate::{Gate, Load, Move, Way, apart, clean_font};
 use http::header::{
     AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION,
     CONTENT_TYPE,
@@ -91,9 +91,11 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
                     self.may_use_channels(event_loop, &mut order)
                 {
                     self.handle_request_from_script(order);
-                } else if !matches!(order.2, ScriptToConstellationMessage::PipelineExited) {
+                } else if let Some(question) = answer_nothing(order.2) {
                     // After a page moved, its old process still says that it is gone.
-                    warn!("Refused what a page said: {:?}", order.2);
+                    if !matches!(question, ScriptToConstellationMessage::PipelineExited) {
+                        warn!("Refused what a page said: {question:?}");
+                    }
                 }
             },
             FromPages::Move(to) => self.move_page(to),
@@ -119,30 +121,19 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
         let (tab, page, message) = order;
         // Servo asks these in the name of the page that the question is about. Pages may know how
         // frames are nested and whose they are, but only in their own tab and in tabs that one
-        // opened from the other.
-        let is_near = |tab: WebViewId| {
-            let group = |tab: &ConstellationWebView| tab.browsing_context_group();
-            let Some(asked) = self.webviews.get(&tab).map(group) else {
-                return true;
-            };
-            let is_own = |tab: &(&WebViewId, _)| gate.has_tab(*tab.0);
-            let mut own = self.webviews.iter().filter(is_own);
-            own.any(|(_, own)| Rc::ptr_eq(&group(own), &asked))
+        // opened from the other. Hedgewren patch 24: and only if neither of the two minds.
+        let is_near = |frame: &BrowsingContextId| {
+            let frame = self.browsing_contexts.get(frame);
+            frame.is_none_or(|frame| apart::is_near(gate, frame.pipeline_id))
         };
         match message {
             GetBrowsingContextInfo(id, _) |
             GetDocumentOrigin(id, _) |
             GetDocumentOriginDetails(id, _) |
-            IsCurrentlyFullyActive(id, _) => {
-                let page = self.pipelines.get(id);
-                return page.is_none_or(|page| is_near(page.webview_id));
-            },
+            IsCurrentlyFullyActive(id, _) => return apart::is_near(gate, *id),
             GetTopForBrowsingContext(id, _) |
             GetChildBrowsingContextCount(id, _) |
-            GetChildBrowsingContextId(id, ..) => {
-                let frame = self.browsing_contexts.get(id);
-                return frame.is_none_or(|frame| is_near(frame.webview_id));
-            },
+            GetChildBrowsingContextId(id, ..) => return is_near(id),
             _ => {},
         }
         if !gate.has_tab(*tab) || !is_own(page) {
@@ -177,6 +168,7 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
                     !self.pipelines.contains_key(&load.info.new_pipeline_id)
             },
             CreateAuxiliaryWebView(request) => {
+                check_origin(&mut request.load_data, |origin| gate.owns(origin));
                 request.opener_webview_id == *tab && is_own(&request.opener_pipeline_id)
             },
             RemoveIFrame(frame, _) => is_in_own(frame),
@@ -188,10 +180,7 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
                 ..
             } => {
                 // A page can reach only the pages that it has something to do with.
-                let target = self.browsing_contexts.get(target);
-                is_own(source) &&
-                    gate.owns(source_origin) &&
-                    target.is_none_or(|target| is_near(target.webview_id))
+                is_own(source) && gate.owns(source_origin) && is_near(target)
             },
             // The address bar and other pages believe these addresses.
             SetFinalUrl(address) |
@@ -200,10 +189,7 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
             ReplaceHistoryState(_, address) => gate.owns(&address.origin()),
             TraverseHistory(request) => request.webview_id == *tab,
             TitleChanged(page, _) | MediaSessionEvent(page, _) => is_own(page),
-            FocusRemoteBrowsingContext(frame, _) => self
-                .browsing_contexts
-                .get(frame)
-                .is_none_or(|frame| is_near(frame.webview_id)),
+            FocusRemoteBrowsingContext(frame, _) => is_near(frame),
             // The keys that scroll a frame to its end go on to the page around it.
             ForwardKeyboardScroll(page, _) => {
                 let page = self.pipelines.get(page);
@@ -313,8 +299,20 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
         if let Some(webview) = self.webviews.get(&page.webview_state.id) {
             page.webview_state = webview.state();
         }
-        follow(&mut page.load_data, &to);
-        self.start_pipeline(page, is_private, to.way);
+        if to.is_here {
+            // Hedgewren patch 24: the network has the answer.
+            if to.way.is_without_form {
+                forget_form(&mut page.load_data);
+            }
+            page.load_data.url = to.to;
+        } else {
+            follow(&mut page.load_data, &to);
+        }
+        // Hedgewren patch 24
+        if to.is_apart {
+            page.opener = None;
+        }
+        self.start_pipeline(page, is_private, to.way, to.is_apart);
     }
 
     /// What the page process of a new page may load.
@@ -323,6 +321,7 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
             address: page.load_data.url.clone(),
             in_tab: page.parent_info.is_none(),
             asked_by_person: !matches!(page.load_data.load_origin, LoadOrigin::Script(_)),
+            is_sandboxed: !page.load_data.creation_sandboxing_flag_set.is_empty(),
             way,
         }
     }
@@ -631,6 +630,22 @@ fn may_draw(gate: &Gate, message: &PaintMessage) -> bool {
     }
 }
 
+/// Hedgewren patch 24: answers a question of a page as if the one that it is about were gone. Without
+/// an answer, the page process would end. Returns what isn't a question.
+fn answer_nothing(message: ScriptToConstellationMessage) -> Option<ScriptToConstellationMessage> {
+    use ScriptToConstellationMessage::*;
+    // The page may be gone by now.
+    match message {
+        GetBrowsingContextInfo(_, reply) => drop(reply.send(None)),
+        GetTopForBrowsingContext(_, reply) => drop(reply.send(None)),
+        GetChildBrowsingContextCount(_, reply) => drop(reply.send(0)),
+        GetChildBrowsingContextId(_, _, reply) => drop(reply.send(None)),
+        IsCurrentlyFullyActive(_, reply) => drop(reply.send(false)),
+        message => return Some(message),
+    }
+    None
+}
+
 /// Makes sure that a page can only say of itself that it asked for another one.
 fn check_origin(load_data: &mut LoadData, is_true: impl Fn(&ImmutableOrigin) -> bool) {
     if !matches!(&load_data.load_origin, LoadOrigin::Script(origin) if is_true(origin.immutable()))
@@ -640,26 +655,26 @@ fn check_origin(load_data: &mut LoadData, is_true: impl Fn(&ImmutableOrigin) -> 
     }
 }
 
+/// Takes out of a request what a form sent.
+pub(super) fn forget_form(load_data: &mut LoadData) {
+    load_data.method = Method::GET;
+    load_data.data = None;
+    for name in [
+        CONTENT_ENCODING,
+        CONTENT_LANGUAGE,
+        CONTENT_LENGTH,
+        CONTENT_LOCATION,
+        CONTENT_TYPE,
+    ] {
+        load_data.headers.remove(name);
+    }
+}
+
 /// Changes a request the way that the network does when an address leads to another website. See
 /// steps 12 and 13 of the [standard](https://fetch.spec.whatwg.org/#http-redirect-fetch).
 fn follow(load_data: &mut LoadData, to: &Move) {
-    let becomes_get = match to.status.as_u16() {
-        301 | 302 => load_data.method == Method::POST,
-        303 => load_data.method != Method::GET && load_data.method != Method::HEAD,
-        _ => false,
-    };
-    if becomes_get {
-        load_data.method = Method::GET;
-        load_data.data = None;
-        for name in [
-            CONTENT_ENCODING,
-            CONTENT_LANGUAGE,
-            CONTENT_LENGTH,
-            CONTENT_LOCATION,
-            CONTENT_TYPE,
-        ] {
-            load_data.headers.remove(name);
-        }
+    if to.way.is_without_form {
+        forget_form(load_data);
     }
     load_data.headers.remove(AUTHORIZATION);
     load_data.url = to.to.clone();

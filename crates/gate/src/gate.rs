@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use crossbeam_channel::{Receiver, RecvError, never, select};
-use http::StatusCode;
+use http::{Method, StatusCode};
 use log::warn;
 use net_traits::blob_url_store::BlobURLStoreError;
 use net_traits::filemanager_thread::FileManagerThreadMsg;
@@ -25,7 +25,7 @@ use storage_traits::webstorage_thread::{WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
 
 use crate::home::is_at_home;
-use crate::{clean, early, fence, kept, site};
+use crate::{apart, clean, early, fence, kept, site};
 
 /// Servo's limit for how often an address may lead to another one.
 const MOST_REDIRECTS: u32 = 20;
@@ -91,6 +91,8 @@ struct Pages {
     /// be copied.
     opened: HashMap<WebViewId, WebViewId>,
     loading: HashMap<PipelineId, Loading>,
+    /// The pages that came after a form, but whose address didn't get what the form sent.
+    without_form: HashSet<PipelineId>,
     /// Ends the script that is running in the process.
     stop: Option<GenericSender<()>>,
     /// Runs when a page that is loading turns out to belong to another site.
@@ -105,6 +107,8 @@ pub struct Load {
     pub in_tab: bool,
     /// Whether the person asked for it. If not, a website did.
     pub asked_by_person: bool,
+    /// Whether it may do less than other pages, because a page that led to it said so.
+    pub is_sandboxed: bool,
     pub way: Way,
 }
 
@@ -114,6 +118,8 @@ pub struct Way {
     pub redirects: u32,
     /// Whether one of them is on the internet. Its owner chose where to go from there.
     pub is_from_outside: bool,
+    /// Whether one of them took what a form sent, so that nobody after it gets that.
+    pub is_without_form: bool,
 }
 
 struct Loading {
@@ -122,16 +128,19 @@ struct Loading {
     is_asked: bool,
 }
 
-/// A page that has to go on loading in the process of another site.
+/// A page that has to go on loading in another process.
 #[derive(Debug)]
 pub struct Move {
     pub page: PipelineId,
-    /// The address that led away.
+    /// The address that led away. That is the same one if the page is already here.
     pub from: ServoUrl,
     pub to: ServoUrl,
+    /// Whether the page is already here and the network keeps it for the new process.
+    pub is_here: bool,
+    /// Whether nobody may know the page who knew what was in its tab before.
+    pub is_apart: bool,
     /// The addresses that led to `to`.
     pub way: Way,
-    pub status: StatusCode,
     pub referrer: Option<ServoUrl>,
     pub referrer_policy: ReferrerPolicy,
 }
@@ -143,8 +152,13 @@ pub enum Next {
     Show,
     /// The page moves to another process, so this one gets nothing.
     Move,
+    /// The page moves to another process, too, but it is already here. Once the network keeps it for
+    /// that process, it calls [`hand_over`].
+    HandOver,
     /// Too many addresses led to each other.
     GiveUp,
+    /// The page doesn't want to be in a tab like this one.
+    Refuse,
 }
 
 impl Gate {
@@ -168,6 +182,7 @@ impl Gate {
             tab_names: HashSet::new(),
             opened: HashMap::new(),
             loading: HashMap::new(),
+            without_form: HashSet::new(),
             stop: None,
             on_move: Arc::new(on_move),
         };
@@ -217,6 +232,12 @@ impl Gate {
         self.add_page(page);
         self.pages().loading.insert(page, Loading { load, is_asked: false });
         lock(&LOADING).insert(page, self.clone());
+    }
+
+    /// Whether the page came after a form, but its address didn't get what the form sent. Then it
+    /// doesn't get that later either, when someone goes back to it.
+    pub fn is_without_form(&self, page: PipelineId) -> bool {
+        self.pages().without_form.contains(&page)
     }
 
     /// What the tab shows that these pages are in.
@@ -503,9 +524,14 @@ pub fn after(request: &Request, response: &Response) -> Next {
     let Some(gate) = lock(&LOADING).get(&page).cloned() else { return Next::Show };
     let mut pages = gate.pages();
     let answer = response.actual_response();
+    let in_tab = pages.loading.get(&page).filter(|page| page.load.in_tab);
+    if in_tab.is_some_and(|asked| !apart::hears(page, response, asked.load.is_sandboxed)) {
+        return Next::Refuse;
+    }
     let to = match &answer.location_url {
         // The page process goes on only with these.
         Some(Ok(to)) if matches!(to.scheme(), "http" | "https") => to.clone(),
+        _ if apart::leaves(page) => return Next::HandOver,
         _ => {
             pages.loading.remove(&page);
             lock(&LOADING).remove(&page);
@@ -518,12 +544,17 @@ pub fn after(request: &Request, response: &Response) -> Next {
     loading.load.way.redirects += 1;
     loading.load.way.is_from_outside |=
         !from.host().is_some_and(|host| is_at_home(&host.to_owned()));
+    let status = answer.status.try_code().unwrap_or(StatusCode::FOUND);
+    loading.load.way.is_without_form |= keeps_form(status, &request.method);
     let way = loading.load.way;
     if way.redirects > MOST_REDIRECTS {
         return Next::GiveUp;
     }
     loading.load.address = to.clone();
     loading.is_asked = false;
+    if way.is_without_form {
+        pages.without_form.insert(page);
+    }
     if pages.owns(&to.origin()) {
         return Next::Show;
     }
@@ -535,12 +566,45 @@ pub fn after(request: &Request, response: &Response) -> Next {
         page,
         from,
         to,
+        is_here: false,
+        is_apart: apart::leaves(page),
         way,
-        status: answer.status.try_code().unwrap_or(StatusCode::FOUND),
         referrer: answer.referrer.clone(),
         referrer_policy: answer.referrer_policy,
     });
     Next::Move
+}
+
+/// Lets a page go on in a new process that nobody knows. The network keeps the answer for it.
+pub fn hand_over(request: &Request, response: &Response) {
+    let Some(page) = request.pipeline_id else { return };
+    let Some(gate) = lock(&LOADING).remove(&page) else { return };
+    let mut pages = gate.pages();
+    let Some(loading) = pages.loading.remove(&page) else { return };
+    let on_move = pages.on_move.clone();
+    drop(pages);
+    let answer = response.actual_response();
+    let address = request.current_url();
+    on_move(Move {
+        page,
+        from: address.clone(),
+        to: address,
+        is_here: true,
+        is_apart: true,
+        way: loading.load.way,
+        referrer: answer.referrer.clone(),
+        referrer_policy: answer.referrer_policy,
+    });
+}
+
+/// Whether an address that leads on keeps what a form sent to it. The next one is only asked for its
+/// page then. See step 12 of the [standard](https://fetch.spec.whatwg.org/#http-redirect-fetch).
+fn keeps_form(status: StatusCode, method: &Method) -> bool {
+    match status {
+        StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND => method == Method::POST,
+        StatusCode::SEE_OTHER => method != Method::GET && method != Method::HEAD,
+        _ => false,
+    }
 }
 
 /// Ends the script that is running in the process with this number. The pages stay.
@@ -772,9 +836,7 @@ mod tests {
         fn open(&self, address: &str, in_tab: bool, asked_by_person: bool) -> PipelineId {
             allow_names();
             let page = PipelineId::new();
-            let address = url(address);
-            let way = Way::default();
-            self.gate.open(page, Load { address, in_tab, asked_by_person, way });
+            self.gate.open(page, load(address, in_tab, asked_by_person));
             page
         }
 
@@ -800,6 +862,20 @@ mod tests {
     }
 
     /// An answer that leads to another address.
+    fn load(address: &str, in_tab: bool, asked_by_person: bool) -> Load {
+        let way = Way::default();
+        Load { address: url(address), in_tab, asked_by_person, is_sandboxed: false, way }
+    }
+
+    fn answer_of(headers: &[(&'static str, &str)]) -> Response {
+        let mut answer = redirect(NEWS, NEWS);
+        answer.location_url = None;
+        for (name, value) in headers {
+            answer.headers.insert(*name, value.parse().unwrap());
+        }
+        answer
+    }
+
     fn redirect(from: &str, to: &str) -> Response {
         let answer = ResponseInit {
             url: url(from),
@@ -953,6 +1029,61 @@ mod tests {
     }
 
     #[test]
+    fn what_a_form_sends_goes_no_further() {
+        for (method, status, is_kept) in [
+            (Method::POST, StatusCode::FOUND, true),
+            (Method::POST, StatusCode::SEE_OTHER, true),
+            (Method::POST, StatusCode::TEMPORARY_REDIRECT, false),
+            (Method::PUT, StatusCode::FOUND, false),
+            (Method::GET, StatusCode::SEE_OTHER, false),
+        ] {
+            let process = Process::in_tab(NEWS);
+            let page = process.open(NEWS, true, true);
+            let mut asked = process.ask(navigate(page, NEWS, NEWS)).unwrap().build();
+            asked.method = method;
+            let mut answer = redirect(NEWS, NEWS);
+            answer.status = status.into();
+            assert_eq!(after(&asked, &answer), Next::Show);
+            assert_eq!(process.gate.is_without_form(page), is_kept, "{status}");
+            // Even if the last address on the way would pass it on.
+            asked.method = Method::GET;
+            answer = redirect(NEWS, SHOP);
+            answer.status = StatusCode::TEMPORARY_REDIRECT.into();
+            assert_eq!(after(&asked, &answer), Next::Move);
+            assert_eq!(process.moved.try_recv().unwrap().way.is_without_form, is_kept);
+        }
+    }
+
+    #[test]
+    fn a_page_in_a_sandbox_cant_be_alone() {
+        const ALONE: (&str, &str) = ("cross-origin-opener-policy", "same-origin");
+        const LIMITS: (&str, &str) = ("content-security-policy", "sandbox allow-scripts");
+        for (is_sandboxed, headers, next) in [
+            (true, vec![ALONE], Next::Refuse),
+            (true, vec![LIMITS], Next::HandOver),
+            (false, vec![ALONE], Next::Show),
+            (false, vec![ALONE, LIMITS], Next::HandOver),
+        ] {
+            allow_names();
+            let (process, page) = (Process::in_tab(NEWS), PipelineId::new());
+            // The page before it is the same website, and has opened a window.
+            let (first, friend) = (PipelineId::new(), PipelineId::new());
+            let (news, window) = (url(NEWS).origin(), WebViewId::new(PainterId::next()));
+            apart::begins(first, TEST_WEBVIEW_ID, None, None, &process.gate);
+            let alone = answer_of(&[ALONE]);
+            assert!(apart::hears(first, &alone, false));
+            apart::opens(friend, window, first, &news, false, &process.gate);
+
+            process.gate.open(page, Load { is_sandboxed, ..load(NEWS, true, false) });
+            apart::begins(page, TEST_WEBVIEW_ID, None, Some(first), &process.gate);
+            let asked = process.ask(navigate(page, NEWS, NEWS)).unwrap().build();
+            let answer = answer_of(&headers);
+            assert_eq!(after(&asked, &answer), next, "{is_sandboxed}, {headers:?}");
+            [first, friend, page].into_iter().for_each(apart::ends);
+        }
+    }
+
+    #[test]
     fn an_address_on_the_internet_leads_nobody_home() {
         const HOME: &str = "http://127.0.0.1:3000/";
         const ROUTER: &str = "https://192.168.0.1/";
@@ -965,8 +1096,7 @@ mod tests {
             assert_eq!(after(&asked, &redirect(from, to)), Next::Move);
             let Move { page, way, .. } = process.moved.try_recv().unwrap();
             let next = Process::in_tab(to);
-            next.gate
-                .open(page, Load { address: url(to), in_tab: true, asked_by_person: true, way });
+            next.gate.open(page, Load { way, ..load(to, true, true) });
             let asked = next.ask(navigate(page, to, from)).unwrap().build();
             Asker::read(&headers_with_asker(&asked))
         }

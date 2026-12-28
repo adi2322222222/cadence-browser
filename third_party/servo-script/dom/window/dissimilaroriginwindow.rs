@@ -173,8 +173,8 @@ impl DissimilarOriginWindowMethods<crate::DomTypeHolder> for DissimilarOriginWin
 
     /// <https://html.spec.whatwg.org/multipage/#dom-window-closed>
     fn Closed(&self) -> bool {
-        // TODO: Implement x-origin close
-        false
+        // Hedgewren patch 24: Servo always said no.
+        self.window_proxy.is_gone()
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-window-postmessage>

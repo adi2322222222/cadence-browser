@@ -7,6 +7,7 @@
 //! all the rules are here. Each page process reaches the network and the storage only through a
 //! [`Gate`] in the browser process, so a page process that was taken over can't skip them.
 
+pub mod apart;
 mod asker;
 mod clean;
 mod cookies;
@@ -42,7 +43,7 @@ pub use download::{Arriving, Download, Progress, show_text};
 pub use errand::{Errand, fetch, is_errand, read_file, use_networks};
 pub use files::{FileCache, SiteName, forget_files_except, site_name, use_cache};
 pub use font::clean_font;
-pub use gate::{Gate, Load, Move, Next, Tab, Way, after, allow_fast_scripts};
+pub use gate::{Gate, Load, Move, Next, Tab, Way, after, allow_fast_scripts, hand_over};
 pub use hedgewren_core::{Dressing, Proxy, ProxyKind, Resolver, StandIn};
 pub use hedgewren_names::behind as names_behind;
 pub use home::{close_home, is_home_closed, leads_home, learn, outdated_name, unknown_name};

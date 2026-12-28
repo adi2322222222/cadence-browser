@@ -105,6 +105,46 @@ const SHARED: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data
         worker.port.onmessage = event => { document.title = event.data; };
     </script>";
 
+/// A form for one website. The address behind it first sends everyone on without what the form said,
+/// and then on to another website.
+const SEND: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,><body><script>
+        const form = document.createElement('form');
+        Object.assign(form, { method: 'post', action: `/moved?${location.hash.slice(1)}` });
+        form.innerHTML = '<input name=password value=mine>';
+        document.body.append(form);
+        form.submit();
+    </script>";
+
+/// Shows a frame that may do less than others. It walks through some pages and then back to its first
+/// one, which Servo has forgotten by then.
+const LIMITS: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,>
+    <iframe sandbox='allow-scripts allow-same-origin' src=/step?0></iframe><script>
+        const seen = [];
+        onmessage = event => {
+            seen.push(event.data);
+            const shown = seen.filter(event => event == 'shown').length;
+            if (shown > 7) document.title = `${shown} pages, ${seen.length - shown} limited`;
+        };
+        setTimeout(() => { document.title = `only ${seen.join()}`; }, 10000);
+    </script>";
+const STEP: &str = "<!DOCTYPE html><script>
+        try { document.domain = location.hostname; } catch { parent.postMessage('limited', '*'); }
+        parent.postMessage('shown', '*');
+        const step = Number(location.search.slice(1));
+        const go = () => {
+            if (step < 6) location.href = `/step?${step + 1}`;
+            else history.go(-6);
+        };
+        onload = () => setTimeout(go, 50);
+    </script>";
+
+/// A frame like that may also lead the tab somewhere else. What is there has no limits.
+const LEADS: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,>
+    <iframe sandbox='allow-scripts allow-same-origin allow-top-navigation' src=/leader></iframe>";
+const LEADER: &str = "<!DOCTYPE html><a href=/free target=_top>On</a>
+    <script>document.querySelector('a').click();</script>";
+const FREE: &str = "<title>free</title>";
+
 /// Everything that anyone was asked for.
 static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -161,6 +201,15 @@ fn main() {
     println!("test a_page_doesnt_learn_the_address_of_a_frame ... ok");
     assert_eq!(title_of("/sign-out"), "before: session=mine, after:");
     println!("test a_script_can_delete_a_cookie ... ok");
+    let port = elsewhere.port().unwrap();
+    for host in ["127.0.0.1", "localhost"] {
+        assert_eq!(title_of(&format!("/send#{host}:{port}")), "asked with GET");
+    }
+    println!("test what_a_form_sends_stays_where_it_was_sent ... ok");
+    assert_eq!(title_of("/limits"), "8 pages, 8 limited");
+    println!("test a_frame_keeps_its_limits ... ok");
+    assert_eq!(title_of("/leads"), "free");
+    println!("test the_limits_of_a_frame_are_not_those_of_the_tab ... ok");
     // The page closes, and everybody waited for its worker.
     assert_eq!(title_of("/shared"), "the worker runs");
     let start = Instant::now();
@@ -179,20 +228,34 @@ fn serve(listener: TcpListener) -> Url {
             let request: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
             let path = request.first().and_then(|line| line.split(' ').nth(1)).unwrap_or_default();
             ASKED.lock().unwrap().push(path.to_owned());
+            let method =
+                request.first().and_then(|line| line.split(' ').next()).unwrap_or_default();
+            let arrived = format!("<title>asked with {method}</title>");
             let (body, policy) = match path {
                 "/hacked" => (HACKED, POLICY),
                 "/rude" => (RUDE, "default-src * 'unsafe-inline'"),
                 "/forms" => (FORMS, FORM_POLICY),
                 "/around" => (AROUND, "default-src 'unsafe-inline'; frame-src 'self'"),
                 "/sign-out" => (SIGN_OUT, "default-src 'unsafe-inline'"),
+                "/send" => (SEND, "default-src * 'unsafe-inline'"),
+                "/arrived" => (arrived.as_str(), "default-src 'none'"),
                 "/shared" => (SHARED, "default-src blob: 'unsafe-inline'"),
+                "/limits" => (LIMITS, "default-src 'self' 'unsafe-inline'"),
+                "/leads" => (LEADS, "default-src 'self' 'unsafe-inline'"),
+                "/leader" => (LEADER, "default-src 'self' 'unsafe-inline'"),
+                // Nobody in a tab with limits could want this.
+                "/free" => (FREE, "default-src 'none'\r\nCross-Origin-Opener-Policy: same-origin"),
+                path if path.starts_with("/step") => (STEP, "default-src * 'unsafe-inline'"),
                 _ => ("", "default-src 'none'"),
             };
-            let status = match path.split_once("/onward?port=") {
-                Some((_, port)) => {
+            let status = match path.split_once('?') {
+                Some(("/onward", port)) => {
+                    let port = port.trim_start_matches("port=");
                     format!("307 On\r\nLocation: http://127.0.0.1:{port}/secret/onward")
                 }
-                None => "200 OK".to_owned(),
+                Some(("/moved", to)) => format!("303 On\r\nLocation: /moved-again?{to}"),
+                Some(("/moved-again", to)) => format!("307 On\r\nLocation: http://{to}/arrived"),
+                _ => "200 OK".to_owned(),
             };
             let length = body.len();
             let _ = write!(

@@ -47,7 +47,7 @@ The most important one. A page process has no files, no network and no window. I
 
 ### From one website to another
 
-- **Holds:** the rules of the web in the engine, cookies and stored data for each website in the tab ([patches 2, 3 and 10](ENGINE_PATCHES.md)), no cookies for embedded websites. Pages and data of other websites don't even reach the process of a page ([patch 23](ENGINE_PATCHES.md#23-a-page-doesnt-get-what-it-may-not-read)).
+- **Holds:** the rules of the web in the engine, cookies and stored data for each website in the tab ([patches 2, 3 and 10](ENGINE_PATCHES.md)), no cookies for embedded websites. Pages and data of other websites don't even reach the process of a page ([patch 23](ENGINE_PATCHES.md#23-a-page-doesnt-get-what-it-may-not-read)). A page knows of no tabs except those that it opened or that opened it, and a website can refuse even that ([patch 24](ENGINE_PATCHES.md#24-a-page-can-refuse-to-be-known)).
 - **Tests:** [`across_sites.rs`](../crates/shell/tests/across_sites.rs), and the tests that all browsers share, see [below](#the-rules-of-the-web).
 - **Missing:** see the list below. If a page process is hacked, it can load pictures and scripts that other websites send to everyone, but not with the person's cookies.
 
@@ -80,12 +80,12 @@ Everything that arrives is made by someone else: answers about names, headers, c
 
 ## The rules of the web
 
-Most of these are in the engine. "Ours" means that a test in this repository fails if it stops working, and "shared" means the [web platform tests](../tests/web-platform/expected.txt), which all browsers have in common.
+Most of these are in the engine. "Ours" means that a test in this repository fails if it stops working, and "shared" means the [web platform tests](https://web-platform-tests.org), which all browsers have in common. Those about cookies and stored data are compared [one by one](../tests/web-platform/expected.txt). Of the others, 23,799 of 30,793 passed on 28 December 2026, and [this list](../tests/web-platform/security.txt) has the numbers for each folder. Most of what fails is for something that Hedgewren doesn't have, such as service workers, worklets, WebAssembly and stored answers (`caches`), or for something that it blocks although the standard allows it. The last column names what is missing among the rules themselves. Anyone can repeat both with `tests/web-platform/run.sh`.
 
 | Rule | State | Tests | What is missing |
 |---|---|---|---|
 | Same origin, CORS | there | ours, shared | |
-| Content Security Policy | there | ours (`web_rules.rs`), shared | rules for worklets and WebAssembly, which Hedgewren doesn't have. A policy in a `<meta>` element comes too late for what the engine asks for before its turn. |
+| Content Security Policy | there | ours (`web_rules.rs`), shared | rules for worklets and WebAssembly, which Hedgewren doesn't have. A page can't ask a frame to follow its rules (`csp` attribute). A policy in a `<meta>` element comes too late for what the engine asks for before its turn. |
 | Subresource Integrity | there | shared | signatures and `Integrity-Policy` |
 | Trusted Types | there | shared | |
 | Clickjacking | there: `X-Frame-Options`, `frame-ancestors`, no question of the window can be answered at once | ours, shared | a hacked page process could ignore the first two for its own frames |
@@ -95,7 +95,9 @@ Most of these are in the engine. "Ours" means that a test in this repository fai
 | Cookies: `SameSite`, `Secure`, `HttpOnly`, name prefixes | there | ours, shared | |
 | Stored data apart for each website | there | ours, shared | |
 | Permissions | what would need one is off | ours | a question for each website, once there is something to ask for |
-| `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy`, `Permissions-Policy` | missing | shared, as known failures | all of it. Shared memory and exact clocks, which these two protect, are off. |
+| Limits for frames (`sandbox`) | there | ours (`web_rules.rs`), shared | |
+| Windows that open each other (`Cross-Origin-Opener-Policy`) | there | ours (`windows.rs`), shared | reports to the website |
+| `Cross-Origin-Embedder-Policy`, `Permissions-Policy` | missing | shared, most of them fail | all of it. Shared memory and exact clocks, which the first one protects, are off. |
 
 ## The rest of the list
 

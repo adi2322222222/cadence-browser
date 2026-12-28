@@ -1316,7 +1316,7 @@ impl ResourceTimingListener for IframeContext {
     }
 }
 
-fn snapshot_self(iframe: &HTMLIFrameElement) -> TargetSnapshotParams {
+pub(crate) fn snapshot_self(iframe: &HTMLIFrameElement) -> TargetSnapshotParams {
     let child_navigable = iframe.GetContentWindow();
     TargetSnapshotParams {
         sandboxing_flags: determine_creation_sandboxing_flags(

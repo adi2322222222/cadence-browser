@@ -1,6 +1,6 @@
 # Changes we carry on top of Servo
 
-Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, number 18 is for icons that nobody could see, number 19 makes computers look alike, and numbers 20 to 23 are for what a website and the network could still do. Delete an entry as soon as Servo ships the same fix.
+Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, number 18 is for icons that nobody could see, number 19 makes computers look alike, and numbers 20 to 24 are for what a website and the network could still do. Delete an entry as soon as Servo ships the same fix.
 
 The numbers are the ones in the plan. Servo doesn't accept AI-written code, so never send any of these upstream.
 
@@ -285,15 +285,18 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 21. What a page forbids itself holds everywhere
 
-- **Where:** `third_party/servo-script`, a copy of the published `servo-script` 0.9.0, marked "Hedgewren patch 21": `forbids_form` in `dom/security/csp.rs`, `plan_to_navigate` in `htmlformelement.rs`, `form_may_not_go_on` in `script_thread.rs`, and one place each in `navigation.rs`, `windowproxy.rs` and `servoparser/mod.rs`.
-- **Why:** a website can say what its own pages may do (Content Security Policy), in case someone gets to write something into them. The web platform tests showed three gaps in Servo:
+- **Where:** `third_party/servo-script`, a copy of the published `servo-script` 0.9.0, marked "Hedgewren patch 21": `forbids_form` in `dom/security/csp.rs`, `plan_to_navigate` in `htmlformelement.rs`, `form_may_not_go_on`, `handle_navigation_redirect` and `handle_navigate_iframe` in `script_thread.rs`, `determine_creation_sandboxing_flags` and one other place in `navigation.rs`, and one place each in `windowproxy.rs` and `servoparser/mod.rs`. Also `forget_form` in `page_orders.rs` and three places in `constellation.rs` of `third_party/servo-constellation`.
+- **Why:** a website can say what its own pages may do (Content Security Policy), in case someone gets to write something into them. There were seven gaps in Servo, and the web platform tests showed most of them:
   - It never looked at `form-action`. So someone who can write into a page could put a form of their own around the field for the password, and send it anywhere.
   - A page that comes from no website (`about:blank`, `blob:`, `data:`) had no rules, so a page could make one of these and do there what it may not do itself.
   - One letter outside of ASCII made the whole policy go away.
   - The message about a broken rule named the address where a frame or a form was led on to. That can say who someone is on another website.
-- **What changed:** a form goes nowhere that the page forbids, not even through an address that leads on. A message names only the address that the page itself asked for, and of a frame only its website. Pages from no website have the rules of the page that made them. Only the part with the odd letter is ignored.
+  - If the address of a form took what someone typed and led on, and the next address led on again, the last one got it, too. That can be another website.
+  - A website can limit a frame (`sandbox`), for example to show something that a stranger wrote. When the page in it walked on for a few steps and then back, Servo loaded it again without any limits. A hacked page process could also just say that its frame has none.
+  - If a link in such a frame led the whole tab to another website, Servo gave some of the limits of the frame to the tab.
+- **What changed:** a form goes nowhere that the page forbids, not even through an address that leads on. A message names only the address that the page itself asked for, and of a frame only its website. Pages from no website have the rules of the page that made them. Only the part with the odd letter is ignored. What a form sent goes no further than [the standard](https://fetch.spec.whatwg.org/#http-redirect-fetch) says, also when the page moves to another process (`is_without_form` in `crates/gate/src/gate.rs`) or when someone comes back to it later. The limits of a frame always come from the page around it, and those of a tab from whoever opened it.
 - **Tests:** `crates/engine/tests/web_rules.rs`, and the web platform tests in `content-security-policy/form-action` and `content-security-policy/inheritance`.
-- **Delete it when:** Servo does all four. Then the copy of `servo-script` can go, too, unless another patch needs it.
+- **Delete it when:** Servo does all seven. Then the copy of `servo-script` can go, too, unless another patch needs it.
 
 ## 22. The name of the website is hidden
 
@@ -313,15 +316,32 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Limit:** pictures, sound, scripts and styles of other websites still arrive in the process, because the page shows them. Hedgewren sends no cookies along with these, so they are what anybody can get.
 - **Delete it when:** Servo does this in the process of the network.
 
+## 24. A page can refuse to be known
+
+- **Where:** `third_party/servo-constellation` (`page_orders.rs`, `constellation.rs` and `event_loop.rs`), `third_party/servo-net/fetch/methods.rs` and `dom/window` in `third_party/servo-script`, marked "Hedgewren patch 24". The rules are in `apart.rs` of `crates/gate`.
+- **Why:** if a page opens another one in a new tab, the two can reach each other: they can send messages, count the frames of the other one, lead it somewhere else and see when it closes. That is how a window for signing in works. It also lets a harmful page open your bank and watch what happens there. A website can forbid that with `Cross-Origin-Opener-Policy`, and Servo ignored it. A hacked page process could even ask about tabs that it never opened.
+- **What changed:**
+  - The browser knows which pages belong together, and a page process hears nothing about any others.
+  - If a page wants to be alone, it goes on in a new process. For everybody who knew the tab, it looks closed. The rules are those of the [standard](https://html.spec.whatwg.org/multipage/browsers.html#cross-origin-opener-policies), and an address on the way to the page counts, too.
+  - The browser only knows what a page wants when the answer is there. It keeps this answer for the new process, so nobody buys the same ticket twice.
+  - Servo always said that a window of another website is still open, so a page that waits for someone to sign in could wait forever. Now it hears when the window closes.
+- **Tests:** `crates/engine/tests/windows.rs`, and the web platform tests in `html/cross-origin-opener-policy`.
+- **Limits:**
+  - `Cross-Origin-Embedder-Policy` is only looked at to tell whether two pages want the same. What it protects, shared memory and exact clocks, is off.
+  - Nobody gets a report (`report-to`, `Cross-Origin-Opener-Policy-Report-Only`).
+  - If someone goes back in the same tab to a page that is still in memory, whoever knew that page knows it again.
+  - A window loses its name when its page moves to another process.
+- **Delete it when:** Servo does this.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
 - `crates/shell/tests/across_sites.rs` opens two websites that share a tracker, in the finished program.
 - `crates/shell/tests/light.rs` loads more files than the cache may keep, and measures the memory of the browser.
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
-- `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
+- `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why. With `--security` it runs the ones about what websites may do to each other, and compares the numbers with `tests/web-platform/security.txt`.
 
-### How to move patches 2, 3, 4 and 8 to 23 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 24 to a new Servo release
 
 1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patch 18 changes, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patch 21 changes, it is "Copy servo-script 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
