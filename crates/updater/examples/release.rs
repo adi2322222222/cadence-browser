@@ -1,6 +1,7 @@
 //! Makes the files of a release that the updater reads.
 //!
-//! `note VERSION FOLDER` describes the setup program in that folder.
+//! `note VERSION FOLDER` describes the setup program in that folder, and `note-dev` the one of
+//! Hedgewren Dev.
 //! `test-key KEY_FOLDER` and `test-sign KEY_FOLDER FOLDER` stand in for the real key in `tests/update.ps1`.
 
 use std::error::Error;
@@ -13,9 +14,9 @@ use minisign::{KeyAlgorithm, KeyPair, PublicKey, SecretKeyBox};
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["note", version, folder] => {
+        [kind @ ("note" | "note-dev"), version, folder] => {
             let folder = Path::new(folder);
-            let note = Note::new(version.parse()?, &folder.join(SETUP))?;
+            let note = Note::new(kind == "note-dev", version.parse()?, &folder.join(SETUP))?;
             fs::write(folder.join(NOTE), serde_json::to_string_pretty(&note)?)?;
         }
         ["test-key", folder] => {
@@ -34,7 +35,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         _ => {
             return Err(
-                "note VERSION FOLDER | test-key KEY_FOLDER | test-sign KEY_FOLDER FOLDER".into()
+                "note[-dev] VERSION FOLDER | test-key KEY_FOLDER | test-sign KEY_FOLDER FOLDER"
+                    .into(),
             );
         }
     }

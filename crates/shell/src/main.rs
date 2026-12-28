@@ -32,7 +32,7 @@ mod window;
 
 use std::process::ExitCode;
 
-use hedgewren_core::{TemporaryProfile, Url, parse_address};
+use hedgewren_core::{NAME, TemporaryProfile, Url, parse_address};
 
 use crate::memory::Memory;
 
@@ -57,7 +57,7 @@ fn main() -> ExitCode {
 
 fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
     // Everything the engine writes goes in here. It is deleted at the end of this function.
-    let profile = TemporaryProfile::create(&std::env::temp_dir().join("Hedgewren"))?;
+    let profile = TemporaryProfile::create(&std::env::temp_dir().join(NAME))?;
     match args.split_first() {
         Some((flag, addresses)) if flag == "--check" => {
             check::run(&parse(addresses)?, profile.folder())

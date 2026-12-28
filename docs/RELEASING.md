@@ -2,6 +2,13 @@
 
 GitHub builds the program, and a person signs it. So nobody who breaks into the GitHub account can send an update to people who have Hedgewren already. They could still replace the file that new people download, until Windows itself checks a certificate of ours.
 
+## Two builds
+
+- **Hedgewren** is for everyone. It is built from the main branch, which gets only work that was tried out.
+- **Hedgewren Dev** has the newest work. It is built from the branch `dev`: merge a pull request into it to try that out, and merge the main branch into it after every release. It has its own name, icon, data and updates, so it can be installed next to Hedgewren and can't harm its bookmarks. Its versions have a name such as 0.0.3-dev.12.
+
+[`edition.rs`](../crates/core/src/edition.rs) has the names. The same key signs both. The signed note says which one it is about, so neither can turn into the other.
+
 ## Without a key: a test version
 
 As long as `installer/update-key.txt` doesn't exist, **Actions**, **Release**, **Run workflow** makes a draft of a test version. It installs like any other, but it never updates itself, and its start page and the release say so. Try the setup program from the draft, then publish it. Everyone who installs a test version has to install the first real one by hand, so make the key before many people use Hedgewren.
@@ -21,7 +28,7 @@ Do this on your own computer, not on GitHub and not in a cloud session.
 3. Download `hedgewren-setup.exe` from the draft, install it and use it for a while.
 4. Run `installer/publish.ps1`. It checks that the files belong together and that the release workflow of this repository made them. Then it signs the note and publishes the draft. Installed copies find it within a day.
 
-A release that is marked as a preview isn't "the latest" for GitHub, so nobody gets it by itself. Use that to try something out.
+For Hedgewren Dev, there is no step 1. Choose the branch `dev` in step 2, and run `installer/publish.ps1 -Dev` in step 4. Its newest version is always in the release [hedgewren-dev](https://github.com/adi2322222222/cadence-browser/releases/tag/hedgewren-dev), which GitHub never calls "the latest", so nobody gets it by accident.
 
 ## When a fix is urgent
 

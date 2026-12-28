@@ -39,6 +39,9 @@ const TIME_TO_LOAD: Duration = Duration::from_secs(60 * 60);
 /// What a release says about itself.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Note {
+    /// Whether it is Hedgewren Dev. The same key signs both, and neither may turn into the other.
+    #[serde(default)]
+    pub dev: bool,
     pub version: Version,
     /// In bytes.
     pub size: u64,
@@ -47,10 +50,10 @@ pub struct Note {
 
 impl Note {
     /// Describes the setup program at `path`.
-    pub fn new(version: Version, path: &Path) -> io::Result<Self> {
+    pub fn new(dev: bool, version: Version, path: &Path) -> io::Result<Self> {
         let mut file = File::open(path)?;
         let (size, sha256) = copy(&mut file, &mut io::sink())?;
-        Ok(Self { version, size, sha256 })
+        Ok(Self { dev, version, size, sha256 })
     }
 }
 
@@ -58,6 +61,7 @@ impl Note {
 pub struct Updates {
     address: String,
     key: PublicKey,
+    dev: bool,
     version: Version,
     /// Keeps a new version until it is installed, and the time of the last check.
     folder: PathBuf,
@@ -65,10 +69,17 @@ pub struct Updates {
 
 impl Updates {
     /// `key` is a minisign key in base64.
-    pub fn new(address: &str, key: &str, version: &str, folder: PathBuf) -> Result<Self, Error> {
+    pub fn new(
+        address: &str,
+        key: &str,
+        dev: bool,
+        version: &str,
+        folder: PathBuf,
+    ) -> Result<Self, Error> {
         Ok(Self {
             address: address.trim_end_matches('/').to_owned(),
             key: PublicKey::from_base64(key).map_err(|_| Error::Signature)?,
+            dev,
             version: Version::parse(version).map_err(|_| Error::Note)?,
             folder,
         })
@@ -125,7 +136,7 @@ impl Updates {
         let signature = Signature::decode(signature).map_err(|_| Error::Signature)?;
         self.key.verify(note, &signature, false).map_err(|_| Error::Signature)?;
         let note: Note = serde_json::from_slice(note).map_err(|_| Error::Note)?;
-        if note.size > LARGEST_SETUP {
+        if note.size > LARGEST_SETUP || note.dev != self.dev {
             return Err(Error::Note);
         }
         Ok(note)
@@ -284,7 +295,8 @@ mod tests {
             let folder = tempfile::tempdir().unwrap();
             let program = folder.path().join("program");
             fs::write(&program, PROGRAM).unwrap();
-            let note = serde_json::to_vec(&Note::new(version(number), &program).unwrap()).unwrap();
+            let note =
+                serde_json::to_vec(&Note::new(false, version(number), &program).unwrap()).unwrap();
             let keys = KeyPair::generate_unencrypted_keypair(kind).unwrap();
             let signature = sign(&note, &keys);
             Self { keys, note, signature, setup: PROGRAM.to_vec(), folder }
@@ -298,7 +310,7 @@ mod tests {
                 (SETUP, self.setup.clone()),
             ]);
             let key = self.keys.pk.to_base64();
-            let updates = Updates::new(&address, &key, "0.2.0", self.saved()).unwrap();
+            let updates = Updates::new(&address, &key, false, "0.2.0", self.saved()).unwrap();
             (updates.check(), requests.try_iter().collect())
         }
 
@@ -358,6 +370,20 @@ mod tests {
     }
 
     #[test]
+    fn neither_build_turns_into_the_other() {
+        let mut release = Release::new("0.3.0");
+        let note = String::from_utf8(release.note).unwrap();
+        release.note = note.replace(r#""dev":false"#, r#""dev":true"#).into();
+        release.signature = sign(&release.note, &release.keys);
+        assert!(matches!(release.check().0, Err(Error::Note)));
+        assert!(!release.saved().join(SETUP).exists());
+        // The first versions wrote notes that say nothing about it.
+        release.note = note.replace(r#""dev":false,"#, "").into();
+        release.signature = sign(&release.note, &release.keys);
+        assert!(release.check().0.unwrap().is_some());
+    }
+
+    #[test]
     fn a_changed_setup_program_is_deleted() {
         let mut other = PROGRAM.to_vec();
         other[0] ^= 1;
@@ -412,7 +438,8 @@ mod tests {
     fn one_check_a_day() {
         let release = Release::new("0.2.0");
         let key = release.keys.pk.to_base64();
-        let updates = Updates::new("http://localhost", &key, "0.2.0", release.saved()).unwrap();
+        let updates =
+            Updates::new("http://localhost", &key, false, "0.2.0", release.saved()).unwrap();
         assert_eq!(updates.wait(), Duration::ZERO);
         release.check().0.unwrap();
         assert!(updates.wait() > BETWEEN_CHECKS - Duration::from_secs(60));

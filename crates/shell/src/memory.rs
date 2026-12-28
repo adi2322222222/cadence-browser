@@ -207,7 +207,7 @@ impl Memory {
     pub fn open() -> Self {
         // On Windows, this folder stays on this computer. A key from Windows does too.
         let folder = dirs::data_local_dir().unwrap_or_default();
-        Self::open_at(folder.join("Hedgewren").join("vault"))
+        Self::open_at(folder.join(hedgewren_core::NAME).join("vault"))
     }
 
     pub fn open_at(path: PathBuf) -> Self {

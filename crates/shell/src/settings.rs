@@ -6,7 +6,7 @@ use egui::{
     Align, CentralPanel, Frame, Key, Layout, Margin, Panel, ScrollArea, Ui, WidgetInfo, WidgetType,
     pos2, vec2,
 };
-use hedgewren_core::Search;
+use hedgewren_core::{NAME, Search};
 use hedgewren_vault::Error;
 use zeroize::Zeroizing;
 
@@ -377,7 +377,7 @@ fn protection(ui: &mut Ui, memory: &mut Memory) {
 fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) -> Wish {
     let mut wish = Wish::Stay;
     let allowed = memory.contents().updates;
-    ui.label(look::heading(format!("This is Hedgewren {VERSION}")));
+    ui.label(look::heading(format!("This is {NAME} {VERSION}")));
     ui.label(state(updates, allowed));
     ui.horizontal_wrapped(|ui| {
         if updates.ready().is_some() {
@@ -462,7 +462,7 @@ fn shortcuts(ui: &mut Ui) {
 }
 
 fn about(ui: &mut Ui) {
-    ui.label(look::heading(format!("Hedgewren {VERSION}")));
+    ui.label(look::heading(format!("{NAME} {VERSION}")));
     ui.label(
         "It forgets when it closes. History, cookies and site data are deleted, and only your \
          spaces, bookmarks and settings stay.",

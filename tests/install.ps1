@@ -1,11 +1,11 @@
 # Installs Hedgewren like a person does, on a PC that has nothing but Windows: opens the setup
 # program, presses Enter once, and expects the browser. Then it removes everything again.
-param([Parameter(Mandatory)][string]$Setup)
+param([Parameter(Mandatory)][string]$Setup, [string]$Name = "Hedgewren")
 $ErrorActionPreference = "Stop"
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-$installed = "$env:LOCALAPPDATA\Programs\Hedgewren\hedgewren.exe"
-$icons = "Desktop", "Programs" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "Hedgewren.lnk" }
+$installed = "$env:LOCALAPPDATA\Programs\$Name\hedgewren.exe"
+$icons = "Desktop", "Programs" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "$Name.lnk" }
 
 # The picture goes into the log as text, so that anyone who can read the log can see it.
 function Show-Screen([string]$Name) {
@@ -55,7 +55,11 @@ try {
 
     [void]$browser.CloseMainWindow()
     if (-not $browser.WaitForExit(20000)) { throw "The browser didn't close." }
-    Start-Process (Join-Path (Split-Path $installed) unins000.exe) "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
+    # Windows' virus scanner often reads the program for some seconds after it ended.
+    $reader = [IO.File]::Open($installed, "Open", "Read", "ReadWrite, Delete")
+    Start-Process (Join-Path (Split-Path $installed) unins000.exe) "/VERYSILENT", "/SUPPRESSMSGBOXES"
+    Start-Sleep 3
+    $reader.Dispose()
     for ($wait = 0; $wait -lt 30 -and (Test-Path $installed); $wait++) { Start-Sleep 1 }
     foreach ($left in @($installed) + $icons) { if (Test-Path $left) { throw "$left is still there after removing Hedgewren." } }
     "ok: removing it takes the program and both icons away"
