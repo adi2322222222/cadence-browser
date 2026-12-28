@@ -370,6 +370,20 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Limit:** a body without a known length, such as a stream, still goes out the old way.
 - **Delete it when:** Servo sends bodies while they arrive, and lets us choose the windows of HTTP/2.
 
+## 27. Parts that go by the size of the box around them
+
+- **Where:** `containers.rs`, `layout_impl.rs` and `formatting_contexts.rs` in `third_party/servo-layout`, `csscontainerrule.rs` and `layout_dom` in `third_party/servo-script`, `CSSContainerRule.webidl` in `third_party/servo-script-bindings`, and two files in `third_party/stylo`, a copy of the published `stylo` 0.25.0. Changed places are marked "Hedgewren patch 27". `settings.rs` in `crates/engine` switches it on.
+- **Why:** many websites say "as wide as half of this card" or "in a narrow card, put the picture above the text" ([container queries](https://drafts.csswg.org/css-conditional-5/#container-queries)). Servo didn't know either. On GitHub's front page, pictures were three times too high and lay over the text.
+- **What changed:**
+  - `@container` with a size and an optional name works, and so do `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax`.
+  - Only the layout knows how large a box is, and it needs the styles first. So after each layout, the engine compares every such box with the size that the styles in it were made for. If they differ, it makes these styles again and repeats the layout, six times at most. Pages without such boxes do nothing extra.
+  - Such a box is as large as if it were empty, in the directions that its styles can ask for. Otherwise the answer could change the question.
+  - Styles made before the size was known count as never made, so nothing slides into its place with a `transition` when a page opens.
+  - Scripts find the rule as `CSSContainerRule`.
+- **Tests:** `boxes_decide_about_what_is_in_them` in `crates/engine/tests/today.rs`. Chrome gives the same answers for the same page.
+- **Limits:** `@container style(...)` and `scroll-state(...)` don't work. Seven or more of these boxes in each other can need another moment until all of them fit.
+- **Delete it when:** Servo switches on `layout_css_container_queries_enabled` by itself.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
@@ -378,9 +392,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why. With `--security` it runs the ones about what websites may do to each other, and compares the numbers with `tests/web-platform/security.txt`.
 
-### How to move patches 2, 3, 4 and 8 to 26 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 27 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patch 18 changes, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patches 21, 24, 25 and 26 change, it is "Copy servo-script 0.9.0 into the project". For `servo-canvas-traits` and `servo-script-bindings`, which patch 25 changes, it is "Copy servo-canvas-traits and servo-script-bindings 0.9.0 into the project".
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patches 18 and 27 change, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patches 21, 24, 25, 26 and 27 change, it is "Copy servo-script 0.9.0 into the project". For `servo-canvas-traits` and `servo-script-bindings`, which patches 25 and 27 change, it is "Copy servo-canvas-traits and servo-script-bindings 0.9.0 into the project". For `stylo`, which patch 27 changes, it is "Copy stylo 0.25.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 

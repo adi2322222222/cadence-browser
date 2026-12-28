@@ -116,6 +116,7 @@ jobs:
           path: |
             target/release/hedgewren.exe
             target/release/hedgewren-relay.exe
+            target/release/hedgewren-console.exe
             target/release/*.dll
           if-no-files-found: error
           retention-days: 14
@@ -289,6 +290,22 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: tests/see-dots.ps1 -Program program/hedgewren.exe
+
+  # Only for this pull request, and it goes away before the merge.
+  look:
+    name: Look at GitHub's front page
+    needs: program
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: hedgewren-windows
+          path: program
+      - run: trial/run.ps1
 
   # Phase 1 promises that the browser sends nothing by itself.
   idle:

@@ -62,7 +62,7 @@ pub(crate) fn preferences() -> Preferences {
 
         // Parts of a page that go by the size of the box around them, such as the pictures on
         // GitHub's front page. Servo knows the words, but its layout doesn't. Ours does (engine
-        // patch 26).
+        // patch 27).
         layout_css_container_queries_enabled: true,
 
         // Keep post-load background timers responsive enough for SPAs (Servo's default is 1000 ms)
