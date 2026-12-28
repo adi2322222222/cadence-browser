@@ -1,0 +1,9 @@
+[package]
+name = "trial"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+winit = "=0.30.13"
+[build-dependencies]
+winresource = "0.1"
+[workspace]
