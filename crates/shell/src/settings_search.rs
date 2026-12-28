@@ -70,6 +70,7 @@ const THINGS: &[Thing] = &[
     thing(Subject::Search, "Brave Search", "search engine"),
     thing(Subject::Search, "Mojeek", "search engine"),
     thing(Subject::Search, "Startpage", "search engine google"),
+    thing(Subject::Search, "Google", "search engine"),
     near(Subject::Files, "Downloads folder", "", "save files location open directory"),
     thing(
         Subject::Files,

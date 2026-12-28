@@ -14,10 +14,12 @@ pub enum Search {
     Brave,
     Mojeek,
     Startpage,
+    Google,
 }
 
 impl Search {
-    pub const ALL: [Self; 4] = [Self::DuckDuckGo, Self::Brave, Self::Mojeek, Self::Startpage];
+    pub const ALL: [Self; 5] =
+        [Self::DuckDuckGo, Self::Brave, Self::Mojeek, Self::Startpage, Self::Google];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -25,6 +27,7 @@ impl Search {
             Self::Brave => "Brave Search",
             Self::Mojeek => "Mojeek",
             Self::Startpage => "Startpage",
+            Self::Google => "Google",
         }
     }
 
@@ -35,6 +38,7 @@ impl Search {
             Self::Brave => ("https://search.brave.com/search", "q"),
             Self::Mojeek => ("https://www.mojeek.com/search", "q"),
             Self::Startpage => ("https://www.startpage.com/sp/search", "query"),
+            Self::Google => ("https://www.google.com/search", "q"),
         };
         let mut url = Url::parse(address).expect("the search addresses are valid");
         url.query_pairs_mut().append_pair(name, text);
