@@ -43,6 +43,27 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: true,
             },
             Change {
+                icon: dots::SEARCH,
+                what: "Find any setting",
+                how: "Type what you look for at the top of the settings, such as dark mode or \
+                      cookies. Enter takes you there, and dots show you the place.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::DISSOLVE,
+                what: "Every press answers",
+                how: "A wave of dots goes over what you press, everywhere in the window. It is \
+                      easy to see now, also for the small boxes in the settings.",
+                offers_look: false,
+            },
+            Change {
+                icon: dots::SIDEBAR,
+                what: "A window without the sidebar",
+                how: "Turn it off in the settings, under Look. F9 brings it back when you need it. \
+                      If you keep it, its picture fills the top on the start page too.",
+                offers_look: true,
+            },
+            Change {
                 icon: dots::BRUSH,
                 what: "Icons you can see",
                 how: "The icons of websites have the right colour and shape now, also at night. The \

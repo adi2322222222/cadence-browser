@@ -5,10 +5,9 @@ use egui::Ui;
 use hedgewren_core::{Names, Proxy, ProxyKind, Route, RouteError};
 use zeroize::Zeroizing;
 
-use crate::look;
 use crate::memory::Memory;
 use crate::mode::Mode;
-use crate::parts::{field, forget_typing, option, secret, segments};
+use crate::parts::{self, field, forget_typing, option, secret, segments};
 
 const SERVICE: &str = "Address of the service";
 const PROXY: &str = "Address and port";
@@ -56,7 +55,7 @@ impl Connection {
     }
 
     fn names(&mut self, ui: &mut Ui, memory: &mut Memory, route: &Route) {
-        ui.label(look::heading("Who finds websites (DNS)"));
+        parts::heading(ui, "Who finds websites (DNS)");
         ui.label(
             "Before a page opens, someone has to say where its name leads. They could write down \
              every website that you visit. The services below get the question encrypted, so \
@@ -117,7 +116,7 @@ impl Connection {
     }
 
     fn proxy(&mut self, ui: &mut Ui, memory: &mut Memory, route: &Route) {
-        ui.label(look::heading("Proxy"));
+        parts::heading(ui, "Proxy");
         ui.label(
             "A proxy is a computer between you and the internet. Websites see its address and not \
              yours, and your provider sees only the proxy. Whoever runs it sees which websites you \

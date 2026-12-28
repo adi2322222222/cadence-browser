@@ -3,7 +3,6 @@
 
 use std::time::Duration;
 
-use egui::layers::ShapeIdx;
 use egui::{
     Align, CentralPanel, Context, Frame, Id, Layout, Margin, Painter, Panel, Pos2, Rect, RichText,
     ScrollArea, TextStyle, TextWrapMode, Ui, WidgetText, pos2, vec2,
@@ -26,7 +25,7 @@ use crate::motion;
 use crate::news::{self, Version};
 use crate::parts::{chip, forget_typing, note, secret, side_panel};
 use crate::scenery::{SCENES, Scenery};
-use crate::settings::{Settings, Wish};
+use crate::settings::{Settings, Subject, Wish};
 use crate::thornwall::{ThornwallPage, number};
 
 /// From here on, the lower edge has room for everything in one row.
@@ -74,7 +73,7 @@ impl Front {
 
     /// The settings, with the page about what is blocked.
     pub fn protection() -> Self {
-        Self::Settings(Settings::protection())
+        Self::Settings(Settings::about(Subject::Protection))
     }
 
     pub fn history(keeper: &Keeper) -> Self {
@@ -130,17 +129,15 @@ impl StartPage {
         }
     }
 
-    /// Draws the scenery behind everything else that `show` puts there, and behind `strip`, which
-    /// is the top of the sidebar. `back` is the place for it below what is already drawn.
-    pub fn show_scene(&mut self, root: &Ui, back: ShapeIdx, strip: Option<Rect>, memory: &Memory) {
+    /// Draws the scenery behind everything else that `show` puts there.
+    pub fn show_scene(&mut self, root: &Ui, memory: &Memory) {
         let area = root.available_rect_before_wrap();
         self.area = Some(area);
         match self.scene(memory).filter(|_| self.is_start(memory)) {
             Some(scene) => {
-                let all = strip.map_or(area, |strip| area.union(strip));
-                let painter = root.painter().with_clip_rect(all);
-                if let Some(scene) = self.scenery.show(&painter, all, scene, look::colours()) {
-                    painter.set(back, scene);
+                let painter = root.painter().with_clip_rect(area);
+                if let Some(scene) = self.scenery.show(&painter, area, scene, look::colours()) {
+                    painter.add(scene);
                 }
                 // The colour of what is next to the picture runs out into it.
                 let window = root.ctx().content_rect();
@@ -150,12 +147,7 @@ impl StartPage {
                     } else {
                         area.right() < window.right()
                     };
-                    let is_strip = strip
-                        .is_some_and(|strip| (strip.center().x < area.center().x) == from_left);
-                    let top =
-                        if is_strip { strip.map_or(0.0, |strip| strip.bottom()) } else { 0.0 };
                     if is_there {
-                        let area = area.with_min_y(area.top().max(top));
                         dots::edge(root.painter(), area, from_left, ground());
                     }
                 }
@@ -223,6 +215,13 @@ impl StartPage {
     /// Whether the page with all files is in front.
     pub fn is_downloads(&self) -> bool {
         matches!(self.front, Front::Downloads)
+    }
+
+    /// Lets someone look for something in the settings, if they are in front.
+    pub fn start_finding(&mut self) {
+        if let Front::Settings(settings) = &mut self.front {
+            settings.start_finding();
+        }
     }
 
     /// The name of what is in front.

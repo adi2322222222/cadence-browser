@@ -104,12 +104,16 @@ pub struct Look {
     pub birds: Flock,
     pub bar: Bar,
     pub side: Side,
+    /// Whether there is no sidebar until someone asks for it.
+    pub hides_sidebar: bool,
     /// Whether the sidebar leaves out its picture.
     pub hides_strip: bool,
     /// Whether the sidebar leaves out the websites that someone opened last.
     pub hides_recent: bool,
     /// Whether everything changes at once, without moving dots.
     pub is_still: bool,
+    /// Whether the dots move although Windows' own animations are off.
+    pub moves_anyway: bool,
 }
 
 /// What is behind the start page.

@@ -58,6 +58,7 @@ mod rights;
 mod rules;
 mod scenery;
 mod settings;
+mod settings_search;
 mod shield;
 mod sidebar;
 mod start;

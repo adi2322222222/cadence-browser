@@ -9,7 +9,8 @@ use crate::birds;
 use crate::inks::{Inks, TONES};
 use crate::look::{self, CONTROL, LINE, faded, ink, shade};
 use crate::memory::{Bar, Flock, Light, Look, Memory, Picture, Side, Title};
-use crate::parts::{GAP, check, segments, side_panel};
+use crate::motion;
+use crate::parts::{self, GAP, check, segments, side_panel};
 use crate::scenery::{SCENES, SMALL, Scenery};
 
 /// Returns whether the panel stays open.
@@ -31,7 +32,7 @@ pub fn choices(ui: &mut Ui, look: &mut Look, scenery: &mut Scenery) {
     // Everything ends where the pictures end.
     ui.set_max_width(columns as f32 * (SMALL.x + GAP) - GAP);
     ui.spacing_mut().item_spacing = Vec2::splat(GAP);
-    ui.label(look::heading("Picture"));
+    parts::heading(ui, "Picture");
     let shown = scenery.scene(look);
     let places: Vec<_> = (0..SCENES.len()).map(Some).chain([None]).collect();
     for row in places.chunks(columns) {
@@ -68,7 +69,7 @@ pub fn choices(ui: &mut Ui, look: &mut Look, scenery: &mut Scenery) {
     }
 
     ui.add_space(8.0);
-    ui.label(look::heading("Colours"));
+    parts::heading(ui, "Colours");
     let current = scenery.inks(look);
     for row in Inks::ALL.chunks(columns) {
         ui.horizontal(|ui| {
@@ -87,16 +88,25 @@ pub fn choices(ui: &mut Ui, look: &mut Look, scenery: &mut Scenery) {
     }
 
     ui.add_space(8.0);
-    ui.label(look::heading("Light"));
+    parts::heading(ui, "Light");
     let light = [(Light::Day, "Day"), (Light::Night, "Night"), (Light::Computer, "Automatic")];
     segments(ui, &mut look.light, &light);
 
     ui.add_space(8.0);
-    ui.label(look::heading("Search bar"));
+    parts::heading(ui, "Search bar");
     segments(ui, &mut look.bar, &[(Bar::Top, "On top"), (Bar::Sidebar, "In the sidebar")]);
 
     ui.add_space(8.0);
-    ui.label(look::heading("Sidebar"));
+    parts::heading(ui, "Sidebar");
+    let mut shows_sidebar = !look.hides_sidebar;
+    if check(ui, &mut shows_sidebar, "Show the sidebar") {
+        look.hides_sidebar = !shows_sidebar;
+    }
+    if look.hides_sidebar {
+        let how =
+            "F9 brings it back for as long as you need it, and so does the button at the top.";
+        ui.label(RichText::new(how).small().color(faded()));
+    }
     segments(ui, &mut look.side, &[(Side::Left, "Left"), (Side::Right, "Right")]);
     let mut shows_strip = !look.hides_strip;
     if look.picture != Picture::Nothing && check(ui, &mut shows_strip, "Picture at the top") {
@@ -108,19 +118,25 @@ pub fn choices(ui: &mut Ui, look: &mut Look, scenery: &mut Scenery) {
     }
 
     ui.add_space(8.0);
-    ui.label(look::heading("Movement"));
-    let mut moves = !look.is_still;
+    parts::heading(ui, "Movement");
+    let mut moves = !motion::is_still(look);
     if check(ui, &mut moves, "Dots move when I do something") {
         look.is_still = !moves;
+        look.moves_anyway = moves && motion::is_unwanted();
+    }
+    if !moves && !look.is_still {
+        let why = "Animations are turned off in Windows, so nothing moves here either. Tick this \
+                   if you want them in Hedgewren anyway.";
+        ui.label(RichText::new(why).small().color(faded()));
     }
 
     ui.add_space(8.0);
-    ui.label(look::heading("On the start page"));
+    parts::heading(ui, "On the start page");
     let title = [(Title::Name, "Name"), (Title::Time, "Time"), (Title::Nothing, "Nothing")];
     segments(ui, &mut look.title, &title);
 
     ui.add_space(8.0);
-    ui.label(look::heading("Birds on the start page"));
+    parts::heading(ui, "Birds on the start page");
     let flock = [
         (Flock::Both, "Both"),
         (Flock::Bluebird, birds::NAMES[0]),
