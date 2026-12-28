@@ -42,6 +42,7 @@ use servo_url::ServoUrl;
 use hedgewren_gate::{Dressing, Gate};
 
 use crate::Constellation;
+use crate::constellation::BrowsingContextGroup;
 use crate::constellation::page_orders::{
     Belongings, FromPages, connect_to_painter, connect_to_window,
 };
@@ -76,6 +77,8 @@ pub struct EventLoop {
     painter: CrossProcessPaintApi,
     /// Hedgewren patch 8: draws the `canvas`es of these pages, once there is one.
     canvas: OnceCell<Canvas>,
+    /// Hedgewren patch 24: the processes that these pages may have something to do with.
+    group: Rc<RefCell<BrowsingContextGroup>>,
     /// Hedgewren patch 12: what its latest pages got from the browser, and under which name.
     dressings: RefCell<VecDeque<(Dressing, UserContentManagerId)>>,
     dont_send_or_sync: PhantomData<Rc<()>>,
@@ -96,6 +99,7 @@ impl EventLoop {
         constellation: &mut Constellation<STF, SWF>,
         is_private: bool,
         gate: Gate,
+        group: Rc<RefCell<BrowsingContextGroup>>,
     ) -> Result<Rc<Self>, SendError> {
         let (script_chan, script_port) =
             servo_base::generic_channel::channel().expect("Pipeline script chan");
@@ -170,12 +174,13 @@ impl EventLoop {
 
         #[cfg(feature = "multiprocess")]
         let event_loop = if opts::get().multiprocess {
-            Self::spawn_in_process(constellation, initial_script_state, gate, belongings)?
+            Self::spawn_in_process(constellation, initial_script_state, gate, belongings, group)?
         } else {
-            Self::spawn_in_thread(constellation, initial_script_state, gate, belongings)
+            Self::spawn_in_thread(constellation, initial_script_state, gate, belongings, group)
         };
         #[cfg(not(feature = "multiprocess"))]
-        let event_loop = Self::spawn_in_thread(constellation, initial_script_state, gate, belongings);
+        let event_loop =
+            Self::spawn_in_thread(constellation, initial_script_state, gate, belongings, group);
 
         let event_loop = Rc::new(event_loop);
         constellation.add_event_loop(&event_loop);
@@ -187,6 +192,7 @@ impl EventLoop {
         initial_script_state: InitialScriptState,
         gate: Gate,
         belongings: Arc<Belongings>,
+        group: Rc<RefCell<BrowsingContextGroup>>,
     ) -> Self {
         let script_chan = initial_script_state.constellation_to_script_sender.clone();
         let id = initial_script_state.id;
@@ -208,6 +214,7 @@ impl EventLoop {
             id,
             background_hang_monitor_sender: None,
             gate,
+            group,
             _belongings: belongings,
             painter,
             canvas: OnceCell::new(),
@@ -222,6 +229,7 @@ impl EventLoop {
         initial_script_state: InitialScriptState,
         gate: Gate,
         belongings: Arc<Belongings>,
+        group: Rc<RefCell<BrowsingContextGroup>>,
     ) -> Result<Self, SendError> {
         let script_chan = initial_script_state.constellation_to_script_sender.clone();
         let id = initial_script_state.id;
@@ -263,6 +271,7 @@ impl EventLoop {
             id,
             background_hang_monitor_sender: Some(background_hand_monitor_sender),
             gate,
+            group,
             _belongings: belongings,
             painter,
             canvas: OnceCell::new(),
@@ -278,6 +287,11 @@ impl EventLoop {
     /// Hedgewren patch 3
     pub(crate) fn gate(&self) -> &Gate {
         &self.gate
+    }
+
+    /// Hedgewren patch 24
+    pub(crate) fn group(&self) -> Rc<RefCell<BrowsingContextGroup>> {
+        self.group.clone()
     }
 
     /// Hedgewren patch 8: every page process has a thread of its own for its `canvas`es. In Servo,

@@ -69,6 +69,10 @@ name = "same_everywhere"
 harness = false
 
 [[test]]
+name = "windows"
+harness = false
+
+[[test]]
 name = "today"
 harness = false
 

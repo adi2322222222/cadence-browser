@@ -105,6 +105,7 @@ use accesskit::{ActionRequest, TreeId};
 use background_hang_monitor_api::{
     BackgroundHangMonitorControlMsg, BackgroundHangMonitorRegister, HangAlert,
 };
+use hedgewren_gate::apart;
 use hedgewren_gate::fence::{self, Start};
 use hedgewren_gate::{Dressing, Gate, Tab, Way};
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
@@ -951,34 +952,36 @@ where
             .map(ConstellationWebView::browsing_context_group)
     }
 
-    fn get_event_loop(
+    /// Hedgewren patch 24: the page that a tab shows now.
+    fn page_in(&self, webview_id: WebViewId) -> Option<PipelineId> {
+        let browsing_context = self.browsing_contexts.get(&BrowsingContextId::from(webview_id))?;
+        Some(browsing_context.pipeline_id)
+    }
+
+    /// Hedgewren patch 24: the group for a new page. In Servo, a tab has the same one forever.
+    fn group_for_new_pipeline(
         &self,
-        host: &(Host, Tab),
-        webview_id: &WebViewId,
-    ) -> Result<Weak<EventLoop>, &'static str> {
-        let Some(browsing_context_group) = self.browsing_context_group_for_webview_id(webview_id)
-        else {
-            return Err("Trying to get an event-loop for an unknown WebView");
-        };
-        browsing_context_group
-            .borrow()
-            .event_loops
-            .get(host)
-            .ok_or("Trying to get an event-loop from an unknown browsing context group")
-            .cloned()
+        webview_id: WebViewId,
+        parent_pipeline_id: Option<PipelineId>,
+        is_apart: bool,
+    ) -> Rc<RefCell<BrowsingContextGroup>> {
+        if is_apart {
+            return Default::default();
+        }
+        parent_pipeline_id
+            .or_else(|| self.page_in(webview_id))
+            .and_then(|page| self.pipelines.get(&page))
+            .map(|page| page.event_loop.group())
+            .or_else(|| self.browsing_context_group_for_webview_id(&webview_id))
+            .unwrap_or_default()
     }
 
     fn set_event_loop(
-        &mut self,
+        browsing_context_group: &RefCell<BrowsingContextGroup>,
         event_loop: &Rc<EventLoop>,
         host: (Host, Tab),
         webview_id: &WebViewId,
     ) {
-        let Some(browsing_context_group) = self.browsing_context_group_for_webview_id(webview_id)
-        else {
-            return warn!("Trying to add an event loop to an unknown WebView ({webview_id})");
-        };
-
         if browsing_context_group
             .borrow_mut()
             .event_loops
@@ -992,7 +995,7 @@ where
     fn get_event_loop_for_new_pipeline(
         &self,
         load_data: &LoadData,
-        webview_id: WebViewId,
+        browsing_context_group: &RefCell<BrowsingContextGroup>,
         parent_pipeline_id: Option<PipelineId>,
         registered_domain_name: &Option<(Host, Tab)>,
     ) -> Option<Rc<EventLoop>> {
@@ -1030,8 +1033,10 @@ where
             return None;
         };
 
-        self.get_event_loop(registered_domain_name, &webview_id)
-            .ok()?
+        browsing_context_group
+            .borrow()
+            .event_loops
+            .get(registered_domain_name)?
             .upgrade()
     }
 
@@ -1041,6 +1046,7 @@ where
         parent_pipeline_id: Option<PipelineId>,
         load_data: &LoadData,
         is_private: bool,
+        is_apart: bool,
     ) -> Result<Rc<EventLoop>, SendError> {
         let site = if load_data
             .creation_sandboxing_flag_set
@@ -1057,10 +1063,11 @@ where
             .map(|parent| parent.event_loop.gate().tab())
             .or_else(|| site.clone().map(Tab::new));
         let registered_domain_name = site.zip(tab.clone());
+        let group = self.group_for_new_pipeline(webview_id, parent_pipeline_id, is_apart);
 
         if let Some(event_loop) = self.get_event_loop_for_new_pipeline(
             load_data,
-            webview_id,
+            &group,
             parent_pipeline_id,
             &registered_domain_name,
         ) {
@@ -1074,9 +1081,9 @@ where
         let gate = Gate::new(&load_data.url, tab, clean, move |page| {
             let _ = sender.send(FromPages::Move(page));
         });
-        let event_loop = EventLoop::spawn(self, is_private, gate)?;
+        let event_loop = EventLoop::spawn(self, is_private, gate, group.clone())?;
         if let Some(registered_domain_name) = registered_domain_name {
-            self.set_event_loop(&event_loop, registered_domain_name, &webview_id);
+            Self::set_event_loop(&group, &event_loop, registered_domain_name, &webview_id);
         }
         Ok(event_loop)
     }
@@ -1117,16 +1124,17 @@ where
             target_snapshot_params,
             frame_name: name,
         };
-        self.start_pipeline(new_pipeline_info, is_private, Way::default());
+        self.start_pipeline(new_pipeline_info, is_private, Way::default(), false);
     }
 
     /// Hedgewren patch 8: the second half of `new_pipeline`. `way` tells which addresses led
-    /// to this one.
+    /// to this one, and `is_apart` whether nobody in another tab may know the page.
     fn start_pipeline(
         &mut self,
         new_pipeline_info: NewPipelineInfo,
         is_private: bool,
         way: Way,
+        is_apart: bool,
     ) {
         if self.shutting_down {
             return;
@@ -1144,6 +1152,7 @@ where
             new_pipeline_info.parent_info,
             &new_pipeline_info.load_data,
             is_private,
+            is_apart,
         ) {
             Ok(event_loop) => event_loop,
             Err(error) => return self.handle_send_error(new_pipeline_id, error),
@@ -1163,6 +1172,14 @@ where
             },
             event_loop.gate(),
         );
+        // Hedgewren patch 24
+        apart::begins(
+            new_pipeline_id,
+            webview_id,
+            new_pipeline_info.parent_info,
+            self.page_in(webview_id),
+            event_loop.gate(),
+        );
         event_loop.gate().open(new_pipeline_id, load);
 
         let start = (new_pipeline_info.clone(), is_private);
@@ -1172,8 +1189,9 @@ where
             match Pipeline::spawn(new_pipeline_info, event_loop, self, webview_hidden) {
                 Ok(pipeline) => pipeline,
                 Err(error) => {
-                    // Hedgewren patch 16
+                    // Hedgewren patches 16 and 24
                     fence::ends(new_pipeline_id);
+                    apart::ends(new_pipeline_id);
                     return self.handle_send_error(new_pipeline_id, error);
                 },
             };
@@ -2371,15 +2389,12 @@ where
     ) -> Option<WebGPU> {
         use webgpu::start_webgpu_thread;
 
-        let Some(browsing_context_group) = self.browsing_context_group_for_webview_id(&webview_id)
-        else {
-            warn!("WebView ({webview_id:?}) not found when handling WebGPU request");
-            return None;
-        };
         let Some(source_pipeline) = self.pipelines.get(&source_pipeline_id) else {
             warn!("{source_pipeline_id}: ScriptMsg from closed pipeline");
             return None;
         };
+        // Hedgewren patch 24
+        let browsing_context_group = source_pipeline.event_loop.group();
         let Some(host) = registered_domain_name(&source_pipeline.url) else {
             warn!("Invalid host url");
             return None;
@@ -3292,8 +3307,9 @@ where
         let Some(pipeline) = self.pipelines.remove(&pipeline_id) else {
             return;
         };
-        // Hedgewren patch 16
+        // Hedgewren patches 16 and 24
         fence::ends(pipeline_id);
+        apart::ends(pipeline_id);
 
         self.stop_waiting_for_pending_service_worker_state_update(&pipeline_id);
 
@@ -3997,6 +4013,14 @@ where
             },
             script_sender.gate(),
         );
+        // Hedgewren patch 24
+        apart::begins(
+            new_pipeline_id,
+            webview_id,
+            Some(parent_pipeline_id),
+            None,
+            script_sender.gate(),
+        );
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,
             browsing_context_id,
@@ -4029,14 +4053,16 @@ where
     #[servo_tracing::instrument(skip_all)]
     fn handle_script_new_auxiliary(&mut self, load_info: AuxiliaryWebViewCreationRequest) {
         let AuxiliaryWebViewCreationRequest {
-            load_data,
+            mut load_data,
             opener_webview_id,
             opener_pipeline_id,
             response_sender,
         } = load_info;
+        // Hedgewren patch 24
+        let is_alone = load_data.headers.remove(apart::ALONE).is_some();
 
         let Some(browsing_context_group) =
-            self.browsing_context_group_for_webview_id(&opener_webview_id)
+            self.pipelines.get(&opener_pipeline_id).map(|opener| opener.event_loop.group())
         else {
             warn!("Opener WebView ({opener_webview_id:?}) not found for new auxiliary WebView");
             let _ = response_sender.send(None);
@@ -4105,11 +4131,27 @@ where
             },
             script_sender.gate(),
         );
+        // Hedgewren patch 24: in Servo, the page always knew who opened it.
+        let may_know = {
+            let nobody = ImmutableOrigin::new_opaque();
+            let origin = match &load_data.load_origin {
+                LoadOrigin::Script(origin) => origin.immutable(),
+                _ => &nobody,
+            };
+            apart::opens(
+                new_pipeline_id,
+                new_webview_id,
+                opener_pipeline_id,
+                origin,
+                is_alone,
+                script_sender.gate(),
+            )
+        };
         let pipeline = Pipeline::new_already_spawned(
             new_pipeline_id,
             new_browsing_context_id,
             new_webview_id,
-            Some(opener_browsing_context_id),
+            may_know.then_some(opener_browsing_context_id),
             script_sender,
             self.paint_proxy.clone(),
             // New auxiliary WebViews start out as visible. The embedder can still

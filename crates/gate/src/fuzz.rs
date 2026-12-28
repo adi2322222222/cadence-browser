@@ -98,6 +98,7 @@ fn gate(bytes: &[u8]) -> Option<(Gate, &'static str, &[u8])> {
         address: url(own),
         in_tab: own == NEWS,
         asked_by_person: false,
+        is_sandboxed: false,
         way: Way::default(),
     };
     gate.open(TEST_PIPELINE_ID, load);

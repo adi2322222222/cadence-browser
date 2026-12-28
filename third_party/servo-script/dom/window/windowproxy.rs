@@ -10,6 +10,7 @@ use std::rc::Rc;
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use dom_struct::dom_struct;
 use html5ever::local_name;
+use http::header::{HeaderName, HeaderValue};
 use indexmap::map::IndexMap;
 use itertools::Either;
 use js::JSCLASS_IS_GLOBAL;
@@ -143,6 +144,11 @@ pub(crate) struct WindowProxy {
     /// Has the browsing context been disowned?
     disowned: Cell<bool>,
 
+    /// Hedgewren patch 24: the window that this one and its friends began with, if a page opened that
+    /// one without wanting to know it.
+    #[no_trace]
+    circle: Cell<Option<BrowsingContextId>>,
+
     /// <https://html.spec.whatwg.org/multipage/#is-closing>
     is_closing: Cell<bool>,
 
@@ -191,6 +197,7 @@ impl WindowProxy {
             currently_active: Cell::new(currently_active),
             discarded: Cell::new(false),
             disowned: Cell::new(false),
+            circle: Cell::new(None),
             is_closing: Cell::new(false),
             frame_element: frame_element.map(Dom::from_ref),
             parent: parent.map(Dom::from_ref),
@@ -362,8 +369,15 @@ impl WindowProxy {
         load_data.is_initial_about_blank = true;
         // Hedgewren patch 21: the same rules, too.
         load_data.policy_container = Some(document.policy_container().clone());
+        // Hedgewren patch 24: Servo doesn't tell the browser. The name is that of `ALONE` in
+        // `crates/gate/src/apart.rs`.
+        let mut told = load_data.clone();
+        if noopener {
+            let name = HeaderName::from_static("hedgewren-alone");
+            told.headers.insert(name, HeaderValue::from_static("?1"));
+        }
         let load_info = AuxiliaryWebViewCreationRequest {
-            load_data: load_data.clone(),
+            load_data: told,
             opener_webview_id: window.webview_id(),
             opener_pipeline_id: self.currently_active.get().unwrap(),
             response_sender,
@@ -407,6 +421,9 @@ impl WindowProxy {
         }
         // Step 2. If opener is null, then set document to the second return value
         // of creating a new top-level browsing context and document.
+        // Hedgewren patch 24
+        let circle = if noopener { Some(new_browsing_context_id) } else { self.top().circle.get() };
+        new_window_proxy.circle.set(circle);
         if noopener {
             new_window_proxy.disown();
         } else {
@@ -492,7 +509,8 @@ impl WindowProxy {
                 }
             },
         };
-        if opener_proxy.is_browsing_context_discarded() {
+        // Hedgewren patch 24: also if it went on to a page that wants to be alone.
+        if opener_proxy.is_gone() {
             return retval.set(NullValue());
         }
         opener_proxy.to_jsval(cx, retval);
@@ -884,6 +902,10 @@ impl WindowProxy {
             if &*window_proxy == top {
                 continue;
             }
+            // Hedgewren patch 24: nor if one of them doesn't want to know the other.
+            if window_proxy.circle != top.circle {
+                continue;
+            }
             // Step 7.2. Let documentToSearch be topLevelBrowsingContext's active document.
             // Step 7.3. For each navigable of the inclusive descendant navigables of
             // documentToSearch:
@@ -925,7 +947,8 @@ impl WindowProxy {
         // TODO: This is unimplemented.
 
         // Step 4.2.2. If navigable's target name is name, then return navigable.
-        if self.get_name() == *name {
+        // Hedgewren patch 24: a name doesn't lead to a page that wants to be alone.
+        if self.get_name() == *name && !self.is_gone() {
             return Some(DomRoot::from_ref(self));
         }
 
@@ -952,6 +975,19 @@ impl WindowProxy {
 
     pub(crate) fn is_browsing_context_discarded(&self) -> bool {
         self.discarded.get()
+    }
+
+    /// Hedgewren patch 24: whether the window is closed, or shows a page that doesn't want to be known
+    /// here. Only the browser knows that if the page runs in another process.
+    pub(crate) fn is_gone(&self) -> bool {
+        if self.discarded.get() || self.document().is_some() {
+            return self.discarded.get();
+        }
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let question =
+            ScriptToConstellationMessage::GetTopForBrowsingContext(self.browsing_context_id, sender);
+        let _ = self.global().script_to_constellation_chan().send(question);
+        receiver.recv().ok().flatten().is_none()
     }
 
     pub(crate) fn browsing_context_id(&self) -> BrowsingContextId {

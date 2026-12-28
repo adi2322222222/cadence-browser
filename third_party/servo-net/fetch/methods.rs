@@ -4,7 +4,8 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
+use std::time::{Duration, Instant};
 use std::{io, mem, str};
 
 use base64::Engine as _;
@@ -122,6 +123,17 @@ pub struct CancellationListener {
     cancelled: AtomicBool,
     /// Hedgewren patch 4: once this is set, the person decides and not the page.
     file: OnceLock<Arriving>,
+    /// Hedgewren patch 24: once this is set, the process decides that the page moves to.
+    waiting: OnceLock<Waiting>,
+}
+
+/// Hedgewren patch 24: how long an answer waits for the process that the page moves to.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Hedgewren patch 24: an answer that waits for another process.
+struct Waiting {
+    since: Instant,
+    taken_by: OnceLock<Arc<CancellationListener>>,
 }
 
 impl CancellationListener {
@@ -129,6 +141,11 @@ impl CancellationListener {
         // Hedgewren patch 4
         if let Some(file) = self.file.get() {
             return !file.is_wanted();
+        }
+        // Hedgewren patch 24
+        if let Some(waiting) = self.waiting.get() {
+            let is_late = || waiting.since.elapsed() > PATIENCE;
+            return waiting.taken_by.get().map_or_else(is_late, |by| by.cancelled());
         }
         self.cancelled.load(Ordering::Relaxed)
     }
@@ -140,6 +157,45 @@ impl CancellationListener {
 
     pub(crate) fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed)
+    }
+}
+
+/// Hedgewren patch 24: an answer that is here, but whose page moves to another process. Asking the
+/// website again could do something twice, such as buying a ticket.
+struct Parcel {
+    address: ServoUrl,
+    response: Response,
+    rest: DoneChannel,
+    listener: Arc<CancellationListener>,
+}
+
+static PARCELS: LazyLock<Mutex<FxHashMap<PipelineId, Parcel>>> = LazyLock::new(Mutex::default);
+
+impl Parcel {
+    /// Keeps an answer until the other process asks for it.
+    fn keep(request: &Request, response: Response, rest: DoneChannel, context: &FetchContext) {
+        let Some(page) = request.pipeline_id else { return };
+        let listener = context.cancellation_listener.clone();
+        let _ = listener.waiting.set(Waiting { since: Instant::now(), taken_by: OnceLock::new() });
+        let address = request.current_url();
+        let mut parcels = PARCELS.lock();
+        // Someone may have closed the tab.
+        parcels.retain(|_, parcel| !parcel.listener.cancelled());
+        parcels.insert(page, Parcel { address, response, rest, listener });
+    }
+
+    /// The answer to this request, if it is here already.
+    fn take(request: &Request, context: &FetchContext) -> Option<(Response, DoneChannel)> {
+        if request.mode != RequestMode::Navigate {
+            return None;
+        }
+        let parcel = PARCELS.lock().remove(&request.pipeline_id?)?;
+        if parcel.listener.cancelled() || parcel.address != request.current_url() {
+            return None;
+        }
+        let taken_by = &parcel.listener.waiting.get()?.taken_by;
+        let _ = taken_by.set(context.cancellation_listener.clone());
+        Some((parcel.response, parcel.rest))
     }
 }
 
@@ -575,11 +631,19 @@ pub async fn main_fetch(
     let current_url = request.current_url();
     let current_scheme = current_url.scheme();
 
+    // Hedgewren patch 24
+    let parcel = Parcel::take(request, context).filter(|_| response.is_none());
+    let is_here = parcel.is_some();
+    if let Some((answer, rest)) = parcel {
+        response = Some(answer);
+        *done_chan = rest;
+    }
+
     // Hedgewren patch 4: a name can lead somewhere else after a while.
     crate::connector::learn(hedgewren_gate::outdated_name(request)).await;
 
     // Intercept the request and maybe override the response.
-    let was_stranger = context
+    let was_stranger = is_here || context
         .request_interceptor
         .lock()
         .await
@@ -928,6 +992,13 @@ pub async fn main_fetch(
             return response;
         },
         Next::GiveUp => response = Response::network_error(NetworkError::TooManyRedirects),
+        // Hedgewren patch 24
+        Next::Refuse => response = Response::network_error(NetworkError::CrossOriginResponse),
+        Next::HandOver => {
+            Parcel::keep(request, response.clone(), done_chan.take(), context);
+            hedgewren_gate::hand_over(request, &response);
+            return response;
+        },
     }
 
     // Hedgewren patch 4: a file goes to the person and not to the page.
