@@ -1,0 +1,2 @@
+2026-07-28 tools/call open_page
+{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"open_page","arguments":{"address":"example.com\n"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}

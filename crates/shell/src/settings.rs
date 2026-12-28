@@ -264,7 +264,10 @@ impl Settings {
                 });
             });
         });
-        let stays = matches!(wish, Wish::Stay | Wish::Do(Action::ForgetSites | Action::OpenFolder));
+        let stays = matches!(
+            wish,
+            Wish::Stay | Wish::Do(Action::ForgetSites | Action::OpenFolder | Action::Remote(_))
+        );
         if !stays {
             self.forget(root);
         }
@@ -339,8 +342,8 @@ impl Settings {
             Subject::Passphrase => self.passphrase(ui, memory),
             Subject::Agent => {
                 let page = self.agent.get_or_insert_default();
-                if page.show(ui, sources.sight.prints.len()) {
-                    wish = Wish::Do(Action::CloseCleanPages);
+                if let Some(action) = page.show(ui, sources) {
+                    wish = Wish::Do(action);
                 }
             }
             Subject::Updates => wish = show_updates(ui, memory, sources.updates),

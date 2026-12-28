@@ -23,6 +23,7 @@ hedgewren-agent = { path = "crates/agent" }
 hedgewren-blocker = { path = "crates/blocker" }
 hedgewren-core = { path = "crates/core" }
 hedgewren-engine = { path = "crates/engine" }
+hedgewren-frontdesk = { path = "crates/frontdesk" }
 hedgewren-gate = { path = "crates/gate" }
 hedgewren-lists = { path = "crates/lists" }
 hedgewren-names = { path = "crates/names" }
@@ -90,6 +91,9 @@ lto = "thin"
 overflow-checks = true
 
 [profile.release.package.hedgewren-core]
+overflow-checks = true
+
+[profile.release.package.hedgewren-frontdesk]
 overflow-checks = true
 
 [profile.release.package.hedgewren-gate]

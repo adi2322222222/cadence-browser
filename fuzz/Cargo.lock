@@ -1450,12 +1450,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "hedgewren-frontdesk"
+version = "0.0.8"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "bytes",
+ "form_urlencoded",
+ "hedgewren-core",
+ "hedgewren-sandbox",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "ipc-channel",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "hedgewren-fuzz"
 version = "0.0.0"
 dependencies = [
  "cssparser",
  "hedgewren-blocker",
  "hedgewren-core",
+ "hedgewren-frontdesk",
  "hedgewren-gate",
  "hedgewren-reader",
  "hedgewren-transparency",
@@ -1505,6 +1525,15 @@ dependencies = [
  "encoding_rs",
  "hedgewren-core",
  "html5ever",
+]
+
+[[package]]
+name = "hedgewren-sandbox"
+version = "0.0.8"
+dependencies = [
+ "ipc-channel",
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

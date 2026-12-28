@@ -29,6 +29,7 @@ use winit::window::UserAttentionType;
 
 use crate::aside::Print;
 use crate::bridge::DOOR;
+use crate::remote::Remote;
 use crate::tab::Tab;
 use crate::window::{Browser, Signal};
 use crate::{agent, mode};
@@ -42,6 +43,8 @@ pub const MOST_STEPS: usize = 3;
 /// The number of all commands in a terminal together, because a yes to one counts for the next ones
 /// too. The agents of AI programs have numbers from 1 on.
 pub const COMMANDS: u64 = 0;
+/// The numbers of remote agents begin here.
+pub const REMOTE: u64 = 1 << 32;
 
 /// How long the window shows an agent after the last thing it did.
 pub const SHOWN: Duration = Duration::from_secs(30);
@@ -106,6 +109,8 @@ pub struct Guests {
     guest: Option<Guest>,
     /// When the person last pressed something in the window.
     touched: Option<Instant>,
+    /// Agents that work somewhere else. A window without a door has none either.
+    pub remote: Option<Remote>,
 }
 
 /// An agent that wants something for which the person has to say yes.
@@ -119,6 +124,8 @@ pub struct Question {
 pub enum Wish {
     /// To start.
     Start,
+    /// To come back from somewhere else at any time while remote agents are on.
+    Pair,
     /// To run this script, and others on the same website.
     Script { site: String, code: String },
 }
@@ -131,6 +138,14 @@ pub struct Seat {
     pub session: u64,
     /// The number of a clean page with everything that it opened, or none for the person's tabs.
     pub desk: Option<u32>,
+}
+
+impl Seat {
+    /// Whether this is a place where the agent has no business: remote agents only get clean pages.
+    /// `agent.rs` keeps them there, and this is for the case that it makes a mistake.
+    fn is_out_of_bounds(self) -> bool {
+        self.session >= REMOTE && self.desk.is_none()
+    }
 }
 
 pub struct Guest {
@@ -242,6 +257,11 @@ impl Guest {
     /// Whether this is a command in a terminal.
     pub fn is_command(&self) -> bool {
         self.session == COMMANDS
+    }
+
+    /// Whether it works somewhere else.
+    pub fn is_afar(&self) -> bool {
+        self.session >= REMOTE
     }
 
     /// How much longer to show it.
@@ -468,6 +488,7 @@ impl Guests {
     pub fn new(proxy: EventLoopProxy<Signal>, folder: Option<&std::path::Path>) -> Self {
         let (sender, jobs) = channel();
         let handle = Handle { jobs: sender, proxy };
+        let remote = folder.map(|_| Remote::new(handle.clone()));
         let door = folder.map(|folder| {
             Door::open(folder).map(|mut door| {
                 let place = door.place().to_owned();
@@ -499,6 +520,7 @@ impl Guests {
             question: None,
             guest: None,
             touched: None,
+            remote,
         };
         guests.show_door();
         guests
@@ -637,6 +659,9 @@ impl Browser {
         if self.guests.refused.contains_key(&seat.session) {
             return Err(Gone::Stopped);
         }
+        if seat.is_out_of_bounds() {
+            return Err(Gone::Closed);
+        }
         let id = self.guests.desk(seat).and_then(|desk| desk.tab).ok_or(Gone::Closed)?;
         if seat.desk.is_some() {
             return self.aside.get_mut(seat, id).ok_or(Gone::Closed);
@@ -683,8 +708,16 @@ impl Browser {
         Entry::Open
     }
 
+    /// An agent opens an address in a clean page. For remote agents, the settings say later which
+    /// websites that were.
+    pub fn agent_visits(&mut self, session: u64, address: &Url) {
+        if let Some(remote) = self.guests.remote.as_mut().filter(|_| session >= REMOTE) {
+            remote.visits(session, address);
+        }
+    }
+
     /// Shows a question on the card of the agent.
-    fn ask_person(&mut self, session: u64, program: String, wish: Wish) {
+    pub fn ask_person(&mut self, session: u64, program: String, wish: Wish) {
         let since = Instant::now();
         self.guests.question = Some(Question { session, program, wish, since });
         self.window.request_user_attention(Some(UserAttentionType::Informational));
@@ -733,9 +766,18 @@ impl Browser {
         }
     }
 
+    /// Takes back the question whether a program may be paired.
+    pub fn no_one_waits_to_pair(&mut self) {
+        self.guests.question.take_if(|question| matches!(question.wish, Wish::Pair));
+        self.request_redraw();
+    }
+
     /// The person answers the question.
     pub fn answer_agent(&mut self, allows: bool) {
         let Some(question) = self.guests.question.take() else { return };
+        if let Wish::Pair = question.wish {
+            return self.decide_on_remote(allows);
+        }
         if let Wish::Script { site, .. } = question.wish {
             let Some(guest) = self.guests.guest(question.session) else { return };
             if allows {
@@ -760,6 +802,10 @@ impl Browser {
     /// close, because nobody sees them.
     pub fn stop_agent(&mut self) {
         let Some(guest) = self.guests.guest.take() else { return };
+        if guest.is_afar() {
+            // Whoever stops it may not know who that is, so nobody comes back from there by themselves.
+            self.turn_remote_off();
+        }
         self.take_tabs(guest.session);
         self.guests.question.take_if(|question| question.session == guest.session);
         self.guests.allowed.remove(&guest.session);
@@ -852,6 +898,10 @@ impl Browser {
         step: String,
         shows: bool,
     ) -> Result<(), Gone> {
+        if seat.is_out_of_bounds() {
+            return Err(Gone::Closed);
+        }
+        let opens_home = opens_home && seat.session < REMOTE;
         let is_there = |id| match seat.desk {
             Some(_) => self.aside.has(seat, id),
             None => self.place_of(seat.session, Some(id)).is_some(),
@@ -963,6 +1013,9 @@ impl Browser {
         if seat.desk.is_some() {
             return self.open_aside(seat, url, is_stuck);
         }
+        if seat.is_out_of_bounds() {
+            return Opening::Failed;
+        }
         let id = self.guests.desk(seat).and_then(|desk| desk.tab);
         let index = match self.place_of(seat.session, id) {
             Some(index) => index,
@@ -1005,6 +1058,9 @@ impl Browser {
 
     /// Lets the agent use the page in front. Fails if there is none that it may read.
     pub fn agent_takes_front(&mut self, session: u64) -> Result<(), NoPage> {
+        if session >= REMOTE {
+            return Err(NoPage::None);
+        }
         let opens_home = self.guests.guest(session).is_some_and(|guest| guest.opens_home);
         let tab = self.tabs.front().filter(|tab| tab.page.is_some()).ok_or(NoPage::None)?;
         if !opens_home && tab.address().is_some_and(|address| leads_home(&address)) {
@@ -1324,6 +1380,7 @@ mod tests {
             question: None,
             guest: None,
             touched: None,
+            remote: None,
         };
         let now = Instant::now();
         assert!(!guests.is_allowed(1, now));

@@ -54,6 +54,8 @@ mod pointer;
 mod programs;
 mod recent;
 mod relay;
+mod remote;
+mod remote_page;
 mod rights;
 mod rules;
 mod scenery;
@@ -91,6 +93,9 @@ fn main() -> ExitCode {
     }
     if let Some(token) = hedgewren_sandbox::hacked_page_token(std::env::args()) {
         hedgewren_sandbox::play_hacked_page(token);
+    }
+    if let Some(token) = hedgewren_frontdesk::token(std::env::args()) {
+        hedgewren_sandbox::enter_page_process(|| hedgewren_frontdesk::work(token));
     }
     hedgewren_sandbox::enter_browser();
 

@@ -823,6 +823,7 @@ impl Browser {
             Action::AgentAllow => self.answer_agent(true),
             Action::AgentRefuse => self.answer_agent(false),
             Action::AgentStop => self.stop_agent(),
+            Action::Remote(wish) => self.change_remote(wish),
             Action::CloseCleanPages => self.close_aside(|_| true),
             Action::GoToAgent => self.go_to_agent(),
             Action::Update => {
@@ -1402,6 +1403,7 @@ impl Browser {
             keeper: &self.keeper,
             hidden: self.hidden.as_ref(),
             sight: self.guests.sight(self.tabs.front(), self.aside.prints()),
+            remote: self.guests.remote.as_ref(),
             copy_page: &|| self.surface.copy_page(),
         };
         self.ui.run(&self.window, |root| {

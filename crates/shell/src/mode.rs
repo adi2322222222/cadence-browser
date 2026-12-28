@@ -21,6 +21,8 @@ pub const SITES: &str = "sites";
 pub const HISTORY: &str = "history";
 /// The folder with the files that AI agents got.
 pub const AGENT_FILES: &str = "agent-files";
+/// The file with what the person chose for remote agents, and who is paired.
+pub const REMOTE: &str = "remote";
 /// The folder with what the relay of a hidden window knows about the network. It has to stay in every
 /// mode: whoever chooses new relays all the time meets a bad one sooner.
 pub const RELAY: &str = "relay";
@@ -155,6 +157,7 @@ pub fn forget(folder: &Path, mode: Mode) -> io::Result<()> {
             forget(folder.join(HISTORY));
             forget(folder.join(SITES));
             forget(folder.join(AGENT_FILES));
+            forget(folder.join(REMOTE));
             // Files that couldn't be opened, or that weren't finished.
             let files = fs::read_dir(folder).into_iter().flatten().flatten();
             for name in files.map(|file| file.file_name()) {
@@ -175,11 +178,12 @@ mod tests {
     use super::*;
 
     /// Everything that can be in the folder.
-    const FILES: [&str; 11] = [
+    const FILES: [&str; 12] = [
         "agent-files/a",
         "history/a",
         "mode",
         "relay/state",
+        "remote",
         "sites/a",
         "sites/lock",
         "update/last",

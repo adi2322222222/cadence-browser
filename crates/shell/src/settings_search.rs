@@ -165,6 +165,23 @@ const THINGS: &[Thing] = &[
     thing(Subject::Agent, "Codex", "ai connect agents program openai chatgpt command"),
     thing(Subject::Agent, "Other programs", "ai connect agents mcp cursor claude desktop"),
     thing(Subject::Agent, "Terminal and scripts", "ai connect agents command line shell"),
+    thing(
+        Subject::Agent,
+        "Remote agents",
+        "ai claude phone mobile afar away remotely internet tailscale mcp connector",
+    ),
+    near(
+        Subject::Agent,
+        "Pair a program",
+        "Remote agents",
+        "ai claude phone afar code connect allow address remove",
+    ),
+    near(
+        Subject::Agent,
+        "Keep this computer awake meanwhile",
+        "Remote agents",
+        "ai claude sleep energy standby afar",
+    ),
     thing(Subject::Agent, "What agents may do", "ai rights permissions allow"),
     thing(Subject::Agent, "Read, click and type", "agents ai rights permissions forms"),
     thing(Subject::Agent, "Only read", "agents ai rights permissions"),
@@ -388,9 +405,10 @@ mod tests {
     use crate::updates::{Updates, VERSION};
 
     /// Whether these are on their page depends on the computer and on other choices.
-    const SOMETIMES: [&str; 2] = [
+    const SOMETIMES: [&str; 3] = [
         "Look for new versions and block lists at every start and once a day",
         "Let them run scripts",
+        "Remote agents",
     ];
 
     struct Waker;
@@ -443,6 +461,7 @@ mod tests {
                 updates: &self.updates,
                 keeper: &self.keeper,
                 hidden: None,
+                remote: None,
                 sight: Sight::default(),
                 copy_page: &|| None,
             };

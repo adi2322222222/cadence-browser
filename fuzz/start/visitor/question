@@ -1,0 +1,1 @@
+response_type=code&client_id=client&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback&code_challenge=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&code_challenge_method=S256&state=%3Cb%3E%0D%0A%22&resource=https%3A%2F%2Fmy-pc.tail1234.ts.net%2Fmcp

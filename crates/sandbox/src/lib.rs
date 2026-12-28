@@ -26,12 +26,14 @@ pub use door::{Connection, Door, knock};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{MachineCode, PageProcess, PreciseTimer, enter_browser, enter_page_process};
+pub use windows::{
+    Awake, MachineCode, PageProcess, PreciseTimer, enter_browser, enter_page_process,
+};
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{PreciseTimer, enter_browser, enter_page_process};
+pub use linux::{Awake, PreciseTimer, enter_browser, enter_page_process};
 
 /// Ends the whole process after the work, also if that panics. Otherwise the other threads would
 /// keep it alive.

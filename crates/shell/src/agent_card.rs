@@ -120,6 +120,16 @@ fn ask(
                  can watch every step. What it reads usually goes to the company behind the AI."
             });
         }
+        Wish::Pair => {
+            title(ui, &format!("Let {program} use Hedgewren from afar?"), |_| {});
+            ui.add_space(4.0);
+            ui.label(
+                "Someone just typed the code from this window. Only press Allow if that was you. While \
+                 remote agents are on, it can then come at any time and open clean pages, which are \
+                 signed in nowhere. It can't use your tabs, your files or your home network. What it \
+                 reads usually goes to the company behind the AI.",
+            );
+        }
         Wish::Script { site, code } => {
             title(ui, &format!("{program} wants to run a script on {site}"), |_| {});
             ui.add_space(4.0);
@@ -189,8 +199,12 @@ fn tell(
         (None, _) => hedgewren_core::NAME,
     };
     let uses = if guest.is_over { "used" } else { "is using" };
-    title(ui, &format!("{program} {uses} {place}"), |ui| {
-        let what = if sight.prints.is_empty() {
+    let from = if guest.is_afar() { " from afar" } else { "" };
+    title(ui, &format!("{program} {uses} {place}{from}"), |ui| {
+        let what = if guest.is_afar() {
+            "Stops the agent, closes its clean pages and turns remote agents off, until you turn them \
+             on again in the settings."
+        } else if sight.prints.is_empty() {
             "Stops the agent. The page stays open."
         } else {
             "Stops the agent and closes its clean pages. Your tabs stay open."

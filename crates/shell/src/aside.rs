@@ -289,6 +289,7 @@ impl Browser {
         let mut closed = Vec::new();
         let mut redraw = false;
         let mut has_new_address = false;
+        let mut visited = Vec::new();
         for Place { tab, has_news, print, is_to_read, .. } in &mut self.aside.places {
             let events = tab.page.as_ref().map(Page::take_events).unwrap_or_default();
             for event in events {
@@ -299,7 +300,11 @@ impl Browser {
                     PageEvent::Changed => tab.page_changed(),
                     PageEvent::CursorChanged => {}
                     PageEvent::Loaded => tab.arrived(),
-                    PageEvent::Leaving(address) => tab.leave(&address),
+                    PageEvent::Leaving(address) => {
+                        let session = held.seat.session;
+                        tab.leave(&address);
+                        visited.push((session, address));
+                    }
                     PageEvent::Failed { address, why } => tab.failed(address, why),
                     // Nobody asked for the file, so it is deleted right here.
                     PageEvent::File { in_tab, .. } => {
@@ -346,6 +351,9 @@ impl Browser {
         }
         if has_new_address {
             self.note_sites();
+        }
+        for (session, address) in visited {
+            self.agent_visits(session, &address);
         }
         for (seat, from, page) in opened {
             if self.aside.count() >= MOST_PAGES {

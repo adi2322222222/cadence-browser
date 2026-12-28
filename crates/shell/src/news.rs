@@ -148,6 +148,13 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: false,
             },
             Change {
+                icon: dots::ROBOT,
+                what: "Claude can come from your phone",
+                how: "It gets clean pages on this computer, without your tabs or sign-ins. It is off \
+                      until you turn on Remote agents in the settings, under Agent.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::BOLT,
                 what: "Twenty pages at once",
                 how: "Ask your AI program to compare many pages. It gets their text, links or \

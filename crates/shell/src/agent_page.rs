@@ -6,10 +6,13 @@ use std::thread;
 
 use egui::{Align, Button, Layout, Ui, WidgetInfo, WidgetType, vec2};
 
+use crate::chrome::{Action, Sources};
 use crate::downloads::open_file;
 use crate::mode;
 use crate::parts::{self, check, option};
 use crate::programs::{self, Problem, Program};
+use crate::remote::{State, Wish};
+use crate::remote_page::RemotePage;
 use crate::rights::Rights;
 
 /// What the page knows from the disk. It looks there once, when someone opens it.
@@ -26,6 +29,7 @@ pub struct AgentPage {
     work: Option<(&'static str, Receiver<Outcome>)>,
     /// The programs whose own command didn't work.
     failed: Vec<&'static str>,
+    remote: RemotePage,
 }
 
 type Outcome = (Program, Result<(), Problem>);
@@ -40,13 +44,15 @@ impl Default for AgentPage {
             has_files: mode::folder().join(mode::AGENT_FILES).exists(),
             work: None,
             failed: Vec::new(),
+            remote: RemotePage::default(),
         }
     }
 }
 
 impl AgentPage {
-    /// `clean_pages` is how many of them are open. Returns whether someone wants to close them.
-    pub fn show(&mut self, ui: &mut Ui, clean_pages: usize) -> bool {
+    /// Returns what someone wants the window to do.
+    pub fn show(&mut self, ui: &mut Ui, sources: &Sources) -> Option<Action> {
+        let clean_pages = sources.sight.prints.len();
         let before = self.rights;
         ui.label(
             "An agent is an AI program, such as Claude, that uses websites for you. It works here \
@@ -80,6 +86,11 @@ impl AgentPage {
         );
         ui.add_space(4.0);
         self.connections(ui);
+
+        let wish = sources.remote.and_then(|remote| match self.rights.allowed {
+            true => self.remote.show(ui, remote),
+            false => (!matches!(remote.state, State::Off)).then_some(Wish::TurnOff),
+        });
 
         ui.add_space(8.0);
         parts::heading(ui, "What agents may do");
@@ -154,7 +165,7 @@ impl AgentPage {
         if let Some(problem) = &self.problem {
             ui.label(problem);
         }
-        closes
+        closes.then_some(Action::CloseCleanPages).or(wish.map(Action::Remote))
     }
 
     fn connections(&mut self, ui: &mut Ui) {
@@ -252,7 +263,7 @@ fn explain(name: &str, problem: Problem) -> String {
 }
 
 /// Something to turn on or off, with what it means below.
-fn explained(ui: &mut Ui, value: &mut bool, name: &str, meaning: &str) {
+pub fn explained(ui: &mut Ui, value: &mut bool, name: &str, meaning: &str) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         check(ui, value, name);
@@ -265,7 +276,7 @@ fn explained(ui: &mut Ui, value: &mut bool, name: &str, meaning: &str) {
 }
 
 /// A program, what to know about it, and a button for it. Returns whether someone pressed that.
-fn offer(ui: &mut Ui, name: &str, what: &str, button: &str) -> bool {
+pub fn offer(ui: &mut Ui, name: &str, what: &str, button: &str) -> bool {
     offer_if(ui, true, name, what, button)
 }
 

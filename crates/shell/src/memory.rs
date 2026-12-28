@@ -868,6 +868,11 @@ impl Memory {
             if is_saved {
                 // Another browser may have added something since we read the file.
                 new = Contents::read(bytes)?;
+                if bytes.is_empty() {
+                    // There was no file, so it says nothing about the way. Nothing may go around
+                    // the proxy because of that.
+                    new.route = self.contents.route.clone();
+                }
             }
             change(&mut new);
             Some(new.write())
@@ -1178,6 +1183,26 @@ mod tests {
         assert_eq!(memory.contents().route, public);
         memory.set_route(Route::default());
         assert_eq!(again(memory).contents().route, Route::default());
+    }
+
+    #[test]
+    fn a_new_file_keeps_the_proxy() {
+        let folder = tempfile::tempdir().unwrap();
+        let proxy = Proxy::parse(ProxyKind::Socks5, "proxy.example:1080").unwrap();
+        let route = Route { proxy: Some(proxy), ..Route::default() };
+        // The file with everything else is gone, for example because it was damaged.
+        Choice { route: route.clone(), ..Choice::default() }.write(folder.path()).unwrap();
+        let mut memory = Memory::open_at(folder.path().to_owned());
+        assert_eq!(memory.contents().route, route);
+        memory.toggle_bookmark(0, "One", &address(1), None);
+        assert_eq!(memory.contents().route, route);
+        memory.set_passphrase(Some(PASSPHRASE)).unwrap();
+        memory.toggle_bookmark(0, "Two", &address(2), None);
+        assert_eq!(memory.contents().route, route);
+        assert_eq!(Choice::read(folder.path()).route, route);
+        memory.set_route(Route::default());
+        memory.toggle_bookmark(0, "Three", &address(3), None);
+        assert_eq!(memory.contents().route, Route::default());
     }
 
     #[test]

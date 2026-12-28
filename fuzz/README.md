@@ -11,6 +11,7 @@ Each program here takes some bytes, gives them to code that reads what strangers
 | `names` | an answer about a name | It ends, and reads nothing beyond the answer |
 | `page` | a page that the browser reads without the engine | Links lead only to websites |
 | `filter_rule` | a block list whose owner turned bad | It can only hide and block |
+| `visitor` | what a stranger sends to the front desk of remote agents | A way in goes only to a program that we know, and the browser gets single lines ([`lib.rs`](../crates/frontdesk/src/lib.rs)) |
 | `address` | something typed into the search bar | It never opens a file or a script |
 | `file_name` | names for a download | It is one plain name without tricks |
 

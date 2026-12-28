@@ -59,7 +59,7 @@ pub struct StartPage {
 pub enum Front {
     #[default]
     Start,
-    Settings(Settings),
+    Settings(Box<Settings>),
     History(HistoryPage),
     Downloads,
     Thornwall(ThornwallPage),
@@ -68,12 +68,12 @@ pub enum Front {
 
 impl Front {
     pub fn settings() -> Self {
-        Self::Settings(Settings::default())
+        Self::Settings(Box::default())
     }
 
     /// The settings, with the page about what is blocked.
     pub fn protection() -> Self {
-        Self::Settings(Settings::about(Subject::Protection))
+        Self::Settings(Box::new(Settings::about(Subject::Protection)))
     }
 
     pub fn history(keeper: &Keeper) -> Self {
