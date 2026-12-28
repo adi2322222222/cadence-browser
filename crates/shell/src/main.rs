@@ -71,6 +71,7 @@ mod tally;
 mod thornwall;
 mod tidy;
 mod updates;
+mod watch;
 mod window;
 
 use std::process::ExitCode;

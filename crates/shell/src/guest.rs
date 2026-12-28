@@ -27,7 +27,7 @@ use hedgewren_sandbox::Door;
 use winit::event_loop::EventLoopProxy;
 use winit::window::UserAttentionType;
 
-use crate::aside::Print;
+use crate::aside::CleanPage;
 use crate::bridge::DOOR;
 use crate::remote::Remote;
 use crate::tab::Tab;
@@ -238,8 +238,12 @@ impl Guest {
 pub struct Sight<'a> {
     pub question: Option<&'a Question>,
     pub guest: Option<&'a Guest>,
+    /// The same agent, also if it has been quiet for so long that there is no card.
+    pub owner: Option<&'a Guest>,
     /// Its clean pages.
-    pub prints: Vec<&'a Print>,
+    pub pages: Vec<CleanPage<'a>>,
+    /// The one that the person watches.
+    pub watched: Option<TabId>,
     /// Whether its page is the one in front.
     pub is_here: bool,
     /// Where it pointed last, in pixels of the page.
@@ -262,6 +266,27 @@ impl Guest {
     /// Whether it works somewhere else.
     pub fn is_afar(&self) -> bool {
         self.session >= REMOTE
+    }
+
+    /// What it does now, and otherwise what it waits for and did last, in one line.
+    pub fn status(&self) -> String {
+        match (self.waits_for(), self.steps.back()) {
+            (Some(wait), Some(step)) => format!("{wait}. Last: {step}"),
+            (wait, step) => wait.or(step.cloned()).unwrap_or_default(),
+        }
+    }
+
+    /// What has to happen before it goes on, if it doesn't do anything.
+    pub fn waits_for(&self) -> Option<String> {
+        if self.main.needs_front {
+            Some("Waiting for you to go to its tab".to_owned())
+        } else if self.is_at_work() {
+            None
+        } else if self.is_over {
+            Some("Done".to_owned())
+        } else {
+            Some(format!("Waiting for {}", self.program))
+        }
     }
 
     /// How much longer to show it.
@@ -587,14 +612,22 @@ impl Guests {
     }
 
     /// The same with its clean pages. The tab in front may be the one that it uses.
-    pub fn sight<'a>(&'a self, front: Option<&Tab>, prints: Vec<&'a Print>) -> Sight<'a> {
+    pub fn sight<'a>(
+        &'a self,
+        front: Option<&Tab>,
+        pages: Vec<CleanPage<'a>>,
+        watched: Option<TabId>,
+    ) -> Sight<'a> {
         let guest = self.shown();
         let is_its = |held: &&Held| guest.is_some_and(|guest| guest.main.tab == Some(held.id));
+        let front = front.filter(|_| watched.is_none());
         let held = front.and_then(|tab| tab.agent.as_ref()).filter(is_its);
         Sight {
             question: self.question.as_ref(),
             guest,
-            prints,
+            owner: self.guest.as_ref(),
+            pages,
+            watched,
             is_here: held.is_some(),
             pointer: held.and_then(|held| held.pointer),
         }
@@ -1265,6 +1298,9 @@ impl Browser {
             if let Some(desk) = self.guests.desk(seat) {
                 desk.has_hands = true;
             }
+            self.request_redraw();
+        } else if pointer.is_some() && self.aside.watch.is_some() {
+            // The window shows the arrow there too.
             self.request_redraw();
         }
         self.with_agent_sight(seat, act)

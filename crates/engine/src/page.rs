@@ -31,6 +31,7 @@ use crate::icon::shrink;
 use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
 use crate::requests::{carry_out, judge};
 use crate::script::{Console, Trial, error_in_script};
+use crate::surface::{self, CopyPage};
 
 /// How long after a click or key press a page may open another tab. Without a limit, any page
 /// could open one at any time. The web's own rules use the same five seconds.
@@ -290,6 +291,13 @@ impl Page {
         self.view.paint();
         self.surface.present();
         true
+    }
+
+    /// Returns a function that copies a part of the last picture of the page into the window. The
+    /// four numbers are its left, top, width and height, in pixels from the top left corner of the
+    /// page. The page has to have a surface of its own there.
+    pub fn copy_picture(&self, part: [i32; 4]) -> Option<CopyPage> {
+        surface::copy_picture(&*self.surface, Some(part))
     }
 
     /// How bright the last picture of the page is in each of `columns` by `rows` parts, row by row,

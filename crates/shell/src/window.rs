@@ -267,8 +267,11 @@ impl Browser {
         Ok(browser)
     }
 
-    /// The page that the person sees and uses, if there is one.
+    /// The page that the person sees and uses, if there is one. One that they only watch isn't.
     fn page(&self) -> Option<&Page> {
+        if self.aside.watch.is_some() {
+            return None;
+        }
         self.tabs.front().filter(|tab| tab.shows_page())?.page.as_ref()
     }
 
@@ -279,6 +282,7 @@ impl Browser {
 
     /// Opens `url` in the tab in front.
     fn go_to(&mut self, url: Url) {
+        self.stop_watching();
         if self.page().is_none()
             && let Some(hidden) = self.hidden.as_mut().filter(|hidden| !hidden.is_open())
         {
@@ -302,7 +306,7 @@ impl Browser {
     pub fn load(&mut self, index: usize, url: Url) {
         let scale = self.window.scale_factor() as f32;
         let is_front = index == self.tabs.front_index();
-        if is_front && self.page().is_none() {
+        if is_front && self.page().is_none() && self.aside.watch.is_none() {
             self.turn_page();
         }
         let Some(tab) = self.tabs.get_mut(index) else { return };
@@ -375,6 +379,7 @@ impl Browser {
     }
 
     pub fn select_tab(&mut self, choose: impl FnOnce(&mut Tabs<Tab>)) {
+        self.stop_watching();
         self.turn_page();
         self.leave_front_tab();
         choose(&mut self.tabs);
@@ -416,13 +421,18 @@ impl Browser {
     }
 
     fn leave_front_tab(&mut self) {
-        self.leave_full_page();
+        self.let_go_of_page();
         if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref()) {
-            if self.pointer_on_page {
-                // Otherwise a link that was under the pointer still counts later.
-                page.pointer_left();
-            }
             page.hide();
+        }
+    }
+
+    /// Ends everything that someone does in the page in front, before they see another one.
+    pub fn let_go_of_page(&mut self) {
+        self.leave_full_page();
+        if let Some(page) = self.page().filter(|_| self.pointer_on_page) {
+            // Otherwise a link that was under the pointer still counts later.
+            page.pointer_left();
         }
         self.pressed_on_page = None;
         self.pointer_on_page = false;
@@ -442,6 +452,13 @@ impl Browser {
         } else {
             self.wake_front_page();
         }
+        self.come_back();
+    }
+
+    /// Someone sees the tab in front again, or another one that is there now.
+    pub fn come_back(&mut self) {
+        // The window may show another page at the same place.
+        self.chrome.is_page_new = true;
         self.page_has_keyboard = self.tabs.front().is_some_and(|tab| tab.page.is_some());
         if !self.page_has_keyboard {
             self.chrome.go_to_address();
@@ -451,7 +468,7 @@ impl Browser {
 
     /// Shows the page that just came to the front, unless it rests.
     fn wake_front_page(&mut self) {
-        self.is_awake = self.is_visible || self.agent_needs_front();
+        self.is_awake = self.is_front_in_sight() || self.agent_needs_front();
         if self.is_awake
             && let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref())
         {
@@ -459,10 +476,15 @@ impl Browser {
         }
     }
 
+    /// Whether someone can see the tab in front.
+    fn is_front_in_sight(&self) -> bool {
+        self.is_visible && self.aside.watch.is_none()
+    }
+
     /// Lets the page in front go on or rest. Nobody can see a minimized window, so its page rests like
     /// one in another tab, but an agent can still use it.
     pub fn rouse(&mut self) {
-        let is_awake = self.is_visible || self.agent_needs_front();
+        let is_awake = self.is_front_in_sight() || self.agent_needs_front();
         if std::mem::replace(&mut self.is_awake, is_awake) == is_awake {
             return;
         }
@@ -487,6 +509,24 @@ impl Browser {
         if self.is_visible {
             self.has_news.set(true);
         }
+    }
+
+    /// The same for something that can wait a moment, because it may come often.
+    pub fn redraw_soon(&self) {
+        self.schedule_redraw(TICK_REDRAW_DELAY);
+    }
+
+    /// Shows the next picture of the clean page that someone watches.
+    pub fn show_new_picture(&mut self) {
+        if self.aside.take_new_picture() {
+            self.chrome.is_page_new = true;
+            self.has_picture.set(self.is_visible);
+        }
+    }
+
+    pub fn tell(&mut self, text: &str) {
+        self.chrome.tell(text);
+        self.request_redraw();
     }
 
     /// Schedules a layout after `delay` unless one is already scheduled sooner.
@@ -529,7 +569,7 @@ impl Browser {
     }
 
     /// Lets the whole window turn into what it shows next. Call this before the page changes.
-    fn turn_page(&mut self) {
+    pub fn turn_page(&mut self) {
         if self.is_visible && self.ui.motion.turn_window(&self.ui.egui_ctx, None) {
             self.prepare();
             self.ui.keep(&self.window);
@@ -539,6 +579,9 @@ impl Browser {
 
     /// Where the page is, unless the window shows something of its own there.
     fn page_place(&self) -> Option<egui::Rect> {
+        if self.aside.watch.is_some() {
+            return Some(self.chrome.watched_area());
+        }
         self.page().map(|_| self.chrome.page_area())
     }
 
@@ -548,6 +591,9 @@ impl Browser {
         if self.is_visible && self.ui.motion.turn_window(&self.ui.egui_ctx, page) {
             self.prepare();
             self.ui.keep(&self.window);
+        }
+        if action.needs_own_page() {
+            self.stop_watching();
         }
         match action {
             Action::Open(url) => self.go_to(url),
@@ -826,9 +872,23 @@ impl Browser {
             }
             Action::AgentAllow => self.answer_agent(true),
             Action::AgentRefuse => self.answer_agent(false),
-            Action::AgentStop => self.stop_agent(),
+            Action::AgentStop => {
+                self.stop_watching();
+                self.stop_agent();
+            }
             Action::Remote(wish) => self.change_remote(wish),
-            Action::CloseCleanPages => self.close_aside(|_| true),
+            Action::CloseCleanPages => {
+                self.stop_watching();
+                self.close_aside(|_| true);
+            }
+            Action::CloseCleanPage(id) => {
+                if self.aside.watch.is_some_and(|watch| watch.id == id) {
+                    self.stop_watching();
+                }
+                self.close_aside(|held| held.id == id);
+            }
+            Action::Watch(id) => self.watch(id),
+            Action::StopWatching => self.stop_watching(),
             Action::GoToAgent => self.go_to_agent(),
             Action::Update => {
                 self.starts_again = true;
@@ -924,6 +984,11 @@ impl Browser {
         }
     }
 
+    /// Ends every full screen.
+    pub fn fill_window(&mut self) {
+        self.fill_screen(FullScreen::default());
+    }
+
     /// Ends the full screen that a page asked for. The one of the person stays.
     fn leave_full_page(&mut self) {
         if !self.full_screen.for_page {
@@ -986,6 +1051,7 @@ impl Browser {
 
     /// Shows something of the browser's own in a tab without a page.
     fn bring_to_front(&mut self, front: Front) {
+        self.stop_watching();
         if self.tabs.front().is_some_and(|tab| tab.page.is_some()) {
             self.act(Action::NewTab);
         }
@@ -993,6 +1059,7 @@ impl Browser {
     }
 
     fn start_finding(&mut self) {
+        self.stop_watching();
         if self.page().is_none() {
             self.chrome.start_finding_settings();
             return self.request_redraw();
@@ -1147,6 +1214,7 @@ impl Browser {
         let mut picker = None;
         let mut fills_screen = None;
         let front_has_page = self.page().is_some();
+        let is_in_sight = self.is_front_in_sight();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             let events = tab.page.as_ref().map(Page::take_events).unwrap_or_default();
             for event in events {
@@ -1170,10 +1238,10 @@ impl Browser {
                 let has_moved = matches!(event, PageEvent::Changed | PageEvent::Loaded);
                 match event {
                     PageEvent::NewFrame => {
-                        has_picture |= index == front;
+                        has_picture |= index == front && is_in_sight;
                         if index == front
                             && self.is_awake
-                            && !self.is_visible
+                            && !is_in_sight
                             && let Some(page) = &tab.page
                         {
                             // Nothing else draws it now, and it goes on only after that.
@@ -1366,7 +1434,8 @@ impl Browser {
             self.lay_out();
         } else if is_due(self.next_picture()) {
             self.has_picture.set(false);
-            let is_page_new = self.page().is_some_and(Page::paint);
+            let is_page_new = std::mem::take(&mut self.chrome.is_page_new);
+            let is_page_new = is_page_new | self.page().is_some_and(Page::paint);
             self.prepare();
             if self.ui.paint_again(&self.window, is_page_new) {
                 self.present();
@@ -1386,7 +1455,8 @@ impl Browser {
         self.has_picture.set(false);
         self.rests = None;
         *self.next_drawing() = None;
-        let title = self.tabs.front().filter(|tab| tab.page.is_some()).map(Tab::label);
+        let seen = self.aside.watched().or(self.tabs.front());
+        let title = seen.filter(|tab| tab.page.is_some()).map(Tab::label);
         let name = if self.hidden.is_some() { hidden::NAME } else { hedgewren_core::NAME };
         let title = title.unwrap_or_else(|| name.to_owned());
         if self.title != title {
@@ -1410,7 +1480,11 @@ impl Browser {
             updates: &self.updates,
             keeper: &self.keeper,
             hidden: self.hidden.as_ref(),
-            sight: self.guests.sight(self.tabs.front(), self.aside.prints()),
+            sight: self.guests.sight(
+                self.tabs.front(),
+                self.aside.in_sight(),
+                self.aside.watch.map(|watch| watch.id),
+            ),
             remote: self.guests.remote.as_ref(),
             copy_page: &|| self.surface.copy_page(),
         };
@@ -1486,7 +1560,8 @@ impl Browser {
     /// Whether the pointer is over the page and nothing covers it there.
     fn is_over_page(&self) -> bool {
         let position = self.pointer_place();
-        !wants_pointer(&self.ui.egui_ctx, &self.chrome, self.tabs.front(), position)
+        self.aside.watch.is_none()
+            && !wants_pointer(&self.ui.egui_ctx, &self.chrome, self.tabs.front(), position)
     }
 
     /// The pointer's place in the window, in egui's units.
@@ -1707,8 +1782,15 @@ impl Browser {
         match &event.logical_key {
             // A page can't take this away.
             Key::Named(NamedKey::Escape) if self.full_screen.for_page => self.leave_full_page(),
+            Key::Named(NamedKey::Escape)
+                if self.aside.watch.is_some()
+                    && !self.ui.egui_ctx.any_popup_open()
+                    && !self.ui.egui_ctx.egui_wants_keyboard_input() =>
+            {
+                self.act(Action::StopWatching);
+            }
             Key::Named(NamedKey::F11) if plain => self.act(Action::FillScreen),
-            Key::Named(NamedKey::F4) if control => self.act(Action::CloseTab(front)),
+            Key::Named(NamedKey::F4) if control => self.act(self.closing(front)),
             Key::Named(NamedKey::PageDown) if control => self.move_through_tabs(1),
             Key::Named(NamedKey::PageUp) if control => self.move_through_tabs(-1),
             Key::Character(text) if alt && text.eq_ignore_ascii_case("d") => self.edit_address(),
@@ -1742,7 +1824,7 @@ impl Browser {
                         );
                         self.request_redraw();
                     }
-                    "w" if control => self.act(Action::CloseTab(front)),
+                    "w" if control => self.act(self.closing(front)),
                     "l" if control => self.edit_address(),
                     "f" if control => self.start_finding(),
                     "d" if control => self.act(Action::Bookmark),
@@ -1774,6 +1856,12 @@ impl Browser {
         true
     }
 
+    /// What Ctrl+W does. Someone who watches an agent wants to be done with that, and not to lose the
+    /// tab behind it.
+    fn closing(&self, front: usize) -> Action {
+        if self.aside.watch.is_some() { Action::StopWatching } else { Action::CloseTab(front) }
+    }
+
     fn zoom(&self, zoom: Zoom) {
         self.with_page(|page| page.set_zoom(next_zoom(page.zoom(), zoom)));
         // The toolbar shows it.
@@ -1781,6 +1869,7 @@ impl Browser {
     }
 
     fn edit_address(&mut self) {
+        self.stop_watching();
         self.page_has_keyboard = false;
         // Otherwise there would be no address to see.
         self.leave_full_page();
