@@ -21,12 +21,14 @@ use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Theme, Window, WindowId};
 
 use crate::aside::Aside;
+use crate::break_in_page::BreakInPage;
 use crate::canvas::Canvas;
 use crate::chrome::{Action, Chrome, Sources, Zoom, wants_pointer};
 use crate::dialogs::{Dialogs, Purpose};
 use crate::downloads::{self, Downloads, State};
 use crate::errands::{Errands, Outcome};
 use crate::guest::Guests;
+use crate::hidden::{self, Hidden};
 use crate::icon::Icon;
 use crate::keeper::Keeper;
 use crate::left::{LeftTab, MOST_KEPT};
@@ -34,7 +36,8 @@ use crate::memory::{Light, Memory};
 use crate::recent::is_same;
 use crate::rules::Shield;
 use crate::start::Front;
-use crate::tab::{Counted, RequestLog, Tab};
+use crate::tab::{Counted, Tab};
+use crate::thornwall::ThornwallPage;
 use crate::tidy::Tidy;
 use crate::updates::Updates;
 use crate::{controls, look, motion, sidebar};
@@ -114,13 +117,14 @@ pub struct Browser {
     is_awake: bool,
     chrome: Chrome,
     /// All requests since the browser opened.
-    session: RequestLog,
     downloads: Downloads,
     dialogs: Dialogs,
     errands: Errands,
     pub memory: Memory,
-    keeper: Keeper,
+    pub keeper: Keeper,
     updates: Updates,
+    /// The connection, if this is a hidden window.
+    hidden: Option<Hidden>,
     pub tidy: Tidy,
     pub guests: Guests,
     /// Whether the window closes as soon as possible.
@@ -205,6 +209,7 @@ impl Browser {
             };
         });
 
+        let is_hidden = memory.is_hidden();
         let shield = Arc::new(Shield::default());
         let engine = Engine::start(Box::new(Waker(proxy.clone())), folder, shield.clone());
         window.set_visible(true);
@@ -226,15 +231,16 @@ impl Browser {
             is_visible: true,
             is_awake: true,
             chrome: Chrome::default(),
-            session: RequestLog::default(),
             downloads: Downloads::new(Box::new(Waker(proxy.clone()))),
             dialogs: Dialogs::new(Box::new(Waker(proxy.clone()))),
             errands: Errands::new(Box::new(Waker(proxy.clone()))),
             memory,
             keeper: Keeper::new(),
             updates: Updates::new(Box::new(Waker(proxy.clone()))).with_lists(shield.clone()),
+            hidden: is_hidden.then(|| Hidden::new(Box::new(Waker(proxy.clone())))),
             tidy: Tidy::default(),
-            guests: Guests::new(proxy.clone(), folder),
+            // An agent would send what it reads to its company, and not through the Tor network.
+            guests: Guests::new(proxy.clone(), (!is_hidden).then_some(folder)),
             closes: false,
             starts_again: false,
             pointer: PhysicalPosition::default(),
@@ -273,6 +279,13 @@ impl Browser {
 
     /// Opens `url` in the tab in front.
     fn go_to(&mut self, url: Url) {
+        if self.page().is_none()
+            && let Some(hidden) = self.hidden.as_mut().filter(|hidden| !hidden.is_open())
+        {
+            hidden.next = Some(url);
+            self.request_redraw();
+            return;
+        }
         if let Some(tab) = self.tabs.front_mut() {
             // Whoever goes somewhere else there wants the tab for themselves.
             tab.take_back();
@@ -309,7 +322,8 @@ impl Browser {
     pub fn note_sites(&mut self) {
         let pages = self.tabs.iter().filter(|tab| tab.page.is_some());
         let addresses = pages.filter_map(Tab::address).chain(self.aside.addresses());
-        let sites = addresses.filter_map(|address| site_name(&address));
+        let sites: Vec<_> = addresses.filter_map(|address| site_name(&address)).collect();
+        self.keeper.look_at(sites.iter().cloned());
         self.tidy.look_at(sites, Instant::now());
     }
 
@@ -597,11 +611,20 @@ impl Browser {
                 self.chrome.toggle_sidebar(width);
             }
             Action::Settings => self.bring_to_front(Front::settings()),
+            Action::Protection => self.bring_to_front(Front::protection()),
             Action::History if self.memory.is_open() => {
                 self.bring_to_front(Front::history(&self.keeper));
             }
+            Action::Thornwall if self.memory.is_open() => {
+                self.bring_to_front(Front::Thornwall(ThornwallPage::default()));
+            }
+            // It goes to the internet directly, which nothing in a hidden window may.
+            Action::BreakIn if self.memory.is_hidden() => {}
+            Action::BreakIn if self.memory.is_open() => {
+                self.bring_to_front(Front::BreakIn(BreakInPage::default()));
+            }
             // The start page asks for the passphrase.
-            Action::History => self.act(Action::NewTab),
+            Action::History | Action::Thornwall | Action::BreakIn => self.act(Action::NewTab),
             Action::ForgetSites => self.keeper.forget_sites(&self.engine),
             Action::SelectTab(index) => self.select_tab(|tabs| tabs.select(index)),
             Action::CloseTab(index) => self.close_tab(index),
@@ -665,6 +688,24 @@ impl Browser {
                 self.apply_settings();
                 self.move_in_tab(Page::reload);
             }
+            Action::OpenHidden(address) => {
+                if let Err(error) = hidden::open(address.as_ref()) {
+                    eprintln!("hedgewren: can't open a hidden window: {error}");
+                    self.chrome.tell("The hidden window didn't open.");
+                }
+            }
+            Action::StartAfresh => {
+                self.act(Action::OpenHidden(None));
+                self.may_close();
+            }
+            Action::JoinAgain => {
+                if let Some(hidden) = &mut self.hidden {
+                    hidden.join();
+                }
+                self.apply_settings();
+            }
+            // Another browser would go there directly.
+            Action::OpenInSystemBrowser if self.hidden.is_some() => {}
             Action::OpenInSystemBrowser => {
                 if let Some(url) = self.tabs.front().and_then(Tab::address) {
                     open_in_system_browser(&url);
@@ -750,6 +791,13 @@ impl Browser {
                 }
             }
             Action::PutAwayFile(index) => self.downloads.put_away(index),
+            Action::OpenFile(index) if self.hidden.is_some() => {
+                self.act(Action::ShowFile(index));
+                self.chrome.tell(
+                    "Other programs don't use the connection of this window, so Hedgewren only \
+                     shows where the file is.",
+                );
+            }
             Action::OpenFile(index) => {
                 if let State::Saved(file) = &self.downloads.items()[index].state
                     && let Err(error) = downloads::open_file(file)
@@ -983,9 +1031,10 @@ impl Browser {
             }
         }
         self.shield.set(contents.preset, contents.open_sites());
-        if self.route != contents.route {
-            self.route = contents.route.clone();
-            self.engine.use_route(&self.route);
+        let route = self.hidden.as_ref().map_or_else(|| contents.route.clone(), Hidden::route);
+        if self.route != route {
+            self.engine.use_route(&route);
+            self.route = route;
         }
         // Until the file is open, nobody knows whether the person wants updates. The question about
         // them would go around a proxy.
@@ -1044,6 +1093,7 @@ impl Browser {
         if self.downloads.work() | self.updates.work() {
             self.request_redraw();
         }
+        self.follow_relay();
         self.run_errands();
         self.ask_for_places();
         if self.chrome.wants_to_close && self.downloads.unfinished() == 0 {
@@ -1053,6 +1103,23 @@ impl Browser {
         self.take_page_events();
         self.take_aside_events();
         self.rouse();
+    }
+
+    /// Uses the connection of a hidden window as soon as it is there, and no longer than that.
+    fn follow_relay(&mut self) {
+        let Some(hidden) = &mut self.hidden else { return };
+        if !hidden.work() {
+            return;
+        }
+        let next = if hidden.is_open() { hidden.next.take() } else { None };
+        let has_ended = hidden.has_ended();
+        self.apply_settings();
+        if let Some(url) = next {
+            self.go_to(url);
+        } else if has_ended && self.page().is_some() {
+            self.chrome.tell("The connection ended. The start page can connect again.");
+        }
+        self.request_redraw();
     }
 
     /// Takes in what happened in all pages.
@@ -1136,16 +1203,13 @@ impl Browser {
                         }
                     }
                     PageEvent::Requested { url, blocked, is_page } => {
-                        let counted = tab.add_request(url, blocked, is_page);
+                        let counts = self.memory.counts();
+                        let counted = tab.add_request(url, blocked, is_page, counts);
                         // The start page shows the requests of all tabs.
                         ticks_changed |=
                             counted != Counted::Again && (index == front || !front_has_page);
-                        match counted {
-                            Counted::New => self.session.add(blocked),
-                            Counted::BlockedLater => {
-                                blocked.into_iter().for_each(|why| self.session.count(why));
-                            }
-                            Counted::Again => {}
+                        if blocked.is_some() {
+                            self.memory.write_tally_if_due();
                         }
                     }
                     PageEvent::Crashed(reason) => {
@@ -1313,7 +1377,8 @@ impl Browser {
         self.rests = None;
         *self.next_drawing() = None;
         let title = self.tabs.front().filter(|tab| tab.page.is_some()).map(Tab::label);
-        let title = title.unwrap_or_else(|| hedgewren_core::NAME.to_owned());
+        let name = if self.hidden.is_some() { hidden::NAME } else { hedgewren_core::NAME };
+        let title = title.unwrap_or_else(|| name.to_owned());
         if self.title != title {
             self.window.set_title(&title);
             self.title = title;
@@ -1331,10 +1396,10 @@ impl Browser {
         self.surface.activate();
         let mut actions = Vec::new();
         let sources = Sources {
-            session: &self.session,
             downloads: &self.downloads,
             updates: &self.updates,
             keeper: &self.keeper,
+            hidden: self.hidden.as_ref(),
             sight: self.guests.sight(self.tabs.front(), self.aside.prints()),
             copy_page: &|| self.surface.copy_page(),
         };
@@ -1657,6 +1722,7 @@ impl Browser {
                 match text.to_lowercase().as_str() {
                     "t" if control => self.act(Action::NewTab),
                     "t" => self.act(Action::ReopenTab),
+                    "n" if control_shift => self.act(Action::OpenHidden(None)),
                     "s" if control => self.act(Action::SavePage),
                     "j" if control => self.act(Action::Downloads),
                     "p" if control && self.page().is_some() => {
@@ -1836,6 +1902,7 @@ impl ApplicationHandler<Signal> for App {
             browser.keep_tabs();
             // The engine still knows what websites stored.
             browser.keeper.finish();
+            browser.memory.write_tally();
             browser.memory.end();
             browser.updates.install(browser.starts_again);
         }

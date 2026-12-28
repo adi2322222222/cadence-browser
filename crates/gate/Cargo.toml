@@ -10,10 +10,13 @@ publish.workspace = true
 
 [dependencies]
 hedgewren-core.workspace = true
+hedgewren-names.workspace = true
+content-security-policy = "0.9"
 cookie = "0.18"
 crossbeam-channel = "0.5"
 # With the same parts as in servo-fonts, which cleans the fonts first.
 fontsan = { version = "0.7", features = ["libz-sys", "wuff"], default-features = false }
+headers = "0.4"
 http.workspace = true
 log.workspace = true
 mime = "0.3"
@@ -30,6 +33,13 @@ embedder_traits = { package = "servo-embedder-traits", version = "=0.9.0" }
 profile_traits = { package = "servo-profile-traits", version = "=0.9.0" }
 servo-default-resources = "=0.9.0"
 tempfile.workspace = true
+
+# For the machine that sends broken messages.
+[target.'cfg(fuzzing)'.dependencies]
+ipc-channel = "=0.23.2"
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+servo-config = "=0.9.0"
+servo-default-resources = "=0.9.0"
 
 [lints]
 workspace = true

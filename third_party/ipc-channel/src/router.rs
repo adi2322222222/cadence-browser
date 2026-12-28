@@ -165,7 +165,13 @@ impl RouterProxy {
     {
         self.add_typed_route(
             ipc_receiver,
-            Box::new(move |message| drop(crossbeam_sender.send(message.unwrap()))),
+            // Hedgewren patch 6: a page process can send something that nobody can read. That ended
+            // the thread for all pipes.
+            Box::new(move |message| {
+                if let Ok(message) = message {
+                    drop(crossbeam_sender.send(message));
+                }
+            }),
         )
     }
 

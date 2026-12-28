@@ -108,6 +108,9 @@ impl ProcessManager {
         debug!("Removing process pid={}", process.pid());
         // Hedgewren patch 8: page processes don't know the memory profiler, so there is nothing to
         // take back.
+        // Hedgewren patch 5: its pages are gone, but a shared worker of them keeps it alive. All pages
+        // of all tabs wait here, so nobody may take their time.
+        process.end();
         process.wait();
     }
 }

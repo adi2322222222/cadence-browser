@@ -60,7 +60,8 @@ impl Connection {
         ui.label(
             "Before a page opens, someone has to say where its name leads. They could write down \
              every website that you visit. The services below get the question encrypted, so \
-             nobody on the way can read or change it.",
+             nobody on the way can read or change it. With one of them, websites that offer it also \
+             hide their name from the network when a page opens.",
         );
         let is_own = self.wants_own || matches!(route.names, Names::Other(_));
         for names in Names::KNOWN {

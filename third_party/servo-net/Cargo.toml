@@ -44,6 +44,9 @@ doctest = false
 [dependencies.hedgewren-gate]
 path = "../../crates/gate"
 
+[dependencies.hedgewren-transparency]
+path = "../../crates/transparency"
+
 [dependencies.async-compression]
 version = "0.4.12"
 features = [

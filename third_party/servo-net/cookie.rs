@@ -77,6 +77,12 @@ impl ServoCookie {
         request: &ServoUrl,
         source: CookieSource,
     ) -> Option<ServoCookie> {
+        // Hedgewren patch 2: Step 5. If the sum of the lengths of the name string and the value string
+        // is more than 4096 octets, abort these steps and ignore the set-cookie-string entirely.
+        if cookie.name().len() + cookie.value().len() > 4096 {
+            return None;
+        }
+
         let persistent;
         let expiry_time;
 
@@ -194,6 +200,8 @@ impl ServoCookie {
             .to_owned();
         // TODO: Why do we do this?
         if !path.starts_with('/') {
+            // Hedgewren patch 2: an empty path is none, as for other browsers.
+            has_path_specified = false;
             path = ServoCookie::default_path(request.path()).to_string();
         }
         cookie.set_path(path);
@@ -259,6 +267,17 @@ impl ServoCookie {
             }
         }
 
+        // Hedgewren patch 2: names that promise that no script wrote the cookie.
+        // <https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#name-cookie-name-prefixes>
+        let is_from_server = secure_only && http_only;
+        if ["__Http-", "__Host-Http-"]
+            .iter()
+            .any(|prefix| has_case_insensitive_prefix(cookie.name(), prefix)) &&
+            !is_from_server
+        {
+            return None;
+        }
+
         // Step 22. If the cookie-name is empty and either of the following conditions are true,
         // abort these steps and ignore the cookie entirely:
         if cookie.name().is_empty() {
@@ -269,6 +288,11 @@ impl ServoCookie {
 
             // 2. the cookie-value begins with a case-insensitive match for the string "__Host-"
             if has_case_insensitive_prefix(cookie.value(), "__Host-") {
+                return None;
+            }
+
+            // Hedgewren patch 2
+            if has_case_insensitive_prefix(cookie.value(), "__Http-") {
                 return None;
             }
         }

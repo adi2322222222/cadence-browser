@@ -12,7 +12,7 @@ use egui::{
     Shape, Stroke, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_glow::CallbackFn;
-use hedgewren_core::{AddressError, Preset, Tabs, Url, parse_address, site};
+use hedgewren_core::{AddressError, Preset, Tabs, Url, is_onion, parse_address, site};
 use hedgewren_engine::{CopyPage, Failure, Found, Page};
 use winit::dpi::PhysicalSize;
 
@@ -22,6 +22,7 @@ use crate::dots;
 use crate::downloads::Downloads;
 use crate::downloads_page::{file_row, show_file, show_offer};
 use crate::guest::Sight;
+use crate::hidden::Hidden;
 use crate::history::History;
 use crate::keeper::Keeper;
 use crate::look::{self, CARD, CONTROL, LARGE, LINE, accent, faded, ground, ink, paper, shade};
@@ -32,7 +33,7 @@ use crate::shield;
 use crate::sidebar::{self, Sidebar};
 use crate::start::{Front, StartPage};
 use crate::suggest::{self, Suggestion};
-use crate::tab::{RequestLog, Tab};
+use crate::tab::Tab;
 use crate::updates::Updates;
 
 const FIELD_HEIGHT: f32 = 37.0;
@@ -43,6 +44,8 @@ const WIDEST_FIELD: f32 = 640.0;
 const LEAST_SUGGESTION: f32 = 320.0;
 /// Room for about four files. The rest can be scrolled to.
 const FILES_HEIGHT: f32 = 168.0;
+/// The steps of the page's size in a hidden window. They are the ones of Tor Browser.
+const ROUND_SIZE: Vec2 = vec2(200.0, 100.0);
 pub const TIME_TO_READ: Duration = Duration::from_millis(700);
 /// How long a short message stays over the page.
 const NOTICE_TIME: Duration = Duration::from_secs(4);
@@ -80,6 +83,12 @@ pub enum Action {
     ToggleSidebar,
     Settings,
     History,
+    /// The page with everything that was blocked.
+    Thornwall,
+    /// The page of the settings about that.
+    Protection,
+    /// The page on which someone can watch a hacked page try to get out.
+    BreakIn,
     /// Deletes what websites stored.
     ForgetSites,
     Back,
@@ -88,6 +97,12 @@ pub enum Action {
     /// Opens the page that Hedgewren stopped.
     OpenAnyway,
     OpenInSystemBrowser,
+    /// Opens a hidden window, with this page.
+    OpenHidden(Option<Url>),
+    /// Closes this hidden window and opens a new one, which no website has seen.
+    StartAfresh,
+    /// Connects a hidden window once more.
+    JoinAgain,
     /// Adds the page to the bookmarks, or removes it.
     Bookmark,
     Zoom(Zoom),
@@ -153,10 +168,11 @@ pub enum Zoom {
 
 /// What the browser's own parts only show.
 pub struct Sources<'a> {
-    pub session: &'a RequestLog,
     pub downloads: &'a Downloads,
     pub updates: &'a Updates,
     pub keeper: &'a Keeper,
+    /// The connection, if this is a hidden window.
+    pub hidden: Option<&'a Hidden>,
     /// The agent that uses the browser.
     pub sight: Sight<'a>,
     /// Returns a function that copies the last picture of the page into the window.
@@ -258,7 +274,7 @@ impl Default for Chrome {
             start: StartPage::default(),
             questions: Questions { files: Vec::new(), asked: Instant::now() },
             // Until the window is drawn, nobody knows the real place.
-            page_area: Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 500.0)),
+            page_area: Rect::from_min_size(Pos2::ZERO, ROUND_SIZE * 5.0),
             is_page_new: false,
             find: FindBar {
                 is_open: false,
@@ -437,28 +453,24 @@ impl Chrome {
                         let more = icon_button(ui, "More", current.is_some(), dots::MORE);
                         if let Some(address) = &current {
                             menu(Popup::from_toggle_button_response(&more), ui)
-                                .show(|ui| more_choices(ui, address, page, actions));
+                                .show(|ui| more_choices(ui, address, page, memory, actions));
                         }
-                        let leave = icon_button(
-                            ui,
-                            "Open in system browser",
-                            tab.address().is_some(),
-                            dots::LEAVE,
-                        );
-                        if leave.clicked() {
-                            actions.push(Action::OpenInSystemBrowser);
+                        if !memory.is_hidden() {
+                            let name = "Open in system browser";
+                            let leave = icon_button(ui, name, current.is_some(), dots::LEAVE);
+                            if leave.clicked() {
+                                actions.push(Action::OpenInSystemBrowser);
+                            }
                         }
                         zoomed(ui, page, actions);
                         if tab.page.is_some() {
                             ui.add_space(4.0);
-                            let address = tab.address();
-                            let site = address.as_ref().and_then(site);
-                            shield::button(ui, false, site, tab.requests(), memory, actions);
+                            shield::button(ui, false, tab, memory, actions);
                         }
                         ui.add_space(8.0);
                         if let Some(address) = tab.address() {
                             ribbon(ui, &address, space, memory, actions);
-                            if let Some(site) = site(&address) {
+                            if let Some(site) = site(&address).filter(|_| !memory.is_hidden()) {
                                 fast_scripts(ui, site, memory, actions);
                             }
                             ui.add_space(2.0);
@@ -540,10 +552,13 @@ impl Chrome {
         actions: &mut Vec<Action>,
     ) {
         let scale = root.ctx().pixels_per_point();
-        // Tabs without a page do this too, so that the next page has its size before it opens.
-        self.page_area = root.available_rect_before_wrap();
+        let all = root.available_rect_before_wrap();
+        // In a hidden window, the size of the window is one of the few things left that could tell
+        // this computer from another one, so there it is rounded. Tabs without a page do this too,
+        // so that the next page has its size before it opens.
+        self.page_area = if memory.is_hidden() { rounded(all, scale) } else { all };
         if let Some(trouble) = Trouble::with(tab) {
-            trouble.show(root, tab, actions);
+            trouble.show(root, tab, memory.is_hidden(), actions);
             return;
         }
         let Some(page) = &tab.page else {
@@ -552,6 +567,10 @@ impl Chrome {
             return;
         };
 
+        if memory.is_hidden() {
+            // The margin of the page. It would cover the picture on the start page.
+            root.painter().rect_filled(all, 0.0, ground());
+        }
         page.resize(self.page_size(scale));
         self.is_page_new |= page.paint();
         if let Some(copy) = (sources.copy_page)() {
@@ -954,6 +973,20 @@ pub fn select_everything(ui: &Ui, id: Id, text: &str) {
     state.store(ui.ctx(), id);
 }
 
+/// The part of the window that a page gets in a hidden window. Many people have the same one,
+/// whatever the size of their window is.
+fn rounded(area: Rect, scale: f32) -> Rect {
+    let round = |length: f32, step: f32| {
+        // Very small windows need smaller steps.
+        let step = if length < step { step / 10.0 } else { step };
+        (length / step).floor() * step
+    };
+    let size = vec2(round(area.width(), ROUND_SIZE.x), round(area.height(), ROUND_SIZE.y));
+    // Between two pixels, the picture would be blurred.
+    let corner = (area.min + (area.size() - size) / 2.0) * scale;
+    Rect::from_min_size(pos2(corner.x.floor(), corner.y.floor()) / scale, size)
+}
+
 /// Everything about the page in front on one card, for the sidebar: its address, the buttons for it,
 /// and what was blocked. It has the same height without a page, so that nothing below it moves.
 pub fn side_controls(
@@ -979,8 +1012,8 @@ pub fn side_controls(
                 let more = icon_button(ui, "More", current.is_some(), dots::MORE);
                 if let Some(address) = &current {
                     menu(Popup::from_toggle_button_response(&more), ui).width(320.0).show(|ui| {
-                        more_choices(ui, address, page, actions);
-                        if let Some(site) = site(address) {
+                        more_choices(ui, address, page, memory, actions);
+                        if let Some(site) = site(address).filter(|_| !memory.is_hidden()) {
                             ui.separator();
                             fast_scripts_choice(ui, site, memory, actions);
                         }
@@ -988,8 +1021,7 @@ pub fn side_controls(
                 }
                 zoomed(ui, page, actions);
                 if page.is_some() {
-                    let site = current.as_ref().and_then(site);
-                    shield::button(ui, true, site, tab.requests(), memory, actions);
+                    shield::button(ui, true, tab, memory, actions);
                 }
             });
         });
@@ -1034,8 +1066,17 @@ fn ribbon(ui: &mut Ui, address: &Url, space: u32, memory: &Memory, actions: &mut
 }
 
 /// What someone can do with a page and that they don't need all the time.
-fn more_choices(ui: &mut Ui, address: &Url, page: Option<&Page>, actions: &mut Vec<Action>) {
+fn more_choices(
+    ui: &mut Ui,
+    address: &Url,
+    page: Option<&Page>,
+    memory: &Memory,
+    actions: &mut Vec<Action>,
+) {
     ui.spacing_mut().item_spacing.y = 1.0;
+    if menu_item(ui, "Hidden window", "Ctrl+Shift+N", true) {
+        actions.push(Action::OpenHidden(None));
+    }
     for (name, keys, action) in [
         ("Find in the page", "Ctrl+F", Action::StartFinding),
         ("Save the page", "Ctrl+S", Action::SavePage),
@@ -1044,7 +1085,9 @@ fn more_choices(ui: &mut Ui, address: &Url, page: Option<&Page>, actions: &mut V
         ("Downloads", "Ctrl+J", Action::Downloads),
         ("Open in system browser", "", Action::OpenInSystemBrowser),
     ] {
-        if menu_item(ui, name, keys, page.is_some()) {
+        // From a hidden window, no way leads to a program that goes to the internet directly.
+        let is_out = memory.is_hidden() && matches!(action, Action::OpenInSystemBrowser);
+        if !is_out && menu_item(ui, name, keys, page.is_some()) {
             actions.push(action);
         }
     }
@@ -1153,6 +1196,8 @@ fn ticks(painter: &Painter, row: Rect, requests: &[bool], spacing: f32) {
 enum Trouble {
     Crashed,
     Failed(Failure),
+    /// The address exists only inside the Tor network, and this isn't a hidden window.
+    Elsewhere,
 }
 
 impl Trouble {
@@ -1160,10 +1205,24 @@ impl Trouble {
         if tab.crashed { Some(Self::Crashed) } else { tab.failure().map(Self::Failed) }
     }
 
-    fn show(&self, root: &mut Ui, tab: &Tab, actions: &mut Vec<Action>) {
+    fn show(&self, root: &mut Ui, tab: &Tab, is_hidden: bool, actions: &mut Vec<Action>) {
         let address = tab.address();
         let site = address.as_ref().and_then(site).unwrap_or("The site");
-        let (title, text) = match self {
+        let is_elsewhere = !is_hidden && !matches!(self, Self::Crashed) && is_onion(site);
+        let (title, text) = match if is_elsewhere { &Self::Elsewhere } else { self } {
+            Self::Elsewhere => (
+                "This address opens in a hidden window".to_owned(),
+                format!(
+                    "{site} exists only inside the Tor network, and this window goes to the \
+                     internet directly. Nobody was asked for the address."
+                ),
+            ),
+            Self::Failed(Failure::NoAnswer) if is_hidden => (
+                format!("{site} didn't answer"),
+                "The site may be down, or it refuses visitors from the Tor network, or a relay on \
+                 the way was too slow. Reload to try again."
+                    .to_owned(),
+            ),
             Self::Crashed => (
                 "This page crashed".to_owned(),
                 "Your other tabs still work. Reload to try again, or open the page in another \
@@ -1173,9 +1232,9 @@ impl Trouble {
             // There is no way around this one, because people take it when they are in a hurry.
             Self::Failed(Failure::Certificate) => (
                 format!("{site} can't prove who it is"),
-                "Someone could be pretending to be this site to read what you type, or its owner \
-                 let its certificate run out. Hedgewren can't tell which, so it doesn't open the \
-                 page. Try again later, or from another network."
+                "Someone could be pretending to be this site to read what you type, or its \
+                 certificate ran out or was never made public. Hedgewren can't tell which, so it \
+                 doesn't open the page. Try again later, or from another network."
                     .to_owned(),
             ),
             Self::Failed(Failure::Circles) => (
@@ -1227,6 +1286,10 @@ impl Trouble {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     let mut offers = vec![("Reload", Action::Reload)];
+                    if is_elsewhere {
+                        offers =
+                            vec![("Open a hidden window", Action::OpenHidden(address.clone()))];
+                    }
                     let is_stopped = matches!(
                         self,
                         Self::Failed(Failure::Blocked | Failure::Harmful | Failure::Escape)
@@ -1247,6 +1310,7 @@ impl Trouble {
                         }
                     }
                     if matches!(self, Self::Crashed)
+                        && !is_hidden
                         && ui.button("Open in system browser").clicked()
                     {
                         actions.push(Action::OpenInSystemBrowser);
@@ -1355,10 +1419,10 @@ mod tests {
             look::apply(&ctx);
             let (mut chrome, mut tabs) = (Chrome::default(), Tabs::new(Tab::default()));
             let sources = Sources {
-                session: &RequestLog::default(),
                 downloads: &Downloads::new(Box::new(Waker)),
                 updates: &Updates::new(Box::new(Waker)),
                 keeper: &Keeper::new(),
+                hidden: None,
                 sight: Sight::default(),
                 copy_page: &|| None,
             };
@@ -1432,6 +1496,20 @@ mod tests {
         let strong = job.sections.iter().find(|part| part.format.color == ink()).unwrap();
         let range = &strong.byte_range;
         job.text[range.start.0..range.end.0].to_owned()
+    }
+
+    #[test]
+    fn pages_of_hidden_windows_have_round_sizes() {
+        let size = |width, height, scale| {
+            let area = Rect::from_min_size(pos2(0.0, 86.0), vec2(width, height));
+            let rounded = rounded(area, scale);
+            assert!(area.contains_rect(rounded));
+            (rounded.width().round(), rounded.height().round())
+        };
+        assert_eq!(size(1200.0, 714.0, 1.0), (1200.0, 700.0));
+        assert_eq!(size(1199.0, 699.0, 1.25), (1000.0, 600.0));
+        assert_eq!(size(1536.0, 730.0, 1.5), (1400.0, 700.0));
+        assert_eq!(size(420.0, 77.0, 1.0), (400.0, 70.0));
     }
 
     #[test]

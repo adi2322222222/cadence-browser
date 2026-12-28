@@ -1,0 +1,10 @@
+||ads.example^$script,third-party
+@@||cdn.example/a.js$domain=bank.example
+bank.example##.ad:has(> a[href*="b"])
+bank.example#@#.ad
+###banner
+bank.example##.x:style(background: url(https://a.example/) !important)
+bank.example##+js(set-constant, a.b, true)
+||cdn.example^$removeparam=b
+||cdn.example^$redirect=noopjs
+/a\.js/$image,important

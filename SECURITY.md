@@ -4,7 +4,7 @@
 
 Please report it with **[Report a vulnerability](https://github.com/adi2322222222/cadence-browser/security/advisories/new)**. Only the people who work on Hedgewren can read that. Don't write about it in a public issue before there is a fix.
 
-Tell us what you did, what happened, and which version you used. It is in the settings, under "Updates". A page or a few lines of code that show the problem help most.
+Tell us what you did, what happened, and which version you used. It is in the settings, under "Updates". A page or a few lines of code that show the problem help most. The [break-in test](crates/sandbox/src/break_in/windows.rs) in the settings is a good place to begin: add an attack to it that works.
 
 This is a small project without a budget, so there is no reward and nobody on call. We aim for:
 

@@ -29,14 +29,23 @@ const SIZE: PhysicalSize<u32> = PhysicalSize::new(400, 300);
 ///
 /// Every visit has names of its own, because something from the last one can still be on its way.
 const PAGE: &str = "<!DOCTYPE html><script src='https://VISIT-cdn.news.example:PORT/'></script>
+    <script src='https://VISIT-bank.news.example:PORT/'></script>
     <script src='https://VISIT-stats.news.example:PORT/'></script>
     <img src='https://VISIT-nowhere.example:PORT/'>
     <script>
         const socket = new WebSocket('wss://VISIT-chat.news.example:PORT/');
         socket.onerror = () => { document.title = 'done'; };
     </script>";
-const NAMES: [&str; 4] =
-    ["cdn.news.example", "chat.news.example", "nowhere.example", "stats.news.example"];
+const NAMES: [&str; 5] = [
+    "bank.news.example",
+    "cdn.news.example",
+    "chat.news.example",
+    "nowhere.example",
+    "stats.news.example",
+];
+/// The websites that can be greeted without a proxy. Two of them have a key, so nobody on the way sees
+/// their name, only the one that they share with others.
+const GREETED: [&str; 3] = ["cdn.news.example", "cover-of-bank.example", "cover-of-chat.example"];
 
 fn main() {
     if let Some(token) = hedgewren_engine::page_process_token(std::env::args()) {
@@ -95,7 +104,7 @@ fn main() {
     };
     let at = |kind, port| Proxy::parse(kind, &format!("127.0.0.1:{port}")).unwrap();
     let service = |port| Names::parse(&format!("http://127.0.0.1:{port}")).unwrap();
-    let use_names = |port| engine.use_route(&Route { names: service(port), proxy: None });
+    let use_names = |port| engine.use_route(&Route { names: service(port), ..Route::default() });
     let use_proxy = |proxy| engine.use_route(&Route { proxy: Some(proxy), ..Route::default() });
 
     // The computer knows none of the names.
@@ -103,12 +112,11 @@ fn main() {
     assert_eq!(all(&names), [""; 0]);
 
     use_names(resolver);
-    // The service says that the third name leads nowhere, and that the fourth one belongs to a
-    // tracker.
-    assert_eq!(open(), NAMES[..2]);
+    // The service says that one of the names leads nowhere, and that one belongs to a tracker.
+    assert_eq!(open(), GREETED);
     assert_eq!(all(&names), NAMES);
     // Windows asks about a certificate that it doesn't know.
-    assert_eq!(all(&asked), if cfg!(windows) { &NAMES[..2] } else { &[] });
+    assert_eq!(all(&asked), if cfg!(windows) { &GREETED[..] } else { &[] });
 
     // If the service is gone, nobody else gets to know the names.
     use_names(1);
@@ -241,7 +249,7 @@ fn resolver() -> (Receiver<String>, u16) {
         let mut question = vec![0; length.unwrap().parse().unwrap()];
         reader.read_exact(&mut question).unwrap();
         let (name, end) = read_name(&question);
-        let is_v4 = question[end + 1] == 1;
+        let kind = question[end + 1];
         // The question again, with the bits for an answer.
         let mut reply = question[..end + 4].to_vec();
         reply[2..4].copy_from_slice(&[0x81, 0x80]);
@@ -259,13 +267,35 @@ fn resolver() -> (Receiver<String>, u16) {
             add(&owner, 5, &tracker);
             owner = tracker;
         }
-        if is_v4 && !name.ends_with("-nowhere.example") {
+        // About another port than the usual one, the question has it in front of the name.
+        let website = name.rsplit("._https.").next().unwrap();
+        let mut labels = website.split(['-', '.']);
+        if let (true, Some(visit), Some(start @ ("bank" | "chat"))) =
+            (kind == 65 && website != name, labels.next(), labels.next())
+        {
+            let key = key(&format!("{visit}-cover-of-{start}.example"));
+            let length = [0, 5, 0, key.len() as u8];
+            add(&owner, 65, &[&[0, 1][..], &write_name(website), &length, &key].concat());
+        }
+        if kind == 1 && !name.ends_with("-nowhere.example") {
             add(&owner, 1, &[127, 0, 0, 1]);
         }
         let _ = sender.send(name);
         answer(&stream, "application/dns-message", &reply);
     });
     (names, port)
+}
+
+/// The key of a website that is behind the public name of a bigger one, as in RFC 9849. Nobody has the
+/// other half of it, so the website can't open.
+fn key(public_name: &str) -> Vec<u8> {
+    let part = |bytes: &[u8]| [&[0, bytes.len() as u8], bytes].concat();
+    let mut place = [0; 32];
+    place[0] = 9;
+    let name = [&[public_name.len() as u8], public_name.as_bytes()].concat();
+    // X25519, and then SHA-256 with AES-128.
+    let content = [&[1, 0, 0x20][..], &part(&place), &part(&[0, 1, 0, 1]), &[0], &name, &[0, 0]];
+    part(&[&[0xfe, 0x0d][..], &part(&content.concat())].concat())
 }
 
 /// The name in a question, and where it ends.

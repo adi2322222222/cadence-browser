@@ -35,7 +35,7 @@
 
 **6. Sites that don't work: an "Open in system browser" button.** Don't embed Microsoft's WebView2 as a fallback, because it [always sends some diagnostic data](https://github.com/MicrosoftDocs/edge-developer/blob/main/microsoft-edge/webview2/concepts/data-privacy.md). Expect to need the button. [Cloudflare's "are you human" check does not pass yet](https://servo.org/blog/2026/12/11/servo-0.9.0-release/), and [passkeys, DRM video and the streaming feature most video players rely on are missing](https://github.com/servo/servo/tree/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/script_bindings/webidls).
 
-**7. Tor: not in version 1.** Servo's WebSockets (live connections used by chat and similar apps) [ignore the proxy setting and connect directly](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/net/websocket_loader.rs#L341), which would reveal the user's real address. Offer "Open in Tor Browser" instead.
+**7. Tor: not in version 1.** Servo's WebSockets (live connections used by chat and similar apps) [ignore the proxy setting and connect directly](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/net/websocket_loader.rs#L341), which would reveal the user's real address. Offer "Open in Tor Browser" instead. *Changed on 27 December 2026: patch 13 sends WebSockets through the proxy too, so there is a [hidden window](LIMITS.md#a-hidden-window) as an experiment. It is a process of its own, which refuses every connection that would go around the Tor network.*
 
 **8. Licence: MPL-2.0 for the whole project.** It matches Servo and the ad-blocking library, and it means publishing changes to MPL files, which a public repository already does.
 
@@ -47,7 +47,7 @@ Servo's rules say contributions [must not include AI-generated content](https://
 
 That has three costs. You re-apply and re-test every patch each month, against roughly [585 new commits](https://servo.org/blog/2026/12/11/servo-0.9.0-release/). No Servo expert reviews your security code. And the pile only grows unless you prune it. Falling behind is what ended Verso, an earlier Servo browser that [could not keep pace with limited people and money](https://github.com/versotile-org/verso/blob/main/README.md).
 
-So the rules are: one commit per patch; put a small hook in Servo and the real logic in your own code; and delete a patch as soon as Servo ships its own version. The budget is ten patches up to version 1.0. The exceptions so far are in [the list of patches](ENGINE_PATCHES.md): number 11 gives memory back after tabs close, 12 hides what is left of ads, 13 is for a proxy and encrypted names, 14 tells websites less, 15 is for clean pages, 16 is for scripts of agents, 17 closes two holes, and 18 draws icons in the colours of their page.
+So the rules are: one commit per patch; put a small hook in Servo and the real logic in your own code; and delete a patch as soon as Servo ships its own version. The budget is ten patches up to version 1.0. The exceptions so far are in [the list of patches](ENGINE_PATCHES.md): number 11 gives memory back after tabs close, 12 hides what is left of ads, 13 is for a proxy and encrypted names, 14 tells websites less, 15 is for clean pages, 16 is for scripts of agents, 17 closes two holes, 18 draws icons in the colours of their page, 19 makes computers look alike, 20 wants certificates to be public, 21 keeps pages to their own rules, 22 hides the names of websites, and 23 keeps answers from pages that may not read them.
 
 | # | Patch | Where | Phase |
 |---|---|---|---|
@@ -149,13 +149,13 @@ Finish each exit test before starting the next phase. Sizes compare the phases w
 
 1. Add patch 8. Today the browser process [hands over any site's cookies without checking who asks](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/net/resource_thread.rs#L575), so a sandboxed but hacked page could still steal logins.
 2. Add patch 9. With the JIT off, also turn on the Windows rule that forbids creating new machine code. Sites could still be linked through [shared connections](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/net/http_loader.rs#L2214), a smaller leak outside the ten-patch budget. List it on the limits page.
-3. Offer two presets only. Standard is everything above. Strict also bans per-site JIT and rounds the window size. Every extra switch makes users easier to tell apart. *Changed on 28 December 2026: Strict no longer rounds the size of the page, because the empty margins around every page were in the way.*
+3. Offer two presets only. Standard is everything above. Strict also bans per-site JIT and rounds the window size. Every extra switch makes users easier to tell apart. *Changed on 28 December 2026: Strict no longer rounds the size of the page, because the empty margins around every page were in the way. Only hidden windows still do.*
 4. Add find-in-page, and test with the Narrator and NVDA screen readers.
 5. Pay for an outside review of the sandbox and message code.
 
 **Pass:** a forged request for another site's cookies is refused, the Phase 2 tracker test also passes through the cache, the speed targets below are met, and the review has no open serious findings. Without a paid review, don't say "audited".
 
-**After 1.0:** hiding more device details (processor count, canvas drawing), encrypted DNS, proxy support (fix WebSockets first), video in its own process, a separate graphics process, Linux and macOS.
+**After 1.0:** video in its own process, a separate graphics process, Linux and macOS.
 
 ## Speed: win on blocking, measure everything else
 

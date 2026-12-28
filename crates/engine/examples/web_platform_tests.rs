@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use hedgewren_core::{Request, Url, Verdict};
 use servo::{
-    ConsoleLogLevel, CreateNewWebViewRequest, EventLoopWaker, Opts, Preferences, RenderingContext,
+    ConsoleLogLevel, CreateNewWebViewRequest, DevicePoint, EventLoopWaker, InputEvent, MouseButton,
+    MouseButtonAction, MouseButtonEvent, MouseMoveEvent, Opts, Preferences, RenderingContext,
     ServoBuilder, SoftwareRenderingContext, WebView, WebViewBuilder, WebViewDelegate,
 };
 use winit::dpi::PhysicalSize;
@@ -26,6 +27,8 @@ const TIME_LIMIT: Duration = Duration::from_secs(70);
 
 /// `tests/web-platform/report.js` puts this in front of the results.
 const RESULTS: &str = "results of the tests: ";
+/// `tests/web-platform/driver.js` puts this in front of what the browser should do.
+const TASK: &str = "the browser has to: ";
 
 fn main() {
     if let Some(token) = hedgewren_engine::page_process_token(std::env::args()) {
@@ -88,10 +91,25 @@ impl WebViewDelegate for Windows {
         self.opened.borrow_mut().retain(|other| *other != window);
     }
 
-    fn show_console_message(&self, _: WebView, _: ConsoleLogLevel, message: String) {
+    fn show_console_message(&self, page: WebView, _: ConsoleLogLevel, message: String) {
         if let Some(results) = message.strip_prefix(RESULTS) {
             *self.results.borrow_mut() = Some(results.to_owned());
         }
+        match message.strip_prefix(TASK).map(|task| task.split(' ').collect::<Vec<_>>()).as_deref()
+        {
+            Some(["delete", "all", "cookies"]) => hedgewren_gate::forget_sites(),
+            Some(["click", x, y]) => click(&page, x.parse().unwrap(), y.parse().unwrap()),
+            _ => {}
+        }
+    }
+}
+
+fn click(page: &WebView, x: f32, y: f32) {
+    let place = DevicePoint::new(x, y).into();
+    page.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(place)));
+    for action in [MouseButtonAction::Down, MouseButtonAction::Up] {
+        let press = MouseButtonEvent::new(action, MouseButton::Primary, place);
+        page.notify_input_event(InputEvent::MouseButton(press));
     }
 }
 

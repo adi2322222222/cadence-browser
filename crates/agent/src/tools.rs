@@ -68,9 +68,12 @@ impl TabId {
             _ => ("", false),
         };
         let number = u64::from_str_radix(number, 16).ok();
-        number
-            .map(|number| Self { number, is_clean })
-            .ok_or_else(|| format!("{value} is not a tab such as \"t3fa91c07be\""))
+        number.map(|number| Self { number, is_clean }).ok_or_else(|| {
+            format!(
+                "{value} is not a tab such as \"t3fa91c07be\". You get one from open_page. The \
+                     pages of read_pages have none, so use that again with find or from_line"
+            )
+        })
     }
 }
 
@@ -787,7 +790,7 @@ pub fn list() -> Vec<Value> {
         tool(
             "type_text",
             Acts,
-            "Type into a field, in place of what is there. Dates look like 2026-12-31. Example: \
+            "Type into a field, in place of what is there. Example: \
              {\"tab\": \"c3fa91c07be\", \"ref\": \"e12\", \"text\": \"barn owl\", \"submit\": true}.",
             json!({
                 "ref": reference,
@@ -872,7 +875,7 @@ pub fn list() -> Vec<Value> {
                 "steps": {
                     "type": "array",
                     "items": { "type": "object", "properties": { "do": { "type": "string" } }, "required": ["do"] },
-                    "description": "What to do while it films. The same steps as in do_steps",
+                    "description": "What to do while it films, with the same steps as in do_steps. If a click starts something, it belongs in here, because one before the film is too early",
                 },
             }),
             &[],

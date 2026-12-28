@@ -20,6 +20,10 @@
     const BUTTONS = ['button', 'submit', 'reset', 'image'];
     // Typing letter by letter doesn't work in these.
     const PICKERS = ['color', 'date', 'datetime-local', 'month', 'range', 'time', 'week'];
+    // What they take instead. An agent learns it here and not from the tool, because it would write
+    // every date like this then, also where a page wants something else.
+    const FORMS = { color: '#3366ff', date: '2026-12-31', 'datetime-local': '2026-12-31T13:45',
+        month: '2026-12', time: '13:45', week: '2026-W52' };
 
     // The numbers of the elements stay with the page for as long as it exists.
     const KEY = Symbol.for('hedgewren');
@@ -93,6 +97,8 @@
             if (text.length > 4 * MOST_NAME) return;
             if (node.nodeType === 3 && isVisible) text += node.data.slice(0, 4 * MOST_NAME);
             if (node.nodeType !== 1 || ['script', 'style'].includes(node.localName)) return;
+            // What is in a field says nothing about its label.
+            if (node !== element && ['select', 'textarea'].includes(node.localName)) return;
             const style = styleOf(node), { display } = style;
             if (node !== element) opacity *= style.opacity;
             if (display === 'none' || opacity < FAINT) return;
@@ -196,6 +202,7 @@
             text += element.value ? ', filled in' : ', empty';
         } else if (kind.endsWith(' field') && element.value !== undefined) {
             text += ` = "${short(plain(element.value), MOST_VALUE)}"`;
+            if (localName === 'input' && FORMS[type]) text += `, takes ${FORMS[type]}`;
         }
         const is = name => element.getAttribute(`aria-${name}`) === 'true';
         if (element.checked || is('checked')) text += ', checked';
@@ -205,6 +212,7 @@
         if (localName === 'summary') text += element.parentElement?.open ? ', open' : ', closed';
         if (element.required) text += ', required';
         if (isDisabled(element) || is('disabled')) text += ', disabled';
+        if (element.getAttribute('draggable') === 'true') text += ', draggable';
         if (withAddresses && localName === 'a') text += ` -> ${short(element.href, 500)}`;
         return `${text}]`;
     };
@@ -261,6 +269,17 @@
             if (!/^$|[\s(]$/.test(line)) line += ' ';
             line += text;
             isApart = true;
+        };
+        // What someone can pick up on this page, and where it probably belongs. Many pages don't say
+        // where they take it, but then a place looks like the one where it is now.
+        const likeOf = element => `${element.localName}.${element.className}`;
+        const columns = new Set([...document.querySelectorAll('[draggable=true]')]
+            .map(({ parentElement: around }) => around?.className ? likeOf(around) : ''));
+        const dragPartOf = element => {
+            if (!columns.size) return '';
+            if (element.getAttribute('draggable') === 'true') return 'draggable';
+            const isPlace = element.ondrop || element.ondragover || columns.has(likeOf(element));
+            return isPlace ? 'place to drop' : '';
         };
         // Whether there is a place on the page where this text shows up.
         const isShown = element => {
@@ -365,6 +384,8 @@
                 const before = isPlain;
                 isPlain = style.whiteSpace.startsWith('pre') && style.whiteSpace !== 'pre-line';
                 if (isPlain && !before && !isInline) end();
+                const part = dragPartOf(node);
+                if (part && isShown(node)) sayApart(`[e${numberOf(node)} ${part}]`);
                 children(node, style.cursor, opacity);
                 if (isPlain && !before && !isInline) end();
                 isPlain = before;

@@ -1,0 +1,115 @@
+# Who attacks, and what holds
+
+This page is for people who change Hedgewren or check it. It says what we protect, from whom, where the borders are, and what is missing at each of them. What it means for someone who only uses Hedgewren is in [What Hedgewren can't do](LIMITS.md).
+
+A change that adds a border, or something that crosses one, has to change this page too.
+
+## What we protect
+
+In this order, if two of them get in each other's way:
+
+1. The computer: files, programs and other accounts of the person.
+2. What the person is signed in to: cookies, stored data, and what a page of another website shows.
+3. Which websites the person visits, and that these visits belong together.
+4. Bookmarks, history and settings on the disk.
+5. That the window tells the truth: the address, whose question it is, what a file is.
+
+## Who attacks
+
+| Who | What they have | What must hold |
+|---|---|---|
+| **A website or an ad** | Scripts, and everything that the web allows | It learns nothing of other websites, and as little as possible about the computer. It can't imitate the window. |
+| **A hacked page process** | Any machine code in the process of its website, and any message to the browser | It stays in the sandbox and gets only what belongs to its own website. |
+| **A tracker on many websites** | A part in many pages, and names that hide it | It isn't asked. If no list knows it, it can't connect the visits by cookies, storage, cache or connections, also if it sends the person through its own page for a moment. |
+| **The owner of the network** | Everything on the way: Wi-Fi, internet provider, a false service for names | They can't read or change anything. They see which computers we connect to, and mostly the name of the website. |
+| **The owner of a proxy or relay** | Every connection that goes through it | The same, and nothing goes around it. |
+| **Whoever gets into our GitHub** | New lists for ads, and the files of a new version | Lists can only block and hide. For a new version, nothing holds: see below. |
+| **A page that speaks to an AI agent** | Text that the agent reads | The agent can't leave its tab, and the person sees and stops it. |
+| **Someone who gets the disk** | The files, without the Windows account | They can't read them. |
+
+## Who we can't stop
+
+- **A harmful program that runs in the same Windows account.** It can do whatever the person can.
+- **Somebody who buys unknown holes** in the drawing or the fonts and aims at one person. The browser process has no sandbox yet.
+- **Whoever gets into our GitHub.** New versions aren't signed, so they could give a program of their own to every copy that updates itself.
+- **A website that you give something to.** It can pass it on by itself.
+- **Someone who recognises you by looking alike to nobody.** Few people use this browser. See [You are not anonymous](LIMITS.md#you-are-not-anonymous).
+
+## The borders
+
+### From a page to the browser
+
+The most important one. A page process has no files, no network and no window. It can only send messages, and each one is checked in [`crates/gate`](../crates/gate/src/gate.rs) before the engine acts on it, with what the browser knows about the process and never with what the message says about itself.
+
+- **Holds:** [the sandbox](../crates/sandbox/src/windows.rs), one process for each website in a tab, handles that go over a counter, fonts that are cleaned again.
+- **Tests:** [16 attacks from inside](../crates/sandbox/src/break_in.rs), [a hacked page next to a bank](../crates/engine/tests/hacked_page.rs), [the counter](../crates/sandbox/tests/cloakroom.rs).
+- **Missing:** drawing, fonts and network are on the browser's side of the border and have all rights of the person. They need processes of their own, drawing first.
+
+### From one website to another
+
+- **Holds:** the rules of the web in the engine, cookies and stored data for each website in the tab ([patches 2, 3 and 10](ENGINE_PATCHES.md)), no cookies for embedded websites. Pages and data of other websites don't even reach the process of a page ([patch 23](ENGINE_PATCHES.md#23-a-page-doesnt-get-what-it-may-not-read)).
+- **Tests:** [`across_sites.rs`](../crates/shell/tests/across_sites.rs), and the tests that all browsers share, see [below](#the-rules-of-the-web).
+- **Missing:** see the list below. If a page process is hacked, it can load pictures and scripts that other websites send to everyone, but not with the person's cookies.
+
+### From the internet to the browser
+
+Everything that arrives is made by someone else: answers about names, headers, certificates, pictures, fonts, lists, updates.
+
+- **Holds:** only encrypted websites, certificates that Windows trusts and that are [in public logs](ENGINE_PATCHES.md#20-certificates-have-to-be-public), Rust for nearly all code that reads these things, numbers that stop the program if they get too big.
+- **Missing:** the name of the website at the start of a connection is hidden only if the website offers that, and only if the person chose a service for names (ECH).
+
+### From the browser to the internet
+
+- **Holds:** the blocker, one way out for a proxy, and a hidden window that knows no other way ([patch 13](ENGINE_PATCHES.md)).
+- **Tests:** [`route.rs`](../crates/engine/tests/route.rs), [`hidden.rs`](../crates/shell/tests/hidden.rs).
+- **Missing:** a recording of what really leaves a Windows computer.
+
+### From our GitHub to the computer
+
+- **Holds:** a new version comes only over HTTPS from the place that the browser was built with, must be newer and fit its note, and is checked again right before it starts. Lists can't bring code ([how](LISTS.md)). Every package that we use is checked for known holes on every change.
+- **Missing:** a signature from a key that isn't on GitHub, because the note comes from the same place as the program. A certificate for Windows, and an end date, so that nobody can keep someone on an old version by saying nothing.
+
+### From other programs to the window
+
+- **Holds:** a door for AI agents with a place that nobody can guess, which only this Windows account can open and no page process can.
+- **Missing:** nothing can hold against a harmful program in the same account.
+
+### From the window to the person
+
+- **Holds:** the address is always in letters that can be told apart, a question appears only a moment before it can be answered, and a frame can't ask in the name of the page.
+
+## The rules of the web
+
+Most of these are in the engine. "Ours" means that a test in this repository fails if it stops working, and "shared" means the [web platform tests](../tests/web-platform/expected.txt), which all browsers have in common.
+
+| Rule | State | Tests | What is missing |
+|---|---|---|---|
+| Same origin, CORS | there | ours, shared | |
+| Content Security Policy | there | ours (`web_rules.rs`), shared | rules for worklets and WebAssembly, which Hedgewren doesn't have. A policy in a `<meta>` element comes too late for what the engine asks for before its turn. |
+| Subresource Integrity | there | shared | signatures and `Integrity-Policy` |
+| Trusted Types | there | shared | |
+| Clickjacking | there: `X-Frame-Options`, `frame-ancestors`, no question of the window can be answered at once | ours, shared | a hacked page process could ignore the first two for its own frames |
+| Cross-site scripting | there: the four rules above, `nosniff` | shared | the Sanitizer API is new and only half there |
+| Forged requests (CSRF) | there: no cookies for other websites, `SameSite`, `Sec-Fetch-*` | ours, shared | |
+| Mixed content | there, and everything goes over HTTPS anyway | shared | |
+| Cookies: `SameSite`, `Secure`, `HttpOnly`, name prefixes | there | ours, shared | |
+| Stored data apart for each website | there | ours, shared | |
+| Permissions | what would need one is off | ours | a question for each website, once there is something to ask for |
+| `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy`, `Permissions-Policy` | missing | shared, as known failures | all of it. Shared memory and exact clocks, which these two protect, are off. |
+
+## The rest of the list
+
+| What | State | What is missing |
+|---|---|---|
+| TLS 1.3 | there, and 1.2 for older websites. Nothing weaker exists in the program. | |
+| The name of the website at the start of a connection (ECH) | hidden if the website has a key for it, and if a service with DNS over HTTPS finds the names | most websites have no key |
+| Certificates | Windows and its list of authorities check them, and they have to be in public logs (Certificate Transparency). There is no way to go on in spite of an error. | |
+| HTTPS only, HSTS | there, for every website | |
+| Names over HTTPS | there, off at first | |
+| Memory safety | Rust. `unsafe` is forbidden except in four crates of ours. | the script engine and the drawing library are C++ |
+| ASLR, DEP, Control Flow Guard, shadow stack | there, and checked in the finished program | |
+| Fuzzing | nine programs send broken input to our own code, on every change ([`fuzz`](../fuzz/README.md)) | the parts of Servo, such as its scripts and layout |
+| Static analysis | clippy, on every change | |
+| Known holes in packages | checked on every change | most packages were never read by anyone we trust |
+| Updates | over HTTPS, newer, and checked twice against their note | a signature, an end date |
+| Code signing for Windows | missing | needs a certificate that the owner has to buy |

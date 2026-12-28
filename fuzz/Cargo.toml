@@ -1,0 +1,93 @@
+# For the machine that sends broken input. It is a workspace of its own, because it needs another Rust.
+[workspace]
+
+[package]
+name = "hedgewren-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+cssparser = "0.38"
+hedgewren-blocker = { path = "../crates/blocker" }
+hedgewren-core = { path = "../crates/core" }
+hedgewren-gate = { path = "../crates/gate" }
+hedgewren-reader = { path = "../crates/reader" }
+hedgewren-transparency = { path = "../crates/transparency" }
+libfuzzer-sys = "0.4.13"
+# Without this, Servo would think that everything runs in one process.
+servo-base = { version = "=0.9.0", features = ["multiprocess"] }
+
+[profile.release]
+debug = 1
+overflow-checks = true
+
+[patch.crates-io]
+ipc-channel = { path = "../third_party/ipc-channel" }
+
+[[bin]]
+name = "address"
+path = "fuzz_targets/address.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "certificate"
+path = "fuzz_targets/certificate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "file_name"
+path = "fuzz_targets/file_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "filter_rule"
+path = "fuzz_targets/filter_rule.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font"
+path = "fuzz_targets/font.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "names"
+path = "fuzz_targets/names.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "network"
+path = "fuzz_targets/network.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "page"
+path = "fuzz_targets/page.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "storage"
+path = "fuzz_targets/storage.rs"
+test = false
+doc = false
+bench = false

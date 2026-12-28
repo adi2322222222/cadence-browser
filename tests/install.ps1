@@ -49,9 +49,18 @@ try {
     foreach ($icon in $icons) { if (-not (Test-Path $icon)) { throw "There is no $icon." } }
     "ok: there is an icon on the desktop and in the Start menu"
 
+    $relay = Join-Path (Split-Path $installed) hedgewren-relay.exe
+    if (-not (Test-Path $relay)) { throw "There is no $relay." }
+    "ok: the program for hidden windows is there"
+
     $page = Start-Process $installed "--check", "https://www.rust-lang.org/" -Wait -PassThru
     if ($page.ExitCode -ne 0) { throw "The installed browser can't open a page." }
     "ok: it opens a page without Microsoft's runtime in Windows"
+
+    $test = Start-Process $installed "--break-in-test" -Wait -PassThru -RedirectStandardOutput break-in
+    Get-Content break-in
+    if ($test.ExitCode -ne 0) { throw "The break-in test failed." }
+    "ok: no attack of the break-in test gets out of the installed browser"
 
     # A terminal finds the program with a console first, and waits for it.
     '{"asks":false}' | Set-Content "$env:LOCALAPPDATA\$Name\agent"
@@ -128,7 +137,8 @@ try {
     Start-Process (Join-Path (Split-Path $installed) unins000.exe) "/VERYSILENT", "/SUPPRESSMSGBOXES"
     Start-Sleep 3
     $reader.Dispose()
-    for ($wait = 0; $wait -lt 30 -and (Test-Path $installed); $wait++) { Start-Sleep 1 }
+    # After an update, the icon on the desktop goes last, a moment after the program.
+    for ($wait = 0; $wait -lt 30 -and (Test-Path (@($installed) + $icons)) -contains $true; $wait++) { Start-Sleep 1 }
     foreach ($left in @($installed) + $icons) { if (Test-Path $left) { throw "$left is still there after removing Hedgewren." } }
     "ok: removing it takes the program and both icons away"
 

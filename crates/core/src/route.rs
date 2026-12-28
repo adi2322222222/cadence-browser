@@ -10,6 +10,11 @@ use url::{Host, Url};
 pub struct Route {
     pub names: Names,
     pub proxy: Option<Proxy>,
+    /// Whether there is no other way than the proxy, not even to a device at home, and no way at all
+    /// as long as there is no proxy. Every website in a tab logs in to it with its own name, so that
+    /// it can keep them apart. Only a hidden window has this, and nobody writes it down.
+    #[serde(skip)]
+    pub is_hidden: bool,
 }
 
 /// Who tells the browser where the name of a website leads.

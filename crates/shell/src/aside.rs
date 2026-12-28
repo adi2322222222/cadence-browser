@@ -16,6 +16,7 @@ use winit::dpi::PhysicalSize;
 use crate::guest::{Guests, Held, Opening, Seat, is_same_page};
 use crate::inks::{self, Colours};
 use crate::tab::Tab;
+use crate::tally::Tally;
 use crate::window::Browser;
 use crate::{dots, look};
 
@@ -307,7 +308,8 @@ impl Browser {
                         }
                     }
                     PageEvent::Requested { url, blocked, is_page } => {
-                        tab.add_request(url, blocked, is_page);
+                        // An agent asked for this page. It says nothing about the person's own ones.
+                        tab.add_request(url, blocked, is_page, &mut Tally::default());
                     }
                     PageEvent::Crashed(reason) => {
                         eprintln!("hedgewren: a clean page crashed: {reason}");

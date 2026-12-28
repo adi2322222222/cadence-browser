@@ -1,5 +1,7 @@
 //! What makes the window look like the pictures: icons, corners and edges are made of dots too.
 
+use std::ops::RangeInclusive;
+
 use egui::epaint::{CircleShape, RectShape};
 use egui::{
     Color32, Context, FullOutput, Mesh, Painter, Plugin, Pos2, Rect, Shape, Stroke, StrokeKind,
@@ -62,6 +64,8 @@ pub const SHIELD_OFF: Icon =
 /// The earth, for the way to the internet.
 pub const GLOBE: Icon =
     &["..###..", ".#.#.#.", "#..#..#", "#######", "#..#..#", ".#.#.#.", "..###.."];
+/// A mask, for a hidden window.
+pub const MASK: Icon = &["#.......#", "#########", "#..###..#", "#..#.#..#", ".##...##."];
 pub const KEY: Icon = &[".##.....", "#..#....", "#..#####", "#..#.#.#", ".##....."];
 pub const CLOCK: Icon = &[
     "..####..", ".#....#.", "#..#...#", "#..#...#", "#..###.#", "#......#", ".#....#.", "..####..",
@@ -190,6 +194,116 @@ pub fn trail(painter: &Painter, from: Pos2, to: f32, color: Color32) {
     while left + dot <= to * scale {
         add(&mut mesh, scale, [left, top, left + dot, top + dot], color);
         left += 2.0 * dot;
+    }
+    painter.add(mesh);
+}
+
+/// Draws a bar that is as long as the part that `count` is of `most`. Its end runs out in dots.
+pub fn bar(painter: &Painter, area: Rect, count: u64, most: u64, color: Color32) {
+    let part = count as f32 / most.max(1) as f32;
+    let scale = painter.pixels_per_point();
+    // Even the smallest one shows.
+    let length = (area.width() * part.min(1.0)).max(2.0 * DOT);
+    let end = area.left() + ((length * scale) / dot(scale)).round() * dot(scale) / scale;
+    let soft = (EDGE as f32 * dot(scale) / scale).min(end - area.left());
+    let solid = area.with_max_x(end - soft);
+    if solid.is_positive() {
+        painter.rect_filled(solid, 0.0, color);
+    }
+    if soft > 2.0 * DOT {
+        edge(painter, area.with_min_x(end - soft), true, color);
+    } else {
+        painter.rect_filled(area.with_min_x(end - soft).with_max_x(end), 0.0, color);
+    }
+}
+
+/// How many dots there are from one thorn to the next.
+const THORN_STEP: usize = 9;
+/// A thorn that points up. The ones that point down are its reflection.
+const THORN: Icon = &["...#.", "...#.", "..##.", ".###.", "#####"];
+/// A leaf without a thorn.
+const LEAF: Icon = &[".##.", "####", "###.", "#..."];
+
+/// How many thorns a branch of this width has room for.
+pub fn most_thorns(width: f32) -> usize {
+    (width / DOT) as usize / THORN_STEP
+}
+
+/// Draws a branch across the middle of `area`, with this many thorns from the left on. Where there
+/// is no thorn yet, it has leaves.
+pub fn branch(painter: &Painter, area: Rect, thorns: usize, color: Color32, thorn_color: Color32) {
+    let scale = painter.pixels_per_point();
+    let dot = dot(scale);
+    let corner = (area.left_center().to_vec2() * scale).round();
+    // The branch bends a little, in whole dots.
+    let height = |column: usize| (2.2 * (column as f32 * 0.09).sin()).round();
+    let mut mesh = Mesh::default();
+    let mut put = |column: usize, row: f32, color| {
+        let place = corner + vec2(column as f32, row) * dot;
+        add(&mut mesh, scale, [place.x, place.y, place.x + dot, place.y + dot], color);
+    };
+    for column in 0..(area.width() * scale / dot) as usize {
+        for row in 0..2 {
+            put(column, height(column) + row as f32, color);
+        }
+    }
+    for index in 0..most_thorns(area.width()) {
+        let left = index * THORN_STEP + 2;
+        let is_up = index % 2 == 0;
+        let (icon, color) = if index < thorns { (THORN, thorn_color) } else { (LEAF, color) };
+        // Leaves are fewer than thorns, or the branch would look the same everywhere.
+        if index >= thorns && index % 3 != 0 {
+            continue;
+        }
+        let base = height(left + 2);
+        for (row, dots) in icon.iter().rev().enumerate() {
+            let row = row as f32;
+            let row = if is_up { base - 1.0 - row } else { base + 2.0 + row };
+            for (column, _) in dots.bytes().enumerate().filter(|(_, letter)| *letter == b'#') {
+                put(left + column, row, color);
+            }
+        }
+    }
+    painter.add(mesh);
+}
+
+/// Draws a hedge from the top to the bottom, with its left side at `left`. Leaves are only on the
+/// other side, where nobody comes from.
+pub fn hedge(painter: &Painter, left: f32, height: RangeInclusive<f32>, color: Color32) {
+    let scale = painter.pixels_per_point();
+    let dot = dot(scale);
+    let corner = (vec2(left, *height.start()) * scale).round();
+    let rows = ((height.end() - height.start()) * scale / dot) as usize;
+    let mut mesh = Mesh::default();
+    let mut put = |column: usize, row: usize| {
+        let place = corner + vec2(column as f32, row as f32) * dot;
+        add(&mut mesh, scale, [place.x, place.y, place.x + dot, place.y + dot], color);
+    };
+    for row in 0..rows {
+        put(0, row);
+        put(1, row);
+    }
+    for top in (4..rows.saturating_sub(4)).step_by(18) {
+        for (row, dots) in LEAF.iter().enumerate() {
+            for (column, _) in dots.bytes().enumerate().filter(|(_, letter)| *letter == b'#') {
+                put(2 + column, top + row);
+            }
+        }
+    }
+    painter.add(mesh);
+}
+
+/// Draws a thorn that points to the left, with the middle of its base at `base`.
+pub fn thorn(painter: &Painter, base: Pos2, color: Color32) {
+    let scale = painter.pixels_per_point();
+    let dot = dot(scale);
+    let middle = (base.to_vec2() * scale).round() - vec2(THORN.len() as f32, 2.0) * dot;
+    let mut mesh = Mesh::default();
+    for (column, dots) in THORN.iter().enumerate() {
+        for (row, _) in dots.bytes().enumerate().filter(|(_, letter)| *letter == b'#') {
+            let place = middle + vec2(column as f32, row as f32) * dot;
+            add(&mut mesh, scale, [place.x, place.y, place.x + dot, place.y + dot], color);
+        }
     }
     painter.add(mesh);
 }
@@ -379,6 +493,7 @@ mod tests {
             ROBOT,
             WREN,
             NOTE,
+            MASK,
             MOON,
             ROWS,
             CODE,

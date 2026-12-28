@@ -6,13 +6,15 @@
 use std::sync::Arc;
 
 use hedgewren_core::{Dressing, Judge, Request, RequestKind, StandIn, Unwanted, Url, Verdict};
-use net_traits::request::{self, Destination};
+use http::header::{CONTENT_SECURITY_POLICY, HeaderValue};
+use net_traits::request::{self, Destination, RequestMode};
+use net_traits::response::Response;
 use servo_base::id::WebViewId;
-use servo_url::ServoUrl;
+use servo_url::{Host, ImmutableOrigin, ServoUrl};
 
 use crate::news::{self, Failure, News, Page};
 use crate::route::aliases;
-use crate::{Asker, clean, errand, fence, site};
+use crate::{Asker, clean, early, errand, fence, site};
 
 /// The browser's own rules.
 pub type Rules = Arc<dyn Judge>;
@@ -148,7 +150,19 @@ fn decide_part(rules: &Rules, request: &request::Request, page: Option<Page>) ->
 /// What a website hears about the page that someone comes from. Another website only hears the name of
 /// the first one, or nothing at all.
 pub fn shorten_referrer(referrer: ServoUrl, address: &ServoUrl) -> Option<ServoUrl> {
-    shorten(referrer, address, news::rules().is_none_or(|rules| rules.hides_referrer()))
+    let hides =
+        is_onion(&referrer.origin()) || news::rules().is_none_or(|rules| rules.hides_referrer());
+    shorten(referrer, address, hides)
+}
+
+/// Whether the website at `address` must not hear who asks. The name of an onion site is often a
+/// secret, and others don't need to know that someone just came from there.
+pub fn hides_origin(origin: &ImmutableOrigin, address: &ServoUrl) -> bool {
+    is_onion(origin) && site(origin) != site(&address.origin())
+}
+
+fn is_onion(origin: &ImmutableOrigin) -> bool {
+    matches!(origin.host(), Some(Host::Domain(name)) if hedgewren_core::is_onion(name))
 }
 
 fn shorten(mut referrer: ServoUrl, address: &ServoUrl, hides: bool) -> Option<ServoUrl> {
@@ -176,6 +190,34 @@ pub fn dress(tab: WebViewId, address: &ServoUrl, is_whole: bool) -> Dressing {
         news::page_in(tab).and_then(|page| page.address)
     };
     rules.dress(&address, around.as_ref())
+}
+
+/// Gives a page or a frame the policy that the rules have for it. Several policies count together, so
+/// this never takes a protection away that the website chose itself.
+pub fn add_policy(request: &request::Request, response: &mut Response) {
+    if request.mode == RequestMode::Navigate {
+        add_own_policy(request, response);
+        early::note(request, response);
+    }
+}
+
+fn add_own_policy(request: &request::Request, response: &mut Response) {
+    let Some(rules) = news::rules() else { return };
+    let url = request.current_url().into_url();
+    let kind = kind(request.destination);
+    let page = if kind == RequestKind::Page {
+        Some(url.clone())
+    } else {
+        request.target_webview_id.and_then(news::page_in).and_then(|page| page.address)
+    };
+    let method = request.method.as_str().to_owned();
+    let asked = Request { url, page, kind, method, asked_by_person: false };
+    let Some(policy) = rules.policy(&asked) else { return };
+    let Ok(policy) = HeaderValue::from_str(&policy) else { return };
+    if let Some(inside) = &mut response.internal_response {
+        inside.headers.append(CONTENT_SECURITY_POLICY, policy.clone());
+    }
+    response.headers.append(CONTENT_SECURITY_POLICY, policy);
 }
 
 pub fn kind(destination: Destination) -> RequestKind {
@@ -290,6 +332,23 @@ mod tests {
         let name = url("https://www.news.example/");
         assert_eq!(shorten(page.clone(), &url(ADS), false), Some(name));
         assert_eq!(shorten(page, &url(ADS), true), None);
+    }
+
+    #[test]
+    fn nobody_hears_the_name_of_an_onion_site() {
+        let secret = url("http://www.secret.onion/page");
+        for (address, hides) in [
+            ("http://secret.onion/", false),
+            ("https://cdn.secret.onion/a.js", false),
+            (NEWS, true),
+            ("http://other.onion/", true),
+        ] {
+            assert_eq!(hides_origin(&secret.origin(), &url(address)), hides, "{address}");
+            let referrer = shorten_referrer(secret.clone(), &url(address));
+            assert_eq!(referrer.is_none(), hides, "{address}");
+        }
+        assert!(!hides_origin(&url(NEWS).origin(), &url(ADS)));
+        assert!(!hides_origin(&url("https://myonion/").origin(), &url(ADS)));
     }
 
     #[test]

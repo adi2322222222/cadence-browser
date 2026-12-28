@@ -10,10 +10,11 @@ Don't use Hedgewren for banking or important accounts for now.
 
 ## You are not anonymous
 
-- **Internet address:** every website sees it. Use [Tor Browser](https://www.torproject.org) if your safety depends on being anonymous, or a VPN or a proxy if you only want to hide the address from websites. Tor also works as a proxy in Hedgewren, but that hides only your address: websites can still tell that it is the same browser.
-- **Names of websites:** Windows looks them up, usually without encryption, unless you choose a service under Connection in the settings. Even then, your internet provider or the owner of the network sees the addresses of the computers that you connect to, and mostly also the name at the start of an encrypted connection. They don't see what you read there.
-- **Your device looks special:** a website can ask for the time zone, the language, the scaling of the screen, the installed fonts, the size of the page, and whether you chose day or night. Together they can point to you. Strict changes drawings a little, but the size of the page is the real size of your window, in both settings. Hedgewren also tells websites that it runs on Servo, and few people use that.
-- **What pages see instead of the truth**, such as the number of processor cores, comes from a script that runs before the ones of the page. A page that looks closely can find out that there is something, and an empty frame or a background worker still tells the truth.
+- **Internet address:** every website sees it. Use [Tor Browser](https://www.torproject.org) if your safety depends on being anonymous, or a VPN or a proxy if you only want to hide the address from websites. A [hidden window](#a-hidden-window) also hides only your address: websites can still tell that it is the same browser.
+- **Names of websites:** Windows looks them up, usually without encryption, unless you choose a service under Connection in the settings. Then websites that offer it also hide their name at the start of a connection, for example many that are behind Cloudflare. For all others, your internet provider or the owner of the network still sees that name, and always the addresses of the computers that you connect to. They don't see what you read there.
+- **Your device looks special:** a website can ask for the time zone, the language, the scaling of the screen, the size of the page, and whether you chose day or night. Together they can point to you. The size of the page is the real size of your window, also with Strict. Only a hidden window rounds it. Hedgewren also tells websites that it runs on Servo, and few people use that.
+- **Fonts:** websites find only the ones that every Windows has, and your own fonts don't show up on pages. A few characters of rare languages can still be missing or look different, which tells a website what kind of Windows you have.
+- **The number of processor cores** that pages see comes from a script that runs before the ones of the page. An empty frame that has just been made or a background worker still tells the truth, and a page that looks closely may find out that there is something.
 - **Forms:** a new cookie without a `SameSite` rule goes along for two minutes when another website sends you to its owner with a form. The web standard allows that, and some sign-ins need it.
 - **Updates:** an installed copy asks GitHub for a newer version and newer block lists at every start and once a day, so GitHub sees your internet address and that you use Hedgewren. You can turn that off, but then security holes stay open until you update by hand, and the lists stay as they are.
 - **New versions aren't signed.** Hedgewren takes them only from its own GitHub page over HTTPS, and only if their size and SHA-256 fit the note next to them. That doesn't help if someone gets into Hedgewren's GitHub, because they could change both, and every copy that updates itself would install their program.
@@ -41,6 +42,19 @@ If a page doesn't work, turn the shield off for it: click the shield next to the
 - **What is open stays open:** after a change, a connection that a page keeps open goes on until the page loads again.
 - **Revoked certificates:** if a website lost its certificate to a thief, its owner can revoke it. Behind a proxy, Hedgewren doesn't notice that. Windows could find out, but it would ask around the proxy.
 
+## A hidden window
+
+A hidden window connects through the [Tor network](https://www.torproject.org) with [Arti](https://arti.torproject.org), the library that the Tor Project writes in Rust. It is an experiment. Hedgewren isn't made or endorsed by the Tor Project, and "Tor" is a trademark of The Tor Project.
+
+- **It doesn't make you anonymous.** Tor Browser hides you among many people whose browsers all look the same. Few people use Hedgewren, so a website can recognise it again, also in a new hidden window. If your safety depends on not being recognised, use [Tor Browser](https://www.torproject.org).
+- **Your internet provider can see that you use Tor**, but not which websites you open. There is no way around a network that blocks Tor yet.
+- **The last relay on the way can read what isn't encrypted.** So every website still has to encrypt its connection, apart from `.onion` addresses, which Tor encrypts itself.
+- **Which relays it uses stays on your disk**, in the folder `relay`, whatever you chose under Privacy. That is safer than new ones every time, but it shows that somebody used a hidden window. The websites are not in there.
+- **A widget of another website inside of an `.onion` page** can find out the name of that page.
+- **Files that you save stay.** If another program opens them, that one goes to the internet directly. So a hidden window only shows where they are.
+- **The program that connects isn't locked in like a page is.** It is written in Rust and knows no pages, and nobody can use it without a password that is new every time.
+- **Only a stand-in was tested so far.** [A test](../crates/shell/tests/hidden.rs) puts itself in the place of the Tor network and checks that nothing goes around it. Nobody has recorded yet what leaves a real PC.
+
 ## How fast is Strict
 
 Strict is faster because it loads less. On our test page like the one of a newspaper, with 22 scripts of others that take 80 ms to arrive and 25 ms to run, a page takes 0.67 seconds without the shield, 0.26 on Standard and 0.10 on Strict (Linux build computer, 26 December 2026). A page with nothing to block takes about 6 ms longer on Strict, and each page process needs about 10 MB more, because the rules are longer.
@@ -55,6 +69,8 @@ A page that has taken over its own process is locked in, but it can:
 - if it is an advertisement inside another page: read what you paste there within five seconds.
 
 The browser process draws the pages with the fonts that they bring along. It cleans each font first, but a mistake in that or in the drawing could let a hacked page out of the sandbox. Bigger browsers do this work in one more locked-down process.
+
+The [break-in test](../crates/sandbox/src/break_in.rs) in the settings, under Thornwall, tries 16 attacks from inside of a page process. That none of them works doesn't show that no other one can.
 
 There is no sandbox on Linux. We only use Linux for testing.
 
@@ -73,6 +89,7 @@ An [AI agent that you allow](AGENTS.md) works in your window, and websites know 
 - **Files that you saved** stay where you put them, whatever you choose. Hedgewren forgets the list of them when you close it.
 - **What you copied** stays in the clipboard of the computer until you copy something else.
 - **Short memory** deletes the list of pages that you visited, but websites that you used can still have cookies here. Someone who can open Hedgewren on your computer sees where you are signed in.
+- **Websites where you only read** lose their cookies and stored data ten minutes after their last tab closes. They count as used, and keep them, once you click or press a key there. A tracker can still recognise you within these ten minutes, and if it gets you to click on its page.
 - **Deleted files** can sometimes be found on a disk with special tools. The ones of Hedgewren are encrypted. In Clean slate, the key is deleted too, but the same tools might find it, and then only your Windows account or your passphrase protects the rest.
 - **Two windows at once:** if you start Hedgewren twice and use the same website in both, what the last one saved counts.
 - **Windows and others** keep notes of their own, for example about which names of websites it looked up, and your internet provider can too.

@@ -88,7 +88,7 @@ mod tests {
     use crate::left::LeftTab;
     use crate::memory::{Bar, Look, Memory};
     use crate::start::Front;
-    use crate::tab::{RequestLog, Tab};
+    use crate::tab::Tab;
     use crate::updates::Updates;
 
     const WINDOW: Rect = Rect { min: Pos2::ZERO, max: pos2(1240.0, 765.0) };
@@ -207,17 +207,17 @@ mod tests {
             let left = LeftTab { address, title, icon, space, opened_by, is_front: false };
             tabs.add_to_space(space, Tab::asleep(left));
         }
-        let (session, keeper) = (RequestLog::default(), Keeper::new());
+        let keeper = Keeper::new();
         let downloads = Downloads::new(Box::new(Waker));
         let updates = Updates::new(Box::new(Waker));
         let mut chrome = Chrome::default();
         chrome.bring_to_front(front(&keeper));
         let mut shown = Shown::new(|root| {
             let sources = Sources {
-                session: &session,
                 downloads: &downloads,
                 updates: &updates,
                 keeper: &keeper,
+                hidden: None,
                 sight: Sight::default(),
                 copy_page: &|| None,
             };

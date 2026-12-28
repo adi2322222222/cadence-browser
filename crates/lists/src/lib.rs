@@ -6,6 +6,9 @@
 //! Nobody signs them or reads them before that. So the browser leaves out every rule that could run
 //! code of its own or send something away, and takes lists only from the address it was built with,
 //! over HTTPS.
+//!
+//! The list of public logs for certificates comes the same way (`hedgewren-transparency`).
+//!
 //! The requests say nothing about the person or the computer.
 
 mod store;
@@ -18,7 +21,7 @@ use aws_lc_rs::digest::{SHA256, digest};
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use hedgewren_blocker::pack::LISTS;
+use hedgewren_blocker::pack::{LISTS, PASSING};
 use hedgewren_blocker::{Blocker, Packed, pack};
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +30,10 @@ pub use web::{Source, check};
 
 pub const NOTE: &str = "lists.json";
 pub const BUNDLE: &str = "lists.json.gz";
+
+/// The name of the list of logs for certificates, which comes along with the block lists. It is the
+/// one of Chrome.
+pub const LOGS: &str = "certificate-logs";
 
 /// Our own list isn't taken from anyone else.
 const OWN: &str = include_str!("../../blocker/lists/hedgewren.txt");
@@ -56,6 +63,7 @@ pub fn upstream() -> impl Iterator<Item = (&'static str, String)> {
         let path = match name.split_once('/') {
             Some(("easylist", list)) => format!("thirdparties/easylist/{list}.txt"),
             Some(("ublock", list)) => format!("filters/{list}.txt"),
+            Some(("urlhaus", list)) => format!("thirdparties/urlhaus-filter/{list}.txt"),
             _ => panic!("{name} has no place to come from"),
         };
         (*name, path)
@@ -86,11 +94,12 @@ fn unbundle(note: &Note, bytes: &[u8]) -> Result<Lists, Error> {
 
 /// Turns the lists into a blocker, if they are complete and do what they should.
 pub fn ready(lists: &Lists) -> Result<(Packed, Blocker), Error> {
-    if upstream().any(|(name, _)| !lists.contains_key(name)) {
+    if upstream().any(|(name, _)| name != PASSING && !lists.contains_key(name)) {
         return Err(Error::Unfit("a list is missing".to_owned()));
     }
     let read = |name: &str| match name {
         OWN_NAME => Ok(OWN.to_owned()),
+        PASSING => Ok(lists.get(name).cloned().unwrap_or_default()),
         _ => lists.get(name).cloned().ok_or_else(|| format!("the list {name} is missing")),
     };
     let packed = pack(read).map_err(Error::Unfit)?;

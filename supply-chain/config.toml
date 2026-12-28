@@ -28,6 +28,9 @@ audit-as-crates-io = true
 [policy.mozjs]
 audit-as-crates-io = true
 
+[policy.servo-canvas]
+audit-as-crates-io = true
+
 [policy.servo-constellation]
 audit-as-crates-io = true
 
@@ -44,6 +47,9 @@ audit-as-crates-io = true
 audit-as-crates-io = true
 
 [policy.servo-paint]
+audit-as-crates-io = true
+
+[policy.servo-script]
 audit-as-crates-io = true
 
 [[exemptions.ab_glyph]]

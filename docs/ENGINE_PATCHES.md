@@ -1,6 +1,6 @@
 # Changes we carry on top of Servo
 
-Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, and number 18 is for icons that nobody could see. Delete an entry as soon as Servo ships the same fix.
+Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, number 18 is for icons that nobody could see, number 19 makes computers look alike, and numbers 20 to 23 are for what a website and the network could still do. Delete an entry as soon as Servo ships the same fix.
 
 The numbers are the ones in the plan. Servo doesn't accept AI-written code, so never send any of these upstream.
 
@@ -28,8 +28,10 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Where:** `third_party/servo-net`, a copy of the published `servo-net` 0.9.0. The rules are in our own crate, `crates/gate`. Changed places are marked "Hedgewren patch 2".
 - **Why:** Servo sends every website its cookies wherever it is embedded, so an advertiser recognises you on every page it is part of. Servo also ignores `SameSite`, the rule that stops one website from acting as you on another.
 - **What changed:** a website inside another one neither gets nor sets cookies, and gets no saved sign-in. All other requests follow the [cookie standard](https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-20.html). WebSockets no longer add cookies on their own.
-- **Cookies that stay:** Servo would write them into a file that every program can read, so it gets no folder to write to. The network tells `crates/gate` when a cookie of a website changes, and can list them and put them back. The browser keeps them in its own encrypted files. This part is `lasting` and `put_back` in `cookie_storage.rs`, and `Jar` in `resource_thread.rs`. `localStorage` needs no change in Servo, because the gate asks the storage the same way as a page does.
-- **Tests:** `crates/engine/tests/remember.rs` starts the browser again and looks at what a website finds, also in its first request.
+- **Cookies that stay:** Servo would write them into a file that every program can read, so it gets no folder to write to. The network tells `crates/gate` when a cookie of a website changes, and can list them and put them back. The browser keeps them in its own encrypted files. This part is `lasting`, `put_back` and `forget` in `cookie_storage.rs`, and `Jar` in `resource_thread.rs`. The last one deletes the cookies of a single website, for those that [nobody used](../crates/shell/src/keeper.rs). `localStorage` needs no change in Servo, because the gate asks the storage the same way as a page does.
+- **Names that promise something:** a cookie whose name starts with `__Host-`, `__Secure-`, `__Http-` or `__Host-Http-` has to keep what [that name says](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes), or the browser refuses it. Servo didn't know the last two, and let a `__Host-` cookie with an empty path through. This part is in `cookie.rs`.
+- **Signing out:** a script deletes a cookie by giving it a date in the past. Servo understood that date in only one of the forms that scripts write, so the cookie stayed. Now it reads dates as the cookie standard says (`dom/document/cookie_date.rs` in `third_party/servo-script`). A cookie of more than 4096 letters is refused.
+- **Tests:** `crates/engine/tests/remember.rs` starts the browser again and looks at what a website finds, also in its first request. `crates/engine/tests/web_rules.rs` signs out with a script. The web platform tests in `cookies/prefix` check the names.
 - **Delete it when:** Servo has third-party cookie blocking and `SameSite`. The part about cookies that stay can go once Servo lets the browser decide where to write them.
 
 ## 3. Stored data stays with the website in the tab
@@ -57,11 +59,14 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - An icon can be an SVG. Servo waits for the drawing of one, but nothing tells it when it is done, so a website such as GitHub had no icon. `image_cache.rs` now draws a picture of that size at once.
   - The gate refuses a request in the name of a tab that the page process has no part in. Otherwise a hacked page could show a file or an error in another tab.
   - The browser knows how many requests of a tab have no whole answer yet, and when the last answer was complete. An agent waits for that before it looks at the page. Servo only tells when a request begins. The window isn't woken for this, because it matters only while an agent is at work.
-  - The rules can give a blocked request something empty to stand in for it, such as a script that does nothing. The network answers with that (`request_interceptor.rs`). Otherwise many pages wait for the script or show a wall.
   - What a rule of the web forbids stays forbidden, such as something that goes against the Content Security Policy of the page. Our rules came after that and forgot about it, so the request was sent and only the answer was thrown away. A script that someone smuggled into a page could send away what is on it. The web platform tests showed this (`crates/engine/tests/web_rules.rs`).
+  - Servo reads ahead in a page and asks for its pictures, scripts and style sheets before the page has a policy, so these requests knew nothing of it. The gate notes the policy when a page arrives, and adds it to them (`crates/gate/src/early.rs`). A policy that the page brings in a `<meta>` still comes too late for these.
+  - The browser says which tab opened a new one. Only that new tab may get a copy of the session storage of the old one, and only once. A hacked page could copy it from any tab of its website.
+  - The rules can give a blocked request something empty to stand in for it, such as a script that does nothing. The network answers with that (`request_interceptor.rs`). Otherwise many pages wait for the script or show a wall.
+  - The rules can give a page or a frame a further Content Security Policy, which forbids it something (`add_policy` in `rules.rs`). The policy of the website still counts, because a page keeps to all of them.
 - **Files that someone asks for:** "Save link", "Save image" and a link with the `download` attribute need no patch. The browser sends the request itself, in the name of the tab, and remembers its number. The gate then turns the answer into a file, also if a tab could show it. This is `errand.rs` in `crates/gate`. A script that runs before the ones of the page, `crates/engine/src/helper.js`, tells the browser about links with that attribute.
 - **Not there yet:** going on after a broken connection.
-- **Tests:** `crates/gate`, `crates/core/src/files.rs`, the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`, `crates/engine/tests/icons.rs`, `crates/engine/tests/web_rules.rs`, and `crates/engine/tests/parts.rs`, in which the window does nothing while the parts of a page load.
+- **Tests:** `crates/gate`, `crates/core/src/files.rs`, the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`, `crates/engine/tests/icons.rs`, `crates/engine/tests/web_rules.rs`, and `crates/engine/tests/parts.rs`, in which the window does nothing while the parts of a page load, and `crates/engine/tests/policy.rs`.
 - **Delete it when:** Servo tells its host about downloads, failed pages, redirects and who asked, and uses icons that are an SVG.
 
 ## 5. Page processes start in a container
@@ -70,24 +75,28 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Why:** on Windows, Servo starts page processes with all the rights of the person.
 - **What changed:** Servo asks our crate to start the process. If a page process ends before it has said hello, that tab fails and not the whole browser. If one doesn't end when it should, it is ended after five seconds.
 - **Pages whose script never ends:** Servo asks a page to close and waits for its answer. A script such as `for (;;);` never lets the page answer, so its process stayed for as long as the browser was open, and kept a processor busy. Now the browser ends the process if every page in it had to close and didn't for five seconds. A process that still has an open page goes on, because that page would be gone too. What the page stored is safe, because that is in the browser process.
-- **Not there yet:** such a page goes on if it isn't closed but left behind, so that one can go back to it.
-- **Tests:** `a_closed_page_whose_script_never_ends_goes_away` in `crates/shell/tests/agent.rs`, and the ones in `crates/sandbox/tests`.
+- **Shared workers:** they live for as long as their process, and in Servo the process waited for them and all tabs waited for the process. So closing a website with such a worker stopped every tab, for five seconds on Windows and forever on Linux. Now the browser ends the process as soon as its pages are gone.
+- **Not there yet:** a page whose script never ends goes on if it isn't closed but left behind, so that one can go back to it.
+- **Tests:** `a_closed_page_whose_script_never_ends_goes_away` in `crates/shell/tests/agent.rs`, `a_shared_worker_holds_nobody_up` in `crates/engine/tests/web_rules.rs`, and the ones in `crates/sandbox/tests`.
 - **Delete it when:** Servo lets its host start page processes, and ends the ones that don't answer.
 
 ## 6. Safe pipes
 
 - **Where:** `third_party/ipc-channel`, switched on by `[patch.crates-io]` in `Cargo.toml`. Changed places are marked "Hedgewren patch 6".
-- **Why:** the browser and its page processes talk through `ipc-channel`. Version 0.23.2 has five faults:
+- **Why:** the browser and its page processes talk through `ipc-channel`. Version 0.23.2 has seven faults:
   - On Windows, every process opens the others with the right to copy handles. With that right, a hacked page can [take over the browser](https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights).
   - On Windows it believes the size that a message gives for shared memory. A hacked page could give a bigger one, and the browser then read and wrote in its own memory behind it.
   - On Windows a page can keep a copy of a receiver that it sends to the browser. What it did with that copy looked like a finished read of the browser. Windows could then write into memory that the browser had already given back.
   - On Windows it ends the whole program with an error if it closes while a message has arrived that nobody has read yet. Servo's own tests [run into this too](https://github.com/servo/servo/issues/37187).
   - A process that sends a big message, such as a drawn page, waits forever if the other side closes without reading it. The browser then waits forever for that process.
+  - A message can name a channel that isn't in it, or bring a list that nobody can read. Both ended the thread that reads the messages of all page processes, and with it the browser. The machine in `fuzz` found this.
+  - On Linux, channels that come along with a message and aren't used in it stay open for ever, so a hacked page could use up all that the browser may have.
 - **What changed:**
   - Only the browser copies handles now. `cloakroom.rs` explains how. It also closes handles in messages that nobody can read any more, and one page process can't leave more than 16,384 at a time.
   - `from_handle` asks Windows for the real size of shared memory, and `fetch_iocp_result` accepts only reports about its own reads.
   - An `if` in `issue_async_cancel` ends the crash.
-  - `write_all` on Windows checks ten times a second whether the other side still listens. On Linux, `send` closes its own copy of the receiving end.
+  - A message that nobody can read is left out, and one that breaks the pipe ends only its own page process's connection.
+  - `write_all` on Windows checks ten times a second whether the other side still listens. On Linux, `send` closes its own copy of the receiving end, and unused channels are closed.
   - The macOS part, benchmarks and tests are left out. Our own tests are in `crates/sandbox/tests` and `src/platform/windows/tests.rs`.
 - **Delete it when:** those tests pass on Windows with the published version.
 
@@ -177,9 +186,10 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Why:** Servo asks the computer for names. It knows proxies only from settings that it reads once at the start, it has no SOCKS5, and WebSockets go around the proxy.
 - **What changed:**
   - A service with DNS over HTTPS can find the names. Nobody else is asked if it doesn't answer. Names that only exist at home stay with the computer.
-  - If the service says that a name of a website is only another name for a tracker, the rules look at the request again with that name.
+  - If a name of a website is only another name for a tracker, the rules look at the request again with that name. A service with DNS over HTTPS says so by itself. If the computer finds the names, `crates/names` asks it for the names behind each one. The computer still remembers them from finding the address, so this is no second question to the internet.
   - Every connection to the internet, also of a WebSocket, can go through a SOCKS5 or HTTP proxy. The proxy finds the name. Addresses at home never go there.
   - After a change, no connection from before is used again.
+  - A hidden window has no other way than its proxy (`Route::is_hidden`). Whoever wants to connect asks for the way first. If someone forgets that, the last step before the connection refuses every place but the proxy, and nobody can look up a name. The website in the tab is the user name for the proxy, which keeps websites apart by it.
   - Names that end in `.onion` or `.alt` lead nowhere, and nobody is asked for them ([RFC 7686](https://www.rfc-editor.org/rfc/rfc7686.html)). The question would tell others which hidden website someone wants to visit.
 - **Tests:** `crates/engine/tests/route.rs` has a service for names and both kinds of proxies, and `crates/gate` reads broken answers about names.
 - **Delete it when:** Servo lets its host open the connections.
@@ -249,6 +259,60 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/engine/tests/drawings.rs` compares the colours of icons and masks by day and at night, and after changes. It fails without this patch.
 - **Delete it when:** Servo draws an `<svg>` with the style of its page, and knows `mask-image`.
 
+## 19. Computers look alike
+
+- **Where:** `same_level_everywhere` in `vello_cpu_backend.rs` in `third_party/servo-canvas`, a copy of the published `servo-canvas` 0.9.0, and `font_list.rs` in `third_party/servo-fonts`, marked "Hedgewren patch 19". The list of fonts is `everywhere.rs` in `crates/typeface`.
+- **Why:** a website recognises a computer by what is special about it. The two things that tell the most are a hidden drawing that a script reads back, and which fonts are installed.
+- **What changed:**
+  - Vello draws with the newest instructions that the processor has, and AVX2 rounds differently: 37 of 40 test drawings came out different by up to 2 of 256 steps in a few places. Now every processor uses SSE4.2, which gives the same bits as plain code. It isn't slower: 0.77 ms for a drawing, and 0.78 ms with AVX2.
+  - Pages find only the 71 families that Windows 10 and Windows 11 both have in every language. Some characters came from fonts that aren't on the list, so others from the list step in for them.
+- **What it replaces:** Strict used to change a few points of each drawing. Drawings that are the same for everyone say less than drawings with noise, which a website can take out again by drawing the same thing several times.
+- **Tests:** `crates/engine/tests/same_everywhere.rs` compares a drawing with a number that has to be the same on every test computer, and tries every installed font. `crates/typeface/tests/everywhere.rs` looks at the fonts of Windows itself.
+- **Delete it when:** Vello draws the same with all instructions, and Servo has a list of allowed fonts.
+
+## 20. Certificates have to be public
+
+- **Where:** `verify_server_cert` in `connector.rs` in `third_party/servo-net`, marked "Hedgewren patch 20". The check itself is in `crates/transparency`.
+- **Why:** dozens of authorities can make a certificate for any website. If one of them is broken into or forced, someone else can pretend to be your bank, and nothing looks wrong. So Chrome, Safari, Firefox and Edge want every certificate to be in public logs, where the owner of the website can find it. Servo doesn't look.
+- **What changed:**
+  - A certificate brings receipts of the logs. The browser checks their signatures, and wants [as many as Chrome does](https://googlechrome.github.io/CertificateTransparency/ct_policy.html): two, or three if the certificate is valid for more than 180 days, from two operators at least. Otherwise the website doesn't open.
+  - That goes for the authorities that Mozilla or Microsoft trusts. Those that a company or a virus scanner added to this computer make certificates that nobody else ever sees, so they need no logs.
+  - The list of the logs is the one of Chrome. It comes with the browser, and newer ones come with [the block lists](LISTS.md). When it is older than 70 days, nothing is checked, because it doesn't know the new logs then. Chrome does the same.
+- **Measured:** 7,102 certificates that websites got in December 2026, taken from three logs, all pass. Checking one takes about 1 ms.
+- **What it can't do:** a certificate that was made in secret *and* put into the logs opens. But then the owner of the website can find it.
+- **Tests:** `crates/transparency/src/tests.rs` has logs of its own, and a real certificate. `fuzz/fuzz_targets/certificate.rs` sends broken ones.
+- **Delete it when:** Servo or rustls checks this.
+
+## 21. What a page forbids itself holds everywhere
+
+- **Where:** `third_party/servo-script`, a copy of the published `servo-script` 0.9.0, marked "Hedgewren patch 21": `forbids_form` in `dom/security/csp.rs`, `plan_to_navigate` in `htmlformelement.rs`, `form_may_not_go_on` in `script_thread.rs`, and one place each in `navigation.rs`, `windowproxy.rs` and `servoparser/mod.rs`.
+- **Why:** a website can say what its own pages may do (Content Security Policy), in case someone gets to write something into them. The web platform tests showed three gaps in Servo:
+  - It never looked at `form-action`. So someone who can write into a page could put a form of their own around the field for the password, and send it anywhere.
+  - A page that comes from no website (`about:blank`, `blob:`, `data:`) had no rules, so a page could make one of these and do there what it may not do itself.
+  - One letter outside of ASCII made the whole policy go away.
+  - The message about a broken rule named the address where a frame or a form was led on to. That can say who someone is on another website.
+- **What changed:** a form goes nowhere that the page forbids, not even through an address that leads on. A message names only the address that the page itself asked for, and of a frame only its website. Pages from no website have the rules of the page that made them. Only the part with the odd letter is ignored.
+- **Tests:** `crates/engine/tests/web_rules.rs`, and the web platform tests in `content-security-policy/form-action` and `content-security-policy/inheritance`.
+- **Delete it when:** Servo does all four. Then the copy of `servo-script` can go, too, unless another patch needs it.
+
+## 22. The name of the website is hidden
+
+- **Where:** `Hidden` in `connector.rs`, `key` in `names.rs`, and `websocket_loader.rs` in `third_party/servo-net`, marked "Hedgewren patch 22". The answers are read in `dns.rs` and remembered in `route.rs` of `crates/gate`.
+- **Why:** nearly everything in a connection is encrypted, but it starts with the name of the website for everyone to read. Internet providers use that to see where people go, and some networks to stop them.
+- **What changed:** if the person chose a service with DNS over HTTPS, the browser also asks it for the key of the website. With the key, only a name that many websites share is readable (Encrypted Client Hello, [RFC 9849](https://www.rfc-editor.org/rfc/rfc9849.html)). If the key is too old, the server shows its certificate and gives a new one, which counts for one connection. If it says that it has none any more, the name is readable as before. If anybody else interferes, the website doesn't open.
+- **When it isn't used:** if the computer finds the names, because then they are readable anyway. Behind a proxy, because the proxy finds the names. If the service takes 0.3 seconds longer for the key than for the name.
+- **Tests:** `crates/engine/tests/route.rs` looks at what a server sees of a website with a key, also for a WebSocket. `crates/gate` reads broken answers. Tried by hand with the server of OpenSSL 4.1.1: a right key, an old one, and a server without one.
+- **Delete it when:** Servo does this.
+
+## 23. A page doesn't get what it may not read
+
+- **Where:** `keeps_out`, `wait_silently` and step 23 of `main_fetch` in `third_party/servo-net/fetch/methods.rs`, marked "Hedgewren patch 23". What counts as private is in `crates/gate/src/opaque.rs`.
+- **Why:** every website has a process of its own, so that a hacked page finds nothing of other websites in its memory. But Servo hid many answers of other websites only from the scripts, and the process had them. That was so for everything that a page asks for as a picture, a script or a style, and for answers that the other website didn't allow it to read (CORS).
+- **What changed:** the browser looks at such an answer before the page process hears of it. Pages, JSON, XML, PDF, archives and tables aren't pictures or scripts, so the page gets an empty answer instead. If a website gives a file the wrong name, its first 1024 bytes decide, so that badly set up websites still work. Of an answer that the page may not read at all, nothing arrives. Other browsers call this ORB or CORB.
+- **Tests:** in `crates/engine/tests/hacked_page.rs` a hacked page asks a bank for its secret in four ways. Without either of the two guards, that test finds the secret.
+- **Limit:** pictures, sound, scripts and styles of other websites still arrive in the process, because the page shows them. Hedgewren sends no cookies along with these, so they are what anybody can get.
+- **Delete it when:** Servo does this in the process of the network.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
@@ -257,9 +321,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why.
 
-### How to move patches 2, 3, 4 and 8 to 18 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 23 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patch 18 changes, it is "Copy servo-layout 0.9.0 into the project".
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patch 18 changes, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patch 21 changes, it is "Copy servo-script 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 

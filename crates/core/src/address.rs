@@ -94,8 +94,10 @@ fn parse_site(text: &str) -> Option<Url> {
         return None;
     }
     let mut url = Url::parse(&format!("https://{text}")).ok()?;
-    let this_computer = match url.host()? {
+    let needs_no_certificate = match url.host()? {
         Host::Domain("localhost") => true,
+        // Its name is its key, so nobody else can answer, and most have no certificate.
+        Host::Domain(name) if is_onion(name) => true,
         Host::Domain(domain) => {
             let (_, ending) = domain.trim_end_matches('.').rsplit_once('.')?;
             // Real endings have no digits, apart from encoded international ones.
@@ -111,11 +113,17 @@ fn parse_site(text: &str) -> Option<Url> {
         }
         Host::Ipv6(address) => address.is_loopback(),
     };
-    if this_computer {
-        // Programs under development rarely have a certificate, and this never leaves the computer.
+    if needs_no_certificate {
+        // Programs under development rarely have one either, and this never leaves the computer.
         url.set_scheme("http").ok()?;
     }
     Some(url)
+}
+
+/// Whether this is the name of a website that exists only inside the Tor network.
+pub fn is_onion(name: &str) -> bool {
+    let name = name.strip_suffix('.').unwrap_or(name);
+    name.rsplit_once('.').is_some_and(|(_, ending)| ending.eq_ignore_ascii_case("onion"))
 }
 
 /// The part of an address that says whose site it is, such as `example.co.uk` in
@@ -152,6 +160,17 @@ mod tests {
     fn this_computer_opens_over_http() {
         assert_eq!(open("localhost:8080/a"), "http://localhost:8080/a");
         assert_eq!(open("127.0.0.1:3000"), "http://127.0.0.1:3000/");
+    }
+
+    #[test]
+    fn onion_sites_open_over_http() {
+        let name = "duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion";
+        assert_eq!(open(&format!("{name}/a")), format!("http://{name}/a"));
+        assert_eq!(open(&format!("https://{name}/a")), format!("https://{name}/a"));
+        assert_eq!(open("news.onion.example"), "https://news.onion.example/");
+        for (name, is_there) in [("a.onion", true), ("b.a.ONION.", true), ("onion", false)] {
+            assert_eq!(is_onion(name), is_there, "{name}");
+        }
     }
 
     #[test]

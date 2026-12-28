@@ -3,6 +3,8 @@
 //! `hedgewren [address]` opens a window, with the start page if there is no address.
 //! `hedgewren --check <address>...` opens each address without a window and reports whether it
 //! loaded, which is what the automatic tests use.
+//! `hedgewren --hidden [address]` opens a window that connects through the Tor network.
+//! `hedgewren --break-in-test` plays a hacked page and shows whether it gets out.
 //! `hedgewren --agent` connects an AI program to the open window. See `docs/AGENTS.md`.
 //! `hedgewren do read <address>` and others like it do one thing in the open window.
 //! `hedgewren --disconnect` takes the browser out of all AI programs, before someone removes it.
@@ -15,12 +17,14 @@ mod agent_card;
 mod agent_page;
 mod aside;
 mod birds;
+mod break_in_page;
 mod bridge;
 mod canvas;
 mod changes;
 mod check;
 mod chrome;
 mod command;
+mod companies;
 mod connection;
 mod controls;
 mod customise;
@@ -33,6 +37,7 @@ mod errands;
 mod familiar;
 mod fresh;
 mod guest;
+mod hidden;
 mod history;
 mod history_page;
 mod icon;
@@ -48,6 +53,7 @@ mod parts;
 mod pointer;
 mod programs;
 mod recent;
+mod relay;
 mod rights;
 mod rules;
 mod scenery;
@@ -57,6 +63,8 @@ mod sidebar;
 mod start;
 mod suggest;
 mod tab;
+mod tally;
+mod thornwall;
 mod tidy;
 mod updates;
 mod window;
@@ -80,6 +88,9 @@ fn main() -> ExitCode {
             hedgewren_engine::run_page_process(token);
         });
     }
+    if let Some(token) = hedgewren_sandbox::hacked_page_token(std::env::args()) {
+        hedgewren_sandbox::play_hacked_page(token);
+    }
     hedgewren_sandbox::enter_browser();
 
     match run(std::env::args().skip(1).collect()) {
@@ -100,6 +111,9 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
         return Ok(bridge::run());
     }
+    if args == ["--break-in-test"] {
+        return Ok(break_in_page::run_in_terminal());
+    }
     if let Some((word, others)) = args.split_first()
         && word == command::DO
     {
@@ -118,6 +132,11 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 _ => (Preset::Standard, addresses),
             };
             check::run(&parse(addresses)?, preset, profile.folder())
+        }
+        Some((flag, others)) if flag == hidden::FLAG => {
+            #[cfg(windows)]
+            let _open = show_that_a_window_is_open();
+            hidden::run(others, profile.folder())
         }
         address => {
             let memory = Memory::open();

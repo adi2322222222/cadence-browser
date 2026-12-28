@@ -282,7 +282,8 @@ fn open(key: &Key, head: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
     Some(contents)
 }
 
-fn random<const LENGTH: usize>() -> [u8; LENGTH] {
+/// Bytes that nobody can guess.
+pub fn random<const LENGTH: usize>() -> [u8; LENGTH] {
     let mut bytes = [0; LENGTH];
     rand::fill(&mut bytes).expect("the system has random numbers");
     bytes

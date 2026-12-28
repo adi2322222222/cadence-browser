@@ -1,0 +1,4 @@
+User-agent: *
+Disallow: /a*b$
+Allow: /
+Crawl-delay: 3

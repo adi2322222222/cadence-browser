@@ -392,7 +392,9 @@ fn a_message_box_comes_before_the_rest_of_a_script() {
 #[test]
 fn the_log_shows_what_a_page_wrote_and_loaded() {
     let site = Site::answering(|request| match path(request) {
-        "/missing.png" => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_owned(),
+        "/missing.png" => {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+        }
         "/shoes.json" => answer(&["Content-Type: application/json"], &"1".repeat(2500)),
         "/more.js" => answer(&["Content-Type: text/javascript"], "console.warn('careful')"),
         "/next" => page("<title>Next</title><p>Next</p>"),
@@ -424,9 +426,9 @@ fn the_log_shows_what_a_page_wrote_and_loaded() {
         assert!(all.contains(&line), "no {line} in {all}");
     }
     let console = agent.call("page_log", json!({ "get": "console" })).text;
-    assert!(console.contains("careful") && !console.contains("404"), "{console}");
+    assert!(console.contains("careful") && !console.contains("missing.png"), "{console}");
     let files = agent.call("page_log", json!({ "get": "files", "find": "SHOES" })).text;
-    assert!(files.contains("shoes.json") && !files.contains("404"), "{files}");
+    assert!(files.contains("shoes.json") && !files.contains("missing.png"), "{files}");
     assert!(files.contains("Lines 1 to 1 of 1."), "{files}");
 
     // A long log comes in parts.

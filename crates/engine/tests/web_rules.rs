@@ -1,5 +1,5 @@
 //! What a website forbids its own page, and what no page may do, is never sent. It isn't enough that
-//! the page doesn't see the answer.
+//! the page doesn't see the answer. And nothing that a page does may keep others from opening.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
@@ -19,7 +19,8 @@ const BAD_PORTS: [u16; 6] = [10080, 6697, 6669, 5061, 4190, 2049];
 /// Someone wrote this into the page of another website and wants to send away what is on it.
 const HACKED: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,>
     <img src=/secret/picture><link rel=stylesheet href=/secret/sheet><video src=/secret/video></video>
-    <iframe src=/secret/frame></iframe><script src=/secret/script></script><script>
+    <iframe src=/secret/frame></iframe><script src=/secret/script></script>
+    <img src=/secret/early-picture><link rel=stylesheet href=/secret/early-sheet><script>
         new Image().src = '/secret/image';
         navigator.sendBeacon('/secret/beacon', 'password');
         const request = new XMLHttpRequest();
@@ -35,6 +36,73 @@ const RUDE: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,
         const address = `http://127.0.0.1:${location.hash.slice(1)}/secret/mail`;
         fetch(address, { mode: 'no-cors', method: 'POST', body: 'password' })
             .then(() => 'sent', () => 'refused').then(title => { document.title = title; });
+    </script>";
+
+/// Someone wrote this into a page whose forms may only go to its own website, and which shows no
+/// pictures. A page inside that comes from no website may not do more than this one.
+const FORMS: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,><body><script>
+        const elsewhere = `http://127.0.0.1:${location.hash.slice(1)}/`;
+        const frame = (address) => {
+            const frame = document.createElement('iframe');
+            frame.name = `frame-${document.querySelectorAll('iframe').length}`;
+            if (address) frame.src = address;
+            document.body.append(frame);
+            return frame;
+        };
+        const send = (method, address) => {
+            const form = document.createElement('form');
+            Object.assign(form, { method, action: address, target: frame().name });
+            form.innerHTML = `<input name=port value=${location.hash.slice(1)}>`;
+            document.body.append(form);
+            form.submit();
+        };
+        let refused = 0;
+        document.addEventListener('securitypolicyviolation', event => {
+            if (event.effectiveDirective == 'form-action') refused += 1;
+            if (event.blockedURI.includes('onward') && event.blockedURI.includes('secret')) refused += 100;
+        });
+        send('get', `${elsewhere}secret/get`);
+        send('post', `${elsewhere}secret/post`);
+        send('get', '/onward');
+        send('post', `/onward?port=${location.hash.slice(1)}`);
+        send('post', '/allowed');
+        const picture = name => `<img src=${elsewhere}secret/${name}>`;
+        frame(URL.createObjectURL(new Blob([picture('blob')], { type: 'text/html' })));
+        frame(`data:text/html,${picture('data')}`);
+        frame('about:blank').onload = event => {
+            event.target.contentDocument.body.innerHTML = picture('blank');
+        };
+        frame().contentDocument.body.innerHTML = picture('empty');
+        setTimeout(() => { document.title = `refused ${refused}`; }, 1000);
+    </script>";
+/// The odd letter used to make the whole of it go away.
+const FORM_POLICY: &str = "default-src * data: blob: 'unsafe-inline'; img-src 'none'; \
+                           form-action 'self'; font-src http://caf\u{e9}.example";
+
+/// The page around a frame of another website doesn't learn more of its address than the start.
+const AROUND: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,><body><script>
+        document.addEventListener('securitypolicyviolation', event => {
+            if (event.effectiveDirective == 'frame-src') document.title = event.blockedURI;
+        });
+        const frame = document.createElement('iframe');
+        frame.src = `http://127.0.0.1:${location.hash.slice(1)}/secret/token`;
+        document.body.append(frame);
+    </script>";
+
+/// Most scripts write the date like this when someone signs out.
+const SIGN_OUT: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,><script>
+        document.cookie = 'session=mine';
+        const before = document.cookie;
+        document.cookie = `session=; expires=${new Date(0)}`;
+        document.title = `before: ${before}, after: ${document.cookie}`;
+    </script>";
+
+/// A worker like this one lives for as long as its process.
+const SHARED: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,><script>
+        const code = 'onconnect = event => event.ports[0].postMessage(`the worker runs`);';
+        const place = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+        const worker = new SharedWorker(place);
+        worker.port.onmessage = event => { document.title = event.data; };
     </script>";
 
 /// Everything that anyone was asked for.
@@ -81,6 +149,24 @@ fn main() {
     assert_eq!(title_of(&format!("/rude#{}", other.port().unwrap())), "refused");
     assert_eq!(secrets(), [""; 0]);
     println!("test a_page_cant_talk_to_other_programs ... ok");
+    let elsewhere = serve(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
+    let title = title_of(&format!("/forms#{}", elsewhere.port().unwrap()));
+    assert_eq!(secrets(), [""; 0]);
+    assert_eq!(title, "refused 4");
+    assert!(ASKED.lock().unwrap().iter().any(|path| path == "/allowed"));
+    println!("test forms_and_pages_from_no_website_keep_to_the_rules_of_the_page ... ok");
+    let origin = elsewhere.as_str().trim_end_matches('/');
+    assert_eq!(title_of(&format!("/around#{}", elsewhere.port().unwrap())), origin);
+    assert_eq!(secrets(), [""; 0]);
+    println!("test a_page_doesnt_learn_the_address_of_a_frame ... ok");
+    assert_eq!(title_of("/sign-out"), "before: session=mine, after:");
+    println!("test a_script_can_delete_a_cookie ... ok");
+    // The page closes, and everybody waited for its worker.
+    assert_eq!(title_of("/shared"), "the worker runs");
+    let start = Instant::now();
+    assert_eq!(title_of("/hacked"), "tried all");
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    println!("test a_shared_worker_holds_nobody_up ... ok");
 }
 
 /// Starts a website and returns its address.
@@ -96,12 +182,22 @@ fn serve(listener: TcpListener) -> Url {
             let (body, policy) = match path {
                 "/hacked" => (HACKED, POLICY),
                 "/rude" => (RUDE, "default-src * 'unsafe-inline'"),
+                "/forms" => (FORMS, FORM_POLICY),
+                "/around" => (AROUND, "default-src 'unsafe-inline'; frame-src 'self'"),
+                "/sign-out" => (SIGN_OUT, "default-src 'unsafe-inline'"),
+                "/shared" => (SHARED, "default-src blob: 'unsafe-inline'"),
                 _ => ("", "default-src 'none'"),
+            };
+            let status = match path.split_once("/onward?port=") {
+                Some((_, port)) => {
+                    format!("307 On\r\nLocation: http://127.0.0.1:{port}/secret/onward")
+                }
+                None => "200 OK".to_owned(),
             };
             let length = body.len();
             let _ = write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\n\
+                "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {length}\r\n\
                  Content-Security-Policy: {policy}\r\nConnection: close\r\n\r\n{body}"
             );
         }

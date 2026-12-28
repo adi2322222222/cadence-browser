@@ -332,6 +332,8 @@ struct Session {
     tab: TabId,
     /// When it last did something in a page.
     acted: Instant,
+    /// When it began to do that. What the page asks its website for can come before the end.
+    began: Instant,
     /// Until when that may show nothing yet.
     patient_until: Instant,
     /// The field that it typed into, if that was the last thing it did.
@@ -396,6 +398,7 @@ impl Session {
             tabs: HashMap::new(),
             tab: TabId::NONE,
             acted: Instant::now(),
+            began: Instant::now(),
             patient_until: Instant::now(),
             typed: None,
             rights: Rights::default(),
@@ -677,6 +680,7 @@ impl Session {
     /// on that in the next step. What came of it shows only after a moment.
     fn act(&mut self, tool: Tool) -> Done<bool> {
         self.typed = None;
+        let began = Instant::now();
         // Pages that load more at the end do that as soon as someone scrolls there.
         let patience = if matches!(tool, Tool::Scroll(_)) { REACTING / 2 } else { REACTING };
         let went_well = match tool {
@@ -711,6 +715,8 @@ impl Session {
             _ => return Err("This is not something to do in a page.".into()),
         };
         self.acts(patience);
+        // The page may have asked its website for something before the browser said that it clicked.
+        self.began = began;
         Ok(went_well)
     }
 
@@ -1039,7 +1045,10 @@ impl Session {
     /// Notes that something happened to the page just now, which can show within `patience`.
     fn acts(&mut self, patience: Duration) {
         self.acted = Instant::now();
+        self.began = self.acted;
         self.patient_until = self.acted + patience;
+        // If the agent was stopped, the next step finds out.
+        let _ = self.ask(|browser, seat| browser.agent_used(seat));
     }
 
     /// How the page is right now.
@@ -1237,7 +1246,7 @@ impl Session {
             "Only the new lines are shown."
         })?;
         note.map(|note| self.note(note)).transpose()?;
-        if self.state()?.asked_after(self.acted) {
+        if self.state()?.asked_after(self.began) {
             self.note(WAITS)?;
         }
         self.describe(Some(&text))

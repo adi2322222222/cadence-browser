@@ -12,10 +12,12 @@ use hedgewren_vault::Error;
 use zeroize::Zeroizing;
 
 use crate::birds::{self, Birds, Stage};
+use crate::break_in_page::BreakInPage;
 use crate::chrome::{Action, AddressField, Sources, Spot};
 use crate::customise;
 use crate::dots;
 use crate::downloads_page;
+use crate::hidden;
 use crate::history_page::HistoryPage;
 use crate::keeper::Keeper;
 use crate::look::{self, LARGE, ground, ink};
@@ -25,7 +27,7 @@ use crate::news::{self, Version};
 use crate::parts::{chip, forget_typing, note, secret, side_panel};
 use crate::scenery::{SCENES, Scenery};
 use crate::settings::{Settings, Wish};
-use crate::tab::RequestLog;
+use crate::thornwall::{ThornwallPage, number};
 
 /// From here on, the lower edge has room for everything in one row.
 const WIDTH: f32 = 760.0;
@@ -61,11 +63,18 @@ pub enum Front {
     Settings(Settings),
     History(HistoryPage),
     Downloads,
+    Thornwall(ThornwallPage),
+    BreakIn(BreakInPage),
 }
 
 impl Front {
     pub fn settings() -> Self {
         Self::Settings(Settings::default())
+    }
+
+    /// The settings, with the page about what is blocked.
+    pub fn protection() -> Self {
+        Self::Settings(Settings::protection())
     }
 
     pub fn history(keeper: &Keeper) -> Self {
@@ -222,6 +231,8 @@ impl StartPage {
             Front::Settings(_) if memory.is_open() => "Settings",
             Front::History(_) if memory.is_open() => "History",
             Front::Downloads => "Downloads",
+            Front::Thornwall(_) if memory.is_open() => "Thornwall",
+            Front::BreakIn(_) if memory.is_open() => "Break-in test",
             _ => "Start page",
         }
     }
@@ -265,8 +276,20 @@ impl StartPage {
                 }
                 return;
             }
+            Front::Thornwall(page) => {
+                if page.show(root, memory, actions) {
+                    self.bring_to_front(Front::Start);
+                }
+                return;
+            }
+            Front::BreakIn(page) => {
+                if page.show(root, actions) {
+                    self.bring_to_front(Front::Start);
+                }
+                return;
+            }
         }
-        self.bottom(root, memory);
+        self.bottom(root, memory, actions);
         CentralPanel::default().frame(Frame::new()).show(root, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 self.start(ui, memory, sources, address, letters, actions);
@@ -289,6 +312,7 @@ impl StartPage {
         let look = &memory.contents().look;
         let has_birds = memory.is_open() && look.birds != Flock::Nobody;
         let title = match look.title {
+            Title::Name if memory.is_hidden() => Some(hidden::NAME.to_owned()),
             Title::Name => Some(hedgewren_core::NAME.to_owned()),
             Title::Time => Some(time(ui)),
             Title::Nothing => None,
@@ -324,8 +348,18 @@ impl StartPage {
                     field = Some(ui.available_rect_before_wrap());
                     address.show(ui, Spot::StartPage, memory, sources, letters, actions);
                 }
-                if let Some(blocked) = blocked(sources.session) {
-                    note(ui, |ui| ui.label(RichText::new(blocked).small().color(ink())));
+                if let Some(hidden) = sources.hidden {
+                    hidden.show(ui, actions);
+                }
+                let blocked = memory.tally().total();
+                if memory.is_open() && blocked > 0 {
+                    let text = match blocked {
+                        1 => "Thornwall blocked 1 ad or tracker".to_owned(),
+                        _ => format!("Thornwall blocked {} ads and trackers", number(blocked)),
+                    };
+                    if chip(ui, &text, "Shows what it blocked", dots::SHIELD, 14.0) {
+                        actions.push(Action::Thornwall);
+                    }
                 }
                 if let Some(problem) = memory.problem().filter(|_| memory.is_open()) {
                     note(ui, |ui| ui.label(RichText::new(not_saved(problem)).small().color(ink())));
@@ -377,7 +411,7 @@ impl StartPage {
     }
 
     /// A warning that stays until someone outside has checked the browser, and what can be changed.
-    fn bottom(&mut self, root: &mut Ui, memory: &mut Memory) {
+    fn bottom(&mut self, root: &mut Ui, memory: &mut Memory, actions: &mut Vec<Action>) {
         let frame = Frame::new().inner_margin(Margin::symmetric(14, 12));
         let panel = Panel::bottom("bottom").frame(frame).show_separator_line(false);
         panel.resizable(false).show(root, |ui| {
@@ -392,14 +426,14 @@ impl StartPage {
                 let row = ui.vertical_centered(|ui| note(ui, |ui| ui.label(warning)));
                 ui.horizontal(|ui| {
                     let layout = Layout::right_to_left(Align::Center);
-                    ui.with_layout(layout, |ui| self.choices(ui, memory));
+                    ui.with_layout(layout, |ui| self.choices(ui, memory, actions));
                 });
                 row.response.rect
             } else {
                 let row = ui.horizontal(|ui| {
                     note(ui, |ui| ui.label(warning));
                     let layout = Layout::right_to_left(Align::Center);
-                    ui.with_layout(layout, |ui| self.choices(ui, memory));
+                    ui.with_layout(layout, |ui| self.choices(ui, memory, actions));
                 });
                 row.response.rect
             };
@@ -410,12 +444,20 @@ impl StartPage {
     }
 
     /// Opens the choices for the look, and says what the scene shows.
-    fn choices(&mut self, ui: &mut Ui, memory: &mut Memory) {
+    fn choices(&mut self, ui: &mut Ui, memory: &mut Memory, actions: &mut Vec<Action>) {
         if !matches!(self.aside, Aside::Look)
             && memory.is_open()
             && chip(ui, "Customise", "Choose the picture and the colours", dots::BRUSH, 22.0)
         {
             self.aside = Aside::Look;
+        }
+        if memory.is_hidden() {
+            let help = "Closes this window and opens a new one, which no website has seen";
+            if chip(ui, "Start afresh", help, dots::RELOAD, 22.0) {
+                actions.push(Action::StartAfresh);
+            }
+        } else if chip(ui, "Hidden window", hidden::HELP, dots::MASK, 20.0) {
+            actions.push(Action::OpenHidden(None));
         }
         let look = &memory.contents().look;
         if let Some(scene) = self.scenery.scene(look) {
@@ -494,13 +536,5 @@ pub fn not_saved(problem: &Error) -> String {
                 .to_owned()
         }
         problem => format!("Your last change isn't saved. {problem}"),
-    }
-}
-
-fn blocked(session: &RequestLog) -> Option<String> {
-    match session.blocked {
-        0 => None,
-        1 => Some("1 ad or tracker blocked since you opened Hedgewren".to_owned()),
-        count => Some(format!("{count} ads and trackers blocked since you opened Hedgewren")),
     }
 }
