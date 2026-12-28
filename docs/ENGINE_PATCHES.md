@@ -335,7 +335,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 25. Colours that go around a point
 
-- **Where:** `canvas.rs` in `third_party/servo-canvas-traits` and `webidls/CanvasRenderingContext2D.webidl` in `third_party/servo-script-bindings` (copies of the published 0.9.0), `peniko_conversions.rs` and `vello_cpu_backend.rs` in `third_party/servo-canvas`, and the files under `dom/canvas/2d` in `third_party/servo-script`, marked "Hedgewren patch 25".
+- **Where:** `canvas.rs` in `third_party/servo-canvas-traits` and `webidls/CanvasRenderingContext2D.webidl` and `codegen/Bindings.conf` in `third_party/servo-script-bindings` (copies of the published 0.9.0), `peniko_conversions.rs` and `vello_cpu_backend.rs` in `third_party/servo-canvas`, and the files under `dom/canvas/2d` in `third_party/servo-script`, marked "Hedgewren patch 25".
 - **Why:** Servo has no `createConicGradient` on a canvas. Dials and rings that fill are often drawn with it, and the page's script stopped there with an error.
 - **What changed:** the method is there, for canvases on the page, off the screen and in paint worklets. The drawing library only sweeps from the right, so `stops_from_the_right` turns the colours to where the page wants them to start.
 - **Tests:** `crates/engine/tests/drawings.rs`.
