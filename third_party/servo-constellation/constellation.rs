@@ -6527,6 +6527,10 @@ where
         self.pipelines.get(&pipeline_id).map(|pipeline| {
             let mut load_data = pipeline.load_data.clone();
             load_data.url = pipeline.url.clone();
+            // Hedgewren patch 8: this address may not have got it.
+            if pipeline.event_loop.gate().is_without_form(pipeline_id) {
+                page_orders::forget_form(&mut load_data);
+            }
             load_data
         })
     }

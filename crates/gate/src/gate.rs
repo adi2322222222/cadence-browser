@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use crossbeam_channel::{Receiver, RecvError, never, select};
-use http::StatusCode;
+use http::{Method, StatusCode};
 use log::warn;
 use net_traits::blob_url_store::BlobURLStoreError;
 use net_traits::filemanager_thread::FileManagerThreadMsg;
@@ -91,6 +91,8 @@ struct Pages {
     /// be copied.
     opened: HashMap<WebViewId, WebViewId>,
     loading: HashMap<PipelineId, Loading>,
+    /// The pages that came after a form, but whose address didn't get what the form sent.
+    without_form: HashSet<PipelineId>,
     /// Ends the script that is running in the process.
     stop: Option<GenericSender<()>>,
     /// Runs when a page that is loading turns out to belong to another site.
@@ -114,6 +116,8 @@ pub struct Way {
     pub redirects: u32,
     /// Whether one of them is on the internet. Its owner chose where to go from there.
     pub is_from_outside: bool,
+    /// Whether one of them took what a form sent, so that nobody after it gets that.
+    pub is_without_form: bool,
 }
 
 struct Loading {
@@ -131,7 +135,6 @@ pub struct Move {
     pub to: ServoUrl,
     /// The addresses that led to `to`.
     pub way: Way,
-    pub status: StatusCode,
     pub referrer: Option<ServoUrl>,
     pub referrer_policy: ReferrerPolicy,
 }
@@ -168,6 +171,7 @@ impl Gate {
             tab_names: HashSet::new(),
             opened: HashMap::new(),
             loading: HashMap::new(),
+            without_form: HashSet::new(),
             stop: None,
             on_move: Arc::new(on_move),
         };
@@ -217,6 +221,12 @@ impl Gate {
         self.add_page(page);
         self.pages().loading.insert(page, Loading { load, is_asked: false });
         lock(&LOADING).insert(page, self.clone());
+    }
+
+    /// Whether the page came after a form, but its address didn't get what the form sent. Then it
+    /// doesn't get that later either, when someone goes back to it.
+    pub fn is_without_form(&self, page: PipelineId) -> bool {
+        self.pages().without_form.contains(&page)
     }
 
     /// What the tab shows that these pages are in.
@@ -518,12 +528,17 @@ pub fn after(request: &Request, response: &Response) -> Next {
     loading.load.way.redirects += 1;
     loading.load.way.is_from_outside |=
         !from.host().is_some_and(|host| is_at_home(&host.to_owned()));
+    let status = answer.status.try_code().unwrap_or(StatusCode::FOUND);
+    loading.load.way.is_without_form |= keeps_form(status, &request.method);
     let way = loading.load.way;
     if way.redirects > MOST_REDIRECTS {
         return Next::GiveUp;
     }
     loading.load.address = to.clone();
     loading.is_asked = false;
+    if way.is_without_form {
+        pages.without_form.insert(page);
+    }
     if pages.owns(&to.origin()) {
         return Next::Show;
     }
@@ -536,11 +551,20 @@ pub fn after(request: &Request, response: &Response) -> Next {
         from,
         to,
         way,
-        status: answer.status.try_code().unwrap_or(StatusCode::FOUND),
         referrer: answer.referrer.clone(),
         referrer_policy: answer.referrer_policy,
     });
     Next::Move
+}
+
+/// Whether an address that leads on keeps what a form sent to it. The next one is only asked for its
+/// page then. See step 12 of the [standard](https://fetch.spec.whatwg.org/#http-redirect-fetch).
+fn keeps_form(status: StatusCode, method: &Method) -> bool {
+    match status {
+        StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND => method == Method::POST,
+        StatusCode::SEE_OTHER => method != Method::GET && method != Method::HEAD,
+        _ => false,
+    }
 }
 
 /// Ends the script that is running in the process with this number. The pages stay.
@@ -950,6 +974,32 @@ mod tests {
         assert_eq!((moved.page, moved.to, moved.way.redirects), (page, url(SHOP), 2));
         assert!(!follow(SHOP));
         assert!(process.ask(navigate(page, SHOP, NEWS)).is_none());
+    }
+
+    #[test]
+    fn what_a_form_sends_goes_no_further() {
+        for (method, status, is_kept) in [
+            (Method::POST, StatusCode::FOUND, true),
+            (Method::POST, StatusCode::SEE_OTHER, true),
+            (Method::POST, StatusCode::TEMPORARY_REDIRECT, false),
+            (Method::PUT, StatusCode::FOUND, false),
+            (Method::GET, StatusCode::SEE_OTHER, false),
+        ] {
+            let process = Process::in_tab(NEWS);
+            let page = process.open(NEWS, true, true);
+            let mut asked = process.ask(navigate(page, NEWS, NEWS)).unwrap().build();
+            asked.method = method;
+            let mut answer = redirect(NEWS, NEWS);
+            answer.status = status.into();
+            assert_eq!(after(&asked, &answer), Next::Show);
+            assert_eq!(process.gate.is_without_form(page), is_kept, "{status}");
+            // Even if the last address on the way would pass it on.
+            asked.method = Method::GET;
+            answer = redirect(NEWS, SHOP);
+            answer.status = StatusCode::TEMPORARY_REDIRECT.into();
+            assert_eq!(after(&asked, &answer), Next::Move);
+            assert_eq!(process.moved.try_recv().unwrap().way.is_without_form, is_kept);
+        }
     }
 
     #[test]

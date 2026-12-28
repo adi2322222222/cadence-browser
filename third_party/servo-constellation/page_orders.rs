@@ -640,26 +640,26 @@ fn check_origin(load_data: &mut LoadData, is_true: impl Fn(&ImmutableOrigin) -> 
     }
 }
 
+/// Takes out of a request what a form sent.
+pub(super) fn forget_form(load_data: &mut LoadData) {
+    load_data.method = Method::GET;
+    load_data.data = None;
+    for name in [
+        CONTENT_ENCODING,
+        CONTENT_LANGUAGE,
+        CONTENT_LENGTH,
+        CONTENT_LOCATION,
+        CONTENT_TYPE,
+    ] {
+        load_data.headers.remove(name);
+    }
+}
+
 /// Changes a request the way that the network does when an address leads to another website. See
 /// steps 12 and 13 of the [standard](https://fetch.spec.whatwg.org/#http-redirect-fetch).
 fn follow(load_data: &mut LoadData, to: &Move) {
-    let becomes_get = match to.status.as_u16() {
-        301 | 302 => load_data.method == Method::POST,
-        303 => load_data.method != Method::GET && load_data.method != Method::HEAD,
-        _ => false,
-    };
-    if becomes_get {
-        load_data.method = Method::GET;
-        load_data.data = None;
-        for name in [
-            CONTENT_ENCODING,
-            CONTENT_LANGUAGE,
-            CONTENT_LENGTH,
-            CONTENT_LOCATION,
-            CONTENT_TYPE,
-        ] {
-            load_data.headers.remove(name);
-        }
+    if to.way.is_without_form {
+        forget_form(load_data);
     }
     load_data.headers.remove(AUTHORIZATION);
     load_data.url = to.to.clone();

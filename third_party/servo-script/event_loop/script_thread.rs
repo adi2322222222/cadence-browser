@@ -50,6 +50,7 @@ use embedder_traits::{
 use encoding_rs::Encoding;
 use fonts::{FontContext, SystemFontServiceProxy, WebFontLoadEvent};
 use headers::{HeaderMapExt, LastModified, ReferrerPolicy as ReferrerPolicyHeader};
+use http::Method;
 use http::header::{self, REFRESH};
 use hyper_serde::Serde;
 use jiff::ZonedDateTime;
@@ -4458,6 +4459,29 @@ impl ScriptThread {
                 .map(|code| code.as_u16())
                 .unwrap_or(200),
         });
+
+        // Hedgewren patch 21: an address that keeps what a form sent doesn't pass it on. Servo forgot
+        // that once the next address led on, too.
+        let load = &mut incomplete_load.load_data;
+        let status = metadata.status.try_code().map_or(200, |code| code.as_u16());
+        let keeps_form = match status {
+            301 | 302 => load.method == Method::POST,
+            303 => load.method != Method::GET && load.method != Method::HEAD,
+            _ => false,
+        };
+        if keeps_form {
+            load.method = Method::GET;
+            load.data = None;
+            for name in [
+                header::CONTENT_ENCODING,
+                header::CONTENT_LANGUAGE,
+                header::CONTENT_LENGTH,
+                header::CONTENT_LOCATION,
+                header::CONTENT_TYPE,
+            ] {
+                load.headers.remove(name);
+            }
+        }
 
         incomplete_load.controller = FetchController::new(
             request_builder.id,

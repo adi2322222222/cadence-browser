@@ -284,15 +284,16 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 21. What a page forbids itself holds everywhere
 
-- **Where:** `third_party/servo-script`, a copy of the published `servo-script` 0.9.0, marked "Hedgewren patch 21": `forbids_form` in `dom/security/csp.rs`, `plan_to_navigate` in `htmlformelement.rs`, `form_may_not_go_on` in `script_thread.rs`, and one place each in `navigation.rs`, `windowproxy.rs` and `servoparser/mod.rs`.
-- **Why:** a website can say what its own pages may do (Content Security Policy), in case someone gets to write something into them. The web platform tests showed three gaps in Servo:
+- **Where:** `third_party/servo-script`, a copy of the published `servo-script` 0.9.0, marked "Hedgewren patch 21": `forbids_form` in `dom/security/csp.rs`, `plan_to_navigate` in `htmlformelement.rs`, `form_may_not_go_on` and `handle_navigation_redirect` in `script_thread.rs`, and one place each in `navigation.rs`, `windowproxy.rs` and `servoparser/mod.rs`.
+- **Why:** a website can say what its own pages may do (Content Security Policy), in case someone gets to write something into them. There were five gaps in Servo, and the web platform tests showed most of them:
   - It never looked at `form-action`. So someone who can write into a page could put a form of their own around the field for the password, and send it anywhere.
   - A page that comes from no website (`about:blank`, `blob:`, `data:`) had no rules, so a page could make one of these and do there what it may not do itself.
   - One letter outside of ASCII made the whole policy go away.
   - The message about a broken rule named the address where a frame or a form was led on to. That can say who someone is on another website.
-- **What changed:** a form goes nowhere that the page forbids, not even through an address that leads on. A message names only the address that the page itself asked for, and of a frame only its website. Pages from no website have the rules of the page that made them. Only the part with the odd letter is ignored.
+  - If the address of a form took what someone typed and led on, and the next address led on again, the last one got it, too. That can be another website.
+- **What changed:** a form goes nowhere that the page forbids, not even through an address that leads on. A message names only the address that the page itself asked for, and of a frame only its website. Pages from no website have the rules of the page that made them. Only the part with the odd letter is ignored. What a form sent goes no further than [the standard](https://fetch.spec.whatwg.org/#http-redirect-fetch) says, also when the page moves to another process (`is_without_form` in `crates/gate/src/gate.rs`) or when someone comes back to it later.
 - **Tests:** `crates/engine/tests/web_rules.rs`, and the web platform tests in `content-security-policy/form-action` and `content-security-policy/inheritance`.
-- **Delete it when:** Servo does all four. Then the copy of `servo-script` can go, too, unless another patch needs it.
+- **Delete it when:** Servo does all five. Then the copy of `servo-script` can go, too, unless another patch needs it.
 
 ## 22. The name of the website is hidden
 
