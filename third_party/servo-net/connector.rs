@@ -1031,12 +1031,12 @@ impl Clients {
 #[derive(Clone)]
 pub struct ServoClient {
     client: Client<InstrumentedConnector<ProxyConnector>, BoxedBody>,
-    /// Hedgewren patch 25: who may open a connection already.
+    /// Hedgewren patch 26: who may open a connection already.
     doors: Arc<Doors>,
 }
 
 impl ServoClient {
-    /// Hedgewren patch 25: sends a request, and doesn't open more connections than it needs.
+    /// Hedgewren patch 26: sends a request, and doesn't open more connections than it needs.
     pub async fn request(
         &self,
         mut request: hyper::Request<BoxedBody>,
@@ -1069,7 +1069,7 @@ pub fn create_http_client(tls_config: TlsConfig, tab: Option<Host>) -> ServoClie
         .http1_title_case_headers(true)
         // The default 16 KiB size is insufficient for certain sites like YouTube
         .http2_max_header_list_size(HTTP2_MAX_HEADER_LIST_SIZE)
-        // Hedgewren patch 25: how much a server may send before it has to wait for us. The defaults,
+        // Hedgewren patch 26: how much a server may send before it has to wait for us. The defaults,
         // 2 and 5 MB, hold up a fast connection to a server that is far away. Chrome has these numbers.
         .http2_initial_stream_window_size(6 * 1024 * 1024)
         .http2_initial_connection_window_size(15 * 1024 * 1024)

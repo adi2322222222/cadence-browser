@@ -100,7 +100,7 @@ pub(crate) enum BodySource {
 enum SendableBody {
     InMemory {
         data: GenericSharedMemory,
-        /// Hedgewren patch 25: how much of `data` the network asked for so far.
+        /// Hedgewren patch 26: how much of `data` the network asked for so far.
         given: usize,
     },
     Stream {
@@ -119,16 +119,16 @@ enum SendableBody {
 struct TransmitBodyConnectHandler {
     body: SendableBody,
     bytes_sender: Option<IpcSender<BodyChunkResponse>>,
-    /// Hedgewren patch 25: how much the network got so far.
+    /// Hedgewren patch 26: how much the network got so far.
     given: Arc<AtomicU64>,
     on_progress: Option<OnProgress>,
 }
 
-/// Hedgewren patch 25: how much of a body the network gets at once. Small enough for a page to see that a
+/// Hedgewren patch 26: how much of a body the network gets at once. Small enough for a page to see that a
 /// slow connection moves, and large enough for a fast one.
 const PART: usize = 128 * 1024;
 
-/// Hedgewren patch 25: hears how much of a body is on its way.
+/// Hedgewren patch 26: hears how much of a body is on its way.
 pub(crate) type OnProgress = Arc<Mutex<dyn FnMut(u64) + Send>>;
 
 impl TransmitBodyConnectHandler {
@@ -196,7 +196,7 @@ impl TransmitBodyConnectHandler {
     /// Also the entry point to <https://fetch.spec.whatwg.org/#concept-request-transmit-body>
     fn start_reading(&mut self, sender: IpcSender<BodyChunkResponse>) {
         self.bytes_sender = Some(sender);
-        // Hedgewren patch 25: when a form is sent on to another address, the network asks a second time.
+        // Hedgewren patch 26: when a form is sent on to another address, the network asks a second time.
         // Servo said that it was done, so the form arrived empty.
         self.reset_in_memory();
 
@@ -234,12 +234,12 @@ impl TransmitBodyConnectHandler {
 
     /// Step 4 and following of <https://fetch.spec.whatwg.org/#concept-request-transmit-body>
     fn transmit_body_chunk(&mut self) {
-        // Hedgewren patch 25: nobody waits for more if a request that was sent on elsewhere still asks.
+        // Hedgewren patch 26: nobody waits for more if a request that was sent on elsewhere still asks.
         let Some(bytes_sender) = self.bytes_sender.clone() else {
             return;
         };
 
-        // Hedgewren patch 25: whoever asks for the next chunk has sent the ones before.
+        // Hedgewren patch 26: whoever asks for the next chunk has sent the ones before.
         let sent = self.given.load(Ordering::Relaxed);
         if let Some(on_progress) = self.on_progress.as_ref().filter(|_| sent > 0) {
             on_progress.lock()(sent);
@@ -252,7 +252,7 @@ impl TransmitBodyConnectHandler {
             },
             SendableBody::InMemory { data, given } => {
                 // In case of the data being in-memory, by-pass SpiderMonkey.
-                // Hedgewren patch 25: Servo sent everything in one chunk.
+                // Hedgewren patch 26: Servo sent everything in one chunk.
                 let end = data.len().min(*given + PART);
                 let part = if *given == 0 && end == data.len() {
                     data.clone()
@@ -318,7 +318,7 @@ struct TransmitBodyPromiseHandler {
     #[no_trace]
     bytes_sender: IpcSender<BodyChunkResponse>,
     stream: Dom<ReadableStream>,
-    /// Hedgewren patch 25
+    /// Hedgewren patch 26
     #[no_trace]
     #[ignore_malloc_size_of = "Only a number"]
     given: Arc<AtomicU64>,
@@ -420,7 +420,7 @@ impl ExtractedBody {
         self.into_watched_net_request_body(cx, None)
     }
 
-    /// Hedgewren patch 25: the same, and `on_progress` hears how much is on its way. It is called on
+    /// Hedgewren patch 26: the same, and `on_progress` hears how much is on its way. It is called on
     /// the thread that receives messages.
     pub(crate) fn into_watched_net_request_body(
         self,

@@ -90,7 +90,7 @@ use crate::mime::{APPLICATION, CHARSET, HTML, MimeExt, TEXT, XML};
 use crate::tasks::task_source::{SendableTaskSource, TaskSourceName};
 use crate::url::ensure_blob_referenced_by_url_is_kept_alive;
 
-/// Hedgewren patch 25: how often a page hears at most how much has arrived or left. The standard says
+/// Hedgewren patch 26: how often a page hears at most how much has arrived or left. The standard says
 /// "roughly 50ms". Servo told it about every packet, and a page spent all its time with that.
 const PROGRESS_TIME: Duration = Duration::from_millis(50);
 
@@ -250,9 +250,9 @@ pub(crate) struct XMLHttpRequest {
     send_flag: Cell<bool>,
 
     timeout_cancel: DomRefCell<Option<OneshotTimerHandle>>,
-    /// Hedgewren patch 25: when the page last heard how much of the answer is here.
+    /// Hedgewren patch 26: when the page last heard how much of the answer is here.
     last_progress: Cell<Option<Instant>>,
-    /// Hedgewren patch 25: set while the page still has to hear about a part of the answer.
+    /// Hedgewren patch 26: set while the page still has to hear about a part of the answer.
     progress_waits: DomRefCell<Option<OneshotTimerHandle>>,
     fetch_time: Cell<Instant>,
     generation_id: Cell<GenerationId>,
@@ -1231,7 +1231,7 @@ impl XMLHttpRequest {
                 self.response
                     .safe_borrow_mut(cx.no_gc())
                     .extend_from_slice(&partial_response);
-                // Hedgewren patch 25: the page hears about it now or a little later.
+                // Hedgewren patch 26: the page hears about it now or a little later.
                 if !self.sync.get() && self.progress_waits.borrow().is_none() {
                     let since = self.last_progress.get().map(|last| last.elapsed());
                     match since.and_then(|since| PROGRESS_TIME.checked_sub(since)) {
@@ -1257,7 +1257,7 @@ impl XMLHttpRequest {
                 self.cancel_timeout(cx.no_gc());
                 self.controller.safe_borrow_mut(cx.no_gc()).ignore();
 
-                // Hedgewren patch 25: the page hears about the last part before it hears of the end.
+                // Hedgewren patch 26: the page hears about the last part before it hears of the end.
                 if self.cancel_progress(cx.no_gc()) {
                     self.tell_progress(cx);
                     return_if_fetch_was_terminated!();
@@ -1402,7 +1402,7 @@ impl XMLHttpRequest {
         }
     }
 
-    /// Hedgewren patch 25: tells the page how much of the answer is here.
+    /// Hedgewren patch 26: tells the page how much of the answer is here.
     fn tell_progress(&self, cx: &mut JSContext) {
         let gen_id = self.generation_id.get();
         self.last_progress.set(Some(Instant::now()));
@@ -1422,7 +1422,7 @@ impl XMLHttpRequest {
         }
     }
 
-    /// Hedgewren patch 25: returns whether the page still had to hear about something.
+    /// Hedgewren patch 26: returns whether the page still had to hear about something.
     fn cancel_progress(&self, no_gc: &NoGC) -> bool {
         let waiting = self.progress_waits.safe_borrow_mut(no_gc).take();
         let is_waiting = waiting.is_some();
@@ -1432,7 +1432,7 @@ impl XMLHttpRequest {
         is_waiting
     }
 
-    /// Hedgewren patch 25: tells the page how much of what it sends is on its way, if it listens. Servo
+    /// Hedgewren patch 26: tells the page how much of what it sends is on its way, if it listens. Servo
     /// told it only once the server had answered.
     fn upload_watcher(&self) -> Option<OnProgress> {
         if self.sync.get() || !self.upload_listener.get() {
@@ -1832,7 +1832,7 @@ impl XMLHttpRequest {
     }
 }
 
-/// Hedgewren patch 25: tells the page about parts of the answer that came shortly after others.
+/// Hedgewren patch 26: tells the page about parts of the answer that came shortly after others.
 #[derive(JSTraceable, MallocSizeOf)]
 pub(crate) struct XHRProgressCallback {
     #[ignore_malloc_size_of = "Because it is non-owning"]

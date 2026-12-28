@@ -578,7 +578,7 @@ async fn obtain_response(
     // https://url.spec.whatwg.org/#percent-encoded-bytes
     let encoded_url = utf8_percent_encode(url.as_str(), FRAGMENT).to_string();
 
-    // Hedgewren patch 25: if the length is known, the body goes out while it arrives from the page.
+    // Hedgewren patch 26: if the length is known, the body goes out while it arrives from the page.
     let length = fetch_params
         .request
         .body

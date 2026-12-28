@@ -1,6 +1,6 @@
 # Changes we carry on top of Servo
 
-Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, number 18 is for icons that nobody could see, number 19 makes computers look alike, numbers 20 to 24 are for what a website and the network could still do, and number 25 makes downloads and uploads as fast as in other browsers. Delete an entry as soon as Servo ships the same fix.
+Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, number 18 is for icons that nobody could see, number 19 makes computers look alike, numbers 20 to 24 are for what a website and the network could still do, number 25 lets dials on websites fill, and number 26 makes downloads and uploads as fast as in other browsers. Delete an entry as soon as Servo ships the same fix.
 
 The numbers are the ones in the plan. Servo doesn't accept AI-written code, so never send any of these upstream.
 
@@ -333,9 +333,17 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - A window loses its name when its page moves to another process.
 - **Delete it when:** Servo does this.
 
-## 25. Downloads and uploads aren't held up
+## 25. Colours that go around a point
 
-- **Where:** `upload.rs`, `connector.rs` and `http_loader.rs` in `third_party/servo-net`, and `fetch/body.rs`, `xmlhttprequest.rs` and `timers.rs` in `third_party/servo-script`, marked "Hedgewren patch 25". Who may open a connection is in `doors.rs` of `crates/gate`.
+- **Where:** `canvas.rs` in `third_party/servo-canvas-traits` and `webidls/CanvasRenderingContext2D.webidl` and `codegen/Bindings.conf` in `third_party/servo-script-bindings` (copies of the published 0.9.0), `peniko_conversions.rs` and `vello_cpu_backend.rs` in `third_party/servo-canvas`, and the files under `dom/canvas/2d` in `third_party/servo-script`, marked "Hedgewren patch 25".
+- **Why:** Servo has no `createConicGradient` on a canvas. Dials and rings that fill are often drawn with it, and the page's script stopped there with an error.
+- **What changed:** the method is there, for canvases on the page, off the screen and in paint worklets. The drawing library only sweeps from the right, so `stops_from_the_right` turns the colours to where the page wants them to start.
+- **Tests:** `crates/engine/tests/drawings.rs`.
+- **Delete it when:** Servo has `createConicGradient`.
+
+## 26. Downloads and uploads aren't held up
+
+- **Where:** `upload.rs`, `connector.rs` and `http_loader.rs` in `third_party/servo-net`, and `fetch/body.rs`, `xmlhttprequest.rs` and `timers.rs` in `third_party/servo-script`, marked "Hedgewren patch 26". Who may open a connection is in `doors.rs` of `crates/gate`.
 - **Why:** speed tests showed far less than the line can do.
   - Servo collected everything that a page sends, sent it, and told the page about it only once the server had answered. A speed test counts what has left so far, and that was nothing.
   - Over HTTP/2, a server had to stop and wait for the browser after 2 MB. On a fast line to a server far away, half of the line stayed empty.
@@ -370,9 +378,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why. With `--security` it runs the ones about what websites may do to each other, and compares the numbers with `tests/web-platform/security.txt`.
 
-### How to move patches 2, 3, 4 and 8 to 25 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 26 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patch 18 changes, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patches 21, 24 and 25 change, it is "Copy servo-script 0.9.0 into the project".
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11 and 15 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patch 18 changes, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patches 21, 24, 25 and 26 change, it is "Copy servo-script 0.9.0 into the project". For `servo-canvas-traits` and `servo-script-bindings`, which patch 25 changes, it is "Copy servo-canvas-traits and servo-script-bindings 0.9.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 

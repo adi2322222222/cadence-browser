@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Hedgewren patch 25: sends what a page uploads while it arrives from the page.
+//! Hedgewren patch 26: sends what a page uploads while it arrives from the page.
 //!
 //! Servo collected all of it first. The page heard nothing until the server had answered, and a large
 //! file was in memory three times. Here the page process hands over one part after the other, and only

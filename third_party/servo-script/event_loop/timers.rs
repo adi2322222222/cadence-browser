@@ -207,7 +207,7 @@ impl RootedOneshotTimerOrJsCallback {
 #[derive(JSTraceable, MallocSizeOf)]
 pub(crate) enum OneshotTimerCallback {
     XhrTimeout(XHRTimeoutCallback),
-    /// Hedgewren patch 25
+    /// Hedgewren patch 26
     XhrProgress(XHRProgressCallback),
     EventSourceTimeout(EventSourceTimeoutCallback),
     /// <https://www.w3.org/TR/geolocation/#dom-positionoptions-timeout>
