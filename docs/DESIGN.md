@@ -42,7 +42,7 @@ A person chooses one of six sets, by day or by night. Each set is one row of ink
 | Flint, day | `#E1E5E5` | `#CCD2D4` | `#FAFAFA` | `#1C2025` | `#454C55` | `#B7BFC3` | `#822D3D` |
 | Flint, night | `#2B3036` | `#3D434C` | `#1C2025` | `#F0F3F1` | `#BBC2C6` | `#59616A` | `#E58C8F` |
 
-Text on any of the first three has a contrast of at least 5 to 1, and tests check that for all sets. Moss by day is the look of everything that can't follow the person's choice: the app icon and the setup program.
+Text on any of the first three has a contrast of at least 5 to 1, and tests check that for all sets. Moss by day is the look of the setup program, which can't follow the person's choice.
 
 ## Letters
 
@@ -173,11 +173,13 @@ The pictures show famous places and fish. They are drawn in [`tools/scenes`](../
 
 ## The app icon
 
-A round wren with its tail up, the way everyone knows a wren. It stands among the icons of other browsers, so it is as simple as they are: one shape in a few strong colours, with no background and no square around it. And it belongs to this window, so it is printed like the birds on the start page: hard dots, a few inks for each part, and a line in the darkest ink around it. [`tools/icon`](../tools/icon) draws it.
+A wren that sings on a hedge in front of the rising sun, in a round picture. It stands among the icons of other browsers, so it is as simple as they are: a dark bird on a bright disc. And it belongs to this window, so it is printed like the pictures on the start page, in hard dots and a few inks. [`tools/icon`](../tools/icon) draws it.
 
-- **Everything is one circle.** The back, the wing and the breast fill it, and only the tail and the beak come out. Someone should know it by its outline alone.
-- **Hedgewren has the green of Moss, and Hedgewren Dev the purple of Rosehip**, both as strong as the colours of the birds. The golden breast, the orange beak and the white stripe over the eye are the same in both.
-- **Each size is drawn for itself, dot by dot**, and Windows never has to shrink one. In a large icon, a dot is 2 pixels wide, otherwise 1. The smaller the icon, the larger the eye, the stripe and the beak, and the fewer dots mix two inks. Below 44 pixels each part has a line in its own darkest ink, because one dark line would be most of what someone sees.
+- **Someone should know the wren by its outline alone**: the tail up, the round body, the open beak. So the sun is brightest behind the head and the breast, and the bird is dark everywhere. Only the eye and the stripe over it are light.
+- **The wing is a leaf**, because of the hedge in the name.
+- **Hedgewren has the green of Moss in the gold of a morning, and Hedgewren Dev the purple and pink of Rosehip.** The drawing is the same in both.
+- **Each size is drawn for itself**, and Windows never has to shrink one. In a large icon, a dot is 2 pixels wide, otherwise 1. Below 60 pixels the leaf loses its rib, below 44 the wing is gone, and below 38 the beak is closed, because only single dots would be left of them. The smaller the icon, the fewer dots mix two inks.
+- **Only the edge of the disc is smooth**, and only below 128 dots, where a circle of whole dots would look crooked next to the round icons of others.
 
 After a change, look at it at its real size next to other browsers, on a light and on a dark taskbar, and next to the start page.
 

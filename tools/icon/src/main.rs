@@ -1,4 +1,5 @@
-//! Draws the icons of Hedgewren and Hedgewren Dev: a round wren with its tail up, printed in dots.
+//! Draws the icons of Hedgewren and Hedgewren Dev: a wren that sings in front of the
+//! rising sun, printed in dots.
 //!
 //! `cargo run --release` writes them into `installer`, with the small picture in the setup program.
 //! `cargo run --release -- FOLDER` writes a PNG of every size somewhere else, and a large one and an
@@ -14,8 +15,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use inks::{DEV, HEDGEWREN, Inks};
-use print::{Look, Picture, print};
-use wren::Shape;
+use print::{Look, print};
+use wren::{DISC, Shape, WIDE};
+
+/// Red, green, blue and alpha of each pixel, from the upper left.
+type Picture = Vec<[u8; 4]>;
 
 /// The sizes that Windows shows in a title bar, on the taskbar, in lists and on the desktop, if a
 /// screen has a scale of 100 to 200 %, so that it never has to shrink one. 256 is for everything
@@ -56,42 +60,46 @@ fn dots(size: usize) -> usize {
 /// The icon with every dot as a square of pixels.
 fn draw(inks: &Inks, size: usize, dots: usize) -> Result<Picture, Box<dyn Error>> {
     let (picture, times) = (print(inks, &look(dots), dots)?, size / dots);
-    let pixel = |index: usize| picture[index / size / times * dots + index % size / times];
+    let pixel = |index: usize| {
+        let (x, y) = (index % size, index / size);
+        let [red, green, blue] = picture[y / times * dots + x / times];
+        // The large one is cut out along its dots. In a small one that would be a crooked circle.
+        let alpha = if dots >= 128 {
+            if disc(x / times, y / times, dots, 1) > 0.5 { 255 } else { 0 }
+        } else {
+            (disc(x, y, size, 16) * 255.0).round() as u8
+        };
+        if alpha == 0 { [0; 4] } else { [red, green, blue, alpha] }
+    };
     Ok((0..size * size).map(pixel).collect())
 }
 
-/// In a small icon, the eye, the stripe over it, the beak and the tail are larger, or they would be
-/// gone.
+/// How much of a square is in the round picture, from 0 to 1, if the whole one has `size` of them in
+/// a row. It looks at `places` by `places` in it.
+fn disc(x: usize, y: usize, size: usize, places: usize) -> f64 {
+    let [middle_x, middle_y, radius] = DISC;
+    let at = |square: usize, place: usize| {
+        (square as f64 + (place as f64 + 0.5) / places as f64) * WIDE / size as f64
+    };
+    let is_in = |place: &usize| {
+        let (x, y) = (at(x, place % places), at(y, place / places));
+        (x - middle_x).hypot(y - middle_y) <= radius
+    };
+    (0..places * places).filter(is_in).count() as f64 / (places * places) as f64
+}
+
+/// The smaller the icon, the less is in it, and the larger that is.
 fn look(dots: usize) -> Look {
-    let part = dots as f64 / wren::WIDE;
-    let large = Look {
-        shape: Shape { has_wide_tail: false, stripe: [0.0, 0.0], beak: 0.0 },
-        eye: [358.0, 217.0, 54.0 * part],
-        light: Some([1.0, 2.0]),
-        has_line: true,
-        edge: 1.3,
+    let (shape, eye, eye_dots, edge) = match dots {
+        120.. => (Shape::Large, [165.0, 87.0], 5, 2.0),
+        60.. => (Shape::Large, [165.0, 87.0], 2, 2.0),
+        44.. => (Shape::Middle { has_wing: true }, [166.0, 90.0], 2, 2.0),
+        38.. => (Shape::Middle { has_wing: false }, [166.0, 90.0], 2, 2.5),
+        26.. => (Shape::Small, [160.0, 85.0], 2, 2.5),
+        22.. => (Shape::Small, [160.0, 86.0], 2, 3.0),
+        _ => (Shape::Tiny, [158.0, 90.0], 1, 3.5),
     };
-    let small = |stripe, beak, eye, light, edge| Look {
-        shape: Shape { has_wide_tail: true, stripe, beak },
-        eye,
-        light,
-        has_line: false,
-        edge,
-    };
-    match dots {
-        120.. => Look { light: Some([2.0, 4.0]), ..large },
-        60.. => large,
-        44.. => Look {
-            shape: Shape { stripe: [0.0, 4.0], ..large.shape },
-            eye: [356.0, 218.0, 60.0 * part],
-            ..large
-        },
-        34.. => small([0.0, 6.0], 4.0, [354.0, 220.0, 66.0 * part], Some([1.0, 1.0]), 1.3),
-        28.. => small([0.0, 10.0], 8.0, [352.0, 222.0, 4.0], Some([0.5, 1.0]), 1.8),
-        22.. => small([0.0, 12.0], 22.0, [350.0, 224.0, 3.0], None, 2.5),
-        18.. => small([4.0, 10.0], 16.0, [352.0, 224.0, 3.0], None, 3.0),
-        _ => small([8.0, 12.0], 20.0, [352.0, 226.0, 2.0], None, 4.0),
-    }
+    Look { shape, eye, eye_dots, edge }
 }
 
 /// The dots as squares, for programs that draw. Dots of one ink next to each other are one piece.
