@@ -1,0 +1,30 @@
+# Fetches the finished parts of an earlier build, so that Cargo only builds what changed since then.
+#
+# Those are Servo, our changed copies of its crates in `third_party`, and all other libraries. The branches
+# `dev` and `Cadence` save them after each merge that changes one, and every pull request starts from there.
+# A release never uses them.
+name: Finished parts
+description: Fetches what an earlier build finished
+outputs:
+  key:
+    description: The name that these parts have
+    value: ${{ steps.fetch.outputs.cache-primary-key }}
+  complete:
+    description: Whether nothing is missing
+    value: ${{ steps.fetch.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: fetch
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          target
+          relay/target
+        key: parts-1-${{ runner.os }}-${{ hashFiles('.cargo/config.toml', 'rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', 'crates/*/Cargo.toml', 'relay/Cargo.toml', 'relay/Cargo.lock', 'third_party/**') }}
+        # A pull request with a new library takes the newest parts and builds only what is different. The
+        # other branches start from nothing then, or their parts would collect old files forever.
+        restore-keys: ${{ github.event_name == 'pull_request' && format('parts-1-{0}-', runner.os) || '' }}
+    - shell: bash
+      run: .github/finished-parts/parts.sh use
