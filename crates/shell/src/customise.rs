@@ -119,14 +119,14 @@ pub fn choices(ui: &mut Ui, look: &mut Look, scenery: &mut Scenery) {
 
     ui.add_space(8.0);
     parts::heading(ui, "Movement");
-    let mut moves = !motion::is_still(look);
+    let mut moves = !look.is_still;
     if check(ui, &mut moves, "Dots move when I do something") {
         look.is_still = !moves;
-        look.moves_anyway = moves && motion::is_unwanted();
     }
-    if !moves && !look.is_still {
-        let why = "Animations are turned off in Windows, so nothing moves here either. Tick this \
-                   if you want them in Hedgewren anyway.";
+    if moves && motion::is_unwanted() {
+        check(ui, &mut look.moves_anyway, "The whole window too");
+        let why = "Animations are turned off in Windows, so only what you press, point at or open \
+                   moves here.";
         ui.label(RichText::new(why).small().color(faded()));
     }
 

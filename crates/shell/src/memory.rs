@@ -112,7 +112,7 @@ pub struct Look {
     pub hides_recent: bool,
     /// Whether everything changes at once, without moving dots.
     pub is_still: bool,
-    /// Whether the dots move although Windows' own animations are off.
+    /// Whether the whole window moves although Windows' own animations are off.
     pub moves_anyway: bool,
 }
 

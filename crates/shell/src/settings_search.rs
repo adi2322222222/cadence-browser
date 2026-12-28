@@ -63,6 +63,11 @@ const THINGS: &[Thing] = &[
         "Dots move when I do something",
         "animation animations motion movement dithered effects turn off on",
     ),
+    thing(
+        Subject::Look,
+        "The whole window too",
+        "animation animations motion movement dithered effects windows reduce",
+    ),
     thing(Subject::Look, "On the start page", "name time clock title new tab home welcome"),
     thing(Subject::Look, "Birds on the start page", "bluebird blue tit rusty dot new tab home"),
     near(Subject::Search, "Search engine", "", "duckduckgo brave mojeek startpage google default"),
@@ -405,7 +410,8 @@ mod tests {
     use crate::updates::{Updates, VERSION};
 
     /// Whether these are on their page depends on the computer and on other choices.
-    const SOMETIMES: [&str; 3] = [
+    const SOMETIMES: [&str; 4] = [
+        "The whole window too",
         "Look for new versions and block lists at every start and once a day",
         "Let them run scripts",
         "Remote agents",

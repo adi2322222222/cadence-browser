@@ -222,6 +222,10 @@ jobs:
       - name: Copy, save and choose files like a person does
         if: ${{ !cancelled() }}
         run: tests/use-basics.ps1 -Program program/hedgewren.exe
+      - name: See the dots after a click
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: tests/see-dots.ps1 -Program program/hedgewren.exe
 
   # Phase 1 promises that the browser sends nothing by itself.
   idle:

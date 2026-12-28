@@ -399,7 +399,7 @@ impl StartPage {
                     flock: look.birds,
                     letters: address.letters(),
                     ink: self.scenery.title().unwrap_or(ink()),
-                    is_still: motion::is_still(look),
+                    is_still: motion::amount(look) != motion::Amount::Everything,
                 };
                 if self.birds.show(ui, &stage) {
                     address.keep_keyboard(ui);

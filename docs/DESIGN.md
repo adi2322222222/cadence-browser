@@ -159,7 +159,7 @@ Whatever someone does, the window answers in dots: the old picture turns into th
 - **What follows the hand has no dots.** Scrolling, dragging and changing the width of the sidebar happen at once, or they would feel slow.
 - **A website is never part of it**, except when the browser shows another page in its place.
 - **A press is the ink picked**, which spreads from the pointer. On a sheet of paper, where that is already what is under the pointer, it is paper.
-- **It can be turned off**, in Customise and in Settings, under Look. If someone turned off animations in Windows, Hedgewren follows that and says so there. Whoever ticks the box anyway gets the dots only here.
+- **It can be turned off**, in Customise and in Settings, under Look. If animations are turned off in Windows, the whole window never turns over and the birds sit still, because large things that move make some people ill. Buttons, menus and letters still answer in dots. The settings say so, and there someone can have the rest too.
 
 New parts don't have to do anything for this. [`motion.rs`](../crates/shell/src/motion.rs) sees after every drawing what the person did and what came or went, and the graphics card does the rest in [`dissolve.rs`](../crates/shell/src/dissolve.rs). Something that is only painted, without a widget or an area of its own, needs one line with `motion::mark`.
 
@@ -189,7 +189,7 @@ Like everything else, they only answer someone, and then they sit still:
 | Clicks on one | It sings, and notes rise from its beak. |
 | Clicks on it again | Rusty spins around in the air, and Dot turns a somersault. |
 
-Nobody has to wait for them, and they never cover the name or something to press. If there is no room beside the name, they stay away. Someone can keep only one of them or none, in Customise and in Settings, under Look. If nothing may move, they sit there from the beginning.
+Nobody has to wait for them, and they never cover the name or something to press. If there is no room beside the name, they stay away. Someone can keep only one of them or none, in Customise and in Settings, under Look. If the whole window may not move, they sit there from the beginning.
 
 [`birds.rs`](../crates/shell/src/birds.rs) decides what they do. Their pictures come from [`tools/birds`](../tools/birds), where both are one 3D model with different feathers. A new movement is a new row of poses in `poses.rs` there.
 
