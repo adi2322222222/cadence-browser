@@ -5,6 +5,7 @@
 //!
 //! The requests say nothing about the person or the computer, not even which version runs here.
 
+mod load;
 mod place;
 
 use std::fs::{self, File};
@@ -34,6 +35,8 @@ const LONGEST_TEXT: u64 = 32 * 1024;
 const LARGEST_SETUP: u64 = 500_000_000;
 const TIME_TO_CONNECT: Duration = Duration::from_secs(30);
 const TIME_TO_LOAD: Duration = Duration::from_secs(60 * 60);
+/// How long a server may say nothing in the middle of a file.
+const TIME_TO_READ: Duration = Duration::from_secs(15);
 
 /// What a release says about itself.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -51,7 +54,7 @@ impl Note {
     /// Describes the setup program at `path`.
     pub fn new(dev: bool, version: Version, path: &Path) -> io::Result<Self> {
         let mut file = File::open(path)?;
-        let (size, sha256) = copy(&mut file, &mut io::sink(), |_| true)?;
+        let (size, sha256) = copy(&mut file, &mut io::sink())?;
         Ok(Self { dev, version, size, sha256 })
     }
 }
@@ -142,19 +145,18 @@ impl Updates {
             return Ok(Some(Update { version, _turn: turn }));
         }
 
-        let mut body = self.ask(&agent, SETUP)?;
-        // One more byte than it should have shows that it is too long.
-        let mut body = body.as_reader().take(note.size + 1);
         let may_load =
             |loaded| may_go_on(Step::Loading { version: version.clone(), loaded, all: note.size });
-        let found = match copy(&mut body, &mut File::create(&setup)?, may_load) {
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
-                fs::remove_file(&setup)?;
-                return Ok(None);
-            }
-            found => found?,
-        };
-        if found != (note.size, note.sha256.clone()) {
+        let address = format!("{}/{SETUP}", self.address);
+        let mut file = File::create(&setup)?;
+        let loaded = load::load(&agent, &address, note.size, &mut file, may_load);
+        drop(file);
+        if !matches!(loaded, Ok(Some(_))) {
+            fs::remove_file(&setup)?;
+            return loaded.map(|_| None);
+        }
+        // The parts arrived in any order, so only the whole file shows whether it is the right one.
+        if copy(&mut File::open(&setup)?, &mut io::sink())? != (note.size, note.sha256.clone()) {
             fs::remove_file(&setup)?;
             return Err(Error::Setup);
         }
@@ -178,7 +180,7 @@ impl Updates {
     fn start(&self, setup: &Path, sha256: &str) -> io::Result<()> {
         // Nobody can change it from here on.
         let mut file = open_alone(setup)?;
-        if copy(&mut file, &mut io::sink(), |_| true)?.1 != sha256 {
+        if copy(&mut file, &mut io::sink())?.1 != sha256 {
             return Err(io::Error::other("somebody changed the setup program"));
         }
         self.place.forget_next()?;
@@ -202,7 +204,10 @@ impl Updates {
             .user_agent("Hedgewren")
             .timeout_connect(Some(TIME_TO_CONNECT))
             .timeout_recv_response(Some(TIME_TO_CONNECT))
+            .timeout_per_read(Some(TIME_TO_READ))
             .timeout_global(Some(TIME_TO_LOAD))
+            .max_idle_connections(2 * load::CONNECTIONS)
+            .max_idle_connections_per_host(load::CONNECTIONS)
             .build()
             .into()
     }
@@ -265,13 +270,8 @@ fn open_alone(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// Copies everything, and returns its size and SHA-256. The error is `Interrupted` once `may_go_on`
-/// says no.
-fn copy(
-    from: &mut impl Read,
-    to: &mut impl Write,
-    may_go_on: impl Fn(u64) -> bool,
-) -> io::Result<(u64, String)> {
+/// Copies everything, and returns its size and SHA-256.
+fn copy(from: &mut impl Read, to: &mut impl Write) -> io::Result<(u64, String)> {
     let mut hash = Context::new(&SHA256);
     let mut size = 0;
     let mut part = vec![0; 64 * 1024];
@@ -283,9 +283,6 @@ fn copy(
         hash.update(&part[..length]);
         to.write_all(&part[..length])?;
         size += length as u64;
-        if !may_go_on(size) {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
     }
     let hash = hash.finish();
     Ok((size, hash.as_ref().iter().map(|byte| format!("{byte:02x}")).collect()))
@@ -604,7 +601,11 @@ mod tests {
                 request.lines().filter(|line| !line.starts_with("host: 127.0.0.1:")).collect();
             lines.sort();
             let first = format!("GET /{file} HTTP/1.1");
-            assert_eq!(lines, [&first, "accept: */*", "user-agent: Hedgewren"]);
+            let mut expected = vec![first.as_str(), "accept: */*", "user-agent: Hedgewren"];
+            if file == SETUP {
+                expected.insert(2, "range: bytes=0-20");
+            }
+            assert_eq!(lines, expected);
         }
     }
 
