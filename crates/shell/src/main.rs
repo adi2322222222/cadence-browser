@@ -33,6 +33,7 @@ mod dissolve;
 mod dots;
 mod downloads;
 mod downloads_page;
+mod ending;
 mod errands;
 mod familiar;
 mod fresh;
@@ -72,10 +73,6 @@ mod tidy;
 mod updates;
 mod window;
 
-#[cfg(windows)]
-use std::fs::File;
-#[cfg(windows)]
-use std::os::windows::fs::OpenOptionsExt;
 use std::process::ExitCode;
 
 use hedgewren_core::{NAME, Preset, TemporaryProfile, Url, parse_address};
@@ -129,6 +126,20 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
         programs::disconnect_all();
         return Ok(ExitCode::SUCCESS);
     }
+    let has_window = args.first().is_none_or(|first| first != "--check");
+    let is_hidden = args.first().is_some_and(|first| first == hidden::FLAG);
+    if has_window && !is_hidden && ending::give_way(&args) {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let code = open(&args);
+    if has_window {
+        ending::finish();
+    }
+    code
+}
+
+/// Opens a window, or opens pages without one.
+fn open(args: &[String]) -> Result<ExitCode, Box<dyn std::error::Error>> {
     // Everything the engine writes goes in here. It is deleted at the end of this function.
     let profile = TemporaryProfile::create(&std::env::temp_dir().join(NAME))?;
     match args.split_first() {
@@ -140,34 +151,18 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
             check::run(&parse(addresses)?, preset, profile.folder())
         }
         Some((flag, others)) if flag == hidden::FLAG => {
-            #[cfg(windows)]
-            let _open = show_that_a_window_is_open();
+            ending::mark_window();
             hidden::run(others, profile.folder())
         }
         address => {
             let memory = Memory::open();
             let search = memory.contents().search;
             let url = address.map(|(address, _)| parse_address(address, search)).transpose()?;
-            #[cfg(windows)]
-            let _open = show_that_a_window_is_open();
+            ending::mark_window();
             window::run(url, memory, profile.folder())?;
             Ok(ExitCode::SUCCESS)
         }
     }
-}
-
-/// The setup program can put a new version in place while an AI program runs `--agent`, but not while
-/// a window is open. It finds out by opening this file for writing, which fails as long as this lives.
-#[cfg(windows)]
-fn show_that_a_window_is_open() -> std::io::Result<File> {
-    const FILE_SHARE_READ: u32 = 1;
-    let folder = dirs::data_local_dir().unwrap_or_default().join(NAME);
-    std::fs::create_dir_all(&folder)?;
-    let path = folder.join("window");
-    if !path.exists() {
-        File::create(&path)?;
-    }
-    File::options().read(true).share_mode(FILE_SHARE_READ).open(path)
 }
 
 fn parse(addresses: &[String]) -> Result<Vec<Url>, Box<dyn std::error::Error>> {
