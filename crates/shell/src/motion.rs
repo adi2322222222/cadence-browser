@@ -11,7 +11,6 @@ use egui::{Context, Event, Id, Key, Plugin, PointerButton, Pos2, Rect, Ui};
 
 use crate::inks::Colours;
 use crate::look;
-use crate::memory::Look;
 
 /// How long the dots take. Nobody should have to wait for them.
 const LETTER: Duration = Duration::from_millis(90);
@@ -425,30 +424,6 @@ fn things(ctx: &Context) -> Vec<Thing> {
         add(id, what, area);
     }
     things
-}
-
-/// Whether nothing may move, because the person wants that, here or in Windows.
-pub fn is_still(look: &Look) -> bool {
-    look.is_still || !look.moves_anyway && is_unwanted()
-}
-
-/// Whether the person told Windows that they don't want programs to move things.
-#[cfg(windows)]
-#[expect(unsafe_code, reason = "Windows has no other way to ask")]
-pub fn is_unwanted() -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
-    };
-    let mut moves: i32 = 1;
-    // SAFETY: for this question, Windows writes one BOOL to the address, and there is room for it.
-    let answered =
-        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut moves).cast(), 0) };
-    answered != 0 && moves == 0
-}
-
-#[cfg(not(windows))]
-pub fn is_unwanted() -> bool {
-    false
 }
 
 #[cfg(test)]
