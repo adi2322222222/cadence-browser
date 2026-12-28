@@ -5,11 +5,13 @@ GitHub Actions builds the setup program, writes `update.json` (with the version,
 ## Every time
 
 1. Raise `version` in `Cargo.toml`, write what is new into [`news.rs`](../crates/shell/src/news.rs), and merge that. The updater only installs a version that is newer, and a test fails if the version has no news. [DESIGN.md](DESIGN.md) says how to write them.
-2. On GitHub, open **Actions**, **Release**, **Run workflow**. It runs from clean files without a cache, builds `hedgewren-setup.exe`, `update.json`, and `hedgewren-parts.cdx.json`, and publishes the release automatically.
+2. On GitHub, open **Actions**, **Release**, **Run workflow**. It runs from clean files without a cache, builds `hedgewren-setup.exe`, `update.json`, and `hedgewren-parts.cdx.json`, and publishes the release automatically. The tests run beside the build on another computer, and nothing is published unless all of them pass.
 
 For Hedgewren Dev, choose the branch `dev` in step 2 (no version bump in `Cargo.toml` is needed — the workflow appends `-dev.<run_number>`). Its newest build is published directly to the [hedgewren-dev](https://github.com/hedgewren/hedgewren/releases/tag/hedgewren-dev) prerelease, which GitHub never marks as "latest", so regular Hedgewren users don't get it by accident.
 
-Installed copies check GitHub Releases over HTTPS on startup and once a day, verify the downloaded setup program's exact byte length and SHA-256 hash against `update.json`, and install it when you close the browser.
+Installed copies check GitHub Releases over HTTPS a second after every start and once a day, and verify the downloaded setup program's exact byte length and SHA-256 hash against `update.json`. If there is no connection yet, they try again after 10 seconds, then 20, and so on.
+
+Then they run the setup program with `/AHEAD`, while the browser stays open. That unpacks the new version into the folder `next` beside the program, which takes some seconds. When the last window closes, the browser puts it in place with a few renames ([`place.rs`](../crates/updater/src/place.rs)). If the computer was turned off before that, the next start does it. Versions before this rule start the setup program when they close and wait for it.
 
 ## When a fix is urgent
 

@@ -1,6 +1,8 @@
-//! Looks for a new version in the background, and installs it when the window closes.
+//! Looks for a new version in the background, and unpacks it next to this one. `ending.rs` puts it in
+//! place when the window closes.
 
 use std::cell::Cell;
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
@@ -9,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use hedgewren_core::IS_DEV;
 use hedgewren_engine::EventLoopWaker;
-use hedgewren_updater::{Error, Update};
+use hedgewren_updater::{Error, Place, Step, Update};
 
 use crate::fresh::Fresh;
 use crate::rules::Shield;
@@ -22,8 +24,11 @@ pub const VERSION: &str = match option_env!("HEDGEWREN_VERSION") {
 /// Only a build for a release has this. Every other build looks for nothing.
 const ADDRESS: Option<&str> = option_env!("HEDGEWREN_UPDATE_ADDRESS");
 
-/// Every start checks, but only once the first page had its turn.
-const FIRST_WAIT: Duration = Duration::from_secs(5);
+/// Every start checks, but the window comes first.
+const FIRST_WAIT: Duration = Duration::from_secs(1);
+/// How long to wait after a start without a connection, such as while Wi-Fi is still connecting. Each
+/// time, it is twice as long.
+const RETRY: Duration = Duration::from_secs(10);
 /// How often to see whether the next check is due. That is no single long wait, because the
 /// computer can sleep in between.
 const WAIT: Duration = Duration::from_secs(60 * 60);
@@ -34,6 +39,8 @@ pub struct Updates {
     /// Missing while the person doesn't allow it.
     worker: Option<Worker>,
     last_check: Option<SystemTime>,
+    /// How far the next version is.
+    step: Option<Step>,
     ready: Option<Update>,
     problem: Option<Error>,
     /// The block lists, which change without a new version.
@@ -47,7 +54,8 @@ struct Source {
 
 impl Source {
     fn updates(self, folder: PathBuf) -> Result<hedgewren_updater::Updates, Error> {
-        hedgewren_updater::Updates::new(self.address, IS_DEV, VERSION, folder)
+        let place = place().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        hedgewren_updater::Updates::new(self.address, IS_DEV, VERSION, folder, place)
     }
 }
 
@@ -56,14 +64,28 @@ struct Worker {
     ask: Sender<()>,
     /// Someone asked, and there is no answer yet.
     is_checking: Cell<bool>,
-    news: Receiver<Result<Option<Update>, Error>>,
+    news: Receiver<News>,
+}
+
+enum News {
+    Step(Step),
+    Answer(Result<Option<Update>, Error>),
 }
 
 impl Updates {
     pub fn new(waker: Box<dyn EventLoopWaker>) -> Self {
         let source = ADDRESS.filter(|_| is_installed()).map(|address| Source { address });
         let last_check = source.and_then(|_| hedgewren_updater::last_check(&folder()));
-        Self { source, waker, worker: None, last_check, ready: None, problem: None, lists: None }
+        Self {
+            source,
+            waker,
+            worker: None,
+            last_check,
+            step: None,
+            ready: None,
+            problem: None,
+            lists: None,
+        }
     }
 
     /// Keeps the block lists of `shield` fresh, too.
@@ -89,6 +111,7 @@ impl Updates {
         }
         if !allowed {
             self.worker = None;
+            self.step = None;
             self.ready = None;
             self.problem = None;
         } else if let Some(source) = self.source
@@ -98,16 +121,27 @@ impl Updates {
             let (sender, news) = channel();
             let waker = self.waker.clone_box();
             thread::spawn(move || {
-                let tell = |answer| {
-                    let _ = sender.send(answer);
+                let tell = |news| {
+                    let _ = sender.send(news);
                     waker.wake();
                 };
                 match source.updates(folder()) {
                     Ok(updates) => look(&updates, FIRST_WAIT, &asked, tell),
-                    Err(error) => tell(Err(error)),
+                    Err(error) => tell(News::Answer(Err(error))),
                 }
             });
             self.worker = Some(Worker { ask, is_checking: Cell::new(false), news });
+        }
+    }
+
+    /// Deletes a version that waits, because the person wants no new ones.
+    pub fn forget_next(&self) {
+        if self.source.is_some()
+            && let Some(place) = place()
+            && place.next().is_some()
+            && let Err(error) = place.forget_next()
+        {
+            eprintln!("hedgewren: can't delete the new version: {error}");
         }
     }
 
@@ -135,8 +169,16 @@ impl Updates {
     pub fn work(&mut self) -> bool {
         let Some(worker) = &self.worker else { return false };
         let mut changed = false;
-        while let Ok(answer) = worker.news.try_recv() {
+        while let Ok(news) = worker.news.try_recv() {
             changed = true;
+            let answer = match news {
+                News::Step(step) => {
+                    self.step = Some(step);
+                    continue;
+                }
+                News::Answer(answer) => answer,
+            };
+            self.step = None;
             worker.is_checking.set(false);
             match answer {
                 Ok(update) => {
@@ -153,7 +195,12 @@ impl Updates {
         changed
     }
 
-    /// The new version that is installed when the window closes.
+    /// How far the next version is, while it is on its way.
+    pub fn step(&self) -> Option<&Step> {
+        self.step.as_ref()
+    }
+
+    /// The new version that goes in when the window closes.
     pub fn ready(&self) -> Option<&Update> {
         self.ready.as_ref()
     }
@@ -162,15 +209,6 @@ impl Updates {
     pub fn problem(&self) -> Option<&Error> {
         self.problem.as_ref()
     }
-
-    /// Installs the new version, if there is one, as soon as this program has ended.
-    pub fn install(&self, start_again: bool) {
-        if let Some(update) = &self.ready
-            && let Err(error) = update.install(start_again)
-        {
-            eprintln!("hedgewren: can't install the update: {error}");
-        }
-    }
 }
 
 /// Whether the setup program put this copy here. It leaves the program that removes it.
@@ -178,19 +216,26 @@ pub fn is_installed() -> bool {
     std::env::current_exe().is_ok_and(|program| program.with_file_name("unins000.exe").exists())
 }
 
+/// Where this copy is installed.
+pub fn place() -> Option<Place> {
+    Some(Place::new(std::env::current_exe().ok()?.parent()?.to_owned()))
+}
+
 fn folder() -> PathBuf {
     dirs::data_local_dir().unwrap_or_default().join(hedgewren_core::NAME).join("update")
 }
 
 /// Checks after `first_wait`, once a day, and whenever someone asks, until there is a new version or
-/// someone stops it.
+/// someone stops it. Without a connection, it soon tries again.
 fn look(
     updates: &hedgewren_updater::Updates,
     first_wait: Duration,
     asked: &Receiver<()>,
-    tell: impl Fn(Result<Option<Update>, Error>),
+    tell: impl Fn(News),
 ) {
     let mut wait = first_wait;
+    let mut retry = RETRY;
+    // Whether the check at the start still needs an answer.
     let mut is_start = true;
     loop {
         match asked.recv_timeout(wait) {
@@ -199,15 +244,34 @@ fn look(
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        is_start = false;
+        let last = Cell::new(None);
+        let answer = updates.check(|step| {
+            // Every part that arrives is a step, and nobody can see such a small one.
+            let count = count(&step);
+            if last.replace(Some(count)) != Some(count) {
+                tell(News::Step(step));
+            }
+            !matches!(asked.try_recv(), Err(TryRecvError::Disconnected))
+        });
+        is_start &= matches!(answer, Err(Error::Network(_)));
         wait = WAIT;
-        let is_wanted = || !matches!(asked.try_recv(), Err(TryRecvError::Disconnected));
-        let answer = updates.check(is_wanted);
+        if is_start {
+            wait = wait.min(retry);
+            retry *= 2;
+        }
         let found = matches!(answer, Ok(Some(_)));
-        tell(answer);
+        tell(News::Answer(answer));
         if found {
             return;
         }
+    }
+}
+
+/// How far a new version is, out of 100.
+pub fn count(step: &Step) -> u64 {
+    match step {
+        Step::Loading { loaded, all, .. } => loaded * 99 / (*all).max(1),
+        Step::Unpacking { .. } => 100,
     }
 }
 
@@ -241,7 +305,7 @@ mod tests {
         ask.send(()).unwrap();
         drop(ask);
         look(&updates(&folder), LONG, &asked, |answer| sender.send(answer).unwrap());
-        assert!(matches!(answers.try_recv(), Ok(Err(Error::Network(_)))));
+        assert!(matches!(answers.try_recv(), Ok(News::Answer(Err(Error::Network(_))))));
         assert!(answers.try_recv().is_err(), "it asked twice");
     }
 
@@ -256,7 +320,7 @@ mod tests {
         let worker = thread::spawn(move || {
             look(&updates, Duration::from_millis(1), &asked, |answer| sender.send(answer).unwrap());
         });
-        assert!(matches!(answers.recv_timeout(LONG), Ok(Err(Error::Network(_)))));
+        assert!(matches!(answers.recv_timeout(LONG), Ok(News::Answer(Err(Error::Network(_))))));
         drop(ask);
         worker.join().unwrap();
         assert!(answers.try_recv().is_err(), "it asked twice");

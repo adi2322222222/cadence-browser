@@ -40,7 +40,7 @@ use crate::tab::{Counted, Tab};
 use crate::thornwall::ThornwallPage;
 use crate::tidy::Tidy;
 use crate::updates::Updates;
-use crate::{controls, look, sidebar};
+use crate::{controls, ending, look, sidebar};
 
 /// How far one notch of a mouse wheel scrolls.
 const PIXELS_PER_LINE: f64 = 76.0;
@@ -1042,6 +1042,9 @@ impl Browser {
         // them would go around a proxy.
         let may_ask = contents.updates && contents.route.proxy.is_none();
         self.updates.allow(self.memory.is_open() && may_ask);
+        if self.memory.is_open() && !contents.updates {
+            self.updates.forget_next();
+        }
     }
 
     /// Goes back, forward or reloads, whether the tab shows a page or a message about it.
@@ -1901,7 +1904,9 @@ impl ApplicationHandler<Signal> for App {
             browser.keeper.finish();
             browser.memory.write_tally();
             browser.memory.end();
-            browser.updates.install(browser.starts_again);
+            if browser.starts_again {
+                ending::start_again();
+            }
         }
         // Close every page before the program goes on to delete the temporary files.
         self.browser = None;
@@ -1916,6 +1921,7 @@ pub fn end_soon(temporary_folder: PathBuf) {
         eprintln!("hedgewren: a page didn't end, so the browser ends without it");
         // What can't be deleted now, the next browser deletes when it starts.
         let _ = fs::remove_dir_all(temporary_folder);
+        ending::finish();
         process::exit(0);
     });
 }

@@ -99,6 +99,13 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: false,
             },
             Change {
+                icon: dots::RELOAD,
+                what: "Updates without the wait",
+                how: "Hedgewren looks for a new version at every start and gets it ready while you \
+                      browse. Press Update, and the new one opens a moment later.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::ARRIVE,
                 what: "Block lists stay fresh",
                 how: "New ads and trackers are stopped without a new version. Hedgewren gets the \
