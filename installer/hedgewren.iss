@@ -90,6 +90,7 @@ Filename: "{app}\hedgewren.exe"; Parameters: "--disconnect"; RunOnceId: "Disconn
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\{#Name}\update"
 Type: files; Name: "{localappdata}\{#Name}\window"
+Type: files; Name: "{localappdata}\{#Name}\icon"
 ; The list of what was installed has the files of an update only in the folder `next`.
 Type: filesandordirs; Name: "{app}\next"
 Type: files; Name: "{app}\*.dll"

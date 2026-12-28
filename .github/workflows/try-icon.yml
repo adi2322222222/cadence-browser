@@ -21,13 +21,6 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-          Add-Type -Name Shell -Namespace Native -MemberDefinition @'
-          [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern void SHChangeNotify(int e, uint f, string a, IntPtr b);
-          [DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);
-          [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern void SHUpdateImageW(string file, int index, uint flags, int image);
-          [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct Info { public IntPtr icon; public int image; public uint attributes; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string name; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=80)] public string type; }
-          [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SHGetFileInfoW(string path, uint attributes, ref Info info, uint size, uint flags);
-          '@
           function Show-Screen([string]$Name) {
               $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
               $picture = [Drawing.Bitmap]::new($screen.Width, $screen.Height)
@@ -47,44 +40,30 @@ jobs:
           Start-Sleep 2
           $shell = New-Object -ComObject WScript.Shell
           $desktop = [Environment]::GetFolderPath('Desktop')
-          foreach ($way in "Z image", "Y link", "X image of link", "A all") {
-              $app = New-Item -ItemType Directory "$env:LOCALAPPDATA\Programs\$way"
-              Copy-Item made/old.exe "$app\hedgewren.exe"
-              $made = $shell.CreateShortcut("$desktop\$way.lnk")
-              $made.TargetPath = "$app\hedgewren.exe"
-              $made.Save()
+          $app = New-Item -ItemType Directory "$env:LOCALAPPDATA\Programs\Hedgewren"
+          New-Item -ItemType Directory "$env:LOCALAPPDATA\Trial" | Out-Null
+          function Put-In([string]$From) {
+              Get-Process hedgewren -ErrorAction Ignore | Stop-Process
+              Start-Sleep 3
+              if (Test-Path "$app\hedgewren.exe") {
+                  New-Item -ItemType Directory "$app\earlier-1" | Out-Null
+                  Move-Item "$app\hedgewren.exe" "$app\earlier-1\hedgewren.exe"
+              }
+              Copy-Item "made/$From.exe" "$app\hedgewren.exe"
           }
+          Put-In old
+          $made = $shell.CreateShortcut("$desktop\Hedgewren.lnk")
+          $made.TargetPath = "$app\hedgewren.exe"
+          $made.Save()
+          Start-Process "$app\hedgewren.exe"
+          Start-Sleep 6
+          "known: $(Get-Content $env:LOCALAPPDATA\Trial\icon)" | Out-Host
+          Show-Screen old
+          Put-In new
           Start-Sleep 5
-          Show-Screen before
-          foreach ($way in "Z image", "Y link", "X image of link", "A all") {
-              $app = "$env:LOCALAPPDATA\Programs\$way"
-              New-Item -ItemType Directory "$app\earlier-1" | Out-Null
-              Move-Item "$app\hedgewren.exe" "$app\earlier-1\hedgewren.exe"
-              Copy-Item made/new.exe "$app\hedgewren.exe"
-          }
-          Start-Sleep 5
-          function Get-Image([string]$Path) {
-              $info = [Native.Shell+Info]::new()
-              # SHGFI_SYSICONINDEX
-              [void][Native.Shell]::SHGetFileInfoW($Path, 0, [ref]$info, [Runtime.InteropServices.Marshal]::SizeOf($info), 0x4000)
-              "image of ${Path}: $($info.image)" | Out-Host
-              $info.image
-          }
-          $exe = "$env:LOCALAPPDATA\Programs\Z image\hedgewren.exe"
-          [Native.Shell]::SHUpdateImageW($exe, 0, 0, (Get-Image $exe))
-          Start-Sleep 5
-          Show-Screen image
-          # SHCNE_UPDATEITEM with SHCNF_PATHW
-          [Native.Shell]::SHChangeNotify(0x2000, 5, "$desktop\Y link.lnk", [IntPtr]::Zero)
-          Start-Sleep 5
-          Show-Screen link
-          $exe = "$env:LOCALAPPDATA\Programs\X image of link\hedgewren.exe"
-          [Native.Shell]::SHUpdateImageW($exe, 0, 0, (Get-Image "$desktop\X image of link.lnk"))
-          [Native.Shell]::SHChangeNotify(0x2000, 5, "$desktop\X image of link.lnk", [IntPtr]::Zero)
-          Start-Sleep 5
-          Show-Screen both
-          # SHCNE_ASSOCCHANGED
-          [Native.Shell]::SHChangeNotify(0x8000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
-          Start-Sleep 5
-          Show-Screen all
+          Show-Screen replaced
+          Start-Process "$app\hedgewren.exe"
+          Start-Sleep 6
+          "known: $(Get-Content $env:LOCALAPPDATA\Trial\icon)" | Out-Host
+          Show-Screen new
         shell: pwsh
