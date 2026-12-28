@@ -13,6 +13,11 @@ const NEWS: usize = 6_000;
 /// No line is longer than this.
 const LINE: usize = 1_000;
 const MOST_MATCHES: usize = 20;
+/// How many headings of the rest of a page an agent gets, how long one can be, and how many letters
+/// there have to be room for before they take some of it.
+const MOST_HEADINGS: usize = 40;
+const HEADING: usize = 100;
+const ROOM: usize = 8_000;
 
 /// A page as text, line by line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -47,6 +52,46 @@ impl Outline {
         (text, first + count)
     }
 
+    /// The beginning of the page, and the number of its last line here. If the page goes on, the
+    /// headings of the rest take the place of some text. So an agent can go where it wants to, and
+    /// doesn't have to read all of it.
+    pub fn start(&self, most: usize) -> (String, usize) {
+        let whole = self.part(1, most);
+        if whole.1 == self.0.len() || most < ROOM {
+            return whole;
+        }
+        let (text, end) = self.part(1, most / 2);
+        let headings = self.headings(end);
+        if headings.is_empty() {
+            return whole;
+        }
+        (format!("{text}\n\nHeadings further on, with their lines:\n{headings}"), end)
+    }
+
+    /// The headings after so many lines. If there are too many, only the more important ones.
+    fn headings(&self, after: usize) -> String {
+        let level = |line: &str| {
+            let level = line.bytes().take_while(|sign| *sign == b'#').count();
+            ((1..=6).contains(&level) && line[level..].starts_with(' ')).then_some(level)
+        };
+        let lines = self.0.iter().enumerate().skip(after);
+        let all: Vec<_> =
+            lines.filter_map(|(index, line)| Some((level(line)?, index + 1, line))).collect();
+        let up_to = |most: usize| all.iter().filter(move |(level, ..)| *level <= most);
+        let fits = |level: &usize| (1..=MOST_HEADINGS).contains(&up_to(*level).count());
+        let level = (1..=6).rev().find(fits);
+        let level = level.or_else(|| all.iter().map(|(level, ..)| *level).min()).unwrap_or(0);
+        let some = up_to(level).take(MOST_HEADINGS).map(|(_, number, line)| {
+            format!("{number}: {}", line.chars().take(HEADING).collect::<String>())
+        });
+        let mut some: Vec<_> = some.collect();
+        let left = up_to(level).count() - some.len();
+        if left > 0 {
+            some.push(format!("and {left} more"));
+        }
+        some.join("\n")
+    }
+
     /// How many lines there are.
     pub fn len(&self) -> usize {
         self.0.len()
@@ -60,7 +105,7 @@ impl Outline {
     /// The page from a line on, counted from 1, and a note if that isn't all of it.
     pub fn portion(&self, from: usize) -> (String, Option<String>) {
         let first = from.saturating_sub(1).min(self.0.len());
-        let (text, end) = self.part(from, PORTION);
+        let (text, end) = if first == 0 { self.start(PORTION) } else { self.part(from, PORTION) };
         let total = self.0.len();
         let note = if end < total {
             Some(format!(
@@ -267,6 +312,33 @@ mod tests {
         assert_eq!(all, page.0);
         assert_eq!(numbers(0..3).portion(1).1, None);
         assert_eq!(numbers(0..3).portion(99).0, "");
+    }
+
+    #[test]
+    fn a_long_page_shows_where_its_parts_are() {
+        let rule = "Everyone who has a card may lend something. ".repeat(20);
+        let parts = |count: usize, inner: &str| {
+            let part = |part| format!("## Part {part}\n{inner}{rule}\n");
+            Outline::new(&format!("# Rules\n{}", (1..=count).map(part).collect::<String>()))
+        };
+        let (text, note) = parts(30, "").portion(1);
+        let (start, headings) =
+            text.split_once("\n\nHeadings further on, with their lines:\n").unwrap();
+        let end = start.lines().count();
+        assert!(start.len() <= PORTION / 2 && start.len() > PORTION / 2 - 1_000);
+        assert_eq!(headings.lines().count(), 30 - end / 2, "{headings}");
+        assert!(headings.ends_with("\n60: ## Part 30"), "{headings}");
+        assert!(note.unwrap().contains(&format!("from_line {},", end + 1)));
+
+        // The smaller ones only come if there is room for all of them.
+        let (text, _) = parts(30, "### Prices\nNone\n### Times\nAlways\n").portion(1);
+        assert!(text.contains(": ## Part 30") && !text.contains(": ### "), "{text}");
+        let (text, _) = parts(500, "").portion(1);
+        assert!(text.contains("\nand 4") && text.len() < PORTION, "{text}");
+        // Later on, and in small rooms, there is only text.
+        assert!(!parts(30, "").portion(3).0.contains("further on"));
+        assert!(!parts(30, "").start(ROOM - 1).0.contains("further on"));
+        assert_eq!(parts(2, "").portion(1).1, None);
     }
 
     #[test]

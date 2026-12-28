@@ -23,8 +23,10 @@ use super::{ANSWERING, Done, QUIET, REACTING, Session, Stop, clean, shorten, sho
 
 /// How often to look whether the agent still wants an answer.
 const TICK: Duration = Duration::from_millis(50);
-/// How many rows are in the first answer, and how many letters in any.
+/// How many rows are in the first answer if all of them have more letters than this, and how many
+/// letters are in any answer.
 const FIRST_ROWS: usize = 20;
+const FEW_LETTERS: usize = 6_000;
 const MOST_LETTERS: usize = 12_000;
 /// How long a cell of a row can be in the answer. The file has all of it.
 const MOST_IN_CELL: usize = 300;
@@ -513,13 +515,16 @@ fn word(
     if !is_json {
         inside.push(line(&rows.columns));
     }
-    let mut letters = 0;
-    let most = if collected.wish.1.from_row.is_none() { FIRST_ROWS } else { usize::MAX };
-    let lines = rows.rows.iter().skip(from - 1).take(most).map(|row| match is_json {
+    let lines = rows.rows.iter().skip(from - 1).map(|row| match is_json {
         true => object(&rows.columns, row),
         false => line(row),
     });
-    let lines = lines.take_while(|line| {
+    let lines: Vec<_> = lines.collect();
+    let mut letters = 0;
+    let has_few = || lines.iter().map(|line| line.chars().count()).sum::<usize>() <= FEW_LETTERS;
+    let is_all = collected.wish.1.from_row.is_some() || has_few();
+    let most = if is_all { usize::MAX } else { FIRST_ROWS };
+    let lines = lines.into_iter().take(most).take_while(|line| {
         // At least one, so that the agent gets on.
         let is_first = letters == 0;
         letters += line.chars().count() + 1;
@@ -566,6 +571,10 @@ fn word(
         parts.push(format!("It ended early. {problem}"));
     }
     match next {
+        // An agent that doesn't know this looks for more on its own.
+        Next::End if problem.is_none() && last >= from => {
+            parts.push("The list ends there.".to_owned());
+        }
         Next::End => {}
         Next::Page(_) => parts.push(
             "The list goes on. Ask for more pages, or go on with the address of the next page."
@@ -646,10 +655,11 @@ fn harmless(cell: &str) -> String {
 mod tests {
     use super::*;
 
-    fn rows() -> Rows {
+    /// `count` owls, two of them with something special.
+    fn rows(count: usize) -> Rows {
         let words = |row: &[&str]| row.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
         let mut rows = vec![words(&["Barn owl", "-5 °C"]), words(&["He said \"hu\", twice", ""])];
-        rows.extend((3..=30).map(|number| words(&[&format!("Owl {number}"), "=1+1"])));
+        rows.extend((3..=count).map(|number| words(&[&format!("Owl {number}"), "=1+1"])));
         Rows { columns: words(&["title", "price"]), rows, always: words(&["Buy"]) }
     }
 
@@ -662,7 +672,7 @@ mod tests {
             number: 1,
             name: "Owls".to_owned(),
             others: vec![(2, "News".to_owned(), vec!["text".to_owned()], 5)],
-            rows: rows(),
+            rows: rows(30),
             pages: 3,
             next,
             problem: None,
@@ -683,7 +693,7 @@ mod tests {
 
     #[test]
     fn a_file_has_everything_and_no_formulas() {
-        let text = csv(&rows());
+        let text = csv(&rows(30));
         let lines: Vec<_> = text.lines().collect();
         let start =
             ["title,price", "Barn owl,-5 °C", "\"He said \"\"hu\"\", twice\",", "Owl 3,'=1+1"];
@@ -702,7 +712,7 @@ mod tests {
         ] {
             assert_eq!(harmless(cell), expected);
         }
-        let parsed: Value = serde_json::from_str(&json(&rows())).unwrap();
+        let parsed: Value = serde_json::from_str(&json(&rows(30))).unwrap();
         assert_eq!(parsed.as_array().unwrap().len(), 30);
         assert_eq!(parsed[1], serde_json::json!({ "title": "He said \"hu\", twice" }));
         assert_eq!(parsed[2]["price"], "=1+1");
@@ -712,10 +722,10 @@ mod tests {
     fn an_agent_gets_the_columns_that_it_wants() {
         let names =
             |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
-        let chosen = choose(rows(), &names(&[" Price", "title"])).unwrap();
+        let chosen = choose(rows(30), &names(&[" Price", "title"])).unwrap();
         assert_eq!(chosen.columns, ["price", "title"]);
         assert_eq!(chosen.rows[0], ["-5 °C", "Barn owl"]);
-        let error = choose(rows(), &names(&["title", "colour"])).unwrap_err();
+        let error = choose(rows(30), &names(&["title", "colour"])).unwrap_err();
         assert!(error.starts_with("There is no column colour.") && error.contains("title, price"));
     }
 
@@ -723,6 +733,11 @@ mod tests {
     fn the_answer_says_where_the_rest_is() {
         let next = Url::parse("https://owls.example/?p=4").unwrap();
         let collected = collected(wanted(), Next::Page(next));
+        let few = word(&collected, 1, Some(Ok("/files/rows-1.csv".to_owned())), false).text;
+        assert!(few.contains("Owl 30 | =1+1\n") && !few.contains("from_row"), "{few}");
+        assert!(few.contains("\nAll 30 rows, from 3 pages.\n"), "{few}");
+
+        let collected = Collected { rows: rows(600), ..collected };
         let answer = word(&collected, 1, Some(Ok("/files/rows-1.csv".to_owned())), false);
         let lines: Vec<_> = answer.text.lines().collect();
         assert_eq!(
@@ -730,7 +745,7 @@ mod tests {
             [
                 "Address: https://owls.example/",
                 "Title: Shop",
-                "List 1 \"Owls\", 30 rows: title, price"
+                "List 1 \"Owls\", 600 rows: title, price"
             ]
         );
         assert_eq!(
@@ -742,7 +757,7 @@ mod tests {
         // What the website decides stays between the marks.
         let end = lines.iter().position(|line| line.starts_with("</page")).unwrap();
         assert_eq!(lines[end - 1], "Next page: https://owls.example/?p=4");
-        assert_eq!(lines[end + 1], "Rows 1 to 20 of 30, from 3 pages.");
+        assert_eq!(lines[end + 1], "Rows 1 to 20 of 600, from 3 pages.");
         assert!(lines[end + 2].ends_with("/files/rows-1.csv"));
         assert_eq!(lines[end + 3], "If you can't open it, ask for the next rows with from_row 21.");
         assert!(lines[end + 4].starts_with("The list goes on."));
@@ -753,13 +768,14 @@ mod tests {
             ..collected
         };
         let text = word(&collected, 21, None, false).text;
-        assert!(text.contains("title | price\nOwl 21 | =1+1\n") && text.contains("Owl 30 |"));
-        assert!(text.ends_with("Rows 21 to 30 of 30, from 3 pages."), "{text}");
-        assert!(word(&collected, 99, None, false).text.ends_with("There are only 30 rows."));
+        assert!(text.contains("title | price\nOwl 21 | =1+1\n") && text.contains("Owl 600 |"));
+        let end = "Rows 21 to 600 of 600, from 3 pages.\nThe list ends there.";
+        assert!(text.ends_with(end), "{text}");
+        assert!(word(&collected, 601, None, false).text.ends_with("There are only 600 rows."));
 
         let file = Some(Ok("/files/rows-1.csv".to_owned()));
         let text = word(&collected, 1, file, true).text;
-        assert!(text.contains("\nAll 30 rows, from 3 pages.\n"), "{text}");
+        assert!(text.contains("\nAll 600 rows, from 3 pages.\n"), "{text}");
         assert!(text.contains("/files/rows-1.csv\n") && !text.contains("from_row"), "{text}");
     }
 }

@@ -139,6 +139,8 @@ fn letters_of_every_kind_arrive() {
 #[test]
 fn nasty_files_take_no_time() {
     let many = 400_000;
+    // A build for looking at mistakes is several times slower.
+    let most = if cfg!(debug_assertions) { 40 } else { 6 };
     for (name, file) in [
         ("deep", "<div>".repeat(many)),
         ("deep and crooked", "<b><p>".repeat(many)),
@@ -160,7 +162,7 @@ fn nasty_files_take_no_time() {
         let _ = (lists.iter().map(List::rows).collect::<Vec<_>>(), page.next_page());
         let all = start.elapsed();
         println!("{name}: {read:?} {all:?}");
-        assert!(all.as_secs_f32() < 6.0, "{name} takes {all:?}");
+        assert!(all.as_secs() < most, "{name} takes {all:?}");
     }
 }
 
@@ -216,6 +218,26 @@ fn a_shop_with_a_grid_becomes_rows() {
     assert_eq!(rows.rows[1][1], "$9.00 $2.50");
     assert_eq!(rows.rows[6][0], "Owl 7");
     assert_eq!(rows.always, ["Buy now"]);
+}
+
+/// Some shops write the stars as signs. Then the name of the element says more, if there is one.
+#[test]
+fn stars_are_a_column() {
+    let list = |name: fn(usize) -> String| {
+        let books = (1..=5).map(|number| {
+            let signs = format!("{}{}", "★".repeat(number), "☆".repeat(5 - number));
+            let name = name(number);
+            format!("<li><h3>Book {number}</h3><p class=stars{name}>{signs}</p><p>€{number}.50</p>")
+        });
+        rows(&format!("{MENU}<h1>Books</h1><ul>{}</ul>", books.collect::<String>()))
+    };
+    let named = list(|number| format!(" aria-label='{number} out of 5 stars'"));
+    assert!(
+        named.starts_with("title | stars | price\nBook 1 | 1 out of 5 stars | €1.50\n"),
+        "{named}"
+    );
+    let signs = list(|_| String::new());
+    assert!(signs.contains("\nBook 2 | ★★☆☆☆ | €2.50\n"), "{signs}");
 }
 
 #[test]
