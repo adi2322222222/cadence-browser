@@ -127,7 +127,7 @@ const THINGS: &[Thing] = &[
     ),
     thing(
         Subject::Protection,
-        "Turn them on once I use a website on 3 different days",
+        "Turn them on when I come back to a website",
         "faster scripts javascript jit automatic",
     ),
     thing(Subject::Protection, "The lock around pages", "sandbox security hacker process"),

@@ -3201,6 +3201,7 @@ dependencies = [
  "servo-storage-traits",
  "servo-url",
  "tempfile",
+ "tokio",
  "uuid",
 ]
 

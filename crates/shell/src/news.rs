@@ -258,8 +258,8 @@ pub const VERSIONS: &[Version] = &[
             },
             Change {
                 icon: dots::FULL_BOLT,
-                what: "Faster on sites you use often",
-                how: "Heavy pages run about twice as fast once you use a site on three days. The \
+                what: "Faster on sites you come back to",
+                how: "Heavy pages run about twice as fast from your second visit to a site. The \
                       lightning bolt next to the address turns that on or off at once.",
                 offers_look: false,
             },

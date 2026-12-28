@@ -78,7 +78,7 @@ pub struct Choice {
     /// lose it at every start, and the browser would ask for updates again after someone said no.
     pub preset: Preset,
     pub updates: bool,
-    /// Whether sites that someone uses often get faster scripts. In files from before 0.0.8, the
+    /// Whether sites that someone comes back to get faster scripts. In files from before 0.0.8, the
     /// preset decided that.
     pub fast_scripts: Option<bool>,
     /// The way to the internet, without the password of a proxy. The browser needs it before the

@@ -141,6 +141,10 @@ name = "read_file"
 harness = false
 
 [[test]]
+name = "progress"
+harness = false
+
+[[test]]
 name = "background_load"
 harness = false
 
