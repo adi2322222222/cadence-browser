@@ -38,6 +38,7 @@ use net_traits::{
     FetchMetadata, FilteredMetadata, NetworkError, ReferrerPolicy, ResourceFetchTiming,
     trim_http_whitespace,
 };
+use parking_lot::Mutex;
 use script_bindings::cell::DomRefCell;
 use script_bindings::num::Finite;
 use script_bindings::reflector::reflect_dom_object_with_proto;
@@ -81,13 +82,17 @@ use crate::dom::xmlhttprequestupload::XMLHttpRequestUpload;
 use crate::event_loop::document_loader::DocumentLoader;
 use crate::event_loop::timers::{OneshotTimerCallback, OneshotTimerHandle};
 use crate::fetch::body::{
-    BodySource, Extractable, ExtractedBody, decode_to_utf16_with_bom_removal,
+    BodySource, Extractable, ExtractedBody, OnProgress, decode_to_utf16_with_bom_removal,
 };
 use crate::fetch::fetch::RequestWithGlobalScope;
 use crate::fetch::network_listener::{self, FetchResponseListener, ResourceTimingListener};
 use crate::mime::{APPLICATION, CHARSET, HTML, MimeExt, TEXT, XML};
 use crate::tasks::task_source::{SendableTaskSource, TaskSourceName};
 use crate::url::ensure_blob_referenced_by_url_is_kept_alive;
+
+/// Hedgewren patch 26: how often a page hears at most how much has arrived or left. The standard says
+/// "roughly 50ms". Servo told it about every packet, and a page spent all its time with that.
+const PROGRESS_TIME: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, Debug, JSTraceable, MallocSizeOf, PartialEq)]
 enum XMLHttpRequestState {
@@ -245,6 +250,10 @@ pub(crate) struct XMLHttpRequest {
     send_flag: Cell<bool>,
 
     timeout_cancel: DomRefCell<Option<OneshotTimerHandle>>,
+    /// Hedgewren patch 26: when the page last heard how much of the answer is here.
+    last_progress: Cell<Option<Instant>>,
+    /// Hedgewren patch 26: set while the page still has to hear about a part of the answer.
+    progress_waits: DomRefCell<Option<OneshotTimerHandle>>,
     fetch_time: Cell<Instant>,
     generation_id: Cell<GenerationId>,
     response_status: Cell<Result<(), ()>>,
@@ -285,6 +294,8 @@ impl XMLHttpRequest {
             send_flag: Cell::new(false),
 
             timeout_cancel: DomRefCell::new(None),
+            last_progress: Cell::new(None),
+            progress_waits: DomRefCell::new(None),
             fetch_time: Cell::new(Instant::now()),
             generation_id: Cell::new(GenerationId(0)),
             response_status: Cell::new(Ok(())),
@@ -762,7 +773,9 @@ impl XMLHttpRequestMethods<crate::DomTypeHolder> for XMLHttpRequest {
             .headers((*self.request_headers.borrow()).clone())
             .unsafe_request(true)
             // XXXManishearth figure out how to avoid this clone
-            .body(extracted_or_serialized.map(|e| e.into_net_request_body(cx).0))
+            .body(extracted_or_serialized.map(|e| {
+                e.into_watched_net_request_body(cx, self.upload_watcher()).0
+            }))
             .synchronous(self.sync.get())
             .mode(RequestMode::CorsMode)
             .use_cors_preflight(self.upload_listener.get())
@@ -1191,6 +1204,7 @@ impl XMLHttpRequest {
                     let len = headers.and_then(|h| h.typed_get::<ContentLength>());
                     let mut response = self.response.safe_borrow_mut(cx.no_gc());
                     response.clear();
+                    self.last_progress.set(None);
                     if let Some(len) = len {
                         // don't attempt to prereserve more than 4 MB of memory,
                         // to avoid giving servers the ability to DOS the client by
@@ -1217,20 +1231,20 @@ impl XMLHttpRequest {
                 self.response
                     .safe_borrow_mut(cx.no_gc())
                     .extend_from_slice(&partial_response);
-                if !self.sync.get() {
-                    if self.ready_state.get() == XMLHttpRequestState::HeadersReceived {
-                        self.ready_state.set(XMLHttpRequestState::Loading);
+                // Hedgewren patch 26: the page hears about it now or a little later.
+                if !self.sync.get() && self.progress_waits.borrow().is_none() {
+                    let since = self.last_progress.get().map(|last| last.elapsed());
+                    match since.and_then(|since| PROGRESS_TIME.checked_sub(since)) {
+                        None => self.tell_progress(cx),
+                        Some(rest) => {
+                            let callback = OneshotTimerCallback::XhrProgress(XHRProgressCallback {
+                                xhr: Trusted::new(self),
+                                generation_id: msg_id,
+                            });
+                            let handle = self.global().schedule_callback(callback, rest);
+                            *self.progress_waits.safe_borrow_mut(cx.no_gc()) = Some(handle);
+                        },
                     }
-                    let event = Event::new(
-                        cx,
-                        &self.global(),
-                        atom!("readystatechange"),
-                        EventBubbles::DoesNotBubble,
-                        EventCancelable::Cancelable,
-                    );
-                    event.fire(cx, self.upcast());
-                    return_if_fetch_was_terminated!();
-                    self.dispatch_response_progress_event(cx, atom!("progress"));
                 }
             },
             XHRProgress::Done(_) => {
@@ -1242,6 +1256,12 @@ impl XMLHttpRequest {
 
                 self.cancel_timeout(cx.no_gc());
                 self.controller.safe_borrow_mut(cx.no_gc()).ignore();
+
+                // Hedgewren patch 26: the page hears about the last part before it hears of the end.
+                if self.cancel_progress(cx.no_gc()) {
+                    self.tell_progress(cx);
+                    return_if_fetch_was_terminated!();
+                }
 
                 // Part of step 11, send() (processing response end of file)
                 // XXXManishearth handle errors, if any (substep 2)
@@ -1258,6 +1278,7 @@ impl XMLHttpRequest {
             },
             XHRProgress::Errored(_, e) => {
                 self.cancel_timeout(cx.no_gc());
+                self.cancel_progress(cx.no_gc());
                 self.controller.safe_borrow_mut(cx.no_gc()).ignore();
 
                 self.discard_subsequent_responses();
@@ -1293,6 +1314,7 @@ impl XMLHttpRequest {
 
     fn terminate_ongoing_fetch(&self, no_gc: &NoGC) {
         self.controller.safe_borrow_mut(no_gc).abort();
+        self.cancel_progress(no_gc);
         let GenerationId(prev_id) = self.generation_id.get();
         self.generation_id.set(GenerationId(prev_id + 1));
         self.response_status.set(Ok(()));
@@ -1378,6 +1400,64 @@ impl XMLHttpRequest {
         if let Some(handle) = self.timeout_cancel.safe_borrow_mut(no_gc).take() {
             self.global().unschedule_callback(handle);
         }
+    }
+
+    /// Hedgewren patch 26: tells the page how much of the answer is here.
+    fn tell_progress(&self, cx: &mut JSContext) {
+        let gen_id = self.generation_id.get();
+        self.last_progress.set(Some(Instant::now()));
+        if self.ready_state.get() == XMLHttpRequestState::HeadersReceived {
+            self.ready_state.set(XMLHttpRequestState::Loading);
+        }
+        let event = Event::new(
+            cx,
+            &self.global(),
+            atom!("readystatechange"),
+            EventBubbles::DoesNotBubble,
+            EventCancelable::Cancelable,
+        );
+        event.fire(cx, self.upcast());
+        if self.generation_id.get() == gen_id {
+            self.dispatch_response_progress_event(cx, atom!("progress"));
+        }
+    }
+
+    /// Hedgewren patch 26: returns whether the page still had to hear about something.
+    fn cancel_progress(&self, no_gc: &NoGC) -> bool {
+        let waiting = self.progress_waits.safe_borrow_mut(no_gc).take();
+        let is_waiting = waiting.is_some();
+        if let Some(handle) = waiting {
+            self.global().unschedule_callback(handle);
+        }
+        is_waiting
+    }
+
+    /// Hedgewren patch 26: tells the page how much of what it sends is on its way, if it listens. Servo
+    /// told it only once the server had answered.
+    fn upload_watcher(&self) -> Option<OnProgress> {
+        if self.sync.get() || !self.upload_listener.get() {
+            return None;
+        }
+        let xhr = Trusted::new(self);
+        let gen_id = self.generation_id.get();
+        let task_source = self.global().task_manager().networking_task_source().to_sendable();
+        let mut last: Option<Instant> = None;
+        let mut most = 0;
+        Some(Arc::new(Mutex::new(move |sent| {
+            // After a redirect, everything leaves once more.
+            if sent <= most || last.is_some_and(|last| last.elapsed() < PROGRESS_TIME) {
+                return;
+            }
+            last = Some(Instant::now());
+            most = sent;
+            let xhr = xhr.clone();
+            task_source.queue(task!(tell_upload_progress: move |cx| {
+                let xhr = xhr.root();
+                if xhr.generation_id.get() == gen_id && !xhr.upload_complete.get() {
+                    xhr.dispatch_upload_progress_event(cx, atom!("progress"), Ok(Some(sent)));
+                }
+            }));
+        })))
     }
 
     /// <https://xhr.spec.whatwg.org/#text-response>
@@ -1749,6 +1829,25 @@ impl XMLHttpRequest {
             .as_ref()
             .map(MimeExt::clone)
             .unwrap_or_else(|| self.response_mime_type())
+    }
+}
+
+/// Hedgewren patch 26: tells the page about parts of the answer that came shortly after others.
+#[derive(JSTraceable, MallocSizeOf)]
+pub(crate) struct XHRProgressCallback {
+    #[ignore_malloc_size_of = "Because it is non-owning"]
+    xhr: Trusted<XMLHttpRequest>,
+    generation_id: GenerationId,
+}
+
+impl XHRProgressCallback {
+    pub(crate) fn invoke(self, cx: &mut JSContext) {
+        let xhr = self.xhr.root();
+        if xhr.generation_id.get() == self.generation_id &&
+            xhr.progress_waits.safe_borrow_mut(cx.no_gc()).take().is_some()
+        {
+            xhr.tell_progress(cx);
+        }
     }
 }
 

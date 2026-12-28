@@ -33,7 +33,7 @@ const STAY: Duration =
 /// How many websites may keep something. The ones that nobody used for the longest time go first.
 const MOST_SITES: usize = 1000;
 /// The names of the files in the folder for the history: the pages, the websites that someone opened
-/// last, the ones that they use often, and the tabs that were open. Whatever deletes the history
+/// last, the ones that they use, and the tabs that were open. Whatever deletes the history
 /// deletes all of them.
 const PAGES: &str = "pages";
 const RECENT: &str = "recent";
@@ -77,7 +77,7 @@ struct State {
     /// The websites that someone opened last, and whether the file has them.
     recent: Recent,
     has_new_recent: bool,
-    /// The websites that someone uses often, and whether the file has them.
+    /// The websites that someone uses, and whether the file has them.
     familiar: Familiar,
     has_new_familiar: bool,
     /// The tabs that are open now, if the file doesn't have them.
@@ -192,8 +192,8 @@ impl Keeper {
         lock(&self.shared.state).recent.clone()
     }
 
-    /// Counts today for the website of this page, because someone used it.
-    pub fn count_day(&self, address: &Url) {
+    /// Counts a visit to the website of this page, because someone uses it.
+    pub fn count_visit(&self, address: &Url) {
         let Some(site) = site(address) else { return };
         let mut state = lock(&self.shared.state);
         state.meet(site);
@@ -201,6 +201,15 @@ impl Keeper {
             state.has_new_familiar = true;
         }
         self.shared.write_soon(&mut state);
+    }
+
+    /// The same when someone opens this address, if they used the website before. So it doesn't have to
+    /// wait for their first click. Without a click ever, nothing counts.
+    pub fn come_back(&self, address: &Url) {
+        let is_known = |site| lock(&self.shared.state).familiar.knows(site);
+        if site(address).is_some_and(is_known) {
+            self.count_visit(address);
+        }
     }
 
     /// Lets the website of this page keep what it stores, because an agent works there. It doesn't
@@ -230,7 +239,7 @@ impl Keeper {
         self.shared.has_changed.notify_one();
     }
 
-    /// The websites that someone uses often.
+    /// The websites that someone came back to.
     pub fn familiar(&self) -> Vec<String> {
         lock(&self.shared.state).familiar.sites()
     }
@@ -619,8 +628,12 @@ mod tests {
     }
 
     /// Whether the browser knows that someone used a website.
-    fn knows_days(keeper: &Keeper) -> bool {
+    fn knows_visits(keeper: &Keeper) -> bool {
         lock(&keeper.shared.state).familiar != Familiar::default()
+    }
+
+    fn knows_name(keeper: &Keeper, site: &str) -> bool {
+        lock(&keeper.shared.state).familiar.knows(site)
     }
 
     fn place() -> (TempDir, Place) {
@@ -660,7 +673,7 @@ mod tests {
             let mut keeper = keeper(&place, mode);
             keeper.store().changed("one.example");
             keeper.visit(visit("one"));
-            keeper.count_day(&visit("one").address);
+            keeper.count_visit(&visit("one").address);
             // Until the browser closes, the person can see the page in every mode.
             assert_eq!(titles(&keeper), ["one"]);
             keeper.finish();
@@ -671,7 +684,7 @@ mod tests {
             assert_eq!(next.store().load("one.example").is_some(), keeps_sites);
             assert_eq!(titles(&next).len(), usize::from(keeps_history));
             assert_eq!(recent(&next).len(), usize::from(keeps_history));
-            assert_eq!(knows_days(&next), keeps_history);
+            assert_eq!(knows_visits(&next), keeps_history);
         }
     }
 
@@ -707,7 +720,7 @@ mod tests {
         for name in ["used", "read", "bounce"] {
             keeper.store().changed(&format!("{name}.example"));
         }
-        keeper.count_day(&visit("used").address);
+        keeper.count_visit(&visit("used").address);
         let end = Instant::now() + Duration::from_secs(30);
         while !is_forgotten("bounce.example") {
             assert!(Instant::now() < end, "it still knows who was there");
@@ -737,15 +750,31 @@ mod tests {
     }
 
     #[test]
+    fn someone_comes_back_only_to_what_they_used() {
+        let (_folder, place) = place();
+        let keeper = keeper(&place, Mode::Everyday);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        let an_hour_ago = now.as_secs() / 60 - 60;
+        let known = format!(r#"{{"known.example":[{an_hour_ago}]}}"#);
+        lock(&keeper.shared.state).familiar = Familiar::read(known.as_bytes());
+        for _ in 0..2 {
+            keeper.come_back(&visit("new").address);
+        }
+        assert!(keeper.familiar().is_empty() && !knows_name(&keeper, "new.example"));
+        keeper.come_back(&visit("known").address);
+        assert_eq!(keeper.familiar(), ["known.example"]);
+    }
+
+    #[test]
     fn what_someone_deletes_is_gone() {
         let (_folder, place) = place();
         let mut keeper = keeper(&place, Mode::Everyday);
         for name in ["one", "two", "three"] {
             keeper.visit(visit(name));
         }
-        keeper.count_day(&visit("two").address);
+        keeper.count_visit(&visit("two").address);
         wait_for(FAMILIAR, &keeper, &place);
-        assert!(knows_days(&self::keeper(&place, Mode::Everyday)));
+        assert!(knows_visits(&self::keeper(&place, Mode::Everyday)));
         keeper.visit(visit("four"));
         keeper.forget_visit(&visit("two").address);
         keeper.forget_visit(&visit("four").address);
@@ -756,13 +785,13 @@ mod tests {
         let mut keeper = self::keeper(&place, Mode::Everyday);
         assert_eq!(titles(&keeper), ["one", "three"]);
         assert_eq!(recent(&keeper), ["three"]);
-        assert!(!knows_days(&keeper));
+        assert!(!knows_visits(&keeper));
 
         keeper.visit(visit("five"));
-        keeper.count_day(&visit("five").address);
+        keeper.count_visit(&visit("five").address);
         keeper.forget_history();
         assert!(titles(&keeper).is_empty() && recent(&keeper).is_empty());
-        assert!(!knows_days(&keeper));
+        assert!(!knows_visits(&keeper));
         keeper.finish();
         assert!(!place.history.exists());
     }
@@ -817,7 +846,7 @@ mod tests {
         let (_folder, place) = place();
         let mut keeper = keeper(&place, Mode::CleanSlate);
         keeper.store().changed("one.example");
-        keeper.count_day(&visit("one").address);
+        keeper.count_visit(&visit("one").address);
         keeper.visit(visit("one"));
         thread::sleep(WAIT * 10);
         assert!(!place.sites.exists() && !place.history.exists());

@@ -46,7 +46,7 @@ use crate::dom::globalscope::GlobalScope;
 use crate::dom::testbinding::TestBindingCallback;
 use crate::dom::trustedtypes::trustedscript::TrustedScript;
 use crate::dom::types::Window;
-use crate::dom::xmlhttprequest::XHRTimeoutCallback;
+use crate::dom::xmlhttprequest::{XHRProgressCallback, XHRTimeoutCallback};
 use crate::event_loop::script_thread::ScriptThread;
 use crate::runtime::script_runtime::IntroductionType;
 use crate::scripting::fetching_options::ScriptFetchOptions;
@@ -207,6 +207,8 @@ impl RootedOneshotTimerOrJsCallback {
 #[derive(JSTraceable, MallocSizeOf)]
 pub(crate) enum OneshotTimerCallback {
     XhrTimeout(XHRTimeoutCallback),
+    /// Hedgewren patch 26
+    XhrProgress(XHRProgressCallback),
     EventSourceTimeout(EventSourceTimeoutCallback),
     /// <https://www.w3.org/TR/geolocation/#dom-positionoptions-timeout>
     GeolocationTimeout(GeolocationTimeoutCallback),
@@ -232,6 +234,7 @@ impl OneshotTimerCallback {
     fn invoke(self, cx: &mut JSContext, global: &GlobalScope) {
         match self {
             OneshotTimerCallback::XhrTimeout(callback) => callback.invoke(cx),
+            OneshotTimerCallback::XhrProgress(callback) => callback.invoke(cx),
             OneshotTimerCallback::EventSourceTimeout(callback) => callback.invoke(),
             OneshotTimerCallback::GeolocationTimeout(callback) => callback.invoke(),
             #[cfg(feature = "testbinding")]

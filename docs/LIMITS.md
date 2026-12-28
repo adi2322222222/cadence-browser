@@ -74,7 +74,7 @@ The [break-in test](../crates/sandbox/src/break_in.rs) in the settings, under Th
 
 There is no sandbox on Linux. We only use Linux for testing.
 
-**Faster scripts:** a website that you use on three different days gets the JIT and WebAssembly, the parts that attackers use most. If someone breaks into such a website, they have more to work with. The sandbox stays on. The lightning bolt next to the address turns them on or off for a website at once, and under Protection in the settings you can keep them off until you do that. A page that is already open keeps its setting until it loads again.
+**Faster scripts:** a website that you come back to gets the JIT and WebAssembly, the parts that attackers use most. Coming back means that you clicked or typed something there, and half an hour later or more you open it again from Hedgewren or click there again. If a link on another website brings you back, the first page still runs without them. If someone breaks into such a website, they have more to work with. The sandbox stays on. The lightning bolt next to the address turns them on or off for a website at once, and under Protection in the settings you can keep them off until you do that. A page that is already open keeps its setting until it loads again.
 
 ## Devices at home and at work
 
