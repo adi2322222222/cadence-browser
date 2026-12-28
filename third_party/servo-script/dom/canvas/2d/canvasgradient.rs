@@ -9,7 +9,8 @@ use js::context::JSContext;
 use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
 use servo_canvas_traits::canvas::{
-    CanvasGradientStop, FillOrStrokeStyle, LinearGradientStyle, RadialGradientStyle,
+    CanvasGradientStop, ConicGradientStyle, FillOrStrokeStyle, LinearGradientStyle,
+    RadialGradientStyle,
 };
 
 use super::canvas_state::parse_color;
@@ -33,6 +34,8 @@ pub(crate) struct CanvasGradient {
 pub(crate) enum CanvasGradientStyle {
     Linear(#[no_trace] LinearGradientStyle),
     Radial(#[no_trace] RadialGradientStyle),
+    /// Hedgewren patch 25: the angle where it starts, and the point it goes around.
+    Conic { angle: f64, x: f64, y: f64 },
 }
 
 impl CanvasGradient {
@@ -106,6 +109,9 @@ impl ToFillOrStrokeStyle for &CanvasGradient {
                     gradient_stops,
                 ))
             },
+            CanvasGradientStyle::Conic { angle, x, y } => FillOrStrokeStyle::ConicGradient(
+                ConicGradientStyle::new(angle, x, y, gradient_stops),
+            ),
         }
     }
 }

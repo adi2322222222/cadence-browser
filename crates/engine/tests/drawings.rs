@@ -14,7 +14,7 @@ use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, MouseButton};
 
 const TIME_LIMIT: Duration = Duration::from_secs(20);
-const SIZE: PhysicalSize<u32> = PhysicalSize::new(400, 200);
+const SIZE: PhysicalSize<u32> = PhysicalSize::new(400, 240);
 
 /// How bright these colours are, as `Page::brightness` measures it.
 const BLACK: f32 = 0.0;
@@ -78,7 +78,22 @@ const PAGE: &str = "<!DOCTYPE html><style>
     ></div>
 <template><svg style='display: none'><symbol id=late viewBox='0 0 8 8'><path fill=lime
     d='M0 0h8v8H0z'/></symbol></svg></template>
+<div><canvas width=40 height=40></canvas><canvas width=40 height=40></canvas
+    ><canvas width=40 height=40></canvas></div>
 <script>
+    // Colours that go around a point, as dials have them. Each starts somewhere else.
+    const around = [
+        [Math.PI / 2, ['black', 0], ['black', .5], ['white', .5]],
+        [-Math.PI / 2, ['black', 0], ['black', .5], ['white', .5]],
+        [-7, ['lime', .25], ['lime', .75]],
+    ];
+    document.querySelectorAll('canvas').forEach((canvas, i) => {
+        const context = canvas.getContext('2d'), [angle, ...stops] = around[i];
+        const colors = context.createConicGradient(angle, 20, 20);
+        stops.forEach(([color, offset]) => colors.addColorStop(offset, color));
+        context.fillStyle = colors;
+        context.fillRect(0, 0, 40, 40);
+    });
     const steps = [
         // The three have the same source, or nearly. When one goes, the others stay.
         () => { live.children[0].remove(); live.children[1].classList.add('chosen'); },
@@ -127,7 +142,7 @@ fn main() {
                 page.show();
                 page.paint();
             }
-            let halves = page.brightness(20, 5).unwrap();
+            let halves = page.brightness(20, 6).unwrap();
             let seen = &halves[row * 20..][..count * 2];
             if is_right(seen) {
                 break;
@@ -165,6 +180,7 @@ fn main() {
         expect("parts of other drawings", 4, &[all(LIME), all(LIME), all(LIME), (RED, paper)]);
         // Nobody knows how a font looks here, but there is something.
         wait_until("words", 3, 2, &|seen| seen.iter().all(|seen| (seen - paper).abs() > 0.1));
+        expect("colours around a point", 5, &[(BLACK, WHITE), (WHITE, BLACK), all(LIME)]);
     };
     look(BLACK, WHITE);
     page.set_night(true);
