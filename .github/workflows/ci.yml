@@ -156,11 +156,11 @@ jobs:
         run: cargo test --release --locked --workspace --no-fail-fast -- --nocapture
       # Pull requests can't change what others start from, and GitHub keeps only 10 GB for all of them.
       - name: Trim the finished parts
-        if: ${{ !cancelled() && github.event_name == 'push' && steps.parts.outputs.complete != 'true' }}
+        if: ${{ !cancelled() && (github.event_name == 'push' || github.head_ref == 'claude/project-thread-i7m79c') && steps.parts.outputs.complete != 'true' }}
         shell: bash
         run: .github/finished-parts/parts.sh trim
       - name: Save the finished parts for the next builds
-        if: ${{ !cancelled() && github.event_name == 'push' && steps.parts.outputs.complete != 'true' }}
+        if: ${{ !cancelled() && (github.event_name == 'push' || github.head_ref == 'claude/project-thread-i7m79c') && steps.parts.outputs.complete != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
