@@ -518,7 +518,7 @@ pub mod border {
     }
 }
 
-#[cfg(feature = "gecko")]
+// Hedgewren patch 27: Servo has it too.
 pub mod container {
     use super::*;
     pub use crate::properties::generated::shorthands::container::*;
