@@ -17,6 +17,7 @@ use crate::agent_page::AgentPage;
 use crate::chrome::{Action, Sources};
 use crate::connection::Connection;
 use crate::customise;
+use crate::developer_page;
 use crate::dots::{self, Icon, draw};
 use crate::downloads::size;
 use crate::keeper::Keeper;
@@ -73,6 +74,7 @@ pub const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["F11"], "Full screen, on and off"),
     (&["F9"], "Show or hide the sidebar"),
     (&["Ctrl", ","], "Settings"),
+    (&["F12"], "What takes RAM and CPU"),
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,11 +90,12 @@ pub enum Subject {
     Agent,
     Updates,
     Shortcuts,
+    Developer,
     About,
 }
 
 impl Subject {
-    pub const ALL: [(Self, &str, Icon); 11] = [
+    pub const ALL: [(Self, &str, Icon); 12] = [
         (Self::Look, "Look", dots::BRUSH),
         (Self::Search, "Search", dots::SEARCH),
         (Self::Files, "Files", dots::SAVE),
@@ -103,6 +106,7 @@ impl Subject {
         (Self::Agent, "Agent", dots::ROBOT),
         (Self::Updates, "Updates", dots::ARRIVE),
         (Self::Shortcuts, "Shortcuts", dots::KEYBOARD),
+        (Self::Developer, "Developer", dots::CHIP),
         (Self::About, "About", dots::WREN),
     ];
 
@@ -122,6 +126,7 @@ impl Subject {
                 | Self::Files
                 | Self::Protection
                 | Self::Shortcuts
+                | Self::Developer
                 | Self::About
         )
     }
@@ -268,7 +273,14 @@ impl Settings {
         });
         let stays = matches!(
             wish,
-            Wish::Stay | Wish::Do(Action::ForgetSites | Action::OpenFolder | Action::Remote(_))
+            Wish::Stay
+                | Wish::Do(
+                    Action::ForgetSites
+                        | Action::OpenFolder
+                        | Action::Remote(_)
+                        | Action::CloseTab(_)
+                        | Action::CloseCleanPage(_)
+                )
         );
         if !stays {
             self.forget(root);
@@ -350,6 +362,11 @@ impl Settings {
             }
             Subject::Updates => wish = show_updates(ui, memory, sources.updates),
             Subject::Shortcuts => shortcuts(ui),
+            Subject::Developer => {
+                if let Some(action) = developer_page::show(ui, sources.meter) {
+                    wish = Wish::Do(action);
+                }
+            }
             Subject::About => about(ui),
         }
         // What Windows does is said next to the passphrase already.

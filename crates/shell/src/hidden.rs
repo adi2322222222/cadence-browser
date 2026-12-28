@@ -92,6 +92,11 @@ enum State {
 }
 
 impl Hidden {
+    /// The number that the system gave the relay, if it runs.
+    pub fn relay(&self) -> Option<u32> {
+        self.relay.as_ref().map(Relay::process)
+    }
+
     pub fn new(waker: Box<dyn EventLoopWaker>) -> Self {
         let state = State::Ended(String::new());
         let mut hidden = Self { relay: None, state, waker, next: None };
