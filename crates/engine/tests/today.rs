@@ -126,7 +126,7 @@ const BOXES: &str = "<!DOCTYPE html><style>
     <div style='display: flex; height: 30px'><div id=shrinks class=room>many words</div></div>
     <div id=flat class=hall>words</div>
     <div class='room words' id=wide><div class=words id=inside></div></div>
-    <div class=hall style='container-name: side; width: 25%; height: 60px'>
+    <div style='container: side/size; width: 25%; height: 60px'>
         <div class=room id=second style='width: 50cqw'><div class=deep id=deep style='width: 50cqw'>
         </div></div></div>
     <div class=room><div class=slow id=slow></div></div>

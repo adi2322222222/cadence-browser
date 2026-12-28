@@ -372,10 +372,10 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 27. Parts that go by the size of the box around them
 
-- **Where:** `containers.rs`, `layout_impl.rs` and `formatting_contexts.rs` in `third_party/servo-layout`, `csscontainerrule.rs` and `layout_dom` in `third_party/servo-script`, `CSSContainerRule.webidl` in `third_party/servo-script-bindings`, and two files in `third_party/stylo`, a copy of the published `stylo` 0.25.0. Changed places are marked "Hedgewren patch 27". `settings.rs` in `crates/engine` switches it on.
+- **Where:** `containers.rs`, `layout_impl.rs` and `formatting_contexts.rs` in `third_party/servo-layout`, `csscontainerrule.rs` and `layout_dom` in `third_party/servo-script`, `CSSContainerRule.webidl` in `third_party/servo-script-bindings`, and four files in `third_party/stylo`, a copy of the published `stylo` 0.25.0. Changed places are marked "Hedgewren patch 27". `settings.rs` in `crates/engine` switches it on.
 - **Why:** many websites say "as wide as half of this card" or "in a narrow card, put the picture above the text" ([container queries](https://drafts.csswg.org/css-conditional-5/#container-queries)). Servo didn't know either. On GitHub's front page, pictures were three times too high and lay over the text.
 - **What changed:**
-  - `@container` with a size and an optional name works, and so do `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax`.
+  - `@container` with a size and an optional name works, and so do `container-type`, `container-name`, the short form `container`, and the units `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax`.
   - Only the layout knows how large a box is, and it needs the styles first. So after each layout, the engine compares every such box with the size that the styles in it were made for. If they differ, it makes these styles again and repeats the layout, six times at most. Pages without such boxes do nothing extra.
   - Such a box is as large as if it were empty, in the directions that its styles can ask for. Otherwise the answer could change the question.
   - Styles made before the size was known count as never made, so nothing slides into its place with a `transition` when a page opens.

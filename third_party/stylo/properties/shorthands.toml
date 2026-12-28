@@ -208,8 +208,9 @@ sub_properties = ["overscroll-behavior-x", "overscroll-behavior-y"]
 spec = "https://wicg.github.io/overscroll-behavior/#overscroll-behavior-properties"
 kind = "two_properties"
 
+# Hedgewren patch 27: Servo has both of these too.
 [container]
-engine = "gecko"
+servo_pref = "layout.css.container-queries.enabled"
 sub_properties = ["container-name", "container-type"]
 spec = "https://drafts.csswg.org/css-contain-3/#container-shorthand"
 
