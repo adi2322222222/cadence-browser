@@ -20,12 +20,15 @@ const MOMENT: Duration = Duration::from_secs(3);
 /// After this, everything is written down, even if the browser never closes.
 const LONG: Duration = Duration::from_secs(25);
 
-/// Tells the website what is there from the last time, and then stores something.
-const REMEMBER: &str = "<!DOCTYPE html><title>Secret page</title><script>
+/// Tells the website what is there from the last time, and then stores something. It also says when
+/// someone clicks.
+const REMEMBER: &str =
+    "<!DOCTYPE html><title>Secret page</title><body style='height: 90vh'><script>
     const cookies = document.cookie ? 'cookies' : 'no-cookies';
     const storage = localStorage.there ? 'storage' : 'no-storage';
     document.cookie = 'there=1; max-age=1000';
     localStorage.there = 1;
+    addEventListener('mousedown', () => fetch('/used'));
     fetch(`/${cookies}/${storage}`);
     </script>";
 
@@ -71,6 +74,8 @@ fn check(mode: &str, files: &[&str], keeps_sites: bool) {
 
     let first = open();
     site.wait_for(nothing);
+    #[cfg(windows)]
+    click(&first, &site);
     thread::sleep(MOMENT);
     close(first);
     assert!(cfg!(not(windows)) || !folder.join("door").exists());
@@ -110,6 +115,37 @@ fn has(folder: &Path, text: &[u8]) -> bool {
             fs::read(&path).unwrap().windows(text.len()).any(|part| part == text)
         }
     })
+}
+
+/// Clicks into the middle of the window until the page says so. A website that nobody uses keeps
+/// nothing. The click goes to the window itself, because another one could be on top of it.
+#[cfg(windows)]
+fn click(browser: &Child, site: &Site) {
+    for _ in 0..20 {
+        common::powershell(&format!(
+            "Add-Type -Namespace Native -Name Mouse -MemberDefinition '
+                 public struct Area {{ public int Left; public int Top; public int X; public int Y; }}
+                 [DllImport(\"user32.dll\")]
+                 public static extern bool GetClientRect(IntPtr window, ref Area area);
+                 [DllImport(\"user32.dll\")] public static extern bool PostMessageW(
+                     IntPtr window, uint message, IntPtr buttons, IntPtr place);'
+             $window = (Get-Process -Id {}).MainWindowHandle
+             $area = New-Object Native.Mouse+Area
+             [void][Native.Mouse]::GetClientRect($window, [ref]$area)
+             $place = ([int]($area.Y / 2) -shl 16) -bor [int]($area.X / 2)
+             $move, $press, $let_go = @(0x200, 0), @(0x201, 1), @(0x202, 0)
+             foreach ($what in $move, $press, $let_go) {{
+                 $sent = [Native.Mouse]::PostMessageW($window, $what[0], $what[1], $place)
+                 if (-not $sent) {{ throw 'Windows refused' }}
+             }}",
+            browser.id()
+        ));
+        thread::sleep(Duration::from_millis(500));
+        if site.paths().iter().any(|path| path == "/used") {
+            return;
+        }
+    }
+    panic!("the page got no click");
 }
 
 /// Closes the window, as a person does, and waits until the browser is gone.
