@@ -11,7 +11,9 @@ use servo_arc::Arc;
 use style::context::SharedStyleContext;
 use style::logical_geometry::LogicalAxis;
 use style::properties::ComputedValues;
+use style::Zero;
 use style::selector_parser::PseudoElement;
+use style::values::computed::ContainerType;
 
 use crate::containing_block::{
     ConstraintSpace, ContainingBlock, ContainingBlockSize, IndefiniteContainingBlock,
@@ -311,8 +313,32 @@ impl IndependentFormattingContext {
         layout_context: &LayoutContext,
         constraint_space: &ConstraintSpace,
     ) -> InlineContentSizesResult {
+        // Hedgewren patch 27
+        if self.ignores_contents().inline {
+            return InlineContentSizesResult {
+                sizes: ContentSizes::zero(),
+                depends_on_block_constraints: false,
+            };
+        }
         self.base
             .inline_content_sizes(layout_context, constraint_space, &self.contents)
+    }
+
+    /// Hedgewren patch 27: in which directions this is as large as if it were empty. Otherwise a style
+    /// in it that asks for its size could change that size.
+    fn ignores_contents(&self) -> LogicalVec2<bool> {
+        let container_type = self.style().get_box().container_type;
+        let counts = match &self.contents {
+            IndependentFormattingContextContents::Flow(bfc) => !bfc.is_table_cell,
+            IndependentFormattingContextContents::Flex(_) |
+            IndependentFormattingContextContents::Grid(_) => true,
+            IndependentFormattingContextContents::Replaced(..) |
+            IndependentFormattingContextContents::Table(_) => false,
+        };
+        LogicalVec2 {
+            inline: counts && container_type.is_size_container_type(),
+            block: counts && container_type.intersects(ContainerType::SIZE),
+        }
     }
 
     /// Computes the tentative intrinsic block sizes that may be needed while computing
@@ -553,7 +579,12 @@ impl IndependentFormattingContext {
             required = ?containing_block_for_children.size,
         );
         let mut child_positioning_context = PositioningContext::default();
-        let result = self.layout_without_caching(
+        // Hedgewren patch 27: whoever asks first says how high the contents are.
+        let ignores_height = self.ignores_contents().block;
+        if ignores_height {
+            lazy_block_size.resolve(Au::zero);
+        }
+        let mut result = self.layout_without_caching(
             layout_context,
             &mut child_positioning_context,
             containing_block_for_children,
@@ -561,6 +592,9 @@ impl IndependentFormattingContext {
             preferred_aspect_ratio,
             lazy_block_size,
         );
+        if ignores_height {
+            result.content_block_size = Au::zero();
+        }
         self.base.cache_independent_formatting_context_layout(
             containing_block_for_children,
             &child_positioning_context,

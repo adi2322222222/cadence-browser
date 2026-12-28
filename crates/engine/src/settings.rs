@@ -60,6 +60,11 @@ pub(crate) fn preferences() -> Preferences {
         layout_css_font_variations_enabled: true,
         layout_css_aspect_ratio_enabled: true,
 
+        // Parts of a page that go by the size of the box around them, such as the pictures on
+        // GitHub's front page. Servo knows the words, but its layout doesn't. Ours does (engine
+        // patch 27).
+        layout_css_container_queries_enabled: true,
+
         // Keep post-load background timers responsive enough for SPAs (Servo's default is 1000 ms)
         // while stopped animations keep idle background tabs light on CPU.
         js_timers_minimum_duration: 100,

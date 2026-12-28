@@ -463,8 +463,10 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
         self.element.namespace()
     }
 
+    // Hedgewren patch 27: `containers.rs` in `servo-layout` says which boxes have a size that counts.
     fn query_container_size(&self, _display: &Display) -> Size2D<Option<app_units::Au>> {
-        todo!();
+        let size = self.element.container_size();
+        Size2D::new(size.map(|size| size.width), size.map(|size| size.height))
     }
 
     fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {
@@ -578,6 +580,9 @@ impl<'dom> style::dom::TElement for ServoDangerousStyleElement<'dom> {
                 let old_column = old.get_column();
                 let new_column = new.get_column();
                 if old_box.overflow_x.is_scrollable() != new_box.overflow_x.is_scrollable() ||
+                    // Hedgewren patch 27
+                    old_box.container_type.is_size_container_type() !=
+                        new_box.container_type.is_size_container_type() ||
                     old_column.is_multicol() != new_column.is_multicol() ||
                     old_column.column_span != new_column.column_span ||
                     alignment_establishes_new_block_formatting_context(old) !=

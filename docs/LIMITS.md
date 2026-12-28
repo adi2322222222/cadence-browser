@@ -104,7 +104,7 @@ A harmful program that you run can read your bookmarks, settings, history and si
 ## What doesn't work yet
 
 - **Icons and drawings** that are part of a page look right, also at night, with a few gaps. Style sheets don't reach the parts that an icon takes from another drawing with `<use>`, only their own attributes count there. The parts of a drawing don't move or turn if only a style sheet or an `<animate>` says so. Letters that show a picture through them (`background-clip: text`) stand on a block of colour. A shape that comes from a `<mask>` in the page isn't cut out, so you see everything. An icon file that doesn't say how big it is can be too small or too big. Borders cut to a picture (`mask-border`) don't work. An icon that `<use>` takes from another file (`icons.svg#name`) is missing. So is one with a width in percent in a row that is only as wide as what is in it.
-- **AVIF pictures and CSS container queries** (`container-type`, `cqw`, `cqh`). Pictures in the AVIF format stay empty, and pictures that get their size from `cqw` or `cqh`, such as the ones on the first page of GitHub, can look too big or cut off.
+- **AVIF pictures** stay empty. Styles that ask how the box around them looks (`@container style(...)`) have no effect. Those that ask for its size work.
 - **Screen readers** can read the buttons and menus of Hedgewren, but not the pages. If you need one, you can't use Hedgewren yet.
 - **Video and sound**, 3D graphics (WebGL), video calls, and web apps that work offline.
 - **Printing**, showing PDF files, dragging files into a page, and the sign-in window that some company websites and routers use.

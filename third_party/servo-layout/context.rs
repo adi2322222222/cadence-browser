@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use embedder_traits::UntrustedNodeAddress;
 use euclid::Size2D;
@@ -65,6 +66,9 @@ pub(crate) struct LayoutContext<'a> {
 
     /// The device dimensions on which this layout is running, in device pixels.
     pub device_size: Size2D<f32, DevicePixel>,
+
+    /// Hedgewren patch 27: whether a style on this page made its box a container.
+    pub has_containers: Arc<AtomicBool>,
 }
 
 impl LayoutContext<'_> {

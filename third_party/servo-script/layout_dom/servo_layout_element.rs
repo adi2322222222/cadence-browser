@@ -8,6 +8,8 @@
 use std::fmt;
 use std::hash::Hash;
 
+use app_units::Au;
+use euclid::default::Size2D;
 use html5ever::{LocalName, Namespace, local_name, ns};
 use layout_api::{
     LayoutDataTrait, LayoutElement, LayoutNode, LayoutNodeType, PseudoElementChain, StyleData,
@@ -53,6 +55,16 @@ unsafe impl Sync for ServoLayoutElement<'_> {}
 impl<'dom> ServoLayoutElement<'dom> {
     pub(super) fn is_html_element(&self) -> bool {
         self.element.is_html_element()
+    }
+
+    /// Hedgewren patch 27: the size that the styles in this element were made for.
+    pub fn container_size(&self) -> Option<Size2D<Au>> {
+        self.element.container_size()
+    }
+
+    /// Hedgewren patch 27: remembers the size for the styles in this element.
+    pub fn set_container_size(&self, size: Option<Size2D<Au>>) {
+        self.element.set_container_size(size);
     }
 
     /// The shadow root that this [`ServoLayoutElement`] is a host of, if it has one.

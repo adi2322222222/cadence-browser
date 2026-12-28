@@ -8,6 +8,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use accesskit::{ActionRequest, Node};
@@ -89,6 +90,7 @@ use webrender_api::ExternalScrollId;
 use webrender_api::units::{DevicePixel, LayoutRect, LayoutVector2D};
 
 use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap, AccessibilityTree};
+use crate::containers::{MOST_LAYOUTS, mark_changed};
 use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
 use crate::display_list::{
     Masks, DisplayListBuilder, HitTest, PaintTimingHandler, StackingContextTree, TopLayerContents,
@@ -219,6 +221,9 @@ pub struct LayoutThread {
 
     /// Hedgewren patch 18: what drawings want to show and can't yet.
     late: Arc<Mutex<Late>>,
+
+    /// Hedgewren patch 27: whether the page ever had boxes whose size styles can ask for.
+    has_containers: Arc<AtomicBool>,
 
     /// The executors for paint worklets.
     registered_painters: RegisteredPaintersImpl,
@@ -945,6 +950,7 @@ impl LayoutThread {
                 config.webview_id,
             ))),
             late: Default::default(),
+            has_containers: Default::default(),
             paint_api: config.paint_api,
             stylist: Stylist::new(device, QuirksMode::NoQuirks),
             resolved_images_cache: Default::default(),
@@ -1399,6 +1405,7 @@ impl LayoutThread {
             parallelism_job_count_minimum: pref!(layout_parallelism_job_count_minimum) as usize,
             parallelism_job_size_minimum: pref!(layout_parallelism_job_size_minimum) as usize,
             device_size: reflow_request.viewport_details.device_size.cast_unit(),
+            has_containers: self.has_containers.clone(),
         };
 
         let restyle = reflow_request
@@ -1406,19 +1413,68 @@ impl LayoutThread {
             .as_ref()
             .expect("Should not get here if there is not restyle.");
 
+        let original_dirty_root = unsafe {
+            ServoLayoutNode::new(&restyle.dirty_root.unwrap())
+                .as_element()
+                .unwrap()
+                .dangerous_style_element()
+        };
+        let phases_run = self.restyle_and_layout_once(
+            &layout_context,
+            rayon_pool,
+            root_element,
+            original_dirty_root,
+            device_has_changed,
+            &mut accessibility_damage,
+        );
+
+        // Hedgewren patch 27: styles can depend on what the layout found out just now.
+        for _ in 1..MOST_LAYOUTS {
+            if !phases_run.contains(ReflowPhasesRun::RanLayout) ||
+                !self.has_containers.load(Ordering::Relaxed) ||
+                !mark_changed(root_element.as_node())
+            {
+                break;
+            }
+            self.restyle_and_layout_once(
+                &layout_context,
+                rayon_pool,
+                root_element,
+                dangerous_root_element,
+                false,
+                &mut accessibility_damage,
+            );
+        }
+
+        // GC the rule tree if some heuristics are met.
+        layout_context.style_context.stylist.rule_tree().maybe_gc();
+
+        (
+            phases_run,
+            std::mem::take(&mut *layout_context.iframe_sizes.lock()),
+            stylist_update.changed_web_fonts,
+        )
+    }
+
+    /// Makes the styles that are out of date, and lays the page out if that is necessary.
+    ///
+    /// Hedgewren patch 27: this was a part of [`Self::restyle_and_build_trees`].
+    fn restyle_and_layout_once<'dom>(
+        &self,
+        layout_context: &LayoutContext<'_>,
+        rayon_pool: Option<&rayon::ThreadPool>,
+        root_element: ServoLayoutElement<'dom>,
+        original_dirty_root: ServoDangerousStyleElement<'dom>,
+        device_has_changed: bool,
+        accessibility_damage: &mut Option<&mut AccessibilityDamageMap<'dom>>,
+    ) -> ReflowPhasesRun {
+        let dangerous_root_element = unsafe { root_element.dangerous_style_element() };
         let recalc_style_traversal;
         let mut dirty_root;
         {
             let _span = profile_traits::trace_span!("Styling").entered();
 
-            let original_dirty_root = unsafe {
-                ServoLayoutNode::new(&restyle.dirty_root.unwrap())
-                    .as_element()
-                    .unwrap()
-                    .dangerous_style_element()
-            };
-
-            recalc_style_traversal = RecalcStyle::new(&layout_context);
+            recalc_style_traversal = RecalcStyle::new(layout_context);
             let token = {
                 let shared = DomTraversal::<ServoDangerousStyleElement>::shared_context(
                     &recalc_style_traversal,
@@ -1427,8 +1483,7 @@ impl LayoutThread {
             };
 
             if !token.should_traverse() {
-                layout_context.style_context.stylist.rule_tree().maybe_gc();
-                return Default::default();
+                return ReflowPhasesRun::empty();
             }
 
             dirty_root = driver::traverse_dom(&recalc_style_traversal, token, rayon_pool).as_node();
@@ -1500,12 +1555,7 @@ impl LayoutThread {
             }
 
             if !damage.contains(LayoutDamage::DescendantCollectedAsLayoutRoot) {
-                layout_context.style_context.stylist.rule_tree().maybe_gc();
-                return (
-                    ReflowPhasesRun::empty(),
-                    IFrameSizes::default(),
-                    stylist_update.changed_web_fonts,
-                );
+                return ReflowPhasesRun::empty();
             }
 
             debug_assert!(!layout_roots.is_empty());
@@ -1516,13 +1566,9 @@ impl LayoutThread {
 
             if layout_roots
                 .iter()
-                .all(|layout_root| layout_root.try_layout(&layout_context))
+                .all(|layout_root| layout_root.try_layout(layout_context))
             {
-                return (
-                    ReflowPhasesRun::RanLayout,
-                    std::mem::take(&mut *layout_context.iframe_sizes.lock()),
-                    stylist_update.changed_web_fonts,
-                );
+                return ReflowPhasesRun::RanLayout;
             }
 
             // LayoutRoot layout has failed and now the layout root and descendants may have
@@ -1567,15 +1613,7 @@ impl LayoutThread {
                 .dump_stdout(&layout_context.style_context.guards);
         }
 
-        // GC the rule tree if some heuristics are met.
-        layout_context.style_context.stylist.rule_tree().maybe_gc();
-
-        let mut iframe_sizes = layout_context.iframe_sizes.lock();
-        (
-            ReflowPhasesRun::RanLayout,
-            std::mem::take(&mut *iframe_sizes),
-            stylist_update.changed_web_fonts,
-        )
+        ReflowPhasesRun::RanLayout
     }
 
     fn build_stacking_context_tree_for_reflow(&self, reflow_request: &ReflowRequest) -> bool {
