@@ -3850,7 +3850,10 @@ where
     /// a child being added to the parent browsing context. This message is never
     /// the result of a page navigation.
     #[servo_tracing::instrument(skip_all)]
-    fn handle_script_loaded_url_in_iframe_msg(&mut self, load_info: IFrameLoadInfoWithData) {
+    fn handle_script_loaded_url_in_iframe_msg(&mut self, mut load_info: IFrameLoadInfoWithData) {
+        // Hedgewren patch 21: Servo left out the limits of the page around the frame.
+        load_info.load_data.creation_sandboxing_flag_set =
+            load_info.info.target_snapshot_params.sandboxing_flags;
         let IFrameLoadInfo {
             parent_pipeline_id,
             browsing_context_id,
@@ -4702,6 +4705,8 @@ where
                 None
             },
             None => {
+                // Hedgewren patch 21: those of the tab. Servo took the limits of the frame that led here.
+                load_data.creation_sandboxing_flag_set = target_snapshot_params.sandboxing_flags;
                 // Make sure no pending page would be overridden.
                 if let Some(webview) = self.webviews.get(&webview_id) &&
                     webview.pending_changes.iter().any(|pending_change| {
@@ -5232,7 +5237,11 @@ where
                     // TODO(jdm): We need to store the original target snapshot params
                     // with the pipeline when it's created, so we can support reloading
                     // a discarded document properly.
-                    TargetSnapshotParams::default(),
+                    // Hedgewren patch 21: without the first line, going back took all limits away.
+                    TargetSnapshotParams {
+                        sandboxing_flags: load_data.creation_sandboxing_flag_set,
+                        ..Default::default()
+                    },
                     None,
                 );
 

@@ -867,6 +867,15 @@ mod tests {
         Load { address: url(address), in_tab, asked_by_person, is_sandboxed: false, way }
     }
 
+    fn answer_of(headers: &[(&'static str, &str)]) -> Response {
+        let mut answer = redirect(NEWS, NEWS);
+        answer.location_url = None;
+        for (name, value) in headers {
+            answer.headers.insert(*name, value.parse().unwrap());
+        }
+        answer
+    }
+
     fn redirect(from: &str, to: &str) -> Response {
         let answer = ResponseInit {
             url: url(from),
@@ -1051,7 +1060,7 @@ mod tests {
         const LIMITS: (&str, &str) = ("content-security-policy", "sandbox allow-scripts");
         for (is_sandboxed, headers, next) in [
             (true, vec![ALONE], Next::Refuse),
-            (true, vec![LIMITS], Next::Show),
+            (true, vec![LIMITS], Next::HandOver),
             (false, vec![ALONE], Next::Show),
             (false, vec![ALONE, LIMITS], Next::HandOver),
         ] {

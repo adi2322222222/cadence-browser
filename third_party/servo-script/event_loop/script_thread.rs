@@ -144,7 +144,9 @@ use crate::dom::document::focus::FocusableArea;
 use crate::dom::document::{AbortReason, Document, HasBrowsingContext, IsHTMLDocument};
 use crate::dom::element::Element;
 use crate::dom::globalscope::GlobalScope;
-use crate::dom::html::htmliframeelement::{HTMLIFrameElement, IframeContext, ProcessingMode};
+use crate::dom::html::htmliframeelement::{
+    HTMLIFrameElement, IframeContext, ProcessingMode, snapshot_self,
+};
 use crate::dom::node::focus::FocusTrigger;
 use crate::dom::node::{Node, NodeTraits};
 use crate::dom::servoparser::{ParserContext, ServoParser};
@@ -4022,13 +4024,15 @@ impl ScriptThread {
         browsing_context_id: BrowsingContextId,
         load_data: LoadData,
         history_handling: NavigationHistoryBehavior,
-        target_snapshot_params: TargetSnapshotParams,
+        _target_snapshot_params: TargetSnapshotParams,
     ) {
         let iframe = self
             .documents
             .borrow()
             .find_iframe(parent_pipeline_id, browsing_context_id);
         if let Some(iframe) = iframe {
+            // Hedgewren patch 21: Servo let the page inside say what it may do.
+            let target_snapshot_params = snapshot_self(&iframe);
             iframe.navigate_or_reload_child_browsing_context(
                 cx,
                 load_data,

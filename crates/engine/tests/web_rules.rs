@@ -115,6 +115,36 @@ const SEND: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,
         form.submit();
     </script>";
 
+/// Shows a frame that may do less than others. It walks through some pages and then back to its first
+/// one, which Servo has forgotten by then.
+const LIMITS: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,>
+    <iframe sandbox='allow-scripts allow-same-origin' src=/step?0></iframe><script>
+        const seen = [];
+        onmessage = event => {
+            seen.push(event.data);
+            const shown = seen.filter(event => event == 'shown').length;
+            if (shown > 7) document.title = `${shown} pages, ${seen.length - shown} limited`;
+        };
+        setTimeout(() => { document.title = `only ${seen.join()}`; }, 10000);
+    </script>";
+const STEP: &str = "<!DOCTYPE html><script>
+        try { document.domain = location.hostname; } catch { parent.postMessage('limited', '*'); }
+        parent.postMessage('shown', '*');
+        const step = Number(location.search.slice(1));
+        const go = () => {
+            if (step < 6) location.href = `/step?${step + 1}`;
+            else history.go(-6);
+        };
+        onload = () => setTimeout(go, 50);
+    </script>";
+
+/// A frame like that may also lead the tab somewhere else. What is there has no limits.
+const LEADS: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,>
+    <iframe sandbox='allow-scripts allow-same-origin allow-top-navigation' src=/leader></iframe>";
+const LEADER: &str = "<!DOCTYPE html><a href=/free target=_top>On</a>
+    <script>document.querySelector('a').click();</script>";
+const FREE: &str = "<title>free</title>";
+
 /// Everything that anyone was asked for.
 static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -176,6 +206,10 @@ fn main() {
         assert_eq!(title_of(&format!("/send#{host}:{port}")), "asked with GET");
     }
     println!("test what_a_form_sends_stays_where_it_was_sent ... ok");
+    assert_eq!(title_of("/limits"), "8 pages, 8 limited");
+    println!("test a_frame_keeps_its_limits ... ok");
+    assert_eq!(title_of("/leads"), "free");
+    println!("test the_limits_of_a_frame_are_not_those_of_the_tab ... ok");
     // The page closes, and everybody waited for its worker.
     assert_eq!(title_of("/shared"), "the worker runs");
     let start = Instant::now();
@@ -206,6 +240,12 @@ fn serve(listener: TcpListener) -> Url {
                 "/send" => (SEND, "default-src * 'unsafe-inline'"),
                 "/arrived" => (arrived.as_str(), "default-src 'none'"),
                 "/shared" => (SHARED, "default-src blob: 'unsafe-inline'"),
+                "/limits" => (LIMITS, "default-src 'self' 'unsafe-inline'"),
+                "/leads" => (LEADS, "default-src 'self' 'unsafe-inline'"),
+                "/leader" => (LEADER, "default-src 'self' 'unsafe-inline'"),
+                // Nobody in a tab with limits could want this.
+                "/free" => (FREE, "default-src 'none'\r\nCross-Origin-Opener-Policy: same-origin"),
+                path if path.starts_with("/step") => (STEP, "default-src * 'unsafe-inline'"),
                 _ => ("", "default-src 'none'"),
             };
             let status = match path.split_once('?') {
