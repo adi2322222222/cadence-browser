@@ -71,6 +71,8 @@ pub struct Sidebar {
     scrolled_to: Option<(usize, usize)>,
     /// How high everything is that someone keeps.
     kept_height: f32,
+    /// Whether the button for an update was there the last time.
+    has_update: bool,
 }
 
 /// Something that someone just made.
@@ -171,6 +173,12 @@ impl Sidebar {
                 &mut Parts { space, spaces: &spaces, tabs, memory, letters, actions, can_reopen };
 
             let bottom = Panel::bottom("bottom of the sidebar").frame(Frame::NONE);
+            let has_update = sources.updates.ready().is_some();
+            if self.has_update != has_update {
+                self.has_update = has_update;
+                // egui gives the row below the button its new place only with the next drawing.
+                ui.ctx().request_discard("the bottom of the sidebar has another height");
+            }
             bottom.show_separator_line(false).resizable(false).show(ui, |ui| {
                 update_button(ui, sources.updates, parts.actions);
                 self.bottom_row(ui, parts);
