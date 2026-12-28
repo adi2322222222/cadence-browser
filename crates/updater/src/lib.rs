@@ -5,6 +5,8 @@
 //!
 //! The requests say nothing about the person or the computer, not even which version runs here.
 
+mod place;
+
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -12,10 +14,12 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use aws_lc_rs::digest::{Context, SHA256};
-use semver::Version;
 use serde::{Deserialize, Serialize};
 use ureq::tls::{RootCerts, TlsConfig};
 use ureq::{Agent, Body};
+
+pub use place::Place;
+pub use semver::Version;
 
 pub const NOTE: &str = "update.json";
 pub const SETUP: &str = "hedgewren-setup.exe";
@@ -47,7 +51,7 @@ impl Note {
     /// Describes the setup program at `path`.
     pub fn new(dev: bool, version: Version, path: &Path) -> io::Result<Self> {
         let mut file = File::open(path)?;
-        let (size, sha256) = copy(&mut file, &mut io::sink(), || true)?;
+        let (size, sha256) = copy(&mut file, &mut io::sink(), |_| true)?;
         Ok(Self { dev, version, size, sha256 })
     }
 }
@@ -59,15 +63,41 @@ pub struct Updates {
     version: Version,
     /// Keeps a new version until it is installed, and the time of the last check.
     folder: PathBuf,
+    place: Place,
+    /// Starts a setup program that unpacks its version into this folder.
+    unpack: fn(&Path, &Path) -> io::Result<()>,
+}
+
+/// How far a new version is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// In bytes.
+    Loading {
+        version: Version,
+        loaded: u64,
+        all: u64,
+    },
+    Unpacking {
+        version: Version,
+    },
 }
 
 impl Updates {
-    pub fn new(address: &str, dev: bool, version: &str, folder: PathBuf) -> Result<Self, Error> {
+    /// `folder` is for the updater alone, and `place` is where the browser is installed.
+    pub fn new(
+        address: &str,
+        dev: bool,
+        version: &str,
+        folder: PathBuf,
+        place: Place,
+    ) -> Result<Self, Error> {
         Ok(Self {
             address: address.trim_end_matches('/').to_owned(),
             dev,
             version: Version::parse(version).map_err(|_| Error::Note)?,
             folder,
+            place,
+            unpack,
         })
     }
 
@@ -79,12 +109,13 @@ impl Updates {
         BETWEEN_CHECKS.saturating_sub(since)
     }
 
-    /// Asks the server for a newer version and loads it.
+    /// Asks the server for a newer version, loads it and unpacks it next to this one. Then
+    /// [`Place::put_in`] takes a moment.
     ///
     /// Returns nothing if there is none, if another Hedgewren is taking care of it, or once `may_go_on`
     /// says no. Loading can take minutes, and in between someone can turn updates off or go behind a
     /// proxy.
-    pub fn check(&self, may_go_on: impl Fn() -> bool) -> Result<Option<Update>, Error> {
+    pub fn check(&self, may_go_on: impl Fn(Step) -> bool) -> Result<Option<Update>, Error> {
         fs::create_dir_all(&self.folder)?;
         let turn = File::create(self.folder.join("turn"))?;
         if turn.try_lock().is_err() {
@@ -96,6 +127,7 @@ impl Updates {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
+        self.place.delete_earlier();
 
         let agent = self.agent();
         let note = self.read(&agent, NOTE)?;
@@ -105,11 +137,17 @@ impl Updates {
             File::create(self.folder.join(CHECKED))?;
             return Ok(None);
         }
+        let version = note.version.clone();
+        if self.place.next().as_ref() == Some(&version) {
+            return Ok(Some(Update { version, _turn: turn }));
+        }
 
         let mut body = self.ask(&agent, SETUP)?;
         // One more byte than it should have shows that it is too long.
         let mut body = body.as_reader().take(note.size + 1);
-        let found = match copy(&mut body, &mut File::create(&setup)?, may_go_on) {
+        let may_load =
+            |loaded| may_go_on(Step::Loading { version: version.clone(), loaded, all: note.size });
+        let found = match copy(&mut body, &mut File::create(&setup)?, may_load) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {
                 fs::remove_file(&setup)?;
                 return Ok(None);
@@ -120,7 +158,31 @@ impl Updates {
             fs::remove_file(&setup)?;
             return Err(Error::Setup);
         }
-        Ok(Some(Update { version: note.version, setup, sha256: note.sha256, _turn: turn }))
+        if !may_go_on(Step::Unpacking { version: version.clone() }) {
+            fs::remove_file(&setup)?;
+            return Ok(None);
+        }
+        let unpacked =
+            self.start(&setup, &note.sha256).and_then(|()| self.place.set_ready(&version));
+        // Windows can still be closing it. The next check deletes it too.
+        let _ = fs::remove_file(&setup);
+        if let Err(error) = unpacked {
+            // It would hardly work an hour later, so don't load it again and again.
+            File::create(self.folder.join(CHECKED))?;
+            return Err(Error::Unpacking(error));
+        }
+        Ok(Some(Update { version, _turn: turn }))
+    }
+
+    /// Lets the setup program unpack the new version, if it is still the one with this SHA-256.
+    fn start(&self, setup: &Path, sha256: &str) -> io::Result<()> {
+        // Nobody can change it from here on.
+        let mut file = open_alone(setup)?;
+        if copy(&mut file, &mut io::sink(), |_| true)?.1 != sha256 {
+            return Err(io::Error::other("somebody changed the setup program"));
+        }
+        self.place.forget_next()?;
+        (self.unpack)(setup, self.place.folder())
     }
 
     /// Reads and checks a release note.
@@ -161,33 +223,31 @@ pub fn last_check(folder: &Path) -> Option<SystemTime> {
     fs::metadata(folder.join(CHECKED)).and_then(|file| file.modified()).ok()
 }
 
-/// A newer version that is on this computer and verified against its release note.
+/// A newer version that was checked against its release note and waits in its [`Place`].
 #[derive(Debug)]
 pub struct Update {
     pub version: Version,
-    setup: PathBuf,
-    sha256: String,
-    /// Keeps other browsers from replacing the file.
+    /// Keeps other browsers from replacing it.
     _turn: File,
 }
 
-impl Update {
-    /// Starts the setup program. It waits until this browser has ended.
-    ///
-    /// With `start_again`, it opens the new version when it is done.
-    pub fn install(&self, start_again: bool) -> io::Result<()> {
-        // The file can have been there for days. Nobody can change it from here on.
-        let mut file = open_alone(&self.setup)?;
-        let (_, sha256) = copy(&mut file, &mut io::sink(), || true)?;
-        if sha256 != self.sha256 {
-            return Err(io::Error::other("somebody changed the setup program"));
-        }
-        let mut setup = Command::new(&self.setup);
-        setup.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]);
-        if start_again {
-            setup.arg("/STARTAGAIN");
-        }
-        setup.spawn().map(drop)
+/// Runs the setup program beside the open browser. It finds the folder by itself, because Windows
+/// knows where this browser is installed.
+fn unpack(setup: &Path, _: &Path) -> io::Result<()> {
+    let mut command = Command::new(setup);
+    command.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/AHEAD"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Someone is using the browser meanwhile.
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
+        command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS);
+    }
+    let status = command.status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("the setup program ended with {status}")))
     }
 }
 
@@ -210,7 +270,7 @@ fn open_alone(path: &Path) -> io::Result<File> {
 fn copy(
     from: &mut impl Read,
     to: &mut impl Write,
-    may_go_on: impl Fn() -> bool,
+    may_go_on: impl Fn(u64) -> bool,
 ) -> io::Result<(u64, String)> {
     let mut hash = Context::new(&SHA256);
     let mut size = 0;
@@ -220,12 +280,12 @@ fn copy(
         if length == 0 {
             break;
         }
-        if !may_go_on() {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
         hash.update(&part[..length]);
         to.write_all(&part[..length])?;
         size += length as u64;
+        if !may_go_on(size) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
     }
     let hash = hash.finish();
     Ok((size, hash.as_ref().iter().map(|byte| format!("{byte:02x}")).collect()))
@@ -240,6 +300,8 @@ pub enum Error {
     Note,
     /// The setup program isn't the one that the note is about.
     Setup,
+    /// The setup program is the right one, but it didn't work.
+    Unpacking(io::Error),
 }
 
 impl std::fmt::Display for Error {
@@ -251,6 +313,7 @@ impl std::fmt::Display for Error {
             Self::File(error) => write!(formatter, "The update can't be saved: {error}"),
             Self::Note => formatter.write_str("This version can't read the update."),
             Self::Setup => formatter.write_str("The update is damaged or was changed."),
+            Self::Unpacking(error) => write!(formatter, "The update can't be unpacked: {error}"),
         }
     }
 }
@@ -293,6 +356,12 @@ mod tests {
         folder: TempDir,
     }
 
+    /// Stands in for a setup program: the new version is the program itself.
+    fn unpack(setup: &Path, folder: &Path) -> io::Result<()> {
+        fs::create_dir_all(folder.join("next"))?;
+        fs::copy(setup, folder.join("next/hedgewren.exe")).map(drop)
+    }
+
     impl Release {
         fn new(number: &str) -> Self {
             let folder = tempfile::tempdir().unwrap();
@@ -307,8 +376,22 @@ mod tests {
         fn check(&self) -> (Result<Option<Update>, Error>, Vec<String>) {
             let (address, requests) =
                 serve([(NOTE, self.note.clone()), (SETUP, self.setup.clone())]);
-            let updates = Updates::new(&address, false, "0.2.0", self.saved()).unwrap();
-            (updates.check(|| true), requests.try_iter().collect())
+            (self.updates(&address).check(|_| true), requests.try_iter().collect())
+        }
+
+        fn updates(&self, address: &str) -> Updates {
+            let updates = Updates::new(address, false, "0.2.0", self.saved(), self.place());
+            Updates { unpack, ..updates.unwrap() }
+        }
+
+        fn place(&self) -> Place {
+            Place::new(self.folder.path().join("installed"))
+        }
+
+        /// The program that waits to go in.
+        fn next(&self) -> Option<Vec<u8>> {
+            self.place().next()?;
+            fs::read(self.place().folder().join("next/hedgewren.exe")).ok()
         }
 
         fn saved(&self) -> PathBuf {
@@ -343,10 +426,58 @@ mod tests {
         let release = Release::new("0.10.0");
         let update = release.check().0.unwrap().unwrap();
         assert_eq!(update.version, version("0.10.0"));
-        assert_eq!(fs::read(&update.setup).unwrap(), PROGRAM);
+        assert_eq!(release.next().unwrap(), PROGRAM);
+        assert!(!release.saved().join(SETUP).exists(), "nobody needs it any more");
         // Another browser leaves it alone.
         assert!(release.check().0.unwrap().is_none());
-        assert!(update.setup.exists());
+        assert_eq!(release.next().unwrap(), PROGRAM);
+    }
+
+    #[test]
+    fn a_version_that_waits_is_not_loaded_again() {
+        let release = Release::new("0.3.0");
+        drop(release.check().0.unwrap().unwrap());
+        let (update, requests) = release.check();
+        assert_eq!(update.unwrap().unwrap().version, version("0.3.0"));
+        assert_eq!(requests.len(), 1, "it asked only for the note");
+        // An even newer one replaces it.
+        let newer = Release { folder: release.folder, ..Release::new("0.4.0") };
+        drop(newer.check().0.unwrap().unwrap());
+        assert_eq!(newer.place().next(), Some(version("0.4.0")));
+    }
+
+    #[test]
+    fn a_setup_program_that_fails_leaves_nothing() {
+        let release = Release::new("0.3.0");
+        let (address, _requests) =
+            serve([(NOTE, release.note.clone()), (SETUP, release.setup.clone())]);
+        let mut updates = release.updates(&address);
+        updates.unpack = |_, _| Err(io::Error::other("no"));
+        assert!(matches!(updates.check(|_| true), Err(Error::Unpacking(_))));
+        updates.unpack = |_, folder| fs::create_dir_all(folder.join("next"));
+        assert!(matches!(updates.check(|_| true), Err(Error::Unpacking(_))));
+        assert_eq!(release.next(), None);
+        assert!(!updates.wait().is_zero(), "it would load it again every hour");
+    }
+
+    #[test]
+    fn it_says_how_far_it_is() {
+        let release = Release::new("0.3.0");
+        let (address, _requests) =
+            serve([(NOTE, release.note.clone()), (SETUP, release.setup.clone())]);
+        let steps = std::cell::RefCell::new(Vec::new());
+        let note = |step| {
+            steps.borrow_mut().push(step);
+            true
+        };
+        release.updates(&address).check(note).unwrap().unwrap();
+        let all = PROGRAM.len() as u64;
+        let version = version("0.3.0");
+        let last = [
+            Step::Loading { version: version.clone(), loaded: all, all },
+            Step::Unpacking { version },
+        ];
+        assert!(steps.into_inner().ends_with(&last));
     }
 
     /// GitHub answers like this after an account or a repository got a new name. Copies that are
@@ -384,10 +515,9 @@ mod tests {
             }
         });
         let address = format!("{address}/old/cadence");
-        let updates = Updates::new(&address, false, "0.2.0", release.saved()).unwrap();
-        let update = updates.check(|| true).unwrap().unwrap();
+        let update = release.updates(&address).check(|_| true).unwrap().unwrap();
         assert_eq!(update.version, version("0.3.0"));
-        assert_eq!(fs::read(&update.setup).unwrap(), PROGRAM);
+        assert_eq!(release.next().unwrap(), PROGRAM);
         assert_eq!(requests.try_iter().count(), 2);
     }
 
@@ -396,18 +526,24 @@ mod tests {
         let release = Release::new("0.3.0");
         let (address, _requests) =
             serve([(NOTE, release.note.clone()), (SETUP, release.setup.clone())]);
-        let updates = Updates::new(&address, false, "0.2.0", release.saved()).unwrap();
-        assert!(updates.check(|| false).unwrap().is_none());
+        assert!(release.updates(&address).check(|_| false).unwrap().is_none());
         assert!(!release.saved().join(SETUP).exists());
+        // Also at the last moment.
+        let is_loading = |step| matches!(step, Step::Loading { .. });
+        assert!(release.updates(&address).check(is_loading).unwrap().is_none());
+        assert!(!release.saved().join(SETUP).exists());
+        assert_eq!(release.next(), None);
     }
 
     #[test]
     fn a_setup_program_that_changed_later_never_starts() {
         let release = Release::new("0.3.0");
-        let update = release.check().0.unwrap().unwrap();
-        fs::write(&update.setup, b"something else").unwrap();
-        let error = update.install(false).unwrap_err();
+        let note: Note = serde_json::from_slice(&release.note).unwrap();
+        let setup = release.folder.path().join("setup");
+        fs::write(&setup, b"something else").unwrap();
+        let error = release.updates("http://localhost").start(&setup, &note.sha256).unwrap_err();
         assert_eq!(error.to_string(), "somebody changed the setup program");
+        assert!(!release.place().folder().exists());
     }
 
     #[test]
@@ -475,7 +611,7 @@ mod tests {
     #[test]
     fn one_check_a_day() {
         let release = Release::new("0.2.0");
-        let updates = Updates::new("http://localhost", false, "0.2.0", release.saved()).unwrap();
+        let updates = release.updates("http://localhost");
         assert_eq!(updates.wait(), Duration::ZERO);
         release.check().0.unwrap();
         assert!(updates.wait() > BETWEEN_CHECKS - Duration::from_secs(60));

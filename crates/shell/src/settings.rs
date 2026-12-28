@@ -3,10 +3,11 @@
 use std::time::SystemTime;
 
 use egui::{
-    Align, CentralPanel, Frame, Key, Layout, Margin, Panel, ScrollArea, Ui, WidgetInfo, WidgetType,
-    pos2, vec2,
+    Align, CentralPanel, Frame, Key, Layout, Margin, Panel, ScrollArea, Sense, Ui, WidgetInfo,
+    WidgetType, pos2, vec2,
 };
 use hedgewren_core::{NAME, Search};
+use hedgewren_updater::Step;
 use hedgewren_vault::Error;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -17,6 +18,7 @@ use crate::chrome::{Action, Sources};
 use crate::connection::Connection;
 use crate::customise;
 use crate::dots::{self, Icon, draw};
+use crate::downloads::size;
 use crate::keeper::Keeper;
 use crate::look::{self, ink};
 use crate::memory::Memory;
@@ -26,7 +28,7 @@ use crate::scenery::Scenery;
 use crate::settings_search::Finder;
 use crate::shield;
 use crate::start::not_saved;
-use crate::updates::{Updates, VERSION};
+use crate::updates::{Updates, VERSION, count};
 
 /// How wide the list of subjects is.
 const LIST: f32 = 180.0;
@@ -557,6 +559,11 @@ fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) -> Wish {
         );
     } else {
         ui.label(state(updates, allowed));
+        if let Some(step) = updates.step() {
+            let bar = vec2(ui.available_width().min(320.0), 6.0);
+            let (area, _) = ui.allocate_exact_size(bar, Sense::hover());
+            dots::bar(ui.painter(), area, count(step), 100, ink());
+        }
     }
     if let Some(lists) = updates.lists() {
         ui.label(lists_state(lists.state()));
@@ -567,7 +574,8 @@ fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) -> Wish {
                 wish = Wish::Do(Action::Update);
             }
         } else if is_possible && allowed && !has_proxy {
-            ui.add_enabled_ui(!updates.is_checking(), |ui| {
+            let is_busy = updates.is_checking() || updates.step().is_some();
+            ui.add_enabled_ui(!is_busy, |ui| {
                 if ui.button("Look now").clicked() {
                     updates.check_now();
                 }
@@ -598,8 +606,8 @@ fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) -> Wish {
 fn state(updates: &Updates, allowed: bool) -> String {
     if let Some(update) = updates.ready() {
         format!(
-            "Hedgewren {} is ready. It is installed when you close the window. If you update now, \
-             the window closes with all tabs, and the new version opens.",
+            "Hedgewren {} is ready. It goes in when you close the window. If you update now, the \
+             window closes with all tabs, and the new version opens a moment later.",
             update.version
         )
     } else if !updates.is_possible() {
@@ -608,6 +616,13 @@ fn state(updates: &Updates, allowed: bool) -> String {
             .to_owned()
     } else if !allowed {
         "Hedgewren doesn't look for new versions, because you turned that off.".to_owned()
+    } else if let Some(step) = updates.step() {
+        match step {
+            Step::Loading { version, loaded, all } => {
+                format!("Hedgewren {version} is arriving: {} of {}.", size(*loaded), size(*all))
+            }
+            Step::Unpacking { version } => format!("Hedgewren {version} is almost ready."),
+        }
     } else if updates.is_checking() {
         "Looking for a new version.".to_owned()
     } else if let Some(problem) = updates.problem() {

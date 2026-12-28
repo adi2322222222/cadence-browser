@@ -945,8 +945,8 @@ fn hint(ui: &mut Ui, words: &str) -> Rect {
 fn update_button(ui: &mut Ui, updates: &Updates, actions: &mut Vec<Action>) {
     let Some(update) = updates.ready() else { return };
     let help = format!(
-        "Hedgewren {} is ready. It is installed when you close the window. This button closes it \
-         now, with all tabs, and opens the new version.",
+        "Hedgewren {} is ready. It goes in when you close the window. This button closes it now, \
+         with all tabs, and opens the new version a moment later.",
         update.version
     );
     ui.add_space(4.0);

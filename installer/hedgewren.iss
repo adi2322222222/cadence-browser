@@ -7,6 +7,10 @@
 ; installer/build.ps1 fills the folder `Program` and calls this. Hedgewren goes into the person's own
 ; folder, so neither the setup nor an update needs administrator rights.
 ;
+; With /AHEAD, it only puts the new version into the folder `next`, also while the browser is open.
+; Hedgewren updates itself like that, and puts it in place when its window closes. See
+; crates/updater/src/place.rs.
+;
 ; A person sees one page with one button, and then the browser. The license asks nothing of someone
 ; who only uses the program, so there is no page to agree to.
 
@@ -58,11 +62,11 @@ SelectTasksLabel2={#Name} goes into your own folder and opens as soon as it is i
 
 [Files]
 ; The program comes first. If that is still running, nothing changes.
-Source: "{#Program}\hedgewren.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Program}\hedgewren.com"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Program}\hedgewren-relay.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Program}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Program}\hedgewren.exe"; DestDir: "{code:Target}"; Flags: ignoreversion
+Source: "{#Program}\hedgewren.com"; DestDir: "{code:Target}"; Flags: ignoreversion
+Source: "{#Program}\hedgewren-relay.exe"; DestDir: "{code:Target}"; Flags: ignoreversion
+Source: "{#Program}\*.dll"; DestDir: "{code:Target}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{code:Target}"; Flags: ignoreversion
 
 [Tasks]
 Name: desktop; Description: "Put an icon on the desktop"
@@ -75,7 +79,7 @@ Name: "{userdesktop}\{#Name}"; Filename: "{app}\hedgewren.exe"; Tasks: desktop; 
 [Run]
 ; Page processes run in a container that can't read this folder, but they need Microsoft's runtime
 ; from it. The long number is every program in such a container.
-Filename: "{sys}\icacls.exe"; Parameters: """{app}\*140*.dll"" /grant *S-1-15-2-2:(RX)"; Flags: runhidden
+Filename: "{sys}\icacls.exe"; Parameters: """{code:Target}\*140*.dll"" /grant *S-1-15-2-2:(RX)"; Flags: runhidden
 Filename: "{app}\hedgewren.exe"; Flags: nowait skipifsilent
 Filename: "{app}\hedgewren.exe"; Flags: nowait; Check: StartsAgain
 
@@ -86,6 +90,12 @@ Filename: "{app}\hedgewren.exe"; Parameters: "--disconnect"; RunOnceId: "Disconn
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\{#Name}\update"
 Type: files; Name: "{localappdata}\{#Name}\window"
+; The list of what was installed has the files of an update only in the folder `next`.
+Type: filesandordirs; Name: "{app}\next"
+Type: files; Name: "{app}\*.dll"
+Type: files; Name: "{app}\*.com"
+Type: files; Name: "{app}\hedgewren*.exe"
+Type: files; Name: "{app}\LICENSE"
 
 [Code]
 const
@@ -102,14 +112,32 @@ begin
     WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
 end;
 
-function StartsAgain: Boolean;
+function HasOption(Name: String): Boolean;
 var
   Index: Integer;
 begin
   Result := False;
   for Index := 1 to ParamCount do
-    if CompareText(ParamStr(Index), '/STARTAGAIN') = 0 then
+    if CompareText(ParamStr(Index), Name) = 0 then
       Result := True;
+end;
+
+// Versions that don't know /AHEAD yet update with this.
+function StartsAgain: Boolean;
+begin
+  Result := HasOption('/STARTAGAIN');
+end;
+
+function IsAhead: Boolean;
+begin
+  Result := HasOption('/AHEAD');
+end;
+
+function Target(Param: String): String;
+begin
+  Result := ExpandConstant('{app}');
+  if IsAhead then
+    Result := Result + '\next';
 end;
 
 function Browser: String;
@@ -212,6 +240,10 @@ var
   Waited: Integer;
 begin
   Result := '';
+  // Something that waits there would be older than this one, or not complete.
+  DelTree(ExpandConstant('{app}\next'), True, True, True);
+  if IsAhead then
+    Exit;
   Waited := 0;
   if WizardSilent then
     while IsWindowOpen and (Waited < LongestWait) do
