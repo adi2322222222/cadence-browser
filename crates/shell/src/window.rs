@@ -290,6 +290,10 @@ impl Browser {
             // Whoever goes somewhere else there wants the tab for themselves.
             tab.take_back();
         }
+        // No page can get here by itself, so this can be a second visit. Then the page that loads now
+        // has faster scripts already.
+        self.keeper.come_back(&url);
+        self.use_familiar();
         self.load(self.tabs.front_index(), url);
         self.show_new_page();
     }
@@ -947,6 +951,24 @@ impl Browser {
         }
     }
 
+    /// Lets the websites that the person comes back to have faster scripts, unless they said no.
+    fn use_familiar(&mut self) {
+        self.memory.set_familiar(self.keeper.familiar());
+        let fast_sites = self.memory.fast_sites();
+        if self.fast_sites == fast_sites {
+            return;
+        }
+        let before = std::mem::replace(&mut self.fast_sites, fast_sites);
+        self.engine.allow_fast_scripts(self.fast_sites.iter().map(String::as_str));
+        // An open page keeps its JIT until it loads again. That is now if the person said no, but not
+        // if they only deleted the history, or they would lose what they typed there.
+        let lost: Vec<_> =
+            before.into_iter().filter(|site| self.memory.refuses_fast_scripts(site)).collect();
+        for tab in self.tabs.iter_mut().filter(|tab| tab.may_be_of(&lost)) {
+            tab.load_again();
+        }
+    }
+
     /// Brings back the tabs of the last time. Only the one in front loads its page now.
     fn open_last_tabs(&mut self) {
         let mut front = None;
@@ -997,7 +1019,7 @@ impl Browser {
                 self.open_last_tabs();
             }
         }
-        self.memory.set_familiar(self.keeper.familiar());
+        self.use_familiar();
         self.set_still();
         let contents = self.memory.contents();
         let spaces: Vec<_> = contents.spaces().iter().map(|space| space.id).collect();
@@ -1018,18 +1040,6 @@ impl Browser {
             self.is_night = is_night;
             for page in self.tabs.iter().filter_map(|tab| tab.page.as_ref()) {
                 page.set_night(is_night);
-            }
-        }
-        let fast_sites = self.memory.fast_sites();
-        if self.fast_sites != fast_sites {
-            let before = std::mem::replace(&mut self.fast_sites, fast_sites);
-            self.engine.allow_fast_scripts(self.fast_sites.iter().map(String::as_str));
-            // An open page keeps its JIT until it loads again. That is now if the person said no,
-            // but not if they only deleted the history, or they would lose what they typed there.
-            let lost: Vec<_> =
-                before.into_iter().filter(|site| self.memory.refuses_fast_scripts(site)).collect();
-            for tab in self.tabs.iter_mut().filter(|tab| tab.may_be_of(&lost)) {
-                tab.load_again();
             }
         }
         self.shield.set(contents.preset, contents.open_sites());
@@ -1611,7 +1621,7 @@ impl Browser {
                     return;
                 }
                 if self.is_typing_in_page() {
-                    self.count_day();
+                    self.count_visit();
                     return self.with_page(|page| page.key(event, self.modifiers));
                 }
             }
@@ -1628,11 +1638,11 @@ impl Browser {
         }
     }
 
-    /// Notes that the person used the website in front today. Only a click or a key counts, because
-    /// a page can open others by itself.
-    fn count_day(&self) {
+    /// Notes that the person uses the website in front. Only a click or a key counts, because a page
+    /// can open others by itself.
+    fn count_visit(&self) {
         if let Some(address) = self.tabs.front().and_then(Tab::page_address) {
-            self.keeper.count_day(&address);
+            self.keeper.count_visit(&address);
         }
     }
 
@@ -1672,7 +1682,7 @@ impl Browser {
                 self.ui.egui_ctx.memory_mut(|memory| memory.stop_text_input());
                 let place = self.place_in_page();
                 self.with_page(|page| page.mouse_button(button, state, place));
-                self.count_day();
+                self.count_visit();
                 self.request_redraw();
             }
             (_, ElementState::Released) if self.pressed_on_page == Some(button) => {

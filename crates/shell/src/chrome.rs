@@ -1171,8 +1171,8 @@ fn fast_scripts_choice(ui: &mut Ui, site: &str, memory: &Memory, actions: &mut V
     ui.label(look::heading(title));
     ui.label(
         "Heavy pages need them to run well, and some don't work without them. They also give an \
-         attacker more to work with, so they come on by themselves only for sites that you use \
-         often. For others, turn them on if you trust the site.",
+         attacker more to work with, so they come on by themselves only when you come back to \
+         a site. On the first visit, turn them on if you trust it.",
     );
     ui.add_space(6.0);
     if ui.button(if is_on { "Turn off and reload" } else { "Turn on and reload" }).clicked() {

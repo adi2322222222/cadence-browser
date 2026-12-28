@@ -6,7 +6,6 @@ use hedgewren_core::{Preset, Unwanted, site};
 
 use crate::chrome::Action;
 use crate::dots::{self, draw};
-use crate::familiar::DAYS;
 use crate::look::{self, CONTROL, accent, faded, shade};
 use crate::memory::Memory;
 use crate::parts::{self, BUTTON, check, focus_ring, option, popup, segments, touched};
@@ -209,10 +208,9 @@ pub fn settings(ui: &mut Ui, memory: &mut Memory) -> bool {
         "They make heavy pages about twice as fast, and attacks easier. The lightning bolt next to \
          the address turns them on or off for a website.",
     );
-    let mut often = memory.contents().has_fast_scripts();
-    let label = format!("Turn them on once I use a website on {DAYS} different days");
-    if check(ui, &mut often, &label) {
-        memory.set_fast_scripts_often(often);
+    let mut again = memory.contents().has_fast_scripts();
+    if check(ui, &mut again, "Turn them on when I come back to a website") {
+        memory.set_fast_scripts_again(again);
     }
     let sites = memory.fast_sites();
     ui.label(if sites.is_empty() {

@@ -37,12 +37,12 @@ pub struct Contents {
     open_sites: Vec<String>,
     /// The way to the internet.
     pub route: Route,
-    /// Whether sites that the person uses often get faster scripts. In files from before 0.0.8, the
+    /// Whether sites that the person comes back to get faster scripts. In files from before 0.0.8, the
     /// preset decided that.
     fast_scripts: Option<bool>,
     /// The sites whose scripts may use the JIT because the person said so.
     fast_sites: Vec<String>,
-    /// The sites whose scripts may not, however often the person uses them.
+    /// The sites whose scripts may not, however often the person comes back.
     slow_sites: Vec<String>,
     /// Whether to look for new versions of Hedgewren.
     pub updates: bool,
@@ -313,7 +313,7 @@ impl Contents {
         self.route = Route { is_hidden: true, ..Route::default() };
     }
 
-    /// Whether sites that the person uses often get faster scripts.
+    /// Whether sites that the person comes back to get faster scripts.
     pub fn has_fast_scripts(&self) -> bool {
         self.fast_scripts.unwrap_or(self.preset == Preset::Standard)
     }
@@ -333,7 +333,7 @@ pub struct Memory {
     /// Missing if the file can't be opened. `problem` says why.
     vault: Option<Vault>,
     contents: Contents,
-    /// The sites that the person uses often. They are kept with the history and not in this file.
+    /// The sites that the person came back to. They are kept with the history and not in this file.
     familiar: Vec<String>,
     /// What was blocked since the file has the numbers, and since when that is.
     fresh: Tally,
@@ -731,8 +731,8 @@ impl Memory {
         self.change(|contents| contents.route = route);
     }
 
-    /// Whether sites that the person uses often get faster scripts.
-    pub fn set_fast_scripts_often(&mut self, allowed: bool) {
+    /// Whether sites that the person comes back to get faster scripts.
+    pub fn set_fast_scripts_again(&mut self, allowed: bool) {
         self.change(|contents| contents.fast_scripts = Some(allowed));
     }
 
@@ -805,12 +805,12 @@ impl Memory {
         });
     }
 
-    /// Sets which sites the person uses often.
+    /// Sets which sites the person came back to.
     pub fn set_familiar(&mut self, sites: Vec<String>) {
         self.familiar = sites;
     }
 
-    /// The sites that the person uses often, if that says something about their scripts.
+    /// The sites that the person came back to, if that says something about their scripts.
     fn familiar(&self) -> &[String] {
         if self.contents.has_fast_scripts() { &self.familiar } else { &[] }
     }
@@ -977,7 +977,7 @@ mod tests {
         assert!(memory.is_open() && !memory.lasts() && memory.place().is_none());
         let before = memory.contents().clone();
         memory.set_preset(Preset::Standard);
-        memory.set_fast_scripts_often(true);
+        memory.set_fast_scripts_again(true);
         memory.set_fast_scripts("example.org", true);
         memory.set_familiar(vec!["example.org".to_owned()]);
         memory.set_updates(true);
@@ -1140,7 +1140,7 @@ mod tests {
         memory.set_preset(Preset::Strict);
         memory.set_familiar(vec!["new.example".to_owned()]);
         assert_eq!(memory.fast_sites(), ["new.example", "often.example"]);
-        memory.set_fast_scripts_often(false);
+        memory.set_fast_scripts_again(false);
         assert_eq!(memory.fast_sites(), ["often.example"]);
         assert!(memory.refuses_fast_scripts("new.example"));
         assert!(!memory.refuses_fast_scripts("often.example"));
