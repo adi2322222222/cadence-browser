@@ -1,5 +1,6 @@
 //! What the websites of today expect from a browser: to notice what is on the screen, fonts with all
-//! weights in one file, encryption of their own, and to know whether it is night.
+//! weights in one file, encryption of their own, parts that go by the size of the box around them, and to
+//! know whether it is night.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -105,6 +106,56 @@ const NIGHT: &str = "<!DOCTYPE html><style>
         if (parent !== window) tell();
     </script>";
 
+/// Boxes whose size decides about what is in them, as on GitHub's front page. Chrome says the same.
+const BOXES: &str = "<!DOCTYPE html><style>
+        body { margin: 0; width: 400px }
+        .room { container-type: inline-size }
+        .hall { container-type: size }
+        .words::after { content: 'small'; display: block; width: 10px }
+        @container (min-width: 300px) { .words::after { width: 30px } }
+        @container side (width < 150px) and (height > 50px) { .deep { height: 7px } }
+        .twins { display: grid; grid-template-columns: 100px 300px }
+        b, i { display: block; width: 50cqw }
+        @container (min-width: 200px) { i { height: 9px } }
+        .slow { width: 10px; transition: width 1000s }
+        @container (min-width: 1px) { .slow { width: 50px } }
+    </style>
+    <div id=picture class=hall style='width: 160px; aspect-ratio: 16 / 10; padding: 5px'>
+        <div id=half style='width: 50cqw; height: 50cqh'></div><div style='height: 900px'></div>
+    </div>
+    <div style='display: flex; height: 30px'><div id=shrinks class=room>many words</div></div>
+    <div id=flat class=hall>words</div>
+    <div class='room words' id=wide><div class=words id=inside></div></div>
+    <div class=hall style='container-name: side; width: 25%; height: 60px'>
+        <div class=room id=second style='width: 50cqw'><div class=deep id=deep style='width: 50cqw'>
+        </div></div></div>
+    <div class=room><div class=slow id=slow></div></div>
+    <div id=late style='width: 200px'><div id=follows style='width: 10cqw'></div></div>
+    <div class=twins><div class=room><b><i id=left></i></b></div><div class=room><b><i id=right></i></b>
+        </div></div>
+    <div id=none style='width: 10cqw'></div>
+    <script>
+        const get = id => document.getElementById(id);
+        const say = (...ids) => ids.map(id => get(id).offsetWidth + 'x' + get(id).offsetHeight);
+        const after = id => getComputedStyle(get(id), '::after').width;
+        const heard = [...say('picture', 'half', 'shrinks', 'flat'), after('inside'),
+            ...say('second', 'deep', 'slow', 'follows', 'none',
+            'left', 'right')];
+        get('picture').style.width = '320px';
+        get('wide').style.width = '299px';
+        late.className = 'room';
+        heard.push('then', ...say('half'), after('inside'), ...say('follows'));
+        late.style.width = '100px';
+        const child = follows.appendChild(document.createElement('p'));
+        child.style.width = '20cqw';
+        heard.push(child.offsetWidth, ...say('follows'));
+        late.className = '';
+        heard.push(...say('follows'));
+        const rule = document.styleSheets[0].cssRules[5];
+        heard.push(rule.constructor.name, rule.containerName, rule.containerQuery, rule.cssRules.length);
+        document.title = heard.join(' ');
+    </script>";
+
 fn main() {
     if let Some(token) = hedgewren_engine::page_process_token(std::env::args()) {
         hedgewren_sandbox::enter_page_process(|| hedgewren_engine::run_page_process(token));
@@ -124,6 +175,7 @@ fn main() {
                 "/weights" => ("text/html", WEIGHTS.as_bytes()),
                 "/weights.ttf" => ("font/ttf", &include_bytes!("weights.ttf")[..]),
                 "/secrets" => ("text/html", SECRETS.as_bytes()),
+                "/boxes" => ("text/html", BOXES.as_bytes()),
                 "/night" => ("text/html", NIGHT.as_bytes()),
                 "/around" | "/around?again" => ("text/html", around.as_bytes()),
                 _ => ("text/plain", &b"nothing"[..]),
@@ -173,6 +225,14 @@ fn main() {
 
     wait_for(&open("secrets"), "ba7816bf,0388dace,55ac046e,true,false,InvalidAccessError");
     println!("test websites_can_encrypt ... ok");
+
+    wait_for(
+        &open("boxes"),
+        "170x110 80x50 0x30 400x0 30px 50x7 25x7 50x0 40x0 40x0 \
+         then 160x100 10px 20x0 20 10x0 40x0 \
+         CSSContainerRule side (width < 150px) and (height > 50px) 1",
+    );
+    println!("test boxes_decide_about_what_is_in_them ... ok");
 
     let page = open("around");
     wait_for(&page, "day100 around day100");

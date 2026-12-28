@@ -11,7 +11,7 @@ use std::cell::{Cell, LazyCell, RefCell};
 use std::default::Default;
 use std::rc::Rc;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::{fmt, mem};
 
 use app_units::Au;
@@ -20,6 +20,7 @@ use cssparser::match_ignore_ascii_case;
 use dom_struct::dom_struct;
 use embedder_traits::EmbedderMsg;
 use euclid::Rect;
+use euclid::default::Size2D;
 use hashlink::LruCache;
 use html5ever::serialize::TraversalScope;
 use html5ever::serialize::TraversalScope::{ChildrenOnly, IncludeNode};
@@ -207,6 +208,9 @@ use crate::realms::enter_auto_realm;
 // and when the element enters or leaves a browsing context container.
 // https://html.spec.whatwg.org/multipage/#selector-focus
 
+/// Hedgewren patch 27: no box can be this small.
+const NO_CONTAINER_SIZE: u64 = u64::MAX;
+
 /// <https://dom.spec.whatwg.org/#element>
 #[dom_struct]
 pub struct Element {
@@ -230,6 +234,10 @@ pub struct Element {
     /// These flags are set by the style system to indicate the that certain
     /// operations may require restyling this element or its descendants.
     selector_flags: AtomicUsize,
+    /// Hedgewren patch 27: the size that the styles in this element were made for, if they can ask
+    /// for it. The width is in the upper half, and [`NO_CONTAINER_SIZE`] means that there is none.
+    #[ignore_malloc_size_of = "It is only a number"]
+    container_size: AtomicU64,
     rare_data: DomRefCell<Option<Box<ElementRareData>>>,
 
     /// Style data for this node. This is accessed and mutated by style
@@ -345,6 +353,7 @@ impl Element {
             class_list: Default::default(),
             state: Cell::new(state),
             selector_flags: Default::default(),
+            container_size: AtomicU64::new(NO_CONTAINER_SIZE),
             rare_data: Default::default(),
             style_data: Default::default(),
         }
@@ -1802,6 +1811,22 @@ impl<'dom> LayoutDom<'dom, Element> {
     #[inline]
     pub(crate) fn get_selector_flags(self) -> ElementSelectorFlags {
         self.unsafe_get().get_selector_flags()
+    }
+
+    /// Hedgewren patch 27.
+    pub(crate) fn container_size(self) -> Option<Size2D<Au>> {
+        let both = self.unsafe_get().container_size.load(Ordering::Relaxed);
+        let size = Size2D::new(Au((both >> 32) as i32), Au(both as u32 as i32));
+        (both != NO_CONTAINER_SIZE).then_some(size)
+    }
+
+    /// Hedgewren patch 27.
+    pub(crate) fn set_container_size(self, size: Option<Size2D<Au>>) {
+        debug_assert!(thread_state::get().is_layout());
+        let both = size.map_or(NO_CONTAINER_SIZE, |size| {
+            (size.width.0 as u32 as u64) << 32 | size.height.0 as u32 as u64
+        });
+        self.unsafe_get().container_size.store(both, Ordering::Relaxed);
     }
 
     #[inline]

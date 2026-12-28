@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use layout_api::{
     DangerousStyleElement, DangerousStyleNode, LayoutDamage, LayoutElement, LayoutNode,
@@ -14,6 +15,7 @@ use style::selector_parser::RestyleDamage;
 use style::traversal::{DomTraversal, recalc_style_at};
 
 use crate::BoxTree;
+use crate::containers::is_container;
 use crate::context::LayoutContext;
 use crate::dom::{DOMLayoutData, NodeExt};
 use crate::drawing::{Change, is_drawing};
@@ -67,6 +69,15 @@ where
             &mut element_data,
             note_child,
         );
+
+        // Hedgewren patch 27: most pages have none, and then nobody has to look for them.
+        if element_data
+            .styles
+            .get_primary()
+            .is_some_and(|style| is_container(style))
+        {
+            self.context.has_containers.store(true, Ordering::Relaxed);
+        }
     }
 
     #[inline]
