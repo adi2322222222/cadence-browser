@@ -9,7 +9,7 @@ use crate::dots::{self, draw};
 use crate::familiar::DAYS;
 use crate::look::{self, CONTROL, accent, faded, shade};
 use crate::memory::Memory;
-use crate::parts::{BUTTON, check, focus_ring, option, popup, segments, touched};
+use crate::parts::{self, BUTTON, check, focus_ring, option, popup, segments, touched};
 use crate::tab::{RequestLog, Tab};
 
 const ALWAYS_STRICT: &str = "In a hidden window, Thornwall is always strict.";
@@ -186,7 +186,7 @@ pub fn settings(ui: &mut Ui, memory: &mut Memory) -> bool {
     let wants_page = ui.button("Everything it blocked").clicked();
 
     ui.add_space(8.0);
-    ui.label(look::heading("Where Thornwall is off"));
+    parts::heading(ui, "Where Thornwall is off");
     let sites = memory.contents().open_sites().to_vec();
     if sites.is_empty() {
         ui.label(
@@ -204,7 +204,7 @@ pub fn settings(ui: &mut Ui, memory: &mut Memory) -> bool {
         return wants_page;
     }
     ui.add_space(8.0);
-    ui.label(look::heading("Faster scripts"));
+    parts::heading(ui, "Faster scripts");
     ui.label(
         "They make heavy pages about twice as fast, and attacks easier. The lightning bolt next to \
          the address turns them on or off for a website.",

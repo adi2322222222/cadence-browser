@@ -54,7 +54,8 @@ These are goals. The list below is what works today, and each line has a test.
 - Websites get [what they expect today](crates/engine/tests/today.rs): they notice what is on your screen, use fonts with every weight in one file, and can encrypt by themselves, as some sign-ins and messengers do.
 - You choose how it looks: a picture for the start page, one of six sets of colours, and day or night. Websites that have a night of their own follow. Rusty the bluebird and Dot the blue tit sit on the start page and answer you, or stay away if you don't want them. [The design page](docs/DESIGN.md) says how everything fits together.
 - The sidebar has the icons of the websites that you opened last, your tabs, and what you keep: bookmarks, and folios, which are folders for pages. Drag tabs into them. Work and private things stay apart in spaces, and every space has a picture and colours of its own. Icons come only from websites that you open, and the list of them goes wherever your history goes.
-- The search bar is above the page or in the sidebar, as you like. In the sidebar it shows whose page you see, and the whole address when you click it.
+- The search bar is above the page or in the sidebar, as you like. In the sidebar it shows whose page you see, and the whole address when you click it. You can also turn the sidebar off.
+- The settings have a search field. It finds everything there, also by other words such as "dark mode" or "adblock".
 - Ctrl+F finds text in a page, also across bold words and links.
 - The copy buttons of websites work, but only right after you click. A website can't read what you copied unless you paste it there, and it gets only the files that you choose for it.
 - What you know from other browsers is there too: a full screen, zoom, tabs that come back after you closed them, links that open behind the page, and a menu for tabs and text fields.

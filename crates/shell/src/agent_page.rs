@@ -7,9 +7,8 @@ use std::thread;
 use egui::{Align, Button, Layout, Ui, WidgetInfo, WidgetType, vec2};
 
 use crate::downloads::open_file;
-use crate::look;
 use crate::mode;
-use crate::parts::{check, option};
+use crate::parts::{self, check, option};
 use crate::programs::{self, Problem, Program};
 use crate::rights::Rights;
 
@@ -74,7 +73,7 @@ impl AgentPage {
         }
 
         ui.add_space(8.0);
-        ui.label(look::heading("Connect an AI program"));
+        parts::heading(ui, "Connect an AI program");
         ui.label(
             "Do this once for each program. Then ask it, for example, to look something up with \
              Hedgewren.",
@@ -83,7 +82,7 @@ impl AgentPage {
         self.connections(ui);
 
         ui.add_space(8.0);
-        ui.label(look::heading("What agents may do"));
+        parts::heading(ui, "What agents may do");
         for (acts, name, meaning) in [
             (
                 true,
@@ -279,7 +278,7 @@ fn offer_if(ui: &mut Ui, works: bool, name: &str, what: &str, button: &str) -> b
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, works, &label));
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(look::heading(name));
+            parts::heading(ui, name);
             ui.label(what);
         });
         response.clicked()

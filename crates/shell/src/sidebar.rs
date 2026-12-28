@@ -17,7 +17,7 @@ use crate::chrome::{
 use crate::dots::{self, draw};
 use crate::icon::Icon;
 use crate::look::{self, CARD, CONTROL, LINE, faded, ground, ink, paper, picked, resting, shade};
-use crate::memory::{Bookmark, Contents, Folder, Kept, Memory, Side, Space};
+use crate::memory::{Bookmark, Contents, Folder, Kept, Look, Memory, Side, Space};
 use crate::mode::Mode;
 use crate::parts::{
     BUTTON, ROW_HEIGHT, field_menu, focus_ring, icon_button, menu, menu_item, row, row_background,
@@ -56,8 +56,11 @@ const SPACE_WIDTH: f32 = 16.0;
 
 #[derive(Default)]
 pub struct Sidebar {
-    /// What the person chose, if that isn't what the width of the window would decide.
+    /// What the person chose, if that isn't what the settings and the width of the window would
+    /// decide.
     shown: Option<bool>,
+    /// Whether the person turned it off in the settings.
+    is_off: bool,
     /// The name that someone is typing, and the field it is in.
     typing: Option<(Id, String)>,
     /// What needs a name the next time the window is drawn.
@@ -112,8 +115,15 @@ struct PageRow<'a> {
 }
 
 impl Sidebar {
+    /// Follows what the settings say. A change there counts more than what someone chose before.
+    pub fn follow(&mut self, look: &Look) {
+        if std::mem::replace(&mut self.is_off, look.hides_sidebar) != look.hides_sidebar {
+            self.shown = None;
+        }
+    }
+
     pub fn is_shown(&self, window_width: f32) -> bool {
-        self.shown.unwrap_or(window_width >= WIDTH + ROOM_FOR_PAGE)
+        self.shown.unwrap_or(!self.is_off && window_width >= WIDTH + ROOM_FOR_PAGE)
     }
 
     pub fn toggle(&mut self, window_width: f32) {
@@ -128,7 +138,6 @@ impl Sidebar {
         self.asks_for_name = Some(Nameless::Space);
     }
 
-    /// Returns where its picture is, if that isn't drawn yet because the start page has it.
     #[expect(clippy::too_many_arguments, reason = "each one is a different part of the window")]
     pub fn show(
         &mut self,
@@ -140,7 +149,7 @@ impl Sidebar {
         address: &mut AddressField,
         letters: &mut look::MoreLetters,
         actions: &mut Vec<Action>,
-    ) -> Option<Rect> {
+    ) {
         let frame = Frame::new().inner_margin(Margin::symmetric(10, 8));
         // Leave at least half of a narrow window to the page.
         let most = root.ctx().content_rect().width() / 2.0;
@@ -150,9 +159,9 @@ impl Sidebar {
             Side::Right => Panel::right("sidebar on the right"),
         };
         let panel = panel.frame(frame).show_separator_line(false);
-        let panel = panel.resizable(true).default_size(WIDTH).size_range(widths).show(root, |ui| {
+        panel.resizable(true).default_size(WIDTH).size_range(widths).show(root, |ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(GAP);
-            let strip = self.picture(ui, start, memory);
+            picture(ui, start, memory);
             let spaces = memory.contents().spaces().to_vec();
             // Right after someone unlocked the file, the tabs can be in a space that isn't there.
             let space = spaces.iter().find(|space| space.id == tabs.space()).unwrap_or(&spaces[0]);
@@ -178,7 +187,7 @@ impl Sidebar {
                     ui.add_space(GAP);
                     self.kept(ui, parts);
                 });
-                return strip;
+                return;
             }
             self.recent(ui, &recent, parts);
             let height = self.kept_height.min(ui.available_height() * MOST_KEPT);
@@ -192,30 +201,8 @@ impl Sidebar {
                 }
             });
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.tabs(ui, parts));
-            strip
         });
         show_carried(root);
-        panel.inner
-    }
-
-    /// Everything that is behind the sidebar. At the top, that is the place that this space is.
-    /// Returns where. On the start page, the large picture goes there.
-    fn picture(&self, ui: &mut Ui, start: &mut StartPage, memory: &Memory) -> Option<Rect> {
-        let all = ui.clip_rect();
-        let is_wanted = !memory.contents().look.hides_strip && start.scene(memory).is_some();
-        if !is_wanted || all.height() < TOO_LOW_FOR_PICTURE {
-            ui.painter().rect_filled(all, 0.0, ground());
-            return None;
-        }
-        let top = all.with_max_y(all.top() + PICTURE);
-        ui.painter().rect_filled(all.with_min_y(top.bottom()), 0.0, ground());
-        if self.front != Some("Start page") {
-            start.show_strip(ui.painter(), top, memory);
-        }
-        dots::rise(ui.painter(), top.with_min_y(top.bottom() - RUN_OUT), ground());
-        // The name stands where the picture has almost run out.
-        ui.add_space(top.bottom() - RUN_OUT / 4.0 - ui.cursor().top());
-        Some(top)
     }
 
     /// The websites that someone opened last, along the way that they took. The latest comes first.
@@ -1001,6 +988,22 @@ fn name(bookmark: &Bookmark) -> &str {
     if bookmark.name.is_empty() { bookmark.address.as_str() } else { &bookmark.name }
 }
 
+/// Everything that is behind the sidebar. At the top, that is a view of the place that this space
+/// is.
+fn picture(ui: &mut Ui, start: &mut StartPage, memory: &Memory) {
+    let all = ui.clip_rect();
+    ui.painter().rect_filled(all, 0.0, ground());
+    let is_wanted = !memory.contents().look.hides_strip && start.scene(memory).is_some();
+    if !is_wanted || all.height() < TOO_LOW_FOR_PICTURE {
+        return;
+    }
+    let top = all.with_max_y(all.top() + PICTURE);
+    start.show_strip(ui.painter(), top, memory);
+    dots::rise(ui.painter(), top.with_min_y(top.bottom() - RUN_OUT), ground());
+    // The name stands where the picture has almost run out.
+    ui.add_space(top.bottom() - RUN_OUT / 4.0 - ui.cursor().top());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1016,6 +1019,24 @@ mod tests {
         assert!(!sidebar.is_shown(1240.0));
         // Someone who brings it back still wants to see pages in narrow windows.
         sidebar.toggle(1240.0);
+        assert!(sidebar.is_shown(1240.0) && !sidebar.is_shown(420.0));
+    }
+
+    #[test]
+    fn someone_can_do_without_the_sidebar_and_still_call_it() {
+        let mut sidebar = Sidebar::default();
+        let mut look = Look { hides_sidebar: true, ..Look::default() };
+        sidebar.follow(&look);
+        assert!(!sidebar.is_shown(1240.0));
+        sidebar.toggle(1240.0);
+        assert!(sidebar.is_shown(1240.0));
+        // Other choices leave it where it is.
+        sidebar.follow(&look);
+        assert!(sidebar.is_shown(1240.0));
+        sidebar.toggle(1240.0);
+        assert!(!sidebar.is_shown(1240.0));
+        look.hides_sidebar = false;
+        sidebar.follow(&look);
         assert!(sidebar.is_shown(1240.0) && !sidebar.is_shown(420.0));
     }
 

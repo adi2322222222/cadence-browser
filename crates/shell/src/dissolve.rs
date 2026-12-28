@@ -10,7 +10,11 @@ use egui_glow::ShaderVersion;
 use egui_glow::glow::{self, HasContext, PixelPackData, PixelUnpackData};
 
 use crate::dots;
+use crate::look;
 use crate::motion::Step;
+
+/// How wide a wave of ink is, as a part of the way that it goes.
+const WAVE: f32 = 0.5;
 
 const VERTEX: &str = "
 void main() {
@@ -29,6 +33,7 @@ uniform vec2 start;
 uniform float reach;
 uniform float part;
 uniform vec4 spared;
+uniform vec4 wave;
 out vec4 color;
 
 const float SOFT = 0.6;
@@ -40,7 +45,13 @@ void main() {
     ivec2 cell = ivec2(place / dot_size);
     float threshold = (float(ORDER[(cell.y & 3) * 4 + (cell.x & 3)]) + 0.5) / 16.0;
     float way = distance((vec2(cell) + 0.5) * dot_size, start) / reach;
-    if ((part * (1.0 + SOFT) - way) / SOFT > threshold) discard;
+    // The wave is as wide as `wave.a` says, and what is new comes behind it.
+    float gone = part * (1.0 + SOFT + wave.a) - way;
+    if ((gone - wave.a) / SOFT > threshold) discard;
+    if (gone / SOFT > threshold) {
+        color = vec4(wave.rgb, 1.0);
+        return;
+    }
     color = vec4(texelFetch(before, ivec2(gl_FragCoord.xy), 0).rgb, 1.0);
 }";
 
@@ -182,6 +193,10 @@ impl Dissolve {
                 gl.uniform_2_f32(place("start").as_ref(), start.x, start.y);
                 gl.uniform_1_f32(place("reach").as_ref(), reach);
                 gl.uniform_1_f32(place("part").as_ref(), step.part);
+                let [red, green, blue, _] =
+                    look::faded().to_array().map(|part| f32::from(part) / 255.0);
+                let wide = if step.is_wave { WAVE } else { 0.0 };
+                gl.uniform_4_f32(place("wave").as_ref(), red, green, blue, wide);
                 gl.uniform_4_f32(
                     place("spared").as_ref(),
                     spared.left(),
