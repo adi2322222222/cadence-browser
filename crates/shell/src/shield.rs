@@ -18,8 +18,8 @@ const PRESETS: [(Preset, &str); 2] = [(Preset::Standard, "Standard"), (Preset::S
 const STANDARD: &str = "Blocks ads, trackers and tracking pixels, trackers of social networks, \
                         cryptominers and scripts that recognise your computer. Pages work as usual.";
 const STRICT: &str = "Also blocks social buttons, cookie banners, chats and newsletters. Websites \
-                      don't hear where you come from, and pages have a size that many people share. \
-                      Pages load faster, but a few need the shield turned off.";
+                      don't hear where you come from. Pages load faster, but a few need the shield \
+                      turned off. A hidden window also gives pages a size that many people share.";
 
 /// What people call it.
 pub fn name(why: Unwanted) -> &'static str {

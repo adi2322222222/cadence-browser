@@ -32,6 +32,7 @@ const PAGE: &str = "<!DOCTYPE html><style>
     svg, i { width: 40px; height: 40px }
     i { display: block; background: currentColor }
     .styled { fill: var(--brand) }
+    .far { fill: url(#far) }
     .chosen { color: lime }
     .hidden, .chosen .gone { display: none }
     .blue { color: blue }
@@ -67,6 +68,14 @@ const PAGE: &str = "<!DOCTYPE html><style>
     ><svg viewBox='0 0 8 8' fill=currentColor><path d='M0 0h8v8H0z'/><path class=gone fill=red d='M0 0h8v8H0z'/></svg
     ></div>
 <div class=words><svg><text y=38>MM</text></svg><svg><text x=1 y=38>MM</text></svg></div>
+<svg width=0 height=0 style='position: absolute'><linearGradient id=far><stop stop-color=lime />
+    </linearGradient><radialGradient id=farther xlink:href='#far'/><clipPath id=cut>
+    <path d='M0 0h4v8H0z'/></clipPath></svg>
+<div class=shared><svg viewBox='0 0 8 8'><path fill='url(#far)' d='M0 0h8v8H0z'/></svg
+    ><svg viewBox='0 0 8 8' class=far><path d='M0 0h8v8H0z'/></svg
+    ><svg viewBox='0 0 8 8'><path fill='url(\"#farther\")' d='M0 0h8v8H0z'/></svg
+    ><svg viewBox='0 0 8 8'><path fill=red clip-path='url(#cut)' d='M0 0h8v8H0z'/></svg
+    ></div>
 <template><svg style='display: none'><symbol id=late viewBox='0 0 8 8'><path fill=lime
     d='M0 0h8v8H0z'/></symbol></svg></template>
 <script>
@@ -152,6 +161,8 @@ fn main() {
         let masked = [(ink, paper), (ink, paper), all(paper), frame, (BLUE, paper)];
         expect("masks", 1, &masked);
         expect("a hidden part", 2, &[all(ink), all(ink), all(RED)]);
+        // A gradient, one that takes it over, and a clip, all from a drawing that nobody sees.
+        expect("parts of other drawings", 4, &[all(LIME), all(LIME), all(LIME), (RED, paper)]);
         // Nobody knows how a font looks here, but there is something.
         wait_until("words", 3, 2, &|seen| seen.iter().all(|seen| (seen - paper).abs() > 0.1));
     };

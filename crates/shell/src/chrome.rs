@@ -45,7 +45,7 @@ const WIDEST_FIELD: f32 = 640.0;
 const LEAST_SUGGESTION: f32 = 320.0;
 /// Room for about four files. The rest can be scrolled to.
 const FILES_HEIGHT: f32 = 168.0;
-/// The steps of the page's size with the strict preset. They are the ones of Tor Browser.
+/// The steps of the page's size in a hidden window. They are the ones of Tor Browser.
 const ROUND_SIZE: Vec2 = vec2(200.0, 100.0);
 pub const TIME_TO_READ: Duration = Duration::from_millis(700);
 /// How long a short message stays over the page.
@@ -558,9 +558,10 @@ impl Chrome {
     ) {
         let scale = root.ctx().pixels_per_point();
         let all = root.available_rect_before_wrap();
-        // Tabs without a page do this too, so that the next page has its size before it opens.
-        let is_strict = memory.contents().preset == Preset::Strict;
-        self.page_area = if is_strict { rounded(all, scale) } else { all };
+        // In a hidden window, the size of the window is one of the few things left that could tell
+        // this computer from another one, so there it is rounded. Tabs without a page do this too,
+        // so that the next page has its size before it opens.
+        self.page_area = if memory.is_hidden() { rounded(all, scale) } else { all };
         if let Some(trouble) = Trouble::with(tab) {
             trouble.show(root, tab, memory.is_hidden(), actions);
             return;
@@ -571,7 +572,7 @@ impl Chrome {
             return;
         };
 
-        if is_strict {
+        if memory.is_hidden() {
             // The margin of the page. It would cover the picture on the start page.
             root.painter().rect_filled(all, 0.0, ground());
         }
@@ -977,7 +978,7 @@ pub fn select_everything(ui: &Ui, id: Id, text: &str) {
     state.store(ui.ctx(), id);
 }
 
-/// The part of the window that a page gets with the strict preset. Many people have the same one,
+/// The part of the window that a page gets in a hidden window. Many people have the same one,
 /// whatever the size of their window is.
 fn rounded(area: Rect, scale: f32) -> Rect {
     let round = |length: f32, step: f32| {
@@ -1442,7 +1443,7 @@ mod tests {
             };
             show();
             let output = show();
-            // A sidebar that is only a little wider costs a page a lot with the strict preset.
+            // A sidebar must not be wider than its room, because the page pays for that.
             assert_eq!(chrome.page_area.width(), 1000.0, "{preset:?}, {bar:?}");
 
             let shapes: Vec<_> = output.shapes.into_iter().map(|shape| shape.shape).collect();
@@ -1504,7 +1505,7 @@ mod tests {
     }
 
     #[test]
-    fn strict_pages_have_round_sizes() {
+    fn pages_of_hidden_windows_have_round_sizes() {
         let size = |width, height, scale| {
             let area = Rect::from_min_size(pos2(0.0, 86.0), vec2(width, height));
             let rounded = rounded(area, scale);

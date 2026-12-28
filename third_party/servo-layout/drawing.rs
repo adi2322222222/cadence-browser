@@ -503,6 +503,15 @@ impl<'dom, 'a> Writer<'dom, 'a> {
                 },
             }
         }
+        // Colours, gradients and clips can name a part of another drawing too. It doesn't matter
+        // whether an attribute or a style sheet said so, so this reads what was written.
+        for after in self.source[start..].split("url(").skip(1) {
+            let after = after.trim_start_matches(' ').trim_start_matches("&quot;");
+            if let Some(name) = after.trim_start_matches('\'').strip_prefix('#') {
+                let end = name.find([')', '&', '\'']).unwrap_or(name.len());
+                self.wanted.push(Atom::from(&name[..end]));
+            }
+        }
     }
 
     fn write_tag(
@@ -534,6 +543,15 @@ impl<'dom, 'a> Writer<'dom, 'a> {
             match *name {
                 local_name!("id") => _ = self.names.insert(Atom::from(value)),
                 local_name!("href") if *element.local_name() == local_name!("use") => {
+                    self.wanted.extend(part());
+                },
+                // A gradient or a pattern can take over another one.
+                local_name!("href")
+                    if matches!(
+                        &**element.local_name(),
+                        "linearGradient" | "radialGradient" | "pattern"
+                    ) =>
+                {
                     self.wanted.extend(part());
                 },
                 _ => {},
