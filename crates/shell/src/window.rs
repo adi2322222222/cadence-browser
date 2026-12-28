@@ -184,13 +184,9 @@ impl Browser {
             .with_inner_size(LogicalSize::new(1240.0, 765.0))
             .with_min_inner_size(LogicalSize::new(420.0, 320.0))
             .with_visible(false);
-        #[cfg(windows)]
-        let attributes = {
-            use winit::platform::windows::IconExtWindows;
-            // `build.rs` puts the picture there.
-            attributes.with_window_icon(winit::window::Icon::from_resource(1, None).ok())
-        };
         let window = event_loop.create_window(attributes)?;
+        #[cfg(windows)]
+        show_icons(&window);
         let surface = WindowSurface::new(&window, window.inner_size())?;
         let mut ui = Canvas::new(event_loop, surface.gl())?;
         let reports = std::env::var_os(REPORT_DRAWINGS);
@@ -1543,6 +1539,8 @@ impl Browser {
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let pages = self.tabs.iter().filter_map(|tab| tab.page.as_ref());
                 pages.for_each(|page| page.set_scale(*scale_factor as f32));
+                #[cfg(windows)]
+                show_icons(&self.window);
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::CursorMoved { position, .. } => {
@@ -1793,6 +1791,22 @@ impl Drop for Browser {
         self.surface.activate();
         self.ui.destroy();
     }
+}
+
+/// Gives Windows the icon in the sizes that it shows on this screen: a small one for the title bar,
+/// and a larger one for the taskbar. Otherwise, it shrinks a single one for both.
+#[cfg(windows)]
+fn show_icons(window: &Window) {
+    use winit::dpi::PhysicalSize;
+    use winit::platform::windows::{IconExtWindows, WindowExtWindows};
+    use winit::window::Icon;
+    let icon = |size: f64| {
+        let size = (size * window.scale_factor()).round() as u32;
+        // `build.rs` puts the picture there.
+        Icon::from_resource(1, Some(PhysicalSize::new(size, size))).ok()
+    };
+    window.set_window_icon(icon(16.0));
+    window.set_taskbar_icon(icon(32.0));
 }
 
 /// The digit from 1 to 8 on this key, whatever the keyboard layout writes there.
