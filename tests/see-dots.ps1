@@ -26,6 +26,11 @@ public static class Eye {
     public static bool Animates() { int answer = 1; Ask(0x1042, 0, ref answer, 0); return answer != 0; }
     public static void SetAnimates(bool value) { Tell(0x1043, 0, value ? (IntPtr)1 : IntPtr.Zero, 2); }
 
+    static bool IsSame(int[] one, int[] other) {
+        for (int index = 0; index < one.Length; index++) if (one[index] != other[index]) return false;
+        return true;
+    }
+
     // Clicks where the pointer is, and returns every picture of `area` that is different from the one
     // before it.
     public static List<Bitmap> Click(Rectangle area) {
@@ -47,7 +52,7 @@ public static class Eye {
             var pixels = new int[area.Width * area.Height];
             Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
             shot.UnlockBits(data);
-            if (last != null && !pixels.AsSpan().SequenceEqual(last)) different.Add(shot);
+            if (last != null && !IsSame(pixels, last)) different.Add(shot);
             last = pixels;
         }
         return different;
