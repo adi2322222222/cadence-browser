@@ -53,6 +53,7 @@ fn main() {
             surface: surface.clone(),
             opened: RefCell::default(),
             results: RefCell::default(),
+            changed: RefCell::default(),
         });
         let test = WebViewBuilder::new(&servo, surface.clone())
             .url(Url::parse(&address).unwrap())
@@ -62,6 +63,8 @@ fn main() {
         let end = Instant::now() + TIME_LIMIT;
         while windows.results.borrow().is_none() && Instant::now() < end {
             servo.spin_event_loop();
+            // Nobody looks at it, but a page that waits for its next frame gets it only after this.
+            windows.changed.take().iter().for_each(WebView::paint);
             let _ = wakeups.recv_timeout(Duration::from_millis(16));
         }
         let path = Url::parse(&address).unwrap().path().to_owned();
@@ -78,6 +81,8 @@ struct Windows {
     surface: Rc<dyn RenderingContext>,
     opened: RefCell<Vec<WebView>>,
     results: RefCell<Option<String>>,
+    /// The ones that have something new to show.
+    changed: RefCell<Vec<WebView>>,
 }
 
 impl WebViewDelegate for Windows {
@@ -89,6 +94,13 @@ impl WebViewDelegate for Windows {
 
     fn notify_closed(&self, window: WebView) {
         self.opened.borrow_mut().retain(|other| *other != window);
+    }
+
+    fn notify_new_frame_ready(&self, window: WebView) {
+        let mut changed = self.changed.borrow_mut();
+        if !changed.contains(&window) {
+            changed.push(window);
+        }
     }
 
     fn show_console_message(&self, page: WebView, _: ConsoleLogLevel, message: String) {
