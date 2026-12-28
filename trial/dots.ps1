@@ -14,8 +14,8 @@ public static class Eye {
   [DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint what, uint a, ref int value, uint b);
   [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")] public static extern bool Set(uint what, uint a, IntPtr value, uint b);
   public static bool Moves() { int v = 7; SystemParametersInfoW(0x1042, 0, ref v, 0); return v != 0; }
-  public static string Press(int x, int y, Rectangle area, string name, int wait, int milliseconds) {
-    SetCursorPos(x, y); System.Threading.Thread.Sleep(wait);
+  public static string Press(int x, int y, Rectangle area, string name, int milliseconds) {
+    
     var shots = new List<Bitmap>(); var times = new List<long>(); var clock = Stopwatch.StartNew(); int step = 0;
     while (clock.ElapsedMilliseconds < milliseconds) {
       if (step == 0 && clock.ElapsedMilliseconds > 60) { mouse_event(2, 0, 0, 0, UIntPtr.Zero); step = 1; }
@@ -65,7 +65,8 @@ foreach ($moves in $true, $false) {
     $n = 0
     foreach ($place in (330, 250), (330, 285), (330, 320), (600, 330)) {
         $n++
-        [Eye]::Press($corner.X + $place[0], $corner.Y + $place[1], $area, "$out/press-$moves-$n", 500, 900)
+        [void][Eye]::SetCursorPos($corner.X + $place[0], $corner.Y + $place[1]); Start-Sleep -Milliseconds 500
+        [Eye]::Press($corner.X + $place[0], $corner.Y + $place[1], $area, "$out/press-$moves-$n", 900)
         Start-Sleep 1
     }
     Show "after-$moves"
