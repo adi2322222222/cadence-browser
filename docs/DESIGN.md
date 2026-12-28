@@ -171,7 +171,15 @@ Only the parts of the window that look different are drawn again, because withou
 
 The pictures show famous places and fish. They are drawn in [`tools/scenes`](../tools/scenes) as 3D scenes with light, shadow and water, and then printed in the 12 inks of a set, with 640 by 400 dots. A photo can be a model for one, but is never used itself. The upper middle stays calm, because the name and the address are there. The views in the sidebar are parts of the same pictures, with fewer dots, from `strips.py`.
 
-The app icon is a wren in a hedge, from [`tools/icon`](../tools/icon). It has the same dots and inks.
+## The app icon
+
+A wren looks out of the leaves of its hedge, with its tail up, the way everyone knows a wren. It is one 3D model, from [`tools/icon`](../tools/icon), and it fills the icon from one side to the other, because most people see it only 24 or 32 pixels wide.
+
+- **The ground and the leaves have the inks of a set**: Moss for Hedgewren, and Rosehip for Hedgewren Dev. The wren has natural colours and is the same in both, like the other [birds](#the-birds).
+- **Large icons are made of dots**, which are 2 pixels wide in the largest one. Below 64 pixels nobody could see dots, and they would only look dirty. So those icons are smooth.
+- **Each size is drawn for itself**, and Windows never has to shrink one. The smaller the icon, the stronger the stripe over the eye and the beak, and the eye always sits right on the pixels.
+
+After a change, look at it at its real size, on a light and on a dark taskbar.
 
 ## The birds
 

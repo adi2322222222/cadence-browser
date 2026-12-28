@@ -14,13 +14,14 @@ pub struct Look {
     pub size: f64,
     pub x: f64,
     pub y: f64,
+    /// How large the eye is.
     pub eye: f64,
     /// Where the light in the eye is, seen from its middle, and how large it is.
     pub light: Option<[f64; 3]>,
     /// Half the height of the stripe over the eye, and how far it is above the eye.
     pub brow: [f64; 2],
-    /// How long and how thick the beak is.
-    pub beak: [f64; 2],
+    /// How thick the beak is.
+    pub beak: f64,
     /// How wide the tail is.
     pub tail: f64,
     /// Whether the tail has bars, and the wing has feathers.
@@ -89,7 +90,7 @@ impl Wren {
     }
 
     fn beak(&self, point: Point) -> f64 {
-        let [long, thick] = self.look.beak;
+        let (long, thick) = (0.27, self.look.beak);
         let bend = at(0.0, -0.028, 0.27 + long * 0.5);
         let base = rod(point, at(0.0, -0.030, 0.25), bend, [thick, thick * 0.60]);
         base.min(rod(point, bend, at(0.0, -0.055, 0.27 + long), [thick * 0.60, 0.012]))

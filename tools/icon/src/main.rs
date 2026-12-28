@@ -61,8 +61,8 @@ fn dots(size: usize) -> usize {
 
 fn look(size: usize) -> Look {
     let dot = 2.0 / dots(size) as f64;
-    // How wide the eye is and where the light in it is and how wide, in dots. The other numbers are
-    // the same in every size: the smaller the icon, the stronger its brow and its beak.
+    // In dots: how wide the eye is, and where the light in it is and how wide. Then, in parts of the
+    // bird, the stripe over the eye and the beak, which are stronger in a smaller icon.
     let (eye, light, brow, beak) = match size {
         128.. => (14.6, Some([2.0, 2.0, 5.0]), [0.034, 0.030], 0.068),
         90.. => (11.0, Some([2.0, 2.0, 3.2]), [0.034, 0.030], 0.068),
@@ -86,7 +86,7 @@ fn look(size: usize) -> Look {
         eye: eye / 2.0 * part,
         light: light.map(|[x, y, wide]| [x * part, y * part, wide / 2.0 * part]),
         brow,
-        beak: [0.27, beak],
+        beak,
         tail: if size < 28 { 0.150 } else { 0.140 },
         has_bars: size >= DOTS_FROM,
         has_feathers: size >= 128,
@@ -123,7 +123,7 @@ fn ico(icons: &[(usize, Picture)]) -> Result<Vec<u8>, png::EncodingError> {
     head.extend([0, 1, icons.len() as u16].map(u16::to_le_bytes).as_flattened());
     let mut body = Vec::new();
     for (size, icon) in icons {
-        let place = head_size(icons.len()) + body.len();
+        let place = 6 + 16 * icons.len() + body.len();
         let data = png(icon, *size)?;
         // 0 stands for 256.
         head.extend([*size as u8, *size as u8, 0, 0, 1, 0, 32, 0]);
@@ -132,10 +132,6 @@ fn ico(icons: &[(usize, Picture)]) -> Result<Vec<u8>, png::EncodingError> {
     }
     head.extend(body);
     Ok(head)
-}
-
-fn head_size(count: usize) -> usize {
-    6 + 16 * count
 }
 
 /// The picture in the setup program, which is white behind it and shrinks it for most screens.
