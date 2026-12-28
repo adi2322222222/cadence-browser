@@ -83,7 +83,7 @@ foreach ($animates in $true, $false) {
     [void][Eye]::ClientToScreen($window, [ref]$corner)
     # Three rows of the list with the pages of the settings.
     foreach ($y in 250, 285, 320) {
-        $place = $corner.X + 330, ($corner.Y + $y)
+        $place = ($corner.X + 330), ($corner.Y + $y)
         [void][Eye]::SetCursorPos($place[0], $place[1])
         # The row turns over under the pointer first.
         Start-Sleep -Milliseconds 600
