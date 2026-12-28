@@ -16,6 +16,7 @@ use egui::{
 
 use crate::dots::Steps;
 use crate::inks::{Colours, Inks};
+use crate::motion::Witness;
 
 thread_local! {
     /// The colours of the window. Everything that draws one is on the same thread.
@@ -161,6 +162,7 @@ pub fn apply(ctx: &Context) {
     }
     ctx.set_fonts(fonts);
     ctx.add_plugin(Steps);
+    ctx.add_plugin(Witness);
 
     ctx.options_mut(|options| options.zoom_with_keyboard = false);
     ctx.all_styles_mut(|style| {

@@ -23,6 +23,7 @@ use crate::memory::Memory;
 use crate::mode::Mode;
 use crate::parts::{self, check, deletes, forget_typing, icon_button, option, secret};
 use crate::scenery::Scenery;
+use crate::settings_search::Finder;
 use crate::shield;
 use crate::start::not_saved;
 use crate::updates::{Updates, VERSION};
@@ -46,7 +47,7 @@ const PROTECTION: &str = if cfg!(windows) {
      set a passphrase. Without one, Hedgewren forgets them when it closes."
 };
 
-const SHORTCUTS: &[(&[&str], &str)] = &[
+pub const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["Ctrl", "T"], "New tab"),
     (&["Ctrl", "W"], "Close the tab"),
     (&["Ctrl", "Shift", "T"], "Reopen the closed tab"),
@@ -72,8 +73,8 @@ const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["Ctrl", ","], "Settings"),
 ];
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Subject {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Subject {
     #[default]
     Look,
     Search,
@@ -89,7 +90,7 @@ enum Subject {
 }
 
 impl Subject {
-    const ALL: [(Self, &str, Icon); 11] = [
+    pub const ALL: [(Self, &str, Icon); 11] = [
         (Self::Look, "Look", dots::BRUSH),
         (Self::Search, "Search", dots::SEARCH),
         (Self::Files, "Files", dots::SAVE),
@@ -103,9 +104,15 @@ impl Subject {
         (Self::About, "About", dots::WREN),
     ];
 
+    /// The name and the icon.
+    pub fn look(self) -> (&'static str, Icon) {
+        let (_, name, icon) = Self::ALL[self as usize];
+        (name, icon)
+    }
+
     /// Whether there is something to choose about this in a hidden window. The rest is fixed there, or
     /// belongs to the other windows.
-    fn is_for_hidden(self) -> bool {
+    pub fn is_for_hidden(self) -> bool {
         matches!(
             self,
             Self::Look
@@ -129,6 +136,7 @@ pub enum Wish {
 #[derive(Default)]
 pub struct Settings {
     subject: Subject,
+    finder: Finder,
     current: Zeroizing<String>,
     new: Zeroizing<String>,
     again: Zeroizing<String>,
@@ -143,9 +151,14 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// The page about what is blocked.
-    pub fn protection() -> Self {
-        Self { subject: Subject::Protection, ..Self::default() }
+    /// The page about this.
+    pub fn about(subject: Subject) -> Self {
+        Self { subject, ..Self::default() }
+    }
+
+    /// Lets someone type what they look for.
+    pub fn start_finding(&mut self) {
+        self.finder.take_keyboard();
     }
 
     pub fn show(
@@ -158,6 +171,13 @@ impl Settings {
         let mut wish = Wish::Stay;
         let room = root.available_width() - 2.0 * EDGE;
         let is_wide = room >= LIST + GAP + PAGE * 0.7;
+        let is_hidden = memory.is_hidden();
+        // This has to come first, because the field would lose the keyboard over it.
+        let is_done = root.input(|input| input.key_pressed(Key::Escape));
+        let stops_looking = is_done && self.finder.clear(root);
+        if stops_looking {
+            self.finder.take_keyboard();
+        }
         let width = room.min(if is_wide { LIST + GAP + PAGE } else { PAGE });
         let side = EDGE + ((room - width) / 2.0).max(0.0);
 
@@ -173,20 +193,29 @@ impl Settings {
                         if icon_button(ui, "Close (Esc)", true, dots::CROSS).clicked() {
                             wish = Wish::Leave;
                         }
+                        if is_wide {
+                            ui.add_space(GAP - 16.0);
+                            self.finder.field(ui, PAGE * 0.5);
+                        }
                     });
                 });
             });
             if !is_wide {
                 ui.horizontal(|ui| {
                     ui.add_space(side);
+                    ui.allocate_ui(vec2(width, 0.0), |ui| self.finder.field(ui, width));
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(side);
                     ui.allocate_ui(vec2(width, 0.0), |ui| {
-                        ui.horizontal_wrapped(|ui| self.subjects(ui, false, memory.is_hidden()));
+                        ui.horizontal_wrapped(|ui| self.subjects(ui, false, is_hidden));
                     });
                 });
             }
         });
         let is_typing = root.memory(|memory| memory.focused().is_some());
-        if !is_typing && root.input(|input| input.key_pressed(Key::Escape)) {
+        if is_done && !stops_looking && (!is_typing || self.finder.has_keyboard(root)) {
             wish = Wish::Leave;
         }
         if is_wide {
@@ -199,7 +228,7 @@ impl Settings {
                         ui.add_space(side);
                         ui.vertical(|ui| {
                             ui.set_max_width(LIST);
-                            self.subjects(ui, true, memory.is_hidden());
+                            self.subjects(ui, true, is_hidden);
                         });
                     });
                 });
@@ -207,7 +236,8 @@ impl Settings {
         }
         CentralPanel::default().frame(Frame::NONE).show(root, |ui| {
             // Every page begins at its top.
-            let area = ScrollArea::vertical().id_salt(self.subject as u8).auto_shrink(false);
+            let place = (self.subject as u8, self.finder.is_looking());
+            let area = ScrollArea::vertical().id_salt(place).auto_shrink(false);
             area.show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -216,9 +246,18 @@ impl Settings {
                         ui.set_max_width(if is_wide { width - LIST - GAP } else { width });
                         ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
                         ui.add_space(6.0);
-                        match self.page(ui, memory, scenery, sources) {
-                            Wish::Stay => {}
-                            other => wish = other,
+                        if self.finder.is_looking() {
+                            if let Some((subject, name)) = self.finder.show(ui, is_hidden) {
+                                self.go_to(ui, subject);
+                                parts::seek(ui.ctx(), name);
+                                ui.ctx().request_repaint();
+                            }
+                        } else {
+                            match self.page(ui, memory, scenery, sources) {
+                                Wish::Stay => {}
+                                other => wish = other,
+                            }
+                            parts::stop_seeking(ui.ctx());
                         }
                         ui.add_space(EDGE);
                     });
@@ -235,6 +274,14 @@ impl Settings {
         wish
     }
 
+    fn go_to(&mut self, ui: &Ui, subject: Subject) {
+        if subject != self.subject {
+            self.forget(ui);
+            self.subject = subject;
+        }
+        self.finder.clear(ui);
+    }
+
     /// The subjects, below each other or next to each other.
     fn subjects(&mut self, ui: &mut Ui, is_list: bool, is_hidden: bool) {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
@@ -242,7 +289,7 @@ impl Settings {
             if is_hidden && !subject.is_for_hidden() {
                 continue;
             }
-            let is_front = subject == self.subject;
+            let is_front = subject == self.subject && !self.finder.is_looking();
             let width =
                 if is_list { LIST } else { 36.0 + parts::width(ui, name, look::row()) + 12.0 };
             let (rect, response) = ui
@@ -255,8 +302,7 @@ impl Settings {
             let place = rect.with_min_x(rect.left() + 36.0);
             parts::text(ui, place, name, look::row(), ink());
             if response.clicked() && !is_front {
-                self.forget(ui);
-                self.subject = subject;
+                self.go_to(ui, subject);
             }
         }
     }
@@ -342,7 +388,7 @@ impl Settings {
         }
 
         ui.add_space(8.0);
-        ui.label(look::heading("Delete now"));
+        parts::heading(ui, "Delete now");
         let [asks_history, asks_sites] = &mut self.asks;
         let question = "This deletes the list of all pages that you visited, and nobody can bring \
                         it back.";
@@ -433,7 +479,8 @@ impl Settings {
     fn forget(&mut self, ui: &Ui) {
         PASSPHRASES.iter().for_each(|name| forget_typing(ui, name));
         self.connection.forget(ui);
-        *self = Self { subject: self.subject, ..Self::default() };
+        let finder = std::mem::take(&mut self.finder);
+        *self = Self { subject: self.subject, finder, ..Self::default() };
     }
 }
 
@@ -499,7 +546,7 @@ fn files(ui: &mut Ui, memory: &mut Memory) -> Wish {
 fn show_updates(ui: &mut Ui, memory: &mut Memory, updates: &Updates) -> Wish {
     let mut wish = Wish::Stay;
     let allowed = memory.contents().updates;
-    ui.label(look::heading(format!("This is {NAME} {VERSION}")));
+    parts::heading(ui, format!("This is {NAME} {VERSION}"));
     let has_proxy = memory.contents().route.proxy.is_some();
     let lists = updates.lists().filter(|lists| lists.is_possible());
     let is_possible = updates.is_possible() || lists.is_some();
@@ -602,7 +649,7 @@ fn ago(time: SystemTime) -> String {
 /// Returns whether the person wants to see the break-in test.
 fn lock(ui: &mut Ui) -> bool {
     ui.add_space(8.0);
-    ui.label(look::heading("The lock around pages"));
+    parts::heading(ui, "The lock around pages");
     ui.label(
         "Every website is locked in a process of its own. That keeps a page that somebody has hacked \
          away from your files. You can watch one try.",
@@ -613,7 +660,7 @@ fn lock(ui: &mut Ui) -> bool {
 fn shortcuts(ui: &mut Ui) {
     ui.spacing_mut().item_spacing.y = 5.0;
     for (names, what) in SHORTCUTS {
-        ui.horizontal(|ui| {
+        let row = ui.horizontal(|ui| {
             let size = vec2(150.0, 24.0);
             ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
                 ui.set_min_width(150.0);
@@ -621,11 +668,12 @@ fn shortcuts(ui: &mut Ui) {
             });
             ui.label(*what);
         });
+        parts::is_here(ui, what, row.response.rect);
     }
 }
 
 fn about(ui: &mut Ui) {
-    ui.label(look::heading(format!("{NAME} {VERSION}")));
+    parts::heading(ui, format!("{NAME} {VERSION}"));
     ui.label(
         "You decide what it remembers when it closes: everything, everything but your history, or \
          nothing. The choice is under Privacy.",
@@ -635,7 +683,7 @@ fn about(ui: &mut Ui) {
          don't use it for banking or important accounts.",
     );
     ui.add_space(8.0);
-    ui.label(look::heading("Thanks to"));
+    parts::heading(ui, "Thanks to");
     ui.label("Servo, the engine that shows the pages.");
     ui.label(
         "The EasyList authors (easylist.to), whose lists block ads, trackers and banners. Used \

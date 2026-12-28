@@ -4,14 +4,15 @@
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::text_edit::TextEditState;
 use egui::{
-    Align, Button, Color32, FontId, Frame, Id, Key, Layout, Margin, Panel, Popup,
+    Align, Button, Color32, Context, FontId, Frame, Id, Key, Layout, Margin, Panel, Popup,
     PopupCloseBehavior, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit,
-    Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    Ui, Vec2, WidgetInfo, WidgetType, pos2, style::ScrollAnimation, vec2,
 };
 use hedgewren_engine::copied_text;
 
 use crate::dots::{self, Icon};
 use crate::look::{self, CARD, CONTROL, LINE, faded, ground, ink, paper, picked, resting, shade};
+use crate::motion;
 use crate::scenery::SMALL;
 
 pub const ROW_HEIGHT: f32 = 32.0;
@@ -79,6 +80,64 @@ pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
     }
 }
 
+/// What someone looks for on a page of the settings, by the words that are next to it there.
+#[derive(Clone)]
+struct Sought {
+    name: String,
+    /// How often it was drawn since the page scrolls to it.
+    drawn: u8,
+}
+
+/// A page that scrolls gets to its place only one or two drawings later.
+const SETTLED: u8 = 3;
+
+/// Lets the page that is drawn next go to the part with this name, and point it out.
+pub fn seek(ctx: &Context, name: &str) {
+    let sought = Sought { name: name.to_owned(), drawn: 0 };
+    ctx.data_mut(|data| data.insert_temp(Id::NULL, sought));
+}
+
+/// Forgets what someone looked for, if the page doesn't have it at the moment. Call it after the
+/// page is drawn.
+pub fn stop_seeking(ctx: &Context) {
+    ctx.data_mut(|data| {
+        if data.get_temp::<Sought>(Id::NULL).is_some_and(|sought| sought.drawn == 0) {
+            data.remove::<Sought>(Id::NULL);
+        }
+    });
+}
+
+/// Says that the part with this name is at `area`. If someone looks for it, the page scrolls there.
+pub fn is_here(ui: &Ui, name: &str, area: Rect) {
+    #[cfg(test)]
+    ui.data_mut(|data| data.get_temp_mut_or_default::<Vec<String>>(Id::NULL).push(name.to_owned()));
+    let sought = ui.data(|data| data.get_temp::<Sought>(Id::NULL));
+    let Some(sought) = sought.filter(|sought| sought.name == name) else { return };
+    if sought.drawn == SETTLED {
+        ui.data_mut(|data| data.remove::<Sought>(Id::NULL));
+        motion::point_out(ui.ctx(), area.expand2(vec2(6.0, 4.0)).intersect(ui.clip_rect()));
+        return;
+    }
+    if sought.drawn == 0 {
+        ui.scroll_to_rect_animation(area, Some(Align::Center), ScrollAnimation::none());
+    }
+    ui.data_mut(|data| data.insert_temp(Id::NULL, Sought { drawn: sought.drawn + 1, ..sought }));
+    ui.ctx().request_repaint();
+}
+
+/// The name of what is below it on a page. Someone can look for it.
+pub fn heading(ui: &mut Ui, text: impl Into<String>) {
+    let text = text.into();
+    let area = ui.label(look::heading(&text)).rect;
+    // The words alone are so short that nobody would see where they are.
+    is_here(ui, &text, area.with_max_x(ui.max_rect().right()));
+}
+
+/// The ground of a box or a circle that someone can choose.
+fn choice_ground(response: &Response) -> Color32 {
+    if response.is_pointer_button_down_on() { picked() } else { paper() }
+}
+
 /// A box that can be ticked, with what that means. Returns whether someone did.
 pub fn check(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
     let text = ui.painter().layout_no_wrap(label.to_owned(), look::body(), ink());
@@ -91,12 +150,13 @@ pub fn check(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
     let middle = rect.left_center() + vec2(BOX / 2.0, 0.0);
     let place = Rect::from_center_size(middle, Vec2::splat(BOX));
     let line = Stroke::new(LINE, if *value || response.hovered() { ink() } else { faded() });
-    let fill = if *value { ink() } else { paper() };
+    let fill = if *value { ink() } else { choice_ground(&response) };
     ui.painter().rect(place, CONTROL, fill, line, StrokeKind::Inside);
     if *value {
-        dots::draw(ui.painter(), middle, paper(), dots::TICK);
+        dots::draw(ui.painter(), middle, choice_ground(&response), dots::TICK);
     }
     focus_ring(ui, &response, rect.expand(4.0));
+    is_here(ui, label, rect);
     let corner = pos2(place.right() + 10.0, rect.center().y - text.size().y / 2.0);
     ui.painter().galley(corner, text, ink());
     response.clicked()
@@ -110,10 +170,20 @@ pub fn segments<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, choices: &[(T, 
         ui.spacing_mut().button_padding.x = 4.0;
         for (choice, name) in choices {
             let is_chosen = choice == value;
-            let (fill, color) = if is_chosen { (ink(), paper()) } else { (shade(), ink()) };
+            let color = if is_chosen { paper() } else { ink() };
             let text = RichText::new(*name).font(look::row()).color(color);
-            let button = Button::new(text).fill(fill).min_size(vec2(width, 32.0));
-            let button = ui.add(button);
+            let button = Button::new(text).min_size(vec2(width, 32.0));
+            let button = ui.scope(|ui| {
+                let widgets = &mut ui.visuals_mut().widgets;
+                for look in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+                    // The one that is chosen has nothing more to answer.
+                    if is_chosen {
+                        look.weak_bg_fill = ink();
+                    }
+                }
+                ui.add(button)
+            });
+            let button = button.inner;
             button.widget_info(|| {
                 WidgetInfo::selected(WidgetType::RadioButton, true, is_chosen, *name)
             });
@@ -142,11 +212,12 @@ pub fn option(ui: &mut Ui, is_chosen: bool, name: &str, meaning: &str) -> bool {
     let middle = rect.left_top() + vec2(BOX / 2.0, text.size().y / 2.0);
     let place = Rect::from_center_size(middle, Vec2::splat(BOX));
     let line = Stroke::new(LINE, if is_chosen || response.hovered() { ink() } else { faded() });
-    ui.painter().rect(place, BOX / 2.0, paper(), line, StrokeKind::Inside);
+    ui.painter().rect(place, BOX / 2.0, choice_ground(&response), line, StrokeKind::Inside);
     if is_chosen {
         ui.painter().rect_filled(place.shrink(5.0), CONTROL, ink());
     }
     focus_ring(ui, &response, rect.expand(6.0));
+    is_here(ui, name, rect);
     let below = rect.left_top() + vec2(left, text.size().y + 2.0);
     ui.painter().galley(rect.left_top() + vec2(left, 0.0), text, ink());
     ui.painter().galley(below, meaning, ink());

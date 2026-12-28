@@ -346,6 +346,11 @@ impl Chrome {
         &self.find.text
     }
 
+    /// Without a page, the settings may be there, and they have a field of their own.
+    pub fn start_finding_settings(&mut self) {
+        self.start.start_finding();
+    }
+
     pub fn is_finding(&self) -> bool {
         self.find.is_open
     }
@@ -373,28 +378,25 @@ impl Chrome {
         let mut actions = Vec::new();
         let has_page = tabs.front().is_some_and(|tab| tab.page.is_some());
         let is_alone = has_page && self.fills_screen;
+        self.sidebar.follow(&memory.contents().look);
         let has_sidebar = !is_alone && self.sidebar.is_shown(root.ctx().content_rect().width());
         self.address.is_in_sidebar = has_sidebar && memory.contents().look.bar == Bar::Sidebar;
         self.address.area = Rect::NOTHING;
         if !has_page {
             self.start.share_keyboard(root.ctx(), memory, &mut self.address);
         }
-        // The place of the large picture, which is behind the top of the sidebar too.
-        let back = root.painter().add(Shape::Noop);
-        let mut strip = None;
         if has_sidebar {
             let Self { sidebar, start, address, letters, .. } = self;
             let has_trouble = tabs.front().is_some_and(|tab| Trouble::with(tab).is_some());
             sidebar.front = (!has_page && !has_trouble).then(|| start.name(memory));
-            strip =
-                sidebar.show(root, tabs, memory, sources, start, address, letters, &mut actions);
+            sidebar.show(root, tabs, memory, sources, start, address, letters, &mut actions);
         }
         let space = tabs.space();
         if let Some(tab) = tabs.front_mut() {
             if tab.page.is_none() && Trouble::with(tab).is_none() {
                 // The scene also goes behind the toolbar, so it comes first.
                 self.start.show_aside(root, memory);
-                self.start.show_scene(root, back, strip, memory);
+                self.start.show_scene(root, memory);
             } else {
                 self.start.put_away();
             }
@@ -1448,9 +1450,12 @@ mod tests {
 
             let shapes: Vec<_> = output.shapes.into_iter().map(|shape| shape.shape).collect();
             // Letters and icons are all in the default texture.
-            let picture = shapes.iter().position(|shape| shape.texture_id() != Default::default());
-            let picture = picture.expect("there is no picture");
-            assert!(shapes[picture].visual_bounding_rect().contains_rect(window));
+            // The sidebar has a smaller one.
+            let is_picture = |shape: &Shape| {
+                let covers = shape.visual_bounding_rect().contains_rect(chrome.page_area);
+                covers && shape.texture_id() != Default::default()
+            };
+            let picture = shapes.iter().position(is_picture).expect("there is no picture");
             for shape in &shapes[picture + 1..] {
                 // An empty text has no size at all. The sidebar has a ground of its own.
                 let shape = shape.visual_bounding_rect();

@@ -74,6 +74,7 @@ Redaction is printed in dots. At its two sizes, one of its dots is exactly 1 or 
 | `side_panel` | For something about the start page that should be next to it. |
 | `icon_button` | For what someone does often. It always has a name that shows under the pointer. |
 | a button with words | For everything else that does something. |
+| `heading` | For the name of what is below it on a page of the settings. |
 | `segments` | To choose one of two to four things that one word explains. |
 | `option` | To choose one of several things that need a sentence. |
 | `check` | To turn one thing on or off. |
@@ -91,9 +92,15 @@ What just happened without a sign of its own, such as "The image is copied", lie
 
 Everything that can be pressed gets a line in ink when it has the keyboard, and a name for screen readers. Every change shows at once, so there is no button to save settings.
 
+## The settings
+
+Someone who opens the settings looks for something, so the field that finds it has the keyboard right away, and Ctrl+F gets back to it. It knows the names on all pages, other words for the same things, such as "dark mode" for Light, and all shortcuts. What fits takes the place of the page. The arrows and Enter choose, and Escape empties the field. Then the page scrolls to the right place, and a wave of dots goes over it once.
+
+Everything new on a page of the settings also gets a line in [`settings_search.rs`](../crates/shell/src/settings_search.rs), with the words that people may use for it. A test fails if one is missing. A name above a part of a page is a `heading`, because the search can only go to what it knows.
+
 ## The sidebar
 
-A space is a place, and the sidebar shows what that means. At its top is a view of the scene that the space has on the start page. The next space has another scene and other colours, so someone knows where they are without reading. On the start page itself, the large picture goes on behind the top of the sidebar.
+A space is a place, and the sidebar shows what that means. At its top is a view of the scene that the space has on the start page. The next space has another scene and other colours, so someone knows where they are without reading. It is there on the start page too, so the sidebar is one piece from its top to its bottom, and the large picture begins next to it.
 
 From top to bottom, and each thing is in only one of these places:
 
@@ -103,6 +110,8 @@ From top to bottom, and each thing is in only one of these places:
 4. **Tabs**, on the bare ground, because they come and go. A right click shows what can be done with one.
 5. **What someone keeps**, on sheets of paper with a folded corner: one for the bookmarks, and one for each folio. They are at the bottom and grow upwards. A closed folio shows the icons of its first four pages, and has the edges of more sheets below it if there are more pages. While a bookmark is open, its row is also the row of its tab.
 6. **New tab**, the downloads, the history and the settings.
+
+Someone who doesn't want it turns it off in Settings, under Look. Then F9 and the button at the top bring it back for as long as it is needed, and the next start is without it again.
 
 The wren of the app icon sits on the row of the page in front. The start page is no tab, so there it sits on "New tab". It is the only wren in the window, and it never moves by itself.
 
@@ -138,17 +147,19 @@ Whatever someone does, the window answers in dots: the old picture turns into th
 | What someone does | What turns over | How long |
 | --- | --- | --- |
 | Types a letter or deletes one | The place of that letter | 90 ms |
-| Points at something, presses it, or gets there with the keyboard | That button or row | 130 ms |
+| Points at something, holds it down, or gets there with the keyboard | That button or row | 130 ms |
+| Clicks on something, or presses it with the keyboard | A wave of ink goes over that button or row, and what is new comes behind it | 340 ms |
 | Opens or closes a menu, a tip, or anything else that lies over the page | That menu | 170 ms |
 | Clicks or uses a shortcut | Everything around the page that is different now | 200 ms |
 | Goes to another tab, space or page of the browser, or hides the sidebar | The whole window | 280 ms |
 | Changes the colours | The whole window, but not the page | 360 ms |
 
+- **A press has to be seen where it is.** Everything around it turns over from the pointer outwards, so right at the button that is over after two pictures. The wave has the button to itself, goes at the same speed all the way, and is there even if nothing else changes. A field has none, because the caret is its answer.
 - **It never makes anyone wait.** What is new works from the first moment, also while its dots still arrive. The next click doesn't wait for the last one.
 - **What follows the hand has no dots.** Scrolling, dragging and changing the width of the sidebar happen at once, or they would feel slow.
 - **A website is never part of it**, except when the browser shows another page in its place.
 - **A press is the ink picked**, which spreads from the pointer. On a sheet of paper, where that is already what is under the pointer, it is paper.
-- **It can be turned off**, in Customise and in Settings, under Look. If someone turned off animations in Windows, Hedgewren follows that.
+- **It can be turned off**, in Customise and in Settings, under Look. If someone turned off animations in Windows, Hedgewren follows that and says so there. Whoever ticks the box anyway gets the dots only here.
 
 New parts don't have to do anything for this. [`motion.rs`](../crates/shell/src/motion.rs) sees after every drawing what the person did and what came or went, and the graphics card does the rest in [`dissolve.rs`](../crates/shell/src/dissolve.rs). Something that is only painted, without a widget or an area of its own, needs one line with `motion::mark`.
 

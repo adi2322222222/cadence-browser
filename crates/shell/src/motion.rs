@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Context, Event, Id, Key, Pos2, Rect};
+use egui::{Context, Event, Id, Key, Plugin, PointerButton, Pos2, Rect, Ui};
 
 use crate::inks::Colours;
 use crate::look;
@@ -16,6 +16,8 @@ use crate::memory::Look;
 /// How long the dots take. Nobody should have to wait for them.
 const LETTER: Duration = Duration::from_millis(90);
 const TOUCH: Duration = Duration::from_millis(130);
+/// A press has to be seen even if someone lets go at once, and right below the pointer.
+const PRESS: Duration = Duration::from_millis(340);
 const LAYER: Duration = Duration::from_millis(170);
 const WINDOW: Duration = Duration::from_millis(200);
 const PAGE: Duration = Duration::from_millis(280);
@@ -37,6 +39,8 @@ pub struct Step {
     pub start: Pos2,
     /// How far it is, from 0 to 1.
     pub part: f32,
+    /// Whether a wave of ink goes ahead of what is new.
+    pub is_wave: bool,
 }
 
 impl Step {
@@ -66,6 +70,7 @@ struct Move {
     spared: Option<Rect>,
     start: Pos2,
     takes: Duration,
+    is_wave: bool,
     /// How long it moves already.
     gone: Duration,
     /// When its last step was. It begins with the first picture that shows it.
@@ -91,6 +96,40 @@ enum What {
     Marked(u64),
 }
 
+/// What someone did since the window was drawn the last time.
+#[derive(Clone, Default)]
+struct Acts {
+    /// Whether they clicked or used the keyboard, so that anything can be different. The second one
+    /// counts if they are in a field, where most keys only write.
+    acted: [bool; 2],
+    /// What they pressed, and whether that was with the keyboard.
+    pressed: Option<(Rect, bool)>,
+}
+
+/// Notes what someone does. egui sometimes lays everything out twice, and knows nothing of a click
+/// any more the second time.
+pub struct Witness;
+
+impl Plugin for Witness {
+    fn debug_name(&self) -> &'static str {
+        "witness"
+    }
+
+    fn on_end_pass(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx();
+        let acted = [false, true].map(|is_in_field| acted(ctx, is_in_field));
+        let pressed = pressed(ctx);
+        if acted == [false; 2] && pressed.is_none() {
+            return;
+        }
+        ctx.data_mut(|data| {
+            let acts = data.get_temp_mut_or_default::<Acts>(Id::NULL);
+            acts.acted = [acts.acted[0] | acted[0], acts.acted[1] | acted[1]];
+            acts.pressed = pressed.or(acts.pressed);
+        });
+    }
+}
+
 #[derive(Default)]
 pub struct Motion {
     moves: Vec<Move>,
@@ -114,6 +153,14 @@ pub fn mark(ctx: &Context, id: Id, area: Rect, state: u64) {
         marks.push(Thing { id, what: What::Marked(state), area });
     });
 }
+
+/// Lets a wave go over `area`, for something that someone looked for.
+pub fn point_out(ctx: &Context, area: Rect) {
+    ctx.data_mut(|data| data.insert_temp(Id::NULL, PointedOut(Some(area))));
+}
+
+#[derive(Clone, Default)]
+struct PointedOut(Option<Rect>);
 
 impl Motion {
     /// Lets everything change at once, or not any more.
@@ -163,6 +210,17 @@ impl Motion {
         self.add(ctx, area, takes, spared)
     }
 
+    /// Lets a wave of ink go over what someone pressed, and what is new comes behind it.
+    fn wave(&mut self, ctx: &Context, area: Rect) -> bool {
+        // Both would show the old picture, and that has to be one of them.
+        self.moves.retain(|old| !area.expand(6.0).contains_rect(old.area));
+        let is_new = self.add(ctx, area, PRESS, None);
+        if let Some(new) = self.moves.last_mut().filter(|_| is_new) {
+            new.is_wave = true;
+        }
+        is_new
+    }
+
     fn add(&mut self, ctx: &Context, area: Rect, takes: Duration, spared: Option<Rect>) -> bool {
         if self.is_still || !area.is_positive() {
             return false;
@@ -170,7 +228,8 @@ impl Motion {
         let pointer = ctx.pointer_latest_pos().filter(|_| !self.is_typing);
         // What is far away from the pointer begins on its nearest side.
         let start = pointer.map_or(area.center(), |pointer| pointer.clamp(area.min, area.max));
-        self.moves.push(Move { area, spared, start, takes, gone: Duration::ZERO, last: None });
+        let (gone, last, is_wave) = (Duration::ZERO, None, false);
+        self.moves.push(Move { area, spared, start, takes, is_wave, gone, last });
         true
     }
 
@@ -178,6 +237,10 @@ impl Motion {
     /// `page` is where the page is, which isn't ours. Returns whether something begins to move.
     pub fn watch(&mut self, ctx: &Context, caret: Option<Rect>, page: Option<Rect>) -> bool {
         let things = things(ctx);
+        let (acts, pointed_out) = ctx.data_mut(|data| {
+            (data.remove_temp::<Acts>(Id::NULL), data.remove_temp::<PointedOut>(Id::NULL))
+        });
+        let acts = acts.unwrap_or_default();
         let before = std::mem::replace(&mut self.things, things.clone());
         let old_caret = std::mem::replace(&mut self.caret, caret);
         let colours = self.colours.replace(look::colours());
@@ -195,7 +258,7 @@ impl Motion {
         let mut moves = false;
         if colours.is_some_and(|colours| colours != look::colours()) {
             moves |= self.turn(ctx, COLOURS, page);
-        } else if acted(ctx, old_caret.is_some()) {
+        } else if acts.acted[usize::from(old_caret.is_some())] {
             moves |= self.turn(ctx, WINDOW, page);
         }
         if let (Some(old), Some(new)) = (old_caret, caret)
@@ -222,6 +285,16 @@ impl Motion {
         for old in before.iter().filter(|old| !things.iter().any(|new| is_same(old, new))) {
             moves |= self.add_thing(ctx, old.what, old.area);
         }
+        // These come last, because they lie over everything else that moves.
+        let is_field = |area: Rect, by_key: bool| {
+            caret.or(old_caret).is_some_and(|caret| by_key || area.contains(caret.center()))
+        };
+        if let Some((area, _)) = acts.pressed.filter(|&(area, by_key)| !is_field(area, by_key)) {
+            moves |= self.wave(ctx, area);
+        }
+        if let Some(PointedOut(Some(area))) = pointed_out {
+            moves |= self.wave(ctx, area);
+        }
         moves
     }
 
@@ -240,7 +313,7 @@ impl Motion {
     /// `begins` is true.
     pub fn steps(&mut self, now: Instant, begins: bool) -> Vec<Step> {
         let mut steps = Vec::new();
-        self.moves.retain_mut(|Move { area, spared, start, takes, gone, last }| {
+        self.moves.retain_mut(|Move { area, spared, start, takes, is_wave, gone, last }| {
             if last.is_none() && !begins {
                 return true;
             }
@@ -250,11 +323,14 @@ impl Motion {
             if part >= 1.0 {
                 return false;
             }
-            // Fast at first, so that the answer is there at once.
-            let part = 1.0 - (1.0 - part).powi(2);
-            steps.push(Step { area: *area, spared: *spared, start: *start, part });
+            // Fast at first, so that the answer is there at once. A wave has the same speed all the
+            // way, or nobody would see it begin.
+            let part = if *is_wave { part } else { 1.0 - (1.0 - part).powi(2) };
+            let is_wave = *is_wave;
+            steps.push(Step { area: *area, spared: *spared, start: *start, part, is_wave });
             true
         });
+        steps.sort_by_key(|step| step.is_wave);
         steps
     }
 }
@@ -281,6 +357,21 @@ fn acted(ctx: &Context, is_in_field: bool) -> bool {
                 _ => false,
             })
     })
+}
+
+/// What someone pressed just now, and whether that was with the keyboard. Text that can only be
+/// selected doesn't count, and neither do bars that scroll.
+fn pressed(ctx: &Context) -> Option<(Rect, bool)> {
+    let clicked = ctx.input(|input| input.pointer.button_clicked(PointerButton::Primary));
+    let clicked = ctx.interaction_snapshot(|now| now.clicked).filter(|_| clicked);
+    let by_key = ctx.input(|input| input.key_pressed(Key::Enter) || input.key_pressed(Key::Space));
+    let focused = || ctx.memory(|memory| memory.focused()).filter(|_| by_key);
+    let id = clicked.or_else(focused)?;
+    let widget = ctx.read_response(id)?;
+    let area = widget.interact_rect;
+    let sense = widget.sense;
+    let is_button = sense.senses_click() && sense.is_focusable() && widget.enabled();
+    (is_button && area.area() < LARGEST).then_some((area, clicked.is_none()))
 }
 
 /// Everything that is in the window now because of what someone does.
@@ -338,13 +429,13 @@ fn things(ctx: &Context) -> Vec<Thing> {
 
 /// Whether nothing may move, because the person wants that, here or in Windows.
 pub fn is_still(look: &Look) -> bool {
-    look.is_still || is_unwanted()
+    look.is_still || !look.moves_anyway && is_unwanted()
 }
 
 /// Whether the person told Windows that they don't want programs to move things.
 #[cfg(windows)]
 #[expect(unsafe_code, reason = "Windows has no other way to ask")]
-fn is_unwanted() -> bool {
+pub fn is_unwanted() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
     };
@@ -356,7 +447,7 @@ fn is_unwanted() -> bool {
 }
 
 #[cfg(not(windows))]
-fn is_unwanted() -> bool {
+pub fn is_unwanted() -> bool {
     false
 }
 
@@ -415,6 +506,7 @@ mod tests {
                 spared: new.spared,
                 start: new.start,
                 part: 0.0,
+                is_wave: new.is_wave,
             });
             new.collect()
         }
@@ -459,6 +551,39 @@ mod tests {
         // The place of the button again, and where the pointer went.
         let moves = window.draw(vec![Event::PointerMoved(NOWHERE)]);
         assert!(moves.len() == 1 && moves[0].area.contains(BUTTON));
+    }
+
+    /// The whole window changes so fast that nobody sees it at the button.
+    #[test]
+    fn a_press_goes_over_the_button_as_a_wave() {
+        let mut window = Window::new();
+        window.draw(vec![Event::PointerMoved(BUTTON)]);
+        window.rest();
+        let is_wave =
+            |step: &Step| step.is_wave && step.area.contains(BUTTON) && step.area.width() < 120.0;
+        let moves = window.click(BUTTON);
+        assert!(is_wave(moves.last().unwrap()), "{moves:?}");
+        assert_eq!(moves.iter().filter(|step| step.is_wave).count(), 1);
+        let pictures = window.rest();
+        assert!((14..26).contains(&pictures), "{pictures}");
+        assert!(!window.click(NOWHERE).iter().any(|step| step.is_wave));
+        window.rest();
+        // The field shows its own answer, which is the caret.
+        assert!(!window.click(pos2(320.0, 35.0)).iter().any(|step| step.is_wave));
+        window.rest();
+
+        window.ctx.memory_mut(|memory| memory.request_focus(Id::new("button")));
+        window.draw(vec![]);
+        window.rest();
+        let enter = Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let moves = window.draw(vec![enter]);
+        assert!(moves.iter().any(is_wave), "{moves:?}");
     }
 
     #[test]

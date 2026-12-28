@@ -972,7 +972,8 @@ impl Browser {
 
     fn start_finding(&mut self) {
         if self.page().is_none() {
-            return;
+            self.chrome.start_finding_settings();
+            return self.request_redraw();
         }
         self.page_has_keyboard = false;
         let text = self.chrome.start_finding().to_owned();

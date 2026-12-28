@@ -8,7 +8,7 @@ use jiff::{Timestamp, ToSpan, ZonedDateTime};
 
 use crate::agent_page::{explained, offer};
 use crate::look::{self, ink};
-use crate::parts::{check, deletes, field, segments};
+use crate::parts::{check, deletes, field, heading, segments};
 use crate::remote::{Known, Remote, State, Wish};
 
 /// What the page remembers while someone looks at it.
@@ -30,7 +30,7 @@ impl RemotePage {
         let mut wish = None;
         let saved = remote.saved();
         ui.add_space(8.0);
-        ui.label(look::heading("Remote agents"));
+        heading(ui, "Remote agents");
         ui.label(
             "Claude can also use Hedgewren from somewhere else, such as your phone, without the Claude \
              app on this computer. It only gets clean pages, where nobody is signed in: not your tabs, \
@@ -83,7 +83,7 @@ impl RemotePage {
             self.program(ui, &known, &mut wish);
         }
         ui.add_space(4.0);
-        ui.label(look::heading("The way to this computer"));
+        heading(ui, "The way to this computer");
         self.way(ui, remote);
         self.address(ui, address.start(), &mut wish);
         if let Some(problem) = &remote.problem {
@@ -164,7 +164,7 @@ impl RemotePage {
         };
         // The code goes away by itself.
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
-        ui.label(look::heading("Pair a program"));
+        heading(ui, "Pair a program");
         ui.label(
             "1. On claude.ai, open the settings, go to Connectors, and add a custom connector with this \
              address.",
@@ -203,7 +203,7 @@ impl RemotePage {
             }
             return;
         }
-        ui.label(look::heading(*name));
+        heading(ui, *name);
         let mut asks = true;
         let question = "It can't come back then, until you pair it again.";
         if deletes(ui, &mut asks, "Remove", question) {
