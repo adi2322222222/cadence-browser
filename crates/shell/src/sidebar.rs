@@ -15,6 +15,7 @@ use crate::chrome::{
     Action, AddressField, Sources, select_everything, side_controls, sidebar_button,
 };
 use crate::dots::{self, draw};
+use crate::guest::Sight;
 use crate::icon::Icon;
 use crate::look::{self, CARD, CONTROL, LINE, faded, ground, ink, paper, picked, resting, shade};
 use crate::memory::{Bookmark, Contents, Folder, Kept, Look, Memory, Side, Space};
@@ -93,6 +94,8 @@ struct Parts<'a> {
     actions: &'a mut Vec<Action>,
     /// Whether there is a closed tab that can come back.
     can_reopen: bool,
+    /// The agent and its clean pages.
+    sight: &'a Sight<'a>,
 }
 
 /// A page on its way to a folio, and the tab that it is in.
@@ -169,8 +172,10 @@ impl Sidebar {
             let space = spaces.iter().find(|space| space.id == tabs.space()).unwrap_or(&spaces[0]);
             let recent = sources.keeper.recent();
             let can_reopen = sources.keeper.has_closed();
+            let sight = &sources.sight;
+            let spaces = &spaces;
             let parts =
-                &mut Parts { space, spaces: &spaces, tabs, memory, letters, actions, can_reopen };
+                &mut Parts { space, spaces, tabs, memory, letters, actions, can_reopen, sight };
 
             let bottom = Panel::bottom("bottom of the sidebar").frame(Frame::NONE);
             let has_update = sources.updates.ready().is_some();
@@ -312,8 +317,8 @@ impl Sidebar {
                 let header = ui.min_rect().bottom();
                 for bookmark in &pages {
                     // Nobody should wonder where the page is that they see.
-                    let is_front = tab_of(parts.tabs, bookmark) == Some(parts.tabs.front_index());
-                    if folder.is_open || is_front {
+                    let index = tab_of(parts.tabs, bookmark);
+                    if folder.is_open || index == Some(parts.tabs.front_index()) {
                         self.bookmark(ui, bookmark, parts);
                     }
                 }
@@ -425,7 +430,8 @@ impl Sidebar {
         parts.letters.load_for(ui.ctx(), name);
         let index = tab_of(parts.tabs, bookmark);
         let tab = index.and_then(|index| parts.tabs.get(index));
-        let is_front = index == Some(parts.tabs.front_index());
+        let is_front = index == parts.front();
+        let is_front = index.is_some() && is_front;
         let page = PageRow {
             name,
             icon: tab.and_then(Tab::icon).or(bookmark.icon.as_ref()),
@@ -573,7 +579,7 @@ impl Sidebar {
         ui.spacing_mut().item_spacing.y = ROW_GAP;
         for index in loose_tabs(parts.tabs, parts.memory.contents()) {
             let Some(tab) = parts.tabs.get(index) else { continue };
-            let is_front = index == parts.tabs.front_index();
+            let is_front = Some(index) == parts.front();
             let label = tab.label();
             parts.letters.load_for(ui.ctx(), &label);
             let address = tab.address();
@@ -619,6 +625,7 @@ impl Sidebar {
             }
             response.on_hover_text(label);
         }
+        clean_pages(ui, parts);
     }
 
     /// Scrolls to the tab in front when that is a new one. Doing it every time would keep the
@@ -709,6 +716,51 @@ impl Sidebar {
                 }
             }
         });
+    }
+}
+
+impl Parts<'_> {
+    /// The tab that someone sees now.
+    fn front(&self) -> Option<usize> {
+        self.sight.watched.is_none().then(|| self.tabs.front_index())
+    }
+}
+
+/// The clean pages of an agent, below the tabs. A click shows one in the window. The robot is where
+/// something happens.
+fn clean_pages(ui: &mut Ui, parts: &mut Parts) {
+    let sight = parts.sight;
+    let Some(owner) = sight.owner.filter(|_| !sight.pages.is_empty()) else { return };
+    ui.add_space(GAP);
+    let title = format!("Pages of {}", owner.program);
+    parts.letters.load_for(ui.ctx(), &title);
+    hint(ui, &title);
+    for page in &sight.pages {
+        let (tab, address) = (page.tab, page.tab.address());
+        let is_front = sight.watched == Some(page.id);
+        let label = tab.label();
+        parts.letters.load_for(ui.ctx(), &label);
+        let row = PageRow {
+            name: &label,
+            icon: tab.icon(),
+            address: address.as_ref(),
+            color: if tab.is_loading() { faded() } else { ink() },
+            is_on_sheet: false,
+            is_front,
+            has_agent: page.print.is_at_work,
+            can_close: true,
+        };
+        let (response, closes) = row.show(ui);
+        let name = format!("Watch {label}");
+        response.widget_info(|| {
+            WidgetInfo::selected(WidgetType::SelectableLabel, true, is_front, &name)
+        });
+        if closes || response.middle_clicked() {
+            parts.actions.push(Action::CloseCleanPage(page.id));
+        } else if response.clicked() {
+            parts.actions.push(Action::Watch(Some(page.id)));
+        }
+        response.on_hover_text(format!("{label}\nClick to watch the agent there."));
     }
 }
 
