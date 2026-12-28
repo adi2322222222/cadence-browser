@@ -66,20 +66,8 @@ impl Engine {
         self.servo.spin_event_loop();
     }
 
-    /// Sets whether sites' scripts may use the JIT and WebAssembly by default, and the sites
-    /// that do the opposite. A page that is open keeps what it has until it loads again. Another
-    /// site inside such a page never gets this.
-    pub fn set_fast_scripts<'a>(
-        &self,
-        default_on: bool,
-        exceptions: impl IntoIterator<Item = &'a str>,
-    ) {
-        hedgewren_gate::set_fast_scripts(default_on, exceptions);
-    }
-
-    /// Sets the sites whose scripts may use the JIT and WebAssembly, with all others off. A page
-    /// that is open keeps what it has until it loads again. Another site inside such a page never
-    /// gets this.
+    /// Sets the sites whose scripts may use the JIT and WebAssembly. A page that is open keeps what
+    /// it has until it loads again. Another site inside such a page never gets this.
     pub fn allow_fast_scripts<'a>(&self, sites: impl IntoIterator<Item = &'a str>) {
         hedgewren_gate::allow_fast_scripts(sites);
     }

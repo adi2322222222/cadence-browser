@@ -14,6 +14,10 @@ ignore = [
     # Affects encrypted cookies in programs that call fork(). Servo uses neither, and
     # Windows is not affected.
     "RUSTSEC-2026-0594",
+    # On Linux, another program of the same person can cut us off from the screen reader. We only
+    # use Linux for testing, and Windows doesn't have zbus. The fix needs zbus 6, which no version
+    # of accesskit_unix takes yet. Remove this once egui comes with one that does.
+    "RUSTSEC-2026-0724",
 ]
 
 [licenses]
