@@ -26,7 +26,6 @@ use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::trace::{CustomTraceable, JSTraceable};
 use crate::dom::document::Document;
 use crate::dom::html::htmlscriptelement::script_fetch_request;
-use crate::dom::processingoptions::determine_cors_settings_for_token;
 use crate::fetch::fetch::create_a_potential_cors_request;
 use crate::scripting::fetching_options::ScriptFetchOptions;
 
@@ -123,7 +122,13 @@ impl TokenSink for PrefetchSink {
             (TagKind::StartTag, &local_name!("script")) if self.prefetching.get() => {
                 if let Some(url) = self.get_url(tag, local_name!("src")) {
                     debug!("Prefetch script {}", url);
-                    let cors_setting = self.get_cors_settings(tag, local_name!("crossorigin"));
+                    // Hedgewren patch 28: a module is always asked for with CORS.
+                    let is_module = self
+                        .get_attr(tag, local_name!("type"))
+                        .is_some_and(|attr| attr.value.eq_ignore_ascii_case("module"));
+                    let cors_setting = self
+                        .get_cors_settings(tag, local_name!("crossorigin"))
+                        .or_else(|| is_module.then_some(CorsSettings::Anonymous));
                     let integrity_metadata = self
                         .get_attr(tag, local_name!("integrity"))
                         .map(|attr| String::from(&attr.value))
@@ -251,7 +256,9 @@ impl PrefetchSink {
     }
 
     fn get_cors_settings(&self, tag: &Tag, name: LocalName) -> Option<CorsSettings> {
+        // Hedgewren patch 28: the same rule as for the element, or the file is asked for without
+        // `Origin` here, and the element later gets that answer, which it isn't allowed to read.
         let attr = self.get_attr(tag, name)?;
-        determine_cors_settings_for_token(&attr.value)
+        Some(CorsSettings::from_enumerated_attribute(&attr.value))
     }
 }

@@ -96,7 +96,7 @@ use crate::display_list::{
     Masks, DisplayListBuilder, HitTest, PaintTimingHandler, StackingContextTree, TopLayerContents,
 };
 use crate::dom::NodeExt;
-use crate::drawing::Late;
+use crate::drawing::{Late, Pictures};
 use crate::query::{
     BoxAreaInclusion, find_character_offset_in_fragment_descendants, get_the_text_steps,
     process_box_area_request, process_box_areas_request, process_client_rect_request,
@@ -221,6 +221,7 @@ pub struct LayoutThread {
 
     /// Hedgewren patch 18: what drawings want to show and can't yet.
     late: Arc<Mutex<Late>>,
+    pictures: Arc<Mutex<Pictures>>,
 
     /// Hedgewren patch 27: whether the page ever had boxes whose size styles can ask for.
     has_containers: Arc<AtomicBool>,
@@ -950,6 +951,7 @@ impl LayoutThread {
                 config.webview_id,
             ))),
             late: Default::default(),
+            pictures: Default::default(),
             has_containers: Default::default(),
             paint_api: config.paint_api,
             stylist: Stylist::new(device, QuirksMode::NoQuirks),
@@ -1173,6 +1175,8 @@ impl LayoutThread {
             animation_timeline_value: reflow_request.animation_timeline_value,
             masks: self.masks.clone(),
             late: self.late.clone(),
+            url: self.url.clone(),
+            pictures: self.pictures.clone(),
         });
         let mut reflow_statistics = Default::default();
 

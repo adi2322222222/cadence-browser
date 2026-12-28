@@ -32,7 +32,7 @@ use webrender_api::ImageKey;
 use webrender_api::units::{DeviceIntSize, DeviceSize};
 
 use crate::display_list::Masks;
-use crate::drawing::Late;
+use crate::drawing::{Late, Pictures};
 
 pub(crate) type CachedImageOrError = Result<CachedImage, ResolveImageError>;
 
@@ -152,6 +152,10 @@ pub(crate) struct ImageResolver {
 
     /// Hedgewren patch 18: what drawings want to show and can't yet.
     pub late: Arc<Mutex<Late>>,
+
+    /// Hedgewren patch 18: the address of the page, and the pictures that inline drawings show.
+    pub url: ServoUrl,
+    pub pictures: Arc<Mutex<Pictures>>,
 }
 
 impl Drop for ImageResolver {
