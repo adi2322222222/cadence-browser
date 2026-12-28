@@ -4,7 +4,7 @@ description = "Carries the connections of a hidden window through the Tor networ
 version = "0.0.8"
 edition = "2024"
 license = "MPL-2.0"
-repository = "https://github.com/adi2322222222/cadence-browser"
+repository = "https://github.com/hedgewren/hedgewren"
 rust-version = "1.99"
 publish = false
 

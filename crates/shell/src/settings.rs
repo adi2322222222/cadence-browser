@@ -554,7 +554,7 @@ fn state(updates: &Updates, allowed: bool) -> String {
         )
     } else if !updates.is_possible() {
         "This copy doesn't update itself. Look for a new version now and then, because updates \
-         close security holes: github.com/adi2322222222/cadence-browser/releases"
+         close security holes: github.com/hedgewren/hedgewren/releases"
             .to_owned()
     } else if !allowed {
         "Hedgewren doesn't look for new versions, because you turned that off.".to_owned()

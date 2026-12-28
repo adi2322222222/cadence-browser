@@ -7,7 +7,7 @@ GitHub Actions builds the setup program, writes `update.json` (with the version,
 1. Raise `version` in `Cargo.toml`, write what is new into [`news.rs`](../crates/shell/src/news.rs), and merge that. The updater only installs a version that is newer, and a test fails if the version has no news. [DESIGN.md](DESIGN.md) says how to write them.
 2. On GitHub, open **Actions**, **Release**, **Run workflow**. It runs from clean files without a cache, builds `hedgewren-setup.exe`, `update.json`, and `hedgewren-parts.cdx.json`, and publishes the release automatically.
 
-For Hedgewren Dev, choose the branch `dev` in step 2 (no version bump in `Cargo.toml` is needed — the workflow appends `-dev.<run_number>`). Its newest build is published directly to the [hedgewren-dev](https://github.com/adi2322222222/cadence-browser/releases/tag/hedgewren-dev) prerelease, which GitHub never marks as "latest", so regular Hedgewren users don't get it by accident.
+For Hedgewren Dev, choose the branch `dev` in step 2 (no version bump in `Cargo.toml` is needed — the workflow appends `-dev.<run_number>`). Its newest build is published directly to the [hedgewren-dev](https://github.com/hedgewren/hedgewren/releases/tag/hedgewren-dev) prerelease, which GitHub never marks as "latest", so regular Hedgewren users don't get it by accident.
 
 Installed copies check GitHub Releases over HTTPS on startup and once a day, verify the downloaded setup program's exact byte length and SHA-256 hash against `update.json`, and install it when you close the browser.
 

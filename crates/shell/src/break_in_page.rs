@@ -23,7 +23,7 @@ use crate::parts::{self, icon_button};
 use crate::updates::VERSION;
 
 /// Where to tell us about a way out.
-const REPORT: &str = "https://github.com/adi2322222222/cadence-browser/security/advisories/new";
+const REPORT: &str = "https://github.com/hedgewren/hedgewren/security/advisories/new";
 /// How wide the page is at most.
 const PAGE: f32 = 760.0;
 /// The most room that a line of text gets.
