@@ -20,6 +20,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Theme, Window, WindowId};
 
+#[cfg(windows)]
+use crate::app_icon;
 use crate::aside::Aside;
 use crate::break_in_page::BreakInPage;
 use crate::canvas::Canvas;
@@ -184,13 +186,9 @@ impl Browser {
             .with_inner_size(LogicalSize::new(1240.0, 765.0))
             .with_min_inner_size(LogicalSize::new(420.0, 320.0))
             .with_visible(false);
-        #[cfg(windows)]
-        let attributes = {
-            use winit::platform::windows::IconExtWindows;
-            // `build.rs` puts the picture there.
-            attributes.with_window_icon(winit::window::Icon::from_resource(1, None).ok())
-        };
         let window = event_loop.create_window(attributes)?;
+        #[cfg(windows)]
+        app_icon::show(&window);
         let surface = WindowSurface::new(&window, window.inner_size())?;
         let mut ui = Canvas::new(event_loop, surface.gl())?;
         let reports = std::env::var_os(REPORT_DRAWINGS);
@@ -213,6 +211,8 @@ impl Browser {
         let shield = Arc::new(Shield::default());
         let engine = Engine::start(Box::new(Waker(proxy.clone())), folder, shield.clone());
         window.set_visible(true);
+        #[cfg(windows)]
+        app_icon::tell();
         let mut browser = Self {
             tabs: Tabs::new(Tab::default()),
             aside: Aside::default(),
@@ -1543,6 +1543,8 @@ impl Browser {
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let pages = self.tabs.iter().filter_map(|tab| tab.page.as_ref());
                 pages.for_each(|page| page.set_scale(*scale_factor as f32));
+                #[cfg(windows)]
+                app_icon::show(&self.window);
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::CursorMoved { position, .. } => {

@@ -36,6 +36,13 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: false,
             },
             Change {
+                icon: dots::WREN,
+                what: "A new icon",
+                how: "On your desktop and on the taskbar, a wren sings in front of the rising sun \
+                      now. It is drawn for each size, so it is sharp on every screen.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::MOON,
                 what: "Websites know when it is night",
                 how: "If your window is dark, websites that have dark colours use them too. They \

@@ -220,7 +220,7 @@ mod tests {
         }
     }
 
-    /// The setup program and the icon take their colours from there.
+    /// The setup program takes its colours from there.
     #[test]
     fn the_design_page_has_the_same_colours() {
         let page = include_str!("../../../docs/DESIGN.md");

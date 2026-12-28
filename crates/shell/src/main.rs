@@ -15,6 +15,8 @@
 mod agent;
 mod agent_card;
 mod agent_page;
+#[cfg(windows)]
+mod app_icon;
 mod aside;
 mod birds;
 mod break_in_page;
