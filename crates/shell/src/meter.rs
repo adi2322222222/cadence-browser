@@ -16,7 +16,7 @@ use hedgewren_core::site;
 use hedgewren_engine::{
     Engine, EventLoopWaker, OwnParts, PageId, Parts, Running, ask_for_parts, running,
 };
-use hedgewren_sandbox::{Usage, usage};
+use hedgewren_sandbox::{Heap, Usage, heap, usage};
 
 use crate::icon::Icon;
 use crate::tab::Tab;
@@ -30,11 +30,14 @@ const PARTS_EVERY: Duration = Duration::from_secs(10);
 /// A page that hasn't said anything after this is busy.
 const PATIENCE: Duration = Duration::from_secs(3);
 
+/// Less than this would be 0 MB.
+const LEAST: u64 = 1 << 19;
+
 enum News {
     /// All programs of Hedgewren, and when they were measured.
     Measured(Vec<Program>, Instant),
     Parts(u64, Option<Parts>),
-    OwnParts(OwnParts),
+    OwnParts(OwnParts, Heap),
 }
 
 #[derive(Clone, Debug)]
@@ -143,7 +146,7 @@ pub struct Meter {
     pub asleep: usize,
     /// What pages said, and when they were asked, by [`Running::number`].
     parts: RefCell<HashMap<u64, Asked<Parts>>>,
-    own_parts: Asked<OwnParts>,
+    own_parts: Asked<(OwnParts, Heap)>,
 }
 
 #[derive(Clone, Copy)]
@@ -218,7 +221,7 @@ impl Meter {
                 News::Parts(number, parts) => {
                     self.parts.borrow_mut().entry(number).or_default().take(parts);
                 }
-                News::OwnParts(parts) => self.own_parts.take(Some(parts)),
+                News::OwnParts(parts, heap) => self.own_parts.take(Some((parts, heap))),
             }
         }
         has_news
@@ -292,7 +295,7 @@ impl Meter {
             if self.own_parts.is_due(now) {
                 let (sender, waker) = (self.sender.clone(), self.waker.clone_box());
                 engine.ask_for_own_parts(move |parts| {
-                    let _ = sender.send(News::OwnParts(parts));
+                    let _ = sender.send(News::OwnParts(parts, heap()));
                     waker.wake();
                 });
             }
@@ -371,7 +374,7 @@ impl Meter {
             shares_with: Vec::new(),
         };
         let mut member = Member {
-            name: "The window, the network and everything that pages share".to_owned(),
+            name: "The browser".to_owned(),
             role: Role::Front,
             memory: program.usage.memory,
             number: None,
@@ -380,7 +383,7 @@ impl Meter {
         let pages = match &program.who {
             Who::Browser => return (row, member),
             Who::Relay => {
-                member.name = "The connection to the Tor network".to_owned();
+                member.name = "The connection to Tor".to_owned();
                 member.role = Role::Inside;
                 return (row, member);
             }
@@ -390,22 +393,23 @@ impl Meter {
         member.name = pages.site.clone().unwrap_or_else(|| "Pages without an address".to_owned());
         let is_in =
             |shown: &&Shown| shown.tab.page.as_ref().is_some_and(|page| page.runs_in(pages));
-        let is_front = |shown: &Shown| {
-            let address = shown.tab.page_address();
-            pages.fills_tab && address.as_ref().and_then(site) == pages.site.as_deref()
+        // Whether the tab still shows the page that these ones are, or are a part of.
+        let is_current = |shown: &Shown| match shown.tab.page_address().as_ref().and_then(site) {
+            Some(site) => pages.tab_site == site,
+            None => !pages.fills_tab || pages.site.is_none(),
         };
         let homes: Vec<_> = shown.iter().filter(is_in).collect();
-        let home = homes.iter().find(|shown| is_front(shown)).or(homes.first());
+        let home = homes.iter().find(|shown| is_current(shown)).or(homes.first());
         let page = home.and_then(|shown| Some((shown, shown.tab.page.as_ref()?)));
         let Some((home, page)) = page else {
             row.key = Key::Closed;
             member.role = Role::Earlier;
             return (row, member);
         };
-        member.role = match pages.fills_tab {
-            _ if is_front(home) => Role::Front,
-            true => Role::Earlier,
-            false => Role::Inside,
+        member.role = match (is_current(home), pages.fills_tab) {
+            (true, true) => Role::Front,
+            (true, false) => Role::Inside,
+            (false, _) => Role::Earlier,
         };
         row.key = Key::Page(page.id());
         row.place = home.place;
@@ -433,7 +437,9 @@ impl Meter {
         let now = Instant::now();
         if row.key == Key::Browser {
             let parts = self.own_parts.answer(now)?;
-            return Some(own_split(parts, row.memory));
+            // The connection to Tor is a program of its own, which nobody asks.
+            let own = row.members.iter().find(|member| member.role == Role::Front);
+            return Some(own_split(parts, own.map_or(0, |member| member.memory)));
         }
         let all = self.parts.borrow();
         let answers = row.members.iter().filter_map(|member| member.number);
@@ -462,13 +468,17 @@ fn share(work: Duration, passed: Duration, processors: usize) -> f32 {
     if all > 0.0 { (work.as_secs_f32() / all).min(1.0) } else { 0.0 }
 }
 
-fn own_split(parts: Option<OwnParts>, memory: u64) -> Split {
-    let Some(parts) = parts else { return Split { parts: Vec::new(), is_busy: true } };
+fn own_split(parts: Option<(OwnParts, Heap)>, memory: u64) -> Split {
+    let Some((parts, heap)) = parts else { return Split { parts: Vec::new(), is_busy: true } };
+    let OwnParts { drawings, files, stored, lists } = parts;
+    let named = [drawings, files, stored, lists].into_iter().fold(0, u64::saturating_add);
     let known = vec![
-        ("Pictures and letters, ready to draw", parts.drawings),
-        ("Files of websites, kept for the next time", parts.files),
-        ("What websites stored", parts.stored),
-        ("Lists of letters and of safe websites", parts.lists),
+        ("Pictures and letters, ready to draw", drawings),
+        ("Files of websites, kept for the next time", files),
+        ("What websites stored", stored),
+        ("Lists of letters and of safe websites", lists),
+        ("The window, the block lists and the engine", heap.used.saturating_sub(named)),
+        ("Free again, but not given back yet", heap.spare),
     ];
     Split { parts: with_rest(known, memory), is_busy: false }
 }
@@ -491,17 +501,19 @@ fn page_split(answers: &[Option<Parts>], memory: u64) -> Option<Split> {
     Some(Split { parts: with_rest(known, memory), is_busy })
 }
 
-/// Sorts the parts, the largest first, and adds what is missing to get to `memory`. No part is larger
-/// than that.
+/// Sorts the parts, the largest first, and adds what is missing to get to `memory`. What is too small to
+/// be a number is there too. No part is larger than what is left.
 fn with_rest(mut parts: Vec<(&'static str, u64)>, memory: u64) -> Vec<(&'static str, u64)> {
     parts.sort_by_key(|(_, size)| Reverse(*size));
     let mut left = memory;
     for (_, size) in &mut parts {
         *size = (*size).min(left);
-        left -= *size;
+        if *size >= LEAST {
+            left -= *size;
+        }
     }
     parts.push(("Everything else", left));
-    parts.retain(|(_, size)| *size > 0);
+    parts.retain(|(_, size)| *size >= LEAST);
     parts
 }
 
@@ -544,20 +556,24 @@ mod tests {
 
     #[test]
     fn the_parts_are_as_much_as_the_whole() {
-        let parts = vec![("a", 10), ("b", 30), ("c", 0)];
-        assert_eq!(with_rest(parts.clone(), 100), [("b", 30), ("a", 10), ("Everything else", 60)]);
+        let parts = vec![("a", 10 * MB), ("b", 30 * MB), ("c", 9)];
+        let whole = [("b", 30 * MB), ("a", 10 * MB), ("Everything else", 60 * MB)];
+        assert_eq!(with_rest(parts.clone(), 100 * MB), whole);
         // A page can say anything about itself.
-        let hacked = vec![("a", 10), ("b", u64::MAX)];
-        assert_eq!(with_rest(hacked, 100), [("b", 100)]);
-        assert_eq!(with_rest(parts, 35), [("b", 30), ("a", 5)]);
+        let hacked = vec![("a", 10 * MB), ("b", u64::MAX)];
+        assert_eq!(with_rest(hacked, 100 * MB), [("b", 100 * MB)]);
+        assert_eq!(with_rest(parts, 35 * MB), [("b", 30 * MB), ("a", 5 * MB)]);
     }
 
     #[test]
     fn a_busy_page_is_said_to_be_busy() {
-        let parts = Parts { scripts: 5, ..Parts::default() };
-        let split = |answers: &[Option<Parts>]| page_split(answers, 9).unwrap();
+        let parts = Parts { scripts: 5 * MB, ..Parts::default() };
+        let split = |answers: &[Option<Parts>]| page_split(answers, 9 * MB).unwrap();
         assert!(!split(&[Some(parts)]).is_busy);
-        assert_eq!(split(&[Some(parts), None]).parts[0], ("Scripts and what they remember", 5));
+        assert_eq!(
+            split(&[Some(parts), None]).parts[0],
+            ("Scripts and what they remember", 5 * MB)
+        );
         assert!(split(&[Some(parts), None]).is_busy);
         assert_eq!(split(&[None]), Split { parts: vec![], is_busy: true });
 
@@ -573,5 +589,101 @@ mod tests {
         // The old answer stays until there is a new one.
         assert_eq!(asked.answer(start + PARTS_EVERY), Some(Some(1)));
         assert!(!asked.is_due(start + 3 * PARTS_EVERY));
+    }
+
+    struct Waker;
+
+    impl EventLoopWaker for Waker {
+        fn clone_box(&self) -> Box<dyn EventLoopWaker> {
+            Box::new(Self)
+        }
+
+        fn wake(&self) {}
+    }
+
+    fn program(who: Who, process: u32, memory: u64, work: u64) -> Program {
+        Program { who, process, usage: Usage { memory, work: Duration::from_millis(work) } }
+    }
+
+    /// A page whose tab is closed.
+    fn left(number: u64) -> Who {
+        let site = "news.example".to_owned();
+        let tabs = Default::default();
+        let (tab_site, site) = (site.clone(), Some(site));
+        Who::Pages(Running {
+            number,
+            process: number as u32,
+            site,
+            fills_tab: true,
+            tab_site,
+            tabs,
+        })
+    }
+
+    #[test]
+    fn rows_have_the_numbers_of_all_their_programs() {
+        let mut meter = Meter::new(Box::new(Waker));
+        let start = Instant::now();
+        let measured = |work| {
+            vec![
+                program(Who::Browser, 1, 200 * MB, work),
+                program(Who::Relay, 2, 50 * MB, 0),
+                program(left(3), 3, 90 * MB, 0),
+                program(left(4), 4, 210 * MB, 0),
+            ]
+        };
+        let arrange = |meter: &mut Meter| {
+            meter.arrange([].into_iter(), [].into_iter());
+            meter.rows().iter().map(|row| (row.key, row.memory / MB)).collect::<Vec<_>>()
+        };
+        meter.take(measured(0), start);
+        assert_eq!(arrange(&mut meter), [(Key::Closed, 300), (Key::Browser, 250)]);
+        assert_eq!(meter.total(), (550 * MB, None));
+
+        // The browser worked for a second of two, and the others did nothing.
+        meter.take(measured(1000), start + Duration::from_secs(2));
+        arrange(&mut meter);
+        let processors = thread::available_parallelism().map_or(1, usize::from) as f32;
+        let (_, work) = meter.total();
+        assert!((work.unwrap() - 0.5 / processors).abs() < 0.001, "{work:?}");
+        let closed = &meter.rows()[0];
+        assert_eq!(closed.work, Some(0.0));
+        assert_eq!(closed.members.iter().map(|it| it.memory / MB).collect::<Vec<_>>(), [210, 90]);
+
+        // While someone points at the rows, they stay where they are.
+        let less = vec![program(left(3), 3, 90 * MB, 0), program(Who::Browser, 1, 200 * MB, 0)];
+        meter.is_held.set(true);
+        meter.take(less, start + Duration::from_secs(4));
+        assert_eq!(arrange(&mut meter), [(Key::Closed, 90), (Key::Browser, 200)]);
+        meter.is_held.set(false);
+        assert_eq!(arrange(&mut meter), [(Key::Browser, 200), (Key::Closed, 90)]);
+    }
+
+    /// Lays the page out in a wide and in a narrow window, with every row open once.
+    #[test]
+    fn the_page_shows_every_row() {
+        for (width, key) in [560.0, 300.0]
+            .into_iter()
+            .flat_map(|width| [Key::Browser, Key::Closed].into_iter().map(move |key| (width, key)))
+        {
+            let mut meter = Meter::new(Box::new(Waker));
+            let programs =
+                vec![program(Who::Browser, 1, 200 * MB, 0), program(left(3), 3, 90 * MB, 0)];
+            meter.take(programs, Instant::now());
+            meter.arrange([].into_iter(), [].into_iter());
+            meter.open.set(Some(key));
+            meter.parts.borrow_mut().entry(3).or_default().take(Some(Parts::default()));
+            meter.own_parts.take(Some(Default::default()));
+            let ctx = egui::Context::default();
+            crate::look::apply(&ctx);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_max_width(width);
+                assert!(crate::developer_page::show(ui, &meter).is_none());
+                let used = ui.min_rect().width();
+                assert!(used <= width + 1.0, "{key:?} takes {used} of {width}");
+            });
+            output.textures_delta.clear();
+            assert!(meter.is_seen.get());
+        }
     }
 }

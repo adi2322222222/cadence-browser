@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 use std::{env, process, thread};
 
-use crate::{Usage, cannot_start, work_and_end};
+use crate::{Heap, Usage, cannot_start, work_and_end};
 use ipc_channel::platform::cloakroom;
 use windows_sys::Win32::Foundation::{
     FILETIME, HANDLE, HANDLE_FLAG_INHERIT, STILL_ACTIVE, SetHandleInformation, WAIT_FAILED,
@@ -30,6 +30,7 @@ use windows_sys::Win32::System::JobObjects::{
     TerminateJobObject,
 };
 use windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW;
+use windows_sys::Win32::System::Memory::{GetProcessHeap, HEAP_SUMMARY, HeapSummary};
 use windows_sys::Win32::System::Power::{
     ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
 };
@@ -675,4 +676,14 @@ fn work(process: &OwnedHandle) -> Option<Duration> {
         |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
     // Windows counts in steps of 100 nanoseconds.
     Some(Duration::from_nanos((steps(system) + steps(own)) * 100))
+}
+
+pub fn heap() -> Heap {
+    let mut sizes = HEAP_SUMMARY { cb: size_of::<HEAP_SUMMARY>() as u32, ..Default::default() };
+    // SAFETY: the first heap of a program is there until it ends, and `sizes` says how large it is.
+    if unsafe { HeapSummary(GetProcessHeap(), 0, &mut sizes) } == 0 {
+        return Heap::default();
+    }
+    let used = sizes.cbAllocated as u64;
+    Heap { used, spare: (sizes.cbCommitted as u64).saturating_sub(used) }
 }

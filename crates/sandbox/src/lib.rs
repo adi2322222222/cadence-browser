@@ -61,6 +61,24 @@ pub fn usage(process: u32) -> Option<Usage> {
     return linux::usage(process);
 }
 
+/// The memory that this program asked the system for in small pieces. What the graphics card, the code
+/// and the threads need is not in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Heap {
+    /// The bytes that are in use.
+    pub used: u64,
+    /// The bytes that are free again, but that the system hasn't got back yet.
+    pub spare: u64,
+}
+
+/// Measures the heap of this program.
+pub fn heap() -> Heap {
+    #[cfg(windows)]
+    return windows::heap();
+    #[cfg(target_os = "linux")]
+    return linux::heap();
+}
+
 fn cannot_start(error: &Error) -> ! {
     eprintln!("hedgewren: a page process can't start: {error}");
     process::exit(1)

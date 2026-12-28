@@ -3,7 +3,7 @@ use std::io::Error;
 use std::thread;
 use std::time::Duration;
 
-use crate::{Usage, cannot_start, work_and_end};
+use crate::{Heap, Usage, cannot_start, work_and_end};
 
 /// Ties the page process to the browser and then lets it `work`. Has to run first.
 ///
@@ -60,4 +60,10 @@ pub fn usage(process: u32) -> Option<Usage> {
     let ticks_a_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?.max(1);
     let work = Duration::from_millis(ticks * 1000 / ticks_a_second);
     Some(Usage { memory: kilobytes.sum::<u64>() * 1024, work })
+}
+
+pub fn heap() -> Heap {
+    // SAFETY: this only asks for numbers.
+    let heap = unsafe { libc::mallinfo2() };
+    Heap { used: (heap.uordblks + heap.hblkhd) as u64, spare: heap.fordblks as u64 }
 }

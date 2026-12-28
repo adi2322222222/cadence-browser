@@ -46,6 +46,8 @@ pub struct Running {
     pub site: Option<String>,
     /// Whether the pages filled a tab. Otherwise they are parts of a page of another website.
     pub fills_tab: bool,
+    /// The website that is or was in the tab around them. Pages without an address have a made-up one.
+    pub tab_site: String,
     /// The tabs that its pages are or were in, also those that are closed.
     pub tabs: HashSet<WebViewId>,
 }
@@ -75,6 +77,7 @@ pub fn running() -> Vec<Running> {
         process,
         site: gate.site(),
         fills_tab: gate.fills_tab(),
+        tab_site: gate.tab().site.to_string(),
         tabs: gate.tabs(),
     };
     entries.into_iter().map(describe).collect()

@@ -94,6 +94,7 @@ fn main() {
     let small_process = only(&small);
     assert_eq!(small_process.site.as_deref(), Some("localhost"));
     assert!(small_process.fills_tab);
+    assert_eq!(small_process.tab_site, "localhost");
     let used = usage(small_process.process).unwrap().memory;
     assert!((MEGABYTE..200 * MEGABYTE).contains(&used), "a small page takes {used}");
     let small_parts = parts(&small_process).unwrap();
@@ -108,6 +109,7 @@ fn main() {
     let own = inside.iter().find(|process| process.fills_tab).unwrap();
     let frame = inside.iter().find(|process| !process.fills_tab).unwrap();
     assert_eq!(frame.site.as_deref(), Some("127.0.0.1"));
+    assert_eq!(frame.tab_site, "localhost");
     let more = usage(own.process).unwrap().memory;
     let large_parts = parts(own).unwrap();
     // Right after its start, a page still holds memory that it doesn't need.

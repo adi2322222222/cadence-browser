@@ -98,6 +98,14 @@ Someone who opens the settings looks for something, so the field that finds it h
 
 Everything new on a page of the settings also gets a line in [`settings_search.rs`](../crates/shell/src/settings_search.rs), with the words that people may use for it. A test fails if one is missing. A name above a part of a page is a `heading`, because the search can only go to what it knows.
 
+### What takes RAM and CPU
+
+F12 opens the page Developer. Each tab is a row, and so are the pages of an agent and Hedgewren itself. The largest is on top, with a bar in faded ink that is as long as its part of the largest one. The accent isn't there, because nothing is blocked.
+
+- **A row that is open** is paper. Below it is what the RAM is for, in everyday words such as "Pictures", then the websites in it, and at the end the buttons that change something. Only one is open at a time.
+- **The numbers change every two seconds**, and nobody has to do anything for that. That is no movement: they have no dots, and they are only there while someone looks at them. While the pointer is over the rows, they keep their places, so that nobody closes the wrong tab.
+- **Say what isn't known.** What no page can explain is "Everything else", and a page that is too busy to answer is said to be busy. Nothing is an estimate.
+
 ## The sidebar
 
 A space is a place, and the sidebar shows what that means. At its top is a view of the scene that the space has on the start page. The next space has another scene and other colours, so someone knows where they are without reading. It is there on the start page too, so the sidebar is one piece from its top to its bottom, and the large picture begins next to it.

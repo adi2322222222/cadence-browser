@@ -153,7 +153,7 @@ fn head(ui: &mut Ui, row: &Row, most: u64, is_open: bool) -> bool {
 /// What is in an open row.
 fn more(ui: &mut Ui, row: &Row, split: Option<&Split>) -> Option<Action> {
     let mut action = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(NAME);
         let size = vec2(ui.available_width() - ARROW, 0.0);
@@ -169,33 +169,43 @@ fn more(ui: &mut Ui, row: &Row, split: Option<&Split>) -> Option<Action> {
                     "These tabs run in the same program and count here too: {others}"
                 ));
             }
+            if let Place::Clean(name) = row.place {
+                ui.label(if name.is_some() {
+                    "An agent opened this page beside your tabs."
+                } else {
+                    "An agent only reads this page. It closes by itself."
+                });
+            }
             if row.key == Key::Closed {
                 ui.label("They are on their way out. Each one goes as soon as its scripts end.");
             }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| match row.place {
-                Place::Nowhere | Place::Clean(None) => {}
-                Place::Tab(index) => {
-                    if ui.button("Go to the tab").clicked() {
-                        action = Some(Action::SelectTab(index));
-                    }
-                    if ui.button("Close the tab").clicked() {
-                        action = Some(Action::CloseTab(index));
-                    }
-                }
-                Place::Clean(Some(id)) => {
-                    if ui.button("Watch").clicked() {
-                        action = Some(Action::Watch(Some(id)));
-                    }
-                    if ui.button("Close the page").clicked() {
-                        action = Some(Action::CloseCleanPage(id));
-                    }
-                }
-            });
+            ui.add_space(6.0);
+            action = to_do(ui, row.place);
             ui.add_space(8.0);
         });
     });
     action
+}
+
+/// The buttons for what someone can do about it.
+fn to_do(ui: &mut Ui, place: Place) -> Option<Action> {
+    let choices = match place {
+        Place::Nowhere | Place::Clean(None) => return None,
+        Place::Tab(index) => [
+            ("Go to the tab", Action::SelectTab(index)),
+            ("Close the tab", Action::CloseTab(index)),
+        ],
+        Place::Clean(Some(id)) => {
+            [("Watch", Action::Watch(Some(id))), ("Close the page", Action::CloseCleanPage(id))]
+        }
+    };
+    let press = |ui: &mut Ui| {
+        let pressed = choices
+            .into_iter()
+            .filter_map(|(name, action)| ui.button(name).clicked().then_some(action));
+        pressed.last()
+    };
+    ui.horizontal(press).inner
 }
 
 /// What the row uses its RAM for.
@@ -214,13 +224,15 @@ fn uses(ui: &mut Ui, row: &Row, split: Option<&Split>) {
         } else {
             "Some scripts of this page work without a break, so what they use is missing here."
         });
-    } else if row.key == Key::Browser {
-        ui.label(
-            RichText::new("Everything else is the window, the block lists and the engine itself.")
-                .font(look::small())
-                .color(faded()),
-        );
+        return;
     }
+    let rest = if row.key == Key::Browser {
+        "Everything else is the graphics, the threads and the program itself."
+    } else {
+        "Everything else is the engine, which every page needs, and RAM that is free again but not \
+         given back yet."
+    };
+    ui.label(RichText::new(rest).font(look::small()).color(faded()));
 }
 
 /// The programs behind the row, if there is more than one.
@@ -245,7 +257,10 @@ fn websites(ui: &mut Ui, row: &Row) {
             ui.label(RichText::new(name).font(look::small()).color(faded()));
         }
         for member in members {
-            line(ui, &member.name, member.memory, None);
+            let is_page = role == Role::Front && row.key != Key::Browser;
+            let name =
+                if is_page { format!("{} itself", member.name) } else { member.name.clone() };
+            line(ui, &name, member.memory, None);
         }
     }
 }
@@ -256,8 +271,7 @@ fn line(ui: &mut Ui, name: &str, size: u64, most: Option<u64>) {
     let number = ram(size);
     response
         .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, format!("{name}: {number}")));
-    let names = if most.is_some() { PARTS } else { rect.width() - CPU - RAM };
-    let end = rect.left() + names.min(rect.width() - RAM);
+    let end = rect.left() + PARTS.min(rect.width() - RAM);
     parts::text(ui, rect.with_max_x(end), name, look::row(), ink());
     let numbers = Rect::from_x_y_ranges(end..=end + RAM, rect.y_range());
     ends(ui, numbers, &number, look::row(), ink());
