@@ -349,6 +349,48 @@ mod tests {
         assert!(update.setup.exists());
     }
 
+    /// GitHub answers like this after an account or a repository got a new name. Copies that are
+    /// installed still ask at the old address.
+    #[test]
+    fn an_address_that_moved_is_followed() {
+        let release = Release::new("0.3.0");
+        let (files, requests) =
+            serve([(NOTE, release.note.clone()), (SETUP, release.setup.clone())]);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let github = address.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let lines = BufReader::new(&stream).lines().map_while(Result::ok);
+                let request: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+                let path = request[0].split(' ').nth(1).unwrap();
+                let (_, file) = path.rsplit_once('/').unwrap();
+                // The account moved, then the repository, and the files are on another server.
+                let (status, to) = match path.trim_end_matches(file) {
+                    "/old/cadence/" => {
+                        ("301 Moved Permanently", format!("{github}/new/cadence/{file}"))
+                    }
+                    "/new/cadence/" => {
+                        ("301 Moved Permanently", format!("{github}/new/hedgewren/{file}"))
+                    }
+                    "/new/hedgewren/" => ("302 Found", format!("{files}/{file}")),
+                    other => panic!("nobody should ask for {other}"),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(head.as_bytes());
+            }
+        });
+        let address = format!("{address}/old/cadence");
+        let updates = Updates::new(&address, false, "0.2.0", release.saved()).unwrap();
+        let update = updates.check(|| true).unwrap().unwrap();
+        assert_eq!(update.version, version("0.3.0"));
+        assert_eq!(fs::read(&update.setup).unwrap(), PROGRAM);
+        assert_eq!(requests.try_iter().count(), 2);
+    }
+
     #[test]
     fn someone_can_stop_it() {
         let release = Release::new("0.3.0");

@@ -8,7 +8,7 @@ Ads and trackers move to new addresses all the time. So the browser gets the lis
 2. It checks them: every list is there and not far off its old size, the rules load, the known trackers in [`unwanted.txt`](../crates/blocker/tests/unwanted.txt) are still blocked (8 of 10 at least), and nothing in [`wanted.txt`](../crates/blocker/tests/wanted.txt) is.
 3. It adds the websites that spread harmful programs right now, from [URLhaus](https://urlhaus.abuse.ch), if that list looks right. The browser forgets them after 14 days, because most of them are repaired by then.
 4. It adds [Chrome's list of public logs](https://chromium.googlesource.com/chromium/src/+/main/components/certificate_transparency/data/log_list.json). With it, the browser [checks that certificates are public](ENGINE_PATCHES.md#20-certificates-have-to-be-public).
-5. It puts them into the release [`lists`](https://github.com/adi2322222222/cadence-browser/releases/tag/lists): `lists.json.gz` with the lists and `lists.json` with their time, size and SHA-256. That release is never "the latest", so no browser takes it for a new version.
+5. It puts them into the release [`lists`](https://github.com/hedgewren/hedgewren/releases/tag/lists): `lists.json.gz` with the lists and `lists.json` with their time, size and SHA-256. That release is never "the latest", so no browser takes it for a new version.
 
 GitHub runs a daily job only from the main branch, and stops it after 60 days without any change to the repository. A change to the lists or to the checks also publishes right away.
 
