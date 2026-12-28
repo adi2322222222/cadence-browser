@@ -43,8 +43,6 @@ const WIDEST_FIELD: f32 = 640.0;
 const LEAST_SUGGESTION: f32 = 320.0;
 /// Room for about four files. The rest can be scrolled to.
 const FILES_HEIGHT: f32 = 168.0;
-/// The steps of the page's size with the strict preset. They are the ones of Tor Browser.
-const ROUND_SIZE: Vec2 = vec2(200.0, 100.0);
 pub const TIME_TO_READ: Duration = Duration::from_millis(700);
 /// How long a short message stays over the page.
 const NOTICE_TIME: Duration = Duration::from_secs(4);
@@ -260,7 +258,7 @@ impl Default for Chrome {
             start: StartPage::default(),
             questions: Questions { files: Vec::new(), asked: Instant::now() },
             // Until the window is drawn, nobody knows the real place.
-            page_area: Rect::from_min_size(Pos2::ZERO, ROUND_SIZE * 5.0),
+            page_area: Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 500.0)),
             is_page_new: false,
             find: FindBar {
                 is_open: false,
@@ -542,10 +540,8 @@ impl Chrome {
         actions: &mut Vec<Action>,
     ) {
         let scale = root.ctx().pixels_per_point();
-        let all = root.available_rect_before_wrap();
         // Tabs without a page do this too, so that the next page has its size before it opens.
-        let is_strict = memory.contents().preset == Preset::Strict;
-        self.page_area = if is_strict { rounded(all, scale) } else { all };
+        self.page_area = root.available_rect_before_wrap();
         if let Some(trouble) = Trouble::with(tab) {
             trouble.show(root, tab, actions);
             return;
@@ -556,10 +552,6 @@ impl Chrome {
             return;
         };
 
-        if is_strict {
-            // The margin of the page. It would cover the picture on the start page.
-            root.painter().rect_filled(all, 0.0, ground());
-        }
         page.resize(self.page_size(scale));
         self.is_page_new |= page.paint();
         if let Some(copy) = (sources.copy_page)() {
@@ -960,20 +952,6 @@ pub fn select_everything(ui: &Ui, id: Id, text: &str) {
     let everything = CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()));
     state.cursor.set_char_range(Some(everything));
     state.store(ui.ctx(), id);
-}
-
-/// The part of the window that a page gets with the strict preset. Many people have the same one,
-/// whatever the size of their window is.
-fn rounded(area: Rect, scale: f32) -> Rect {
-    let round = |length: f32, step: f32| {
-        // Very small windows need smaller steps.
-        let step = if length < step { step / 10.0 } else { step };
-        (length / step).floor() * step
-    };
-    let size = vec2(round(area.width(), ROUND_SIZE.x), round(area.height(), ROUND_SIZE.y));
-    // Between two pixels, the picture would be blurred.
-    let corner = (area.min + (area.size() - size) / 2.0) * scale;
-    Rect::from_min_size(pos2(corner.x.floor(), corner.y.floor()) / scale, size)
 }
 
 /// Everything about the page in front on one card, for the sidebar: its address, the buttons for it,
@@ -1395,7 +1373,7 @@ mod tests {
             };
             show();
             let output = show();
-            // A sidebar that is only a little wider costs a page a lot with the strict preset.
+            // A sidebar must not be wider than its room, because the page pays for that.
             assert_eq!(chrome.page_area.width(), 1000.0, "{preset:?}, {bar:?}");
 
             let shapes: Vec<_> = output.shapes.into_iter().map(|shape| shape.shape).collect();
@@ -1454,20 +1432,6 @@ mod tests {
         let strong = job.sections.iter().find(|part| part.format.color == ink()).unwrap();
         let range = &strong.byte_range;
         job.text[range.start.0..range.end.0].to_owned()
-    }
-
-    #[test]
-    fn strict_pages_have_round_sizes() {
-        let size = |width, height, scale| {
-            let area = Rect::from_min_size(pos2(0.0, 86.0), vec2(width, height));
-            let rounded = rounded(area, scale);
-            assert!(area.contains_rect(rounded));
-            (rounded.width().round(), rounded.height().round())
-        };
-        assert_eq!(size(1200.0, 714.0, 1.0), (1200.0, 700.0));
-        assert_eq!(size(1199.0, 699.0, 1.25), (1000.0, 600.0));
-        assert_eq!(size(1536.0, 730.0, 1.5), (1400.0, 700.0));
-        assert_eq!(size(420.0, 77.0, 1.0), (400.0, 70.0));
     }
 
     #[test]

@@ -149,7 +149,7 @@ Finish each exit test before starting the next phase. Sizes compare the phases w
 
 1. Add patch 8. Today the browser process [hands over any site's cookies without checking who asks](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/net/resource_thread.rs#L575), so a sandboxed but hacked page could still steal logins.
 2. Add patch 9. With the JIT off, also turn on the Windows rule that forbids creating new machine code. Sites could still be linked through [shared connections](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/net/http_loader.rs#L2214), a smaller leak outside the ten-patch budget. List it on the limits page.
-3. Offer two presets only. Standard is everything above. Strict also bans per-site JIT and rounds the window size. Every extra switch makes users easier to tell apart.
+3. Offer two presets only. Standard is everything above. Strict also bans per-site JIT and rounds the window size. Every extra switch makes users easier to tell apart. *Changed on 28 December 2026: Strict no longer rounds the size of the page, because the empty margins around every page were in the way.*
 4. Add find-in-page, and test with the Narrator and NVDA screen readers.
 5. Pay for an outside review of the sandbox and message code.
 

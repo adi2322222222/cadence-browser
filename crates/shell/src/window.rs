@@ -176,7 +176,7 @@ impl Browser {
         // Screen readers have to be connected before the window appears.
         let attributes = Window::default_attributes()
             .with_title(hedgewren_core::NAME)
-            // This leaves 1000 by 700 for the page, which the strict preset doesn't have to round.
+            // This leaves 1000 by 700 for the page.
             .with_inner_size(LogicalSize::new(1240.0, 765.0))
             .with_min_inner_size(LogicalSize::new(420.0, 320.0))
             .with_visible(false);
