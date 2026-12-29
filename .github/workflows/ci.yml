@@ -102,6 +102,12 @@ jobs:
           MOZJS_ATTESTATION: strict
           GH_TOKEN: ${{ github.token }}
         run: cargo build --release --locked --workspace
+      # As in the release workflow, so that a pull request already shows what would stop a release.
+      - name: Make sure that H.264 and AAC only come from Windows
+        shell: bash
+        run: |
+          grep --quiet --text rusty_vp9 target/release/hedgewren.exe
+          ! grep --quiet --text --extended-regexp 'rusty_(h264|aac)' target/release/hedgewren.exe
       - run: cargo build --release --locked --manifest-path relay/Cargo.toml
       # `cargo test` finds the libraries by itself, but the finished program looks for them next to it.
       - name: Put the graphics libraries and the relay next to the program
