@@ -62,14 +62,12 @@ def powershell(name):
              }""" % window.pid
     done = subprocess.run(['powershell', '-NoProfile', '-Command', script.replace('"', '\\"') if False else script], capture_output=True, text=True)
     print('PS', done.returncode, done.stdout.strip(), done.stderr.strip()[:400], handle); tell(name + ' powershell wheel')
+def rest(x, y):
+    p = wintypes.POINT(x, y); user.ClientToScreen(wintypes.HWND(handle), ctypes.byref(p)); user.SetCursorPos(p.x, p.y); time.sleep(.5); heard.clear()
 def trial(name):
-    click(700, 600); post(0x20A, WHEEL, 0); tell(name + ' wheel after click')
-    powershell(name)
-    for key in b'HI': post(0x100, key, 1); post(0x101, key, 0xffffffffc0000001)
-    tell(name + ' typed')
-    post(0x20A, WHEEL, 0); tell(name + ' wheel after typing')
-    powershell(name)
-    click(700, 250); post(0x20A, WHEEL, 0); tell(name + ' wheel after button')
+    for where, x, y in ('page', 600, 300), ('sidebar', 100, 500), ('outside', -30, 300):
+        rest(x, y); click(700, 600); post(0x20A, WHEEL, 0); tell(f'{name} pointer rests on {where}: click, wheel')
+        rest(x, y); click(700, 600); post(0x200, 0, 600 << 16 | 700); post(0x20A, WHEEL, 0); tell(f'{name} pointer rests on {where}: click, move, wheel')
 print(title()); tell('start')
 trial('mine')
 bridge = subprocess.Popen([exe, '--agent'], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)

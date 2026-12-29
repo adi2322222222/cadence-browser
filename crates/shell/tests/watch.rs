@@ -111,7 +111,7 @@ fn a_person_uses_the_page_of_an_agent() {
     window.click(FIELD);
     window.write("hi");
     hears(&site, "/typed/hi");
-    window.scroll();
+    window.scroll(FIELD);
     hears(&site, "/scrolled");
 
     // Both use the page at the same time, and nothing of the person gets lost.
