@@ -2,7 +2,7 @@
 #![cfg(windows)]
 
 use std::env;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use hedgewren_decoders::{Aac, H264, has_aac, has_h264};
 use hedgewren_sandbox::{MachineCode, PageProcess};
@@ -19,8 +19,8 @@ fn pictures() -> Vec<&'static [u8]> {
     starts.windows(2).map(|two| &FILM[two[0]..two[1]]).collect()
 }
 
-/// How many pictures and how many samples come out, and what is wrong.
-fn unpack_both() -> (usize, usize, String) {
+/// How many pictures and how many samples come out, how long it took, and what is wrong.
+fn unpack_both() -> (usize, usize, Duration, String) {
     let start = Instant::now();
     let mut said = format!("{} {} after {:?}", has_h264(), has_aac(), start.elapsed());
     let mut frames = Vec::new();
@@ -76,13 +76,15 @@ fn unpack_both() -> (usize, usize, String) {
         Err(error) => said += &format!("\n no AAC: {error}"),
     }
     said += &format!("\n sound after {:?}", start.elapsed());
-    (frames.len(), samples, said)
+    (frames.len(), samples, start.elapsed(), said)
 }
 
-fn check((frames, samples, said): (usize, usize, String), place: &str) {
+fn check((frames, samples, time, said): (usize, usize, Duration, String), place: &str) {
     println!("{place}: {frames} pictures, {samples} samples, {said}");
     assert_eq!(frames, pictures().len());
     assert!((130_000..=136_000).contains(&samples));
+    // It takes 0.05 seconds. In a page that doesn't know the switches of Windows it took 11.
+    assert!(time < Duration::from_secs(3), "{time:?}");
 }
 
 #[test]
@@ -99,7 +101,7 @@ fn unpacks_in_a_locked_page() {
         });
     }
     for code in [MachineCode::OnlyFromFiles, MachineCode::New] {
-        let (server, token) = IpcOneShotServer::<(usize, usize, String)>::new().unwrap();
+        let (server, token) = IpcOneShotServer::<(usize, usize, Duration, String)>::new().unwrap();
         let test = "unpacks_in_a_locked_page";
         let page =
             PageProcess::start(&["--exact", test, "--nocapture", &token], &token, code).unwrap();
