@@ -127,6 +127,24 @@ const BROKEN: &str = "<script>run(async check => {
     document.body.append(film);
     await once(film, 'loadeddata');
     check('the second one', film.currentSrc.endsWith('vp9.webm'), film.currentSrc);
+    // With preload=none it waits until someone asks for the film, also when it has moved in the page.
+    const waiting = add('video');
+    waiting.preload = 'none';
+    waiting.src = '/ranges/start.mp4';
+    const box = document.createElement('div');
+    document.body.append(box);
+    await new Promise(done => setTimeout(done, 300));
+    box.append(waiting);
+    await new Promise(done => setTimeout(done, 300));
+    check('waits', waiting.readyState === 0 && waiting.networkState === 1, waiting.readyState, waiting.networkState);
+    waiting.muted = true;
+    waiting.play();
+    await once(waiting, 'playing');
+    waiting.src = '/ranges/vp9.webm';
+    waiting.load();
+    document.body.append(waiting);
+    await once(waiting, 'loadeddata');
+    check('asked for', waiting.currentSrc.endsWith('vp9.webm'), waiting.currentSrc);
     // An empty type says nothing.
     const nameless = document.createElement('source');
     [nameless.src, nameless.type] = ['/ranges/start.mp4', ''];

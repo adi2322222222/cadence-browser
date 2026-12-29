@@ -78,7 +78,7 @@ const PAGES: [(&str, &str, &str); 10] = [
     (
         "scripts",
         include_str!("websites/scripts.html"),
-        "false,true,50x5,12x0,all,load,loaded,true,true,false,loaded,true,40,2,SyntaxError,true,true,1,150x100",
+        "false,true,50x5,12x0,all,load,loaded,true,true,false,loaded,true,40,2,SyntaxError,true,true,1,150x100,true,true",
     ),
     ("parts", include_str!("websites/parts.html"), "7,7,7,0,7,0,7,0"),
 ];

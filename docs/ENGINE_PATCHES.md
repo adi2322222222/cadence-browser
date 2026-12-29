@@ -447,6 +447,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - **A second address** opened while the first one still loads replaces it. Before, nothing happened.
   - **Scripts** can move things (`element.animate()`, `getAnimations()`), wait for a quiet moment (`requestIdleCallback`), bring fonts and wait for them (`FontFace`, `document.fonts.load()`), and hear when a picture in a drawing is there. `pointer-events` knows the words for drawings. They also hear how much of a page or a frame is in sight (`visualViewport`), which menus and dialogs go by. An element can have several animations from its style sheet.
   - The list of what a page loaded says why something failed, and so does the error when a page reaches for another website.
+  - **Times count from 1970** (`performance.timeOrigin`, `performance.timing`). Servo counted from when the computer started, which told every website how long it is on, and left out when the page started. A script on NPR counted from 1970 until today in tenths of a second, so the page hung.
 - **Tests:** `crates/engine/tests/websites.rs` measures the pages in `crates/engine/tests/websites`, and the answers are the ones that Chrome gave. `ways.rs` has the ways there and back, `windows.rs` the names, `frames.rs` the clicks over frames, and `web_rules.rs` the forms.
 - **Limits:**
   - Lines between columns (`column-rule`) aren't drawn. Tables, pictures and small boxes with a background aren't cut at the end of a column. A box that goes on in the next column tells scripts only its first part.
@@ -465,6 +466,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - The ready states of a film are those of the standard. Servo said "enough data" before there was any, forgot to take it back after a jump, and stopped for a moment each time a film started over.
   - A film that plays goes on when the website calls `play()` once more. Servo stopped it, so films on TikTok stood still.
   - A `<source>` with an empty type is tried. Servo skipped it, so films in Shaka Player never started.
+  - A film with `preload="none"` waits until the page calls `load()` or `play()`. Servo either loaded it at once or, when the film had moved in the page, never: films on Streamable didn't start.
   - Drawings know `pauseAnimations()`. Nothing moves in them here, but SoundCloud calls it before the music starts, and stopped with an error.
   - A page may print or throw something that throws again when it is read. Servo left that error behind, and the next promise that failed ended the whole page: a click on a film on TikTok did it.
   - A page can make sound with 8,000 to 96,000 samples in a second, and gets 48,000 if it doesn't say.

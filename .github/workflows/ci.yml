@@ -270,18 +270,22 @@ jobs:
 
   trial:
     name: Trial
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    needs: program
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    runs-on: windows-2025
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install --yes gdb xvfb libegl1 libgles2 libgl1-mesa-dri libxkbcommon-x11-0 libfreetype-dev libfontconfig-dev libxkbcommon-dev
-      - run: cargo build --locked --workspace --example zz_sites
-      - run: trial/linux.sh
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: hedgewren-windows
+          path: program
+      - run: trial/run.ps1 -Part ${{ matrix.part }} -Parts 4
 
   newer:
     name: Open pages on newer Windows

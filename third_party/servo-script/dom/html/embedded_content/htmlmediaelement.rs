@@ -211,6 +211,12 @@ pub(crate) struct HTMLMediaElement {
     playback_rate: Cell<f64>,
     /// <https://html.spec.whatwg.org/multipage/#attr-media-autoplay>
     autoplaying: Cell<bool>,
+    /// Hedgewren patch 34: the page called `load()` or `play()`, so `preload="none"` doesn't hold
+    /// this film back any more.
+    asked_for: Cell<bool>,
+    /// Hedgewren patch 34: the address of a film that `preload="none"` holds back.
+    #[no_trace]
+    held_back: DomRefCell<Option<ServoUrl>>,
     /// <https://html.spec.whatwg.org/multipage/#delaying-the-load-event-flag>
     delaying_the_load_event_flag: DomRefCell<Option<LoadBlocker>>,
     /// <https://html.spec.whatwg.org/multipage/#list-of-pending-play-promises>
@@ -434,6 +440,8 @@ impl HTMLMediaElement {
             current_source_child: Default::default(),
             // FIXME(nox): Why is this initialised to true?
             autoplaying: Cell::new(true),
+            asked_for: Cell::new(false),
+            held_back: Default::default(),
             delaying_the_load_event_flag: Default::default(),
             pending_play_promises: Default::default(),
             in_flight_play_promises_queue: Default::default(),
@@ -853,9 +861,11 @@ impl HTMLMediaElement {
     fn internal_play_steps(&self, cx: &mut JSContext) {
         // Step 1. If the media element's networkState attribute has the value NETWORK_EMPTY, invoke
         // the media element's resource selection algorithm.
+        self.asked_for.set(true);
         if self.network_state.get() == NetworkState::Empty {
             self.invoke_resource_selection_algorithm(cx);
         }
+        self.fetch_what_was_held_back(cx);
 
         // Step 2. If the playback has ended and the direction of playback is forwards, seek to the
         // earliest possible position of the media resource.
@@ -1660,6 +1670,26 @@ impl HTMLMediaElement {
         }
     }
 
+    /// Hedgewren patch 34: whether `preload="none"` keeps the film from being fetched.
+    fn is_held_back(&self) -> bool {
+        self.Preload() == "none" && !self.asked_for.get() && !self.Autoplay()
+    }
+
+    /// Hedgewren patch 34: goes on with a film that waited because of `preload="none"`.
+    /// <https://html.spec.whatwg.org/multipage/#concept-media-load-resource>
+    fn fetch_what_was_held_back(&self, cx: &JSContext) {
+        if self.is_held_back() {
+            return;
+        }
+        let Some(url) = self.held_back.borrow_mut().take() else {
+            return;
+        };
+        // Step 5.remote.1.7. Set the networkState to NETWORK_LOADING.
+        self.network_state.set(NetworkState::Loading);
+        *self.resource_url.borrow_mut() = Some(url);
+        self.fetch_request(cx, None, None);
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#eligible-for-autoplay>
     fn eligible_for_autoplay(&self) -> bool {
         // its can autoplay flag is true;
@@ -1727,7 +1757,9 @@ impl HTMLMediaElement {
                 // behavior if the user agent intends to not attempt to fetch the resource until the
                 // user requests it explicitly (e.g. as a way to implement the preload attribute's
                 // none keyword).
-                if self.Preload() == "none" && !self.autoplaying.get() {
+                if self.is_held_back() {
+                    *self.held_back.borrow_mut() = Some(url);
+
                     // Step 5.remote.1.1. Set the networkState to NETWORK_IDLE.
                     self.network_state.set(NetworkState::Idle);
 
@@ -1757,10 +1789,7 @@ impl HTMLMediaElement {
                     // FIXME(nox): Somehow we should wait for the task from previous
                     // step to be ran before continuing.
 
-                    // TODO Steps 5.remote.1.5-5.remote.1.7.
-                    // FIXME(nox): Wait for an implementation-defined event and
-                    // then continue with the normal set of steps instead of just
-                    // returning.
+                    // Steps 5.remote.1.5-5.remote.1.7 are in `fetch_what_was_held_back`.
                     return;
                 }
 
@@ -1957,6 +1986,7 @@ impl HTMLMediaElement {
         self.load_state.set(LoadState::NotLoaded);
         *self.source_children_pointer.borrow_mut() = None;
         self.current_source_child.set(None);
+        *self.held_back.borrow_mut() = None;
 
         // Step 3. Let pending tasks be a list of all tasks from the media element's media element
         // event task source in one of the task queues.
@@ -3585,6 +3615,7 @@ impl HTMLMediaElementMethods<crate::DomTypeHolder> for HTMLMediaElement {
 
     /// <https://html.spec.whatwg.org/multipage/#dom-media-load>
     fn Load(&self, cx: &mut JSContext) {
+        self.asked_for.set(true);
         self.media_element_load_algorithm(cx);
     }
 
@@ -3926,12 +3957,15 @@ impl VirtualMethods for HTMLMediaElement {
                 // the media element's media element load algorithm (Removing the src attribute does
                 // not do this, even if there are source elements present).
                 if !mutation.is_removal() {
+                    self.asked_for.set(false);
                     self.media_element_load_algorithm(cx);
                 }
             },
             local_name!("autoplay") | local_name!("loop") => {
                 self.update_keep_alive();
+                self.fetch_what_was_held_back(cx);
             },
+            local_name!("preload") => self.fetch_what_was_held_back(cx),
             local_name!("controls") => {
                 if mutation.new_value(attr).is_some() {
                     self.render_controls(cx);
