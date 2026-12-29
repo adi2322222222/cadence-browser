@@ -48,15 +48,28 @@ def real(x, y, what):
     if what == 'click': user.mouse_event(2, 0, 0, 0, 0); time.sleep(.05); user.mouse_event(4, 0, 0, 0, 0)
     else: user.mouse_event(0x800, 0, 0, -120 & 0xffffffff, 0)
 WHEEL = (-120 << 16) & 0xffffffffffffffff
+def powershell(name):
+    script = """Add-Type -Namespace Native -Name Input -MemberDefinition '
+                 [DllImport("user32.dll")] public static extern bool PostMessageW(
+                     IntPtr window, uint message, IntPtr what, IntPtr place);'
+             $window = (Get-Process -Id %d).MainWindowHandle
+             foreach ($message in @(@(522, -7864320, 0),$null)) {
+                 if ($null -eq $message) { continue }
+                 $sent = [Native.Input]::PostMessageW($window, $message[0], $message[1], $message[2])
+                 "$window $($message.Count) $message $sent"
+                 if (-not $sent) { throw 'Windows refused' }
+                 [Threading.Thread]::Sleep(150)
+             }""" % window.pid
+    done = subprocess.run(['powershell', '-NoProfile', '-Command', script.replace('"', '\\"') if False else script], capture_output=True, text=True)
+    print('PS', done.returncode, done.stdout.strip(), done.stderr.strip()[:400], handle); tell(name + ' powershell wheel')
 def trial(name):
-    click(700, 600); tell(name + ' posted click')
-    for i in range(2): post(0x20A, WHEEL, 0); tell(name + ' posted wheel, place 0')
-    post(0x20A, WHEEL, 600 << 16 | 700); tell(name + ' posted wheel, place')
-    post(0x200, 0, 600 << 16 | 701); post(0x20A, WHEEL, 0); tell(name + ' posted move, wheel')
-    click(700, 250); post(0x20A, WHEEL, 0); tell(name + ' posted click on the button, wheel')
-    real(700, 600, 'wheel'); tell(name + ' real wheel')
-    real(700, 250, 'wheel'); tell(name + ' real wheel over the button')
-    real(700, 250, 'click'); tell(name + ' real click')
+    click(700, 600); post(0x20A, WHEEL, 0); tell(name + ' wheel after click')
+    powershell(name)
+    for key in b'HI': post(0x100, key, 1); post(0x101, key, 0xffffffffc0000001)
+    tell(name + ' typed')
+    post(0x20A, WHEEL, 0); tell(name + ' wheel after typing')
+    powershell(name)
+    click(700, 250); post(0x20A, WHEEL, 0); tell(name + ' wheel after button')
 print(title()); tell('start')
 trial('mine')
 bridge = subprocess.Popen([exe, '--agent'], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
