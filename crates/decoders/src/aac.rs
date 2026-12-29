@@ -41,8 +41,9 @@ const RATES: [u32; 13] = [
 
 /// The rate and the number of channels in the head of an AAC track (ISO/IEC 14496-3, 1.6.2.1).
 fn read_setup(setup: &[u8]) -> Option<(u32, u32)> {
-    let bits = setup.iter().take(8).fold(0_u64, |bits, byte| (bits << 8) | u64::from(*byte));
-    let bits = bits << (8 * (8 - setup.len().min(8)));
+    let mut head = [0; 8];
+    head.iter_mut().zip(setup).for_each(|(place, byte)| *place = *byte);
+    let bits = u64::from_be_bytes(head);
     let mut at = 0;
     let mut take = |count: u32| {
         at += count;

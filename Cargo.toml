@@ -96,6 +96,9 @@ overflow-checks = true
 [profile.release.package.hedgewren-core]
 overflow-checks = true
 
+[profile.release.package.hedgewren-decoders]
+overflow-checks = true
+
 [profile.release.package.hedgewren-frontdesk]
 overflow-checks = true
 

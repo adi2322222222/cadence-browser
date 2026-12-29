@@ -90,7 +90,18 @@ pub(crate) fn media_type(major: &GUID, sub: &GUID) -> Result<IMFMediaType> {
 fn buffer(size: u32) -> Result<IMFMediaBuffer> {
     let platform = platform()?;
     // SAFETY: as above.
-    make(|place| unsafe { (platform.buffer)(size, place) })
+    let new: IMFMediaBuffer = make(|place| unsafe { (platform.buffer)(size, place) })?;
+    let (mut start, mut room) = (std::ptr::null_mut(), 0);
+    // Windows doesn't promise that nothing old is in there.
+    // SAFETY: both are good places for the answers, and so many bytes are there until `Unlock`.
+    unsafe {
+        new.Lock(&mut start, Some(&mut room), None)?;
+        if !start.is_null() {
+            start.write_bytes(0, room as usize);
+        }
+        new.Unlock()?;
+    }
+    Ok(new)
 }
 
 fn sample(buffer: &IMFMediaBuffer) -> Result<IMFSample> {
@@ -110,8 +121,8 @@ fn with_bytes<T>(buffer: &IMFMediaBuffer, work: impl FnOnce(&mut [u8], usize) ->
     let result = if start.is_null() {
         work(&mut [], 0)
     } else {
-        // SAFETY: Windows says that so many bytes are there until `Unlock`. The buffer is one of ours and
-        // zeroed, and nobody else has it now: a decoder only touches it while it is called.
+        // SAFETY: Windows says that so many bytes are there until `Unlock`. The buffer is one of ours, so
+        // it was filled with zeros, and nobody else has it now: a decoder only touches it while it is called.
         let bytes = unsafe { std::slice::from_raw_parts_mut(start, room as usize) };
         work(bytes, used.min(room) as usize)
     };
