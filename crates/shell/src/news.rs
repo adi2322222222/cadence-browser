@@ -106,6 +106,13 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: false,
             },
             Change {
+                icon: dots::SEARCH,
+                what: "Search with Google",
+                how: "Choose it in the settings, under Search. DuckDuckGo stays the one you start \
+                      with, because Google can use your searches to show you ads.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::BOLT,
                 what: "Strict loads pages faster",
                 how: "It also removes cookie banners, social buttons and chats. Choose it in the \

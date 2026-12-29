@@ -254,7 +254,8 @@ jobs:
             'https://html.duckduckgo.com/html/?q=servo+browser' \
             'https://search.brave.com/search?q=servo+browser' \
             'https://www.mojeek.com/search?q=servo+browser' \
-            'https://www.startpage.com/sp/search?query=servo+browser'
+            'https://www.startpage.com/sp/search?query=servo+browser' \
+            'https://www.google.com/search?q=servo+browser'
       - name: Open the window, measure it and close it
         if: ${{ !cancelled() }}
         continue-on-error: true
