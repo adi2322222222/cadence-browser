@@ -853,12 +853,17 @@ fn picture_sheets_shrink_after_a_tab_closes() {
     let next = json!({ "ref": small.reference("Next"), "tab": small.tab() });
     let opened = agent.call("click", next);
     assert!(!opened.failed, "{}", opened.text);
-    thread::sleep(Duration::from_secs(5));
-    let open = megabytes(&agent);
+    // The browser gives back what is free soon after the page has loaded, so look more than once.
+    let needed = (0..12).map(|_| {
+        thread::sleep(Duration::from_millis(500));
+        megabytes(&agent)
+    });
+    let open = needed.max().unwrap();
     let closed = agent.call("close_tab", json!({ "tab": opened.tab() }));
     assert!(!closed.failed, "{}", closed.text);
-    let after = megabytes_after_tidying(&agent, before + 50);
+    let limit = (before + 50).min(open - 20);
+    let after = megabytes_after_tidying(&agent, limit);
     println!("picture sheets: from {before} to {open} MB, and then {after} MB");
     assert!(open > before + 55, "the page needs too little for this test");
-    assert!(after < before + 50);
+    assert!(after < limit);
 }
