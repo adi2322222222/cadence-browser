@@ -7,6 +7,8 @@ mod clock;
 mod feed;
 #[cfg(test)]
 mod films;
+#[cfg(fuzzing)]
+pub mod fuzz;
 mod mp4;
 mod mse;
 mod names;

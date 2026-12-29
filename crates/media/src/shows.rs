@@ -64,7 +64,7 @@ impl Line for Out {
 enum Seen {
     News(News),
     /// The brightest colour of a picture, blue 0, green 1, red 2.
-    Picture(usize, (u32, u32)),
+    Picture(usize),
 }
 
 struct Room {
@@ -76,7 +76,7 @@ impl Stage for Room {
     fn show(&self, points: Vec<u8>, width: u32, height: u32) {
         let middle = &points[((height / 2 * width + width / 2) * 4) as usize..][..3];
         let brightest = middle.iter().enumerate().max_by_key(|(_, value)| **value).unwrap().0;
-        let _ = self.seen.lock().unwrap().send(Seen::Picture(brightest, (width, height)));
+        let _ = self.seen.lock().unwrap().send(Seen::Picture(brightest));
     }
 
     fn tell(&self, news: News) {
@@ -114,7 +114,7 @@ impl Cinema {
         loop {
             let left = end.saturating_duration_since(Instant::now());
             match self.seen.recv_timeout(left).unwrap_or_else(|_| panic!("never came: {what}")) {
-                Seen::Picture(colour, _) => self.pictures.push((self.player.now(), colour)),
+                Seen::Picture(colour) => self.pictures.push((self.player.now(), colour)),
                 Seen::News(News::Broken(why)) => panic!("{what}: {why}"),
                 Seen::News(news) => {
                     if let News::At(at) = news {
@@ -285,7 +285,9 @@ fn a_website_can_build_a_film_from_pieces() {
         assert_eq!(source.buffered().len(), 1, "{name}: {:?}", source.buffered());
         source.set_ended(true);
         cinema.until("the jump", |news| matches!(news, News::Jumped(1_400_000)));
-        assert_eq!(cinema.pictures.last(), Some(&(1_400_000, 1)), "{name}");
+        // The film goes on right away, so the clock may be a little further by now.
+        let (at, colour) = *cinema.pictures.last().unwrap();
+        assert!((1_400_000..1_450_000).contains(&at) && colour == 1, "{name}: {at} {colour}");
         cinema.end();
     }
 }

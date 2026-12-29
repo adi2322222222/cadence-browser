@@ -115,7 +115,7 @@ From top to bottom, and each thing is in only one of these places:
 1. **The picture and the name of the space.** The picture ends in dots that get fewer, from `dots::rise`. In a low window it makes room for the rest. The name has the menu of the space.
 2. **The search bar**, if someone chose to have it here, on a card of paper with the buttons for the page. It shows whose page it is. While someone types, it grows over the page as far as the text needs.
 3. **The trail**: the icons of the six websites that were opened last, with dots between them. A new one comes first, and the others keep their order, because nobody finds an icon that moves.
-4. **Tabs**, on the bare ground, because they come and go. A right click shows what can be done with one. Below them are the clean pages of an agent, if it has any, under its name.
+4. **Tabs**, on the bare ground, because they come and go. A right click shows what can be done with one. A tab that can be heard has a loudspeaker at its end, also as a bookmark in its folio. A click on it makes the tab silent, and then a line goes through it for as long as the tab stays silent. Below them are the clean pages of an agent, if it has any, under its name.
 5. **What someone keeps**, on sheets of paper with a folded corner: one for the bookmarks, and one for each folio. They are at the bottom and grow upwards. A closed folio shows the icons of its first four pages, and has the edges of more sheets below it if there are more pages. While a bookmark is open, its row is also the row of its tab.
 6. **New tab**, the downloads, the history and the settings.
 

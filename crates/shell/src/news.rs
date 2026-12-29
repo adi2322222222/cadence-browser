@@ -29,6 +29,13 @@ pub const VERSIONS: &[Version] = &[
         number: "0.0.8",
         changes: &[
             Change {
+                icon: dots::LOUDSPEAKER,
+                what: "Films and sound play",
+                how: "Nothing makes noise before you click in a page. A tab that does has a \
+                      loudspeaker in the sidebar, and a click on it makes the tab silent.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::ROBOT,
                 what: "Claude can use your tabs from anywhere",
                 how: "Choose real tabs for agents from afar in the settings, under Agent. They are \

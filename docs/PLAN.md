@@ -29,7 +29,7 @@
 
 **3. Window and buttons: egui + winit, drawing through ANGLE.** egui is a Rust toolkit for buttons and text. ANGLE turns Servo's OpenGL graphics calls into ones Windows handles well. This is [the same stack Servo's demo browser uses](https://github.com/servo/servo/blob/main/ports/servoshell/Cargo.toml). Never draw the address bar with a web engine, because hostile pages target web engines. Slint is the backup if egui fails a screen-reader test.
 
-**4. Video and audio: none in the first releases.** Servo's Windows setup pins [media library GStreamer 1.22.8](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/python/servo/platform/windows.py). A later version fixed [a bug that could let a malicious file run code](https://gstreamer.freedesktop.org/security/sa-2024-0005.html). Media comes back only in its own locked-down process, with a current GStreamer.
+**4. Video and audio: none in the first releases.** Servo's Windows setup pins [media library GStreamer 1.22.8](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/python/servo/platform/windows.py). A later version fixed [a bug that could let a malicious file run code](https://gstreamer.freedesktop.org/security/sa-2024-0005.html). Media comes back only in its own locked-down process, with a current GStreamer. *Changed on 29 December 2026: films and sound play without GStreamer, with decoders written in Rust, in the locked-down process of the page that shows them. Nothing of it runs in the browser process, which only mixes the sound.*
 
 **5. JIT: off by default.** The JIT turns JavaScript into fast machine code while a page runs. In 2026, [37 of the 73 serious Firefox JavaScript-engine bugs](https://github.com/mozilla/foundation-security-advisories) counted in the research named the JIT or WebAssembly (compiled code that some web apps need). When Microsoft tested Edge without it in 2021, [most tests showed no change, slower pages lost about 17%, and one script benchmark fell by up to 58%](https://microsoftedge.github.io/edgevr/posts/Super-Duper-Secure-Mode/). WebAssembly stops working too. After the sandbox exists, let users turn the JIT on per site.
 
@@ -69,9 +69,8 @@ Patch 1 can't wait. SpiderMonkey, Servo's JavaScript engine, comes from Firefox 
 | Process | What runs there | Rights it should have |
 |---|---|---|
 | Browser | Window, network, cookies, storage, saved data, drawing | Normal user |
-| Page (one per site per tab) | JavaScript, HTML, layout | No files, no network, no new programs |
+| Page (one per site per tab) | JavaScript, HTML, layout, films and sound | No files, no network, no new programs |
 | Updater | Checks and installs updates | Only what installing needs |
-| Media (later) | Video and audio decoding | Same as a page |
 
 Servo can already run pages in separate processes, but [the option is off by default](https://github.com/servo/servo/blob/99f833b3f33d87f8e33fe4ae5a1bdbd9d012e779/components/config/opts.rs). Turn it on always, and refuse to start without it. Network connections live in the browser process, so a page process never needs the internet. That makes a strict sandbox realistic.
 
@@ -155,7 +154,7 @@ Finish each exit test before starting the next phase. Sizes compare the phases w
 
 **Pass:** a forged request for another site's cookies is refused, the Phase 2 tracker test also passes through the cache, the speed targets below are met, and the review has no open serious findings. Without a paid review, don't say "audited".
 
-**After 1.0:** video in its own process, a separate graphics process, Linux and macOS.
+**After 1.0:** a separate graphics process, Linux and macOS.
 
 ## Speed: win on blocking, measure everything else
 

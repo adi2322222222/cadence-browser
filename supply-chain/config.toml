@@ -43,6 +43,9 @@ audit-as-crates-io = true
 [policy.servo-layout]
 audit-as-crates-io = true
 
+[policy.servo-media-audio]
+audit-as-crates-io = true
+
 [policy.servo-net]
 audit-as-crates-io = true
 

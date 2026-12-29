@@ -33,6 +33,15 @@
   --thumb-size: 13px;
 }
 
+/* Hedgewren patch 38 */
+.controls-container {
+  transition: opacity 0.2s;
+}
+
+.resting {
+  opacity: 0;
+}
+
 /* ── Buttons ── */
 .button {
   flex: none; /* Prevents flexbox from shrinking these. */
@@ -109,7 +118,9 @@
 .scrubberStack {
   position: relative;
   height: 100%;
-  flex: 1 0 var(--scrubber-width);
+  /* Hedgewren patch 38: sound has only 300 pixels for all of it. */
+  flex: 1 1 var(--scrubber-width);
+  min-width: 24px;
   display: flex;
   align-items: center;
 }

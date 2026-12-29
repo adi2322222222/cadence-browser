@@ -26,7 +26,7 @@ Fresh lists come every day, and nobody signs them. With a changed list, someone 
 
 Hedgewren has the lists of uBlock Origin, but not everything that uBlock Origin does with them:
 
-- **Ads that come with the page itself**, for example inside the film of a video website or in the same file as the text, can't be cut out. Video doesn't work yet anyway.
+- **Ads that come with the page itself**, for example inside the film of a video website or in the same file as the text, can't be cut out.
 - **Rules that hide something because of what is inside it** work only where a list names the website.
 - **After a redirect** from one name of a website to another one, such as from `example.com` to `www.example.com`, rules that are only for the second name are missing on that page.
 - **An empty frame** can stay where an ad was.
@@ -114,7 +114,10 @@ After 5 minutes out of sight, a tab gives back its memory. When you come back, i
 - **Icons and drawings** that are part of a page look right, also at night, with a few gaps. Style sheets don't reach the parts that an icon takes from another drawing with `<use>`, only their own attributes count there. The parts of a drawing don't move or turn if only a style sheet or an `<animate>` says so. Letters that show a picture through them (`background-clip: text`) stand on a block of colour. A shape that comes from a `<mask>` in the page isn't cut out, so you see everything. An icon file that doesn't say how big it is can be too small or too big. Borders cut to a picture (`mask-border`) don't work. An icon that `<use>` takes from another file (`icons.svg#name`) is missing. So is one with a width in percent in a row that is only as wide as what is in it. A drawing inside of it can't be another SVG file, or a picture of more than a million points.
 - **AVIF pictures** stay empty. Styles that ask how the box around them looks (`@container style(...)`) have no effect. Those that ask for its size work.
 - **Screen readers** can read the buttons and menus of Hedgewren, but not the pages. If you need one, you can't use Hedgewren yet.
-- **Video and sound**, 3D graphics (WebGL), video calls, and web apps that work offline.
+- **Films with copy protection**, as on Netflix or Spotify. They need a closed program from Google, Microsoft or Apple.
+- **Some films**: those in HEVC (H.265), as many phones record them, and very old formats such as AVI and FLV. MP4 and WebM files with H.264, VP8, VP9 or AV1 play, and so do MP3, AAC, Opus, Vorbis, FLAC and WAV. Live programs (HLS) play only where the website brings its own player.
+- **Large films need a fast processor**, because the graphics card doesn't help yet. If it can't keep up, pictures are left out and the sound goes on. Colours in HDR look flat, and there is only stereo.
+- **3D graphics (WebGL)**, video calls, and web apps that work offline.
 - **Printing**, showing PDF files, dragging files into a page, and the sign-in window that some company websites and routers use.
 - **Copying more than text**: the copy buttons of websites copy plain text, without bold words or pictures. You can copy a picture with a right click.
 - **Saving a page** saves its text and what it is made of in one file, but not its pictures.

@@ -175,10 +175,6 @@ impl Sound {
         })
     }
 
-    pub fn track(&self) -> &Track {
-        &self.track
-    }
-
     /// The next packet comes from another place, and nothing before `from` is played.
     pub fn reset(&mut self, from: Micros) {
         match &mut self.decoder {

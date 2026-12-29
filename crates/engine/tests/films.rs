@@ -250,6 +250,29 @@ const PIECES: &str = r#"<script>run(async check => {
     check('closed again', source.readyState === 'closed' && source.sourceBuffers.length === 0);
 })</script>"#;
 
+/// The buttons that the browser itself puts below a film, and a slider in a component of a website. Each
+/// title says where to click next.
+const BUTTONS: &str = "<!DOCTYPE html><title>wait</title><link rel=icon href=data:,><body style='margin:0'>
+    <video src=/ranges/start.mp4 controls muted style='display:block;width:400px;height:200px'></video>
+    <x-slider style='display:block;height:40px'></x-slider><script>
+    const [film, slider] = [document.querySelector('video'), document.querySelector('x-slider')];
+    const root = slider.attachShadow({ mode: 'open' });
+    root.innerHTML = `<input type=range value=0 style='width:200px;height:40px;margin:0'>`;
+    film.onloadeddata = () => { document.title = 'click 100 180'; };
+    film.onseeked = () => {
+        const at = film.currentTime;
+        document.title = at > 0.6 && at < 2.4 ? 'click 376 180' : `jumped to ${at}`;
+    };
+    film.onfullscreenchange = () => {
+        if (document.fullscreenElement === film) document.exitFullscreen();
+        else document.title = 'click 150 220';
+    };
+    root.firstChild.oninput = event => {
+        const value = event.target.value;
+        document.title = value > 60 && value < 90 ? 'right' : `the slider is at ${value}`;
+    };
+    </script>";
+
 fn answer(mut stream: &TcpStream, status: &str, kind: &str, body: &[u8]) {
     let length = body.len();
     let _ = write!(
@@ -313,6 +336,7 @@ fn serve(stream: &TcpStream) {
             "/broken-page" => page(BROKEN, ""),
             "/music" => page(MUSIC, ""),
             "/pieces" => page(PIECES, ""),
+            "/buttons" => answer(stream, "200 OK", "text/html", BUTTONS.as_bytes()),
             "/broken" => answer(stream, "200 OK", "video/mp4", &[7; 5000]),
             "/not-a-film" => answer(stream, "200 OK", "text/html", b"<p>an owl</p>"),
             _ => answer(stream, "404 Not found", "text/html", b""),
@@ -346,12 +370,12 @@ fn main() {
         page.show();
         page
     };
-    let click = |page: &Page| {
-        let at = (200.0, 280.0);
+    let click_at = |page: &Page, at: (f32, f32)| {
         page.pointer_moved(at);
         page.mouse_button(MouseButton::Left, ElementState::Pressed, at);
         page.mouse_button(MouseButton::Left, ElementState::Released, at);
     };
+    let click = |page: &Page| click_at(page, (200.0, 280.0));
     // Waits until all pages have said what they saw.
     let all_right = |paths: &[String]| {
         let pages: Vec<(&String, Page)> = paths.iter().map(|path| (path, open(path))).collect();
@@ -429,6 +453,31 @@ fn main() {
         page.take_events();
         wait_until("it is quiet again", &|| has_news() && !page.is_sounding());
         println!("test tabs_tell_of_their_sound ... ok");
+    }
+    if only.as_ref().is_none_or(|only| "buttons_below_a_film_work".contains(only)) {
+        let page = open("/buttons");
+        let mut last = String::new();
+        let end = Instant::now() + TIME_LIMIT;
+        while last != "right" {
+            assert!(Instant::now() < end, "{last}");
+            engine.work();
+            page.take_events();
+            page.paint();
+            let _ = wakeups.recv_timeout(Duration::from_millis(16));
+            let Some(title) = page.title().filter(|title| *title != last) else { continue };
+            last = title;
+            if let Some(place) = last.strip_prefix("click ") {
+                let mut place = place.split(' ').map(|number| number.parse().unwrap());
+                // It has to be on the screen.
+                for _ in 0..20 {
+                    engine.work();
+                    page.paint();
+                    thread::sleep(Duration::from_millis(16));
+                }
+                click_at(&page, (place.next().unwrap(), place.next().unwrap()));
+            }
+        }
+        println!("test buttons_below_a_film_work ... ok");
     }
     test("broken_films_say_so", &["/broken-page".to_owned()]);
     test("websites_put_films_together", &["/pieces".to_owned()]);

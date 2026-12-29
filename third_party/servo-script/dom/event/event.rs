@@ -49,7 +49,7 @@ use crate::dom::mouseevent::MouseEvent;
 use crate::dom::node::virtualmethods::vtable_for;
 use crate::dom::node::{Node, NodeTraits};
 use crate::dom::shadowroot::shadowroot::ShadowRoot;
-use crate::dom::types::{KeyboardEvent, PointerEvent, UserActivation};
+use crate::dom::types::{HTMLMediaElement, KeyboardEvent, PointerEvent, UserActivation};
 use crate::dom::window::Window;
 use crate::tasks::task::TaskOnce;
 
@@ -706,10 +706,9 @@ impl Event {
                     let vtable = vtable_for(node);
                     vtable.handle_event(cx, self);
                 }
-            } else if let Some(target) = self.GetTarget() &&
-                let Some(node) = target.downcast::<Node>()
-            {
-                let vtable = vtable_for(node);
+            } else if let Some(node) = original_target.downcast::<Node>() {
+                let node = node_with_default_action(node);
+                let vtable = vtable_for(&node);
                 vtable.handle_event(cx, self);
             }
         }
@@ -1524,4 +1523,19 @@ impl DomEventTrait<crate::DomTypeHolder> for Event {
     fn fire(&self, cx: &mut js::context::JSContext, target: &EventTarget) {
         Event::fire(self, cx, target);
     }
+}
+
+/// Hedgewren patch 38: the element that acts on an event by itself. Servo asked the outermost host, so a
+/// slider or a text field in a component of a website, or below a film, heard nothing of the mouse.
+fn node_with_default_action(node: &Node) -> DomRoot<Node> {
+    let mut node = DomRoot::from_ref(node);
+    // The parts of a slider or a text field belong to it, but the buttons below a film are elements
+    // of their own.
+    while let Some(root) = node.containing_shadow_root() &&
+        root.is_user_agent_widget() &&
+        !root.Host().is::<HTMLMediaElement>()
+    {
+        node = DomRoot::upcast(root.Host());
+    }
+    node
 }

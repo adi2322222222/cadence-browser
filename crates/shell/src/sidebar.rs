@@ -119,6 +119,8 @@ struct PageRow<'a> {
     /// See [`Tab::sound`].
     sound: Option<bool>,
     can_close: bool,
+    /// What it says while someone points at it.
+    tip: &'a str,
 }
 
 /// What someone pressed in a row, instead of the row itself.
@@ -441,6 +443,10 @@ impl Sidebar {
         let tab = index.and_then(|index| parts.tabs.get(index));
         let is_front = index == parts.front();
         let is_front = index.is_some() && is_front;
+        let tip = match tab.map(Tab::label) {
+            Some(label) if label != name => format!("{name}\n{label}"),
+            _ => format!("{name}\n{address}"),
+        };
         let page = PageRow {
             name,
             icon: tab.and_then(Tab::icon).or(bookmark.icon.as_ref()),
@@ -454,6 +460,7 @@ impl Sidebar {
             has_agent: tab.is_some_and(|tab| tab.agent.is_some()),
             sound: tab.and_then(Tab::sound),
             can_close: tab.is_some(),
+            tip: &tip,
         };
         let (response, pressed) = page.show(ui);
         response.widget_info(|| WidgetInfo::selected(WidgetType::Link, true, is_front, name));
@@ -492,10 +499,6 @@ impl Sidebar {
                 None => Action::OpenInNewTab(address.clone()),
             });
         }
-        response.on_hover_text(match tab.map(Tab::label) {
-            Some(label) if label != name => format!("{name}\n{label}"),
-            _ => format!("{name}\n{address}"),
-        });
     }
 
     /// Where someone can keep a page. `current` is the folder that it is in, if it is a bookmark.
@@ -603,6 +606,7 @@ impl Sidebar {
                 has_agent: tab.agent.is_some(),
                 sound: tab.sound(),
                 can_close: true,
+                tip: &label,
             };
             let (response, pressed) = page.show(ui);
             response.widget_info(|| {
@@ -636,7 +640,6 @@ impl Sidebar {
             } else if response.clicked() {
                 parts.actions.push(Action::SelectTab(index));
             }
-            response.on_hover_text(label);
         }
         clean_pages(ui, parts);
     }
@@ -764,6 +767,7 @@ fn clean_pages(ui: &mut Ui, parts: &mut Parts) {
             // Clean pages have none.
             sound: None,
             can_close: true,
+            tip: &format!("{label}\nClick to watch the agent there."),
         };
         let (response, pressed) = row.show(ui);
         let name = format!("Watch {label}");
@@ -775,7 +779,6 @@ fn clean_pages(ui: &mut Ui, parts: &mut Parts) {
         } else if response.clicked() {
             parts.actions.push(Action::Watch(Some(page.id)));
         }
-        response.on_hover_text(format!("{label}\nClick to watch the agent there."));
     }
 }
 
@@ -938,6 +941,8 @@ impl PageRow<'_> {
             draw(ui.painter(), pos2(right - 8.0, rect.center().y), ink(), dots::ROBOT);
             right -= 22.0;
         }
+        // Two of them would lie on top of each other.
+        let mut has_tip = false;
         if let Some(is_muted) = self.sound {
             let place = Rect::from_center_size(pos2(right - 9.0, rect.center().y), Vec2::splat(20.0));
             let button = ui.interact(place, response.id.with("sound"), Sense::click());
@@ -951,6 +956,7 @@ impl PageRow<'_> {
             focus_ring(ui, &button, place);
             draw(ui.painter(), place.center(), if is_muted { faded() } else { ink() }, icon);
             right = place.left() - 4.0;
+            has_tip = button.hovered();
             if button.on_hover_text(name).clicked() {
                 pressed = Some(Pressed::Sound);
             }
@@ -959,6 +965,9 @@ impl PageRow<'_> {
         icon(ui, center, self.icon, self.address.and_then(site));
         let place = rect.with_min_x(rect.left() + 34.0).with_max_x(right);
         text(ui, place, self.name, look::row(), self.color);
+        if !has_tip {
+            response.clone().on_hover_text(self.tip);
+        }
         (response, pressed)
     }
 }

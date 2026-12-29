@@ -177,8 +177,8 @@ servo-constellation = { path = "third_party/servo-constellation" }
 servo-fonts = { path = "third_party/servo-fonts" }
 servo-fonts-traits = { path = "third_party/servo-fonts-traits" }
 servo-layout = { path = "third_party/servo-layout" }
-servo-net = { path = "third_party/servo-net" }
 servo-media-audio = { path = "third_party/servo-media-audio" }
+servo-net = { path = "third_party/servo-net" }
 servo-paint = { path = "third_party/servo-paint" }
 servo-pixels = { path = "third_party/servo-pixels" }
 servo-script = { path = "third_party/servo-script" }

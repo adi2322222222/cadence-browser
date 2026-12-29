@@ -303,7 +303,7 @@ An agent that knows several things to do sends them together with `do_steps`, up
 - Reading a frame of another website, such as some payment forms, right in its page. The agent can see it in a screenshot and click there. It also gets the address of the frame, and can read that in a clean page.
 - The menu that Hedgewren opens with the right mouse button. The agent only gets menus that belong to the page.
 - Text fields that are editors of their own, as in some online word processors.
-- Everything on [the list for the whole browser](LIMITS.md#what-doesnt-work-yet), such as video. Some websites also turn away browsers that a program controls, or show a riddle first.
+- Everything on [the list for the whole browser](LIMITS.md#what-doesnt-work-yet), such as printing. Clean pages don't load films and sound at all, because nobody watches them. Some websites also turn away browsers that a program controls, or show a riddle first.
 - Several agents at the same moment.
 
 An update of Hedgewren goes in when the window is closed, also while an AI program is open. After an update, quit the AI program and open it again, so that both sides are of the same version.
