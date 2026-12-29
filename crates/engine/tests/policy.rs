@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::Arc;
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
@@ -20,6 +20,8 @@ const PAGE: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,
         onload = () => setTimeout(() => { document.title = heard.sort().join(' '); }, 300);
     </script><iframe src=/open></iframe><iframe src=/shut></iframe>";
 const FRAME: &str = "<!DOCTYPE html><script>parent.postMessage(location.pathname, '*')</script>";
+/// Tells on whoever breaks it. Both websites and rules can write this into a policy.
+const TELLS: &str = "script-src 'none'; report-uri";
 
 struct Rules;
 
@@ -30,8 +32,11 @@ impl Judge for Rules {
 
     fn policy(&self, request: &Request) -> Option<String> {
         assert!(request.page.as_ref().is_some_and(|page| page.path().starts_with("/page")));
-        let is_shut = ["/shut", "/page-without-scripts"].contains(&request.url.path());
-        is_shut.then(|| "script-src 'none'".to_owned())
+        match request.url.path() {
+            "/shut" | "/page-without-scripts" => Some("script-src 'none'".to_owned()),
+            "/page-that-is-told-on" => Some(format!("{TELLS} /told-by-the-rules")),
+            _ => None,
+        }
     }
 }
 
@@ -39,7 +44,7 @@ fn main() {
     if let Some(token) = hedgewren_engine::page_process_token(env::args()) {
         hedgewren_sandbox::enter_page_process(|| hedgewren_engine::run_page_process(token));
     }
-    let address = serve();
+    let (address, told) = serve();
     let folder = tempfile::tempdir().unwrap();
     let (sender, wakeups) = sync_channel(1);
     let engine = Engine::start(Box::new(Waker(sender)), folder.path(), Arc::new(Rules));
@@ -70,29 +75,44 @@ fn main() {
     println!("test a_frame_keeps_to_the_policy_that_it_got ... ok");
     assert_eq!(title_of("/page-without-scripts"), "none");
     println!("test a_page_keeps_to_the_policy_that_it_got ... ok");
+    // The website may hear what its own policy stopped. Whoever wrote the rules may not.
+    assert_eq!(title_of("/page-that-is-told-on"), "none");
+    let told: Vec<_> = told.try_iter().collect();
+    assert_eq!(told, ["/told-by-the-website"]);
+    println!("test the_rules_tell_nobody_what_they_stopped ... ok");
 }
 
-/// Starts a website and returns its address. Its own policy allows everything.
-fn serve() -> Url {
+/// Starts a website. Its own policy allows everything, except on one page. Returns its address, and
+/// where the reports arrive that browsers send about a policy.
+fn serve() -> (Url, Receiver<String>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = format!("http://{}/", listener.local_addr().unwrap());
+    let (sender, told): (Sender<String>, _) = channel();
     thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             let lines = BufReader::new(&stream).lines().map_while(Result::ok);
             let request: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
-            let is_page = request.first().is_some_and(|line| line.starts_with("GET /page"));
-            let body = if is_page { PAGE } else { FRAME };
+            let first = request.first().cloned().unwrap_or_default();
+            let path = first.split(' ').nth(1).unwrap_or_default();
+            if first.starts_with("POST ") {
+                let _ = sender.send(path.to_owned());
+            }
+            let policy = match path {
+                "/page-that-is-told-on" => format!("{TELLS} /told-by-the-website"),
+                _ => "script-src * 'unsafe-inline'".to_owned(),
+            };
+            let body = if path.starts_with("/page") { PAGE } else { FRAME };
             let length = body.len();
             let _ = write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\n\
-                 Content-Security-Policy: script-src * 'unsafe-inline'\r\n\
+                 Content-Security-Policy: {policy}\r\n\
                  Connection: close\r\n\r\n{body}"
             );
         }
     });
-    Url::parse(&address).unwrap()
+    (Url::parse(&address).unwrap(), told)
 }
 
 #[derive(Clone)]
