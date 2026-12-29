@@ -73,8 +73,11 @@ impl Window {
         xdotool(&["type", "--delay", "50", letters]).unwrap();
     }
 
-    /// Turns the wheel down by one notch, where the pointer is.
-    pub fn scroll(&self) {
+    /// Turns the wheel down by one notch.
+    pub fn scroll(&self, (x, y): (i32, i32)) {
+        let (x, y) = (x.to_string(), y.to_string());
+        xdotool(&["mousemove", "--window", &self.id, &x, &y]).unwrap();
+        thread::sleep(Duration::from_millis(200));
         xdotool(&["click", "5"]).unwrap();
     }
 }
@@ -110,9 +113,10 @@ impl Window {
         }
     }
 
-    /// Turns the wheel down by one notch, where the pointer is.
-    pub fn scroll(&self) {
-        self.send(&[(0x20A, -120 << 16, 0)]);
+    /// Turns the wheel down by one notch. After a click, Windows says again where the real pointer
+    /// is, and that can be outside of the page. So the pointer has to move first.
+    pub fn scroll(&self, (x, y): (i32, i32)) {
+        self.send(&[(0x200, 0, (y << 16) | x), (0x20A, -120 << 16, 0)]);
     }
 
     /// Everything goes to the window itself, because another one could be on top of it.
