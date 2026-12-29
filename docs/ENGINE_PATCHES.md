@@ -145,12 +145,13 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Where:** `constellation.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, marked "Hedgewren patch 9". Which sites get it is decided in `crates/gate`. (`pipeline.rs` and `constellation.rs` also keep a hidden tab's script thread unthrottled until its initial load finishes, while keeping painting throttled.)
 - **Why:** Servo has one JIT setting for the whole browser. We keep the JIT off for websites that the person doesn't know, but heavy pages need it.
 - **What changed:**
-  - A page process gets the JIT and WebAssembly only if the person allowed them for its website or uses it often, and only if that website is the one in the tab. Another website inside the page never gets them.
+  - A page process gets the JIT and WebAssembly only if the person allowed them for its website or uses it often, and only if that website is the one in the tab. Another website inside the page never gets them, with one exception:
+  - A page of hCaptcha inside another website gets WebAssembly, but no JIT for its scripts, no asm.js and no machine code for regular expressions. Websites such as Claude let it check whether someone is a person. It makes the computer calculate for a moment, and falls back to plain JavaScript if there is no WebAssembly. Without the JIT, that took 26 seconds on a real PC, and Claude gave up before ("Couldn't verify your browser"). It doesn't get it in clean pages of agents, on websites whose faster scripts the person turned off, or if the person turned them off everywhere. The list is `CHECKS` in `crates/gate/src/gate.rs`.
   - Only such a process may create machine code. For all others, Windows forbids it.
   - Servo uses one process for all pages of a website that belong together. Now it starts a new one if the setting has changed since. An open page keeps what it had until it loads again, so the browser loads the pages of a site again when the site loses the JIT.
   - Going back to a page that has the JIT and may no longer have it loads the page again, without sending a form for a second time. Servo would show the old page with its old process.
 - **What it is worth:** on the Linux build computer, a page that only calculates went from 947 to 38 ms, one that makes many objects from 104 to 37 ms, and one that changes its own content from 9 to 6 ms. These are single runs of a small test and not a benchmark.
-- **Tests:** `crates/engine/tests/fast_scripts.rs`, `crates/engine/tests/background_load.rs`, and `crates/sandbox/tests/escape.rs`, which checks that a process with the JIT can still do nothing else.
+- **Tests:** `crates/engine/tests/fast_scripts.rs`, also for the exception, `crates/engine/tests/background_load.rs`, and `crates/sandbox/tests/escape.rs`, which checks that a process with the JIT can still do nothing else.
 - **Delete it when:** Servo lets its host choose this for each website and unthrottles hidden tabs while they are still loading.
 
 ## 10. Cached files and connections are separate for every website

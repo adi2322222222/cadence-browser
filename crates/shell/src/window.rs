@@ -1057,6 +1057,8 @@ impl Browser {
     /// Lets the websites that the person comes back to have faster scripts, unless they said no.
     fn use_familiar(&mut self) {
         self.memory.set_familiar(self.keeper.familiar());
+        let (usually, except) = self.memory.checks();
+        self.engine.allow_checks(usually, except, &[]);
         let fast_sites = self.memory.fast_sites();
         if self.fast_sites == fast_sites {
             return;
