@@ -890,5 +890,8 @@ fn an_answer_is_about_one_page() {
             "{wait}: {}",
             next.text
         );
+        // Otherwise it could still leave while the next round opens the first page.
+        let there = agent.call("wait_for", json!({ "text": "The second page" }));
+        assert!(!there.failed, "{}", there.text);
     }
 }
