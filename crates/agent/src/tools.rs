@@ -31,8 +31,8 @@ changed. If you know several steps already, such as all the fields of a form, se
 with do_steps. In long pages, use find_in_page. take_screenshot and record_page show what text \
 can't, run_script runs JavaScript, and page_log shows the console and what the page loaded.
 
-If a website wants a password, ask the person to sign in themselves in the window, and go on \
-afterwards. Not possible: uploading files, video, sound, their other tabs, bookmarks and history, \
+If only the person can do something, such as sign in, ask them. They can click and type in all your \
+pages, with Watch. Then use wait_for. Not possible: uploading files, video, sound, their other tabs, bookmarks and history, \
 and their own computer or network, unless they allowed that in the settings of Hedgewren.";
 
 /// The same for an agent that works somewhere else. The person may not be at that computer. They choose
@@ -60,7 +60,8 @@ Pass the name of the page to every other tool. What you can use in it has a refe
 them together with do_steps. In long pages, use find_in_page. take_screenshot and record_page show what \
 text can't, run_script runs JavaScript, and page_log shows the console and what the page loaded.
 
-If a website wants a password, ask the person to sign in themselves in the window. Not possible: \
+If only the person can do something, such as sign in, ask them. They can click and type in all your \
+pages, with Watch. Then use wait_for. Not possible: \
 uploading files, video, sound, their other tabs, and their computer or network. The person sees what \
 you do, and can stop you.";
 
