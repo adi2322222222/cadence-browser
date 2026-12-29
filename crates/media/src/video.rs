@@ -5,7 +5,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use heifer_av1_dec::{ObuType, SamplePlanes};
 
-use crate::bytes::{Bits, Bytes};
+use crate::bytes::Bits;
+#[cfg(h264_and_aac)]
+use crate::bytes::Bytes;
 use crate::picture::{Picture, Samples};
 use crate::track::{Broken, Codec, Colour, Matrix, Micros, Packet, Track};
 
@@ -17,6 +19,7 @@ const MOST_BROKEN: u32 = 60;
 const MOST_HELD: usize = 17;
 
 enum Decoder {
+    #[cfg(h264_and_aac)]
     H264(Box<H264>),
     Vp8(Box<vp8_decoder::Decoder>),
     Vp9(Box<rusty_vp9::Vp9Decoder>),
@@ -38,6 +41,7 @@ pub(crate) struct Video {
 
 fn decoder(track: &Track) -> Result<Decoder, Broken> {
     Ok(match track.codec {
+        #[cfg(h264_and_aac)]
         Codec::H264 => Decoder::H264(Box::new(H264::new(&track.setup)?)),
         Codec::Vp8 => {
             let mut decoder = vp8_decoder::Decoder::new();
@@ -174,6 +178,7 @@ fn unpack(
     };
     let data = &packet.data[..];
     match decoder {
+        #[cfg(h264_and_aac)]
         Decoder::H264(decoder) => {
             let frame = decoder.unpack(data, packet.key)?;
             *colour = decoder.colour;
@@ -326,6 +331,7 @@ fn av1_head(data: &[u8]) -> Option<heifer_av1_dec::SequenceHeader> {
     heifer_av1_dec::SequenceHeader::parse(head.payload).ok()
 }
 
+#[cfg(h264_and_aac)]
 struct H264 {
     decoder: rusty_h264_decoder::Decoder,
     /// The heads of the video, in front of each picture that stands on its own.
@@ -336,8 +342,10 @@ struct H264 {
     room: Vec<u8>,
 }
 
+#[cfg(h264_and_aac)]
 const MARK: &[u8] = &[0, 0, 0, 1];
 
+#[cfg(h264_and_aac)]
 impl H264 {
     fn new(setup: &[u8]) -> Result<Self, Broken> {
         let mut new = Self {
@@ -408,6 +416,7 @@ impl H264 {
 
 /// What the head of an H.264 video says about colours. That stands at its very end, so everything in
 /// front of it has to be read (ITU-T H.264, 7.3.2.1.1 and E.1.1).
+#[cfg(h264_and_aac)]
 fn sps_colour(head: &[u8]) -> Option<Colour> {
     // A 3 after two zeros is only there so that no mark appears inside.
     let mut plain = Vec::with_capacity(head.len());

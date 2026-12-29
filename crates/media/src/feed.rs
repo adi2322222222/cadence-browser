@@ -453,7 +453,7 @@ impl Adts {
 fn adts(store: &Arc<Store>, first: u64) -> Result<Opened, Broken> {
     let mut start = [0; 8];
     store.read_exact(first, &mut start)?;
-    let (_, rate) = Adts::frame(&start).ok_or(Broken::Unknown)?;
+    let (_, rate) = Adts::frame(&start).filter(|_| Codec::Aac.is_known()).ok_or(Broken::Unknown)?;
     let mut feed = Adts { store: store.clone(), first, at: first, count: 0, rate, speed: 0.0 };
     // The first second says how long the rest is.
     let mut packets = 0;
