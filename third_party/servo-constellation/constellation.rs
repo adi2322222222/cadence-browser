@@ -548,6 +548,9 @@ pub struct Constellation<STF, SWF> {
     /// Hedgewren patch 5: pages that have to close but haven't yet, and since when.
     closing: HashMap<PipelineId, Instant>,
 
+    /// Hedgewren patch 30: the page of each tab that sleeps, and what it takes to load it again.
+    sleeping: HashMap<WebViewId, (PipelineId, LoadData)>,
+
     /// The async runtime.
     async_runtime: Box<dyn AsyncRuntime>,
 
@@ -796,6 +799,7 @@ where
                     #[cfg(feature = "multiprocess")]
                     process_manager: crate::process_manager::ProcessManager::new(),
                     closing: HashMap::new(),
+                    sleeping: HashMap::new(),
                     async_runtime: state.async_runtime,
                     event_loop_join_handles: Default::default(),
                     privileged_urls: state.privileged_urls,
@@ -1537,6 +1541,11 @@ where
                     load_data.headers.extend(url_request.headers);
                 }
 
+                // Hedgewren patch 30
+                if self.sleeping.contains_key(&webview_id) {
+                    return self.wake_up(webview_id, Some(load_data));
+                }
+
                 let ctx_id = BrowsingContextId::from(webview_id);
                 let pipeline_id = match self.browsing_contexts.get(&ctx_id) {
                     Some(ctx) => ctx.pipeline_id,
@@ -1694,6 +1703,10 @@ where
                 self.forward_accessibility_action(action_request);
             },
             EmbedderToConstellationMessage::ClearSessionHistory(webview_id) => {
+                // Hedgewren patch 30: the browser has no message of its own for this.
+                if hedgewren_gate::has_to_sleep(webview_id) {
+                    return self.fall_asleep(webview_id);
+                }
                 self.handle_clear_session_history(webview_id);
             },
             EmbedderToConstellationMessage::SetNetworkOnlineState(online) => {
@@ -3760,6 +3773,9 @@ where
             .send(ConstellationToEmbedderMsg::WebViewClosed(webview_id));
 
         // Step 5. Remove traversable from the user agent's top-level traversable set.
+        // Hedgewren patch 30
+        self.sleeping.remove(&webview_id);
+        hedgewren_gate::note_sleep(webview_id, false);
         if let Some(mut webview) = self.webviews.remove(&webview_id) {
             // Any queued history traversal requests are never going to finish at this point,
             // so notify the embedder that they are now finished.
@@ -5872,6 +5888,76 @@ where
                 pipeline.send_throttle_messages(hidden);
             }
         }
+        // Hedgewren patch 30
+        if !hidden {
+            self.wake_up(webview_id, None);
+        }
+    }
+
+    /// Hedgewren patch 30: ends every page of a tab, but keeps what it takes to load them again. A
+    /// page stays if that would lose something: if it came as the answer to a form, or if another
+    /// tab may still talk to it.
+    fn fall_asleep(&mut self, webview_id: WebViewId) {
+        let browsing_context_id = BrowsingContextId::from(webview_id);
+        let Some(browsing_context) = self.browsing_contexts.get(&browsing_context_id) else {
+            return;
+        };
+        let pipeline_id = browsing_context.pipeline_id;
+        let pipelines: Vec<_> = browsing_context.pipelines.iter().copied().collect();
+        let is_moving = self.webview_is_navigating(webview_id) ||
+            self.webviews
+                .get(&webview_id)
+                .is_none_or(|webview| !webview.pending_changes.is_empty());
+        let has_opener = |pipeline: &Pipeline| match pipeline.opener {
+            Some(opener) => pipeline.webview_id == webview_id || opener == browsing_context_id,
+            None => false,
+        };
+        let Some(load_data) = self.refresh_load_data(pipeline_id) else {
+            return;
+        };
+        if is_moving ||
+            self.pipelines.values().any(has_opener) ||
+            load_data.crash.is_some() ||
+            load_data.method != Method::GET ||
+            load_data.data.is_some() ||
+            !matches!(load_data.url.scheme(), "http" | "https")
+        {
+            return;
+        }
+
+        for id in pipelines {
+            let Some(mut load_data) = self.refresh_load_data(id) else {
+                continue;
+            };
+            // As in patch 9: going back never sends a form for a second time.
+            load_data.method = Method::GET;
+            load_data.data = None;
+            if let Some(webview) = self.webviews.get_mut(&webview_id) {
+                webview
+                    .session_history
+                    .replace_reloader(NeedsToReload::No(id), NeedsToReload::Yes(id, load_data));
+                webview.focused_browsing_context_id = browsing_context_id;
+            }
+        }
+        self.close_browsing_context_children(
+            webview_id,
+            browsing_context_id,
+            DiscardBrowsingContext::No,
+        );
+        self.sleeping.insert(webview_id, (pipeline_id, load_data));
+        hedgewren_gate::note_sleep(webview_id, true);
+    }
+
+    /// Hedgewren patch 30: loads the page of a sleeping tab again, or another one in its place.
+    fn wake_up(&mut self, webview_id: WebViewId, other: Option<LoadData>) {
+        let Some((pipeline_id, load_data)) = self.sleeping.remove(&webview_id) else {
+            return;
+        };
+        hedgewren_gate::note_sleep(webview_id, false);
+        self.activate_history_entry_in_browsing_context(
+            BrowsingContextId::from(webview_id),
+            NeedsToReload::Yes(pipeline_id, other.unwrap_or(load_data)),
+        );
     }
 
     #[servo_tracing::instrument(skip_all)]

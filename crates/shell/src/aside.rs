@@ -424,6 +424,8 @@ impl Browser {
                     }
                     PageEvent::CursorChanged => {}
                     PageEvent::Loaded => tab.arrived(),
+                    // Pages of agents never sleep.
+                    PageEvent::FellAsleep => {}
                     PageEvent::Leaving(address) => {
                         let session = held.seat.session;
                         tab.leave(&address);

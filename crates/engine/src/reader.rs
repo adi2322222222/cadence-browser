@@ -292,6 +292,8 @@ impl Page {
         call: impl Display,
         read: impl FnOnce(&[JSValue]) -> Option<T> + 'static,
     ) -> Later<T> {
+        // It may have been to choose something in the page.
+        self.listener().sleep.touched.set(true);
         let (later, answer) = Later::new();
         let script = format!("({}).{call}", READER.trim_end());
         self.view().evaluate_javascript(script, move |result| {

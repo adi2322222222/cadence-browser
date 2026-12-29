@@ -564,6 +564,7 @@ async fn obtain_response(
         )
     };
 
+    let tab = fetch_params.request.target_webview_id;
     let method = &fetch_params.request.method;
     let source_is_null = fetch_params
         .request
@@ -589,7 +590,7 @@ async fn obtain_response(
     let request = if let (Some(page), Some(length)) = (&body_sender, length) {
         // If something goes wrong with the body, the connection fails.
         let _ = fetch_terminated.send(false);
-        let upload = Upload::start(page, length as u64)
+        let upload = Upload::start(page, length as u64, tab)
             .await
             .ok_or_else(|| request_body_stream_closed_error("start with the request body"))?;
         HyperRequest::builder()

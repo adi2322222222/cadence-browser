@@ -27,7 +27,7 @@ use net_traits::request::CorsSettings;
 use net_traits::{FetchResponseMsg, Metadata, NetworkError};
 use paint_api::{CrossProcessPaintApi, ImageUpdate, SerializableImageData};
 use parking_lot::Mutex;
-use pixels::{CorsStatus, ImageFrame, ImageMetadata, PixelFormat, RasterImage, load_from_memory};
+use pixels::{CorsStatus, ImageFrame, ImageMetadata, PixelFormat, Pixels, RasterImage, load_from_memory};
 use profile_traits::mem::{Report, ReportKind};
 use profile_traits::path;
 use resvg::tiny_skia;
@@ -38,7 +38,7 @@ use servo_base::id::{PipelineId, WebViewId};
 use servo_base::threadpool::ThreadPool;
 use servo_url::{ImmutableOrigin, ServoUrl};
 use uuid::Uuid;
-use webrender_api::ImageKey as WebRenderImageKey;
+use webrender_api::{ImageDescriptor, ImageKey as WebRenderImageKey};
 use webrender_api::units::DeviceIntSize;
 
 use crate::image_cache::KeyCacheState::PipelineClosed;
@@ -93,7 +93,7 @@ fn draw_now(image: &VectorImageData, size: DeviceIntSize) -> Option<RasterImage>
             width,
             height,
         }],
-        bytes: Arc::new(bytes),
+        bytes: Pixels::new(bytes),
         id: None,
         cors_status: image.cors_status,
         load_time: None,
@@ -186,6 +186,16 @@ fn decode_bytes_sync(
     DecoderMsg { key, image }
 }
 
+/// Hedgewren patch 32: also says whether this page can send the picture again.
+fn descriptor_and_data(image: &RasterImage) -> (ImageDescriptor, SerializableImageData, bool) {
+    let (mut descriptor, data, should_be_cached) =
+        image.webrender_image_descriptor_and_data_for_frame(0);
+    if image.frames.len() == 1 && image.bytes.comes_back() {
+        descriptor.stride = descriptor.size.width.checked_mul(4);
+    }
+    (descriptor, SerializableImageData::Raw(data), should_be_cached)
+}
+
 fn set_webrender_image_key(
     paint_api: &CrossProcessPaintApi,
     image: &mut RasterImage,
@@ -195,12 +205,11 @@ fn set_webrender_image_key(
         return;
     }
 
-    let (descriptor, ipc_shared_memory, should_be_cached) =
-        image.webrender_image_descriptor_and_data_for_frame(0);
-    let data = SerializableImageData::Raw(ipc_shared_memory);
-
+    let (descriptor, data, should_be_cached) = descriptor_and_data(image);
     paint_api.add_image(image_key, descriptor, data, should_be_cached);
     image.id = Some(image_key);
+    // Hedgewren patch 31: what draws the page has a copy now.
+    image.bytes.let_go();
 }
 
 // ======================================================================
@@ -1478,7 +1487,7 @@ impl ImageCache for ImageCacheImpl {
                     },
                     format: PixelFormat::RGBA8,
                     frames: vec![frame],
-                    bytes: Arc::new(bytes),
+                    bytes: Pixels::new(bytes),
                     id: None,
                     cors_status: vector_image.cors_status,
                     load_time: None,
@@ -1632,6 +1641,10 @@ impl ImageCache for ImageCacheImpl {
                                 content_type,
                                 usvg_options,
                             );
+                            // Hedgewren patch 31
+                            if let Some(DecodedImage::Raster(image)) = &msg.image {
+                                image.bytes.came_from(&bytes);
+                            }
                             local_store.lock().handle_decoder(msg);
                         });
                     },
@@ -1658,9 +1671,19 @@ impl ImageCache for ImageCacheImpl {
         // dispatch_fill_key -> get_image_key -> fetch_image_keys -> insert_keys_and_load_images.
         // However, we ignore all calls for this when the state is set to processing. Returning
         // the state to anything else enforces that we have the exclusive write access to the KeyCache.
-        self.store.lock().key_cache.cache = KeyCacheState::Processing;
-
         let store = self.store.clone();
+
+        // Hedgewren patch 32: such a message asks for pictures that this page has sent before.
+        if let [WebRenderImageKey(_, 0), wanted @ ..] = image_keys.as_slice() &&
+            wanted.iter().any(|key| key.1 != 0)
+        {
+            let wanted: FxHashSet<_> = wanted.iter().copied().collect();
+            self.thread_pool
+                .spawn(move || send_again(&store, &wanted));
+            return;
+        }
+
+        store.lock().key_cache.cache = KeyCacheState::Processing;
         self.thread_pool.spawn(move || {
             store.lock().insert_keys_and_load_images(image_keys);
         });
@@ -1689,6 +1712,33 @@ impl ImageCache for ImageCacheImpl {
                 Some(Arc::new(image))
             })
             .clone()
+    }
+}
+
+/// Hedgewren patch 32: what draws the page let go of these pictures, and needs them again.
+fn send_again(store: &Mutex<ImageCacheStore>, wanted: &FxHashSet<WebRenderImageKey>) {
+    let images: Vec<_> = store
+        .lock()
+        .completed_loads
+        .values()
+        .filter_map(|load| match &load.image_response {
+            ImageResponse::Loaded(Image::Raster(image), _) => Some(image),
+            _ => None,
+        })
+        .filter(|image| image.id.is_some_and(|key| wanted.contains(&key)))
+        .cloned()
+        .collect();
+    for image in images {
+        // Reading the file takes time, so nobody has to wait for that.
+        let (descriptor, data, _) = descriptor_and_data(&image);
+        let store = store.lock();
+        // It may have gone in the meantime.
+        let is_there = store.completed_loads.values().any(|load| {
+            matches!(&load.image_response, ImageResponse::Loaded(Image::Raster(other), _) if other.id == image.id)
+        });
+        if is_there && let Some(key) = image.id {
+            store.paint_api.update_image(key, descriptor, data, None);
+        }
     }
 }
 

@@ -49,6 +49,9 @@ audit-as-crates-io = true
 [policy.servo-paint]
 audit-as-crates-io = true
 
+[policy.servo-pixels]
+audit-as-crates-io = true
+
 [policy.servo-script]
 audit-as-crates-io = true
 

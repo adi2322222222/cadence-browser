@@ -101,6 +101,14 @@ An [AI agent that you allow](AGENTS.md) works in your window, and websites know 
 
 A harmful program that you run can read your bookmarks, settings, history and sign-ins, because Windows opens the encrypted files for every program of yours. A passphrase helps only while Hedgewren is closed. Such a program can also change Hedgewren itself, because it is installed in your own folder. Files that you download stay on the disk, and Hedgewren doesn't scan them for viruses.
 
+## Tabs that sleep
+
+After 5 minutes out of sight, a tab gives back its memory. When you come back, its page loads again and scrolls to where you were. You can turn that off under Look in the settings.
+
+- **What a page only had in its own memory is lost**, for example a game that doesn't save. Pages in which you typed or changed something stay awake.
+- **A chat or a mailbox can't tell you about something new** while its tab sleeps. It shows it when you come back.
+- **Without internet**, the page can't load again until you are back online.
+
 ## What doesn't work yet
 
 - **Icons and drawings** that are part of a page look right, also at night, with a few gaps. Style sheets don't reach the parts that an icon takes from another drawing with `<use>`, only their own attributes count there. The parts of a drawing don't move or turn if only a style sheet or an `<animate>` says so. Letters that show a picture through them (`background-clip: text`) stand on a block of colour. A shape that comes from a `<mask>` in the page isn't cut out, so you see everything. An icon file that doesn't say how big it is can be too small or too big. Borders cut to a picture (`mask-border`) don't work. An icon that `<use>` takes from another file (`icons.svg#name`) is missing. So is one with a width in percent in a row that is only as wide as what is in it. A drawing inside of it can't be another SVG file, or a picture of more than a million points.

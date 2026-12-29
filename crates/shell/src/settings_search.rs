@@ -65,6 +65,12 @@ const THINGS: &[Thing] = &[
     ),
     thing(Subject::Look, "On the start page", "name time clock title new tab home welcome"),
     thing(Subject::Look, "Birds on the start page", "bluebird blue tit rusty dot new tab home"),
+    thing(Subject::Look, "Tabs", "sleep asleep unload discard suspend"),
+    thing(
+        Subject::Look,
+        "Let tabs sleep after 5 minutes out of sight",
+        "memory ram saver unload discard suspend background tabs reload",
+    ),
     near(Subject::Search, "Search engine", "", "duckduckgo brave mojeek startpage google default"),
     thing(Subject::Search, "DuckDuckGo", "search engine"),
     thing(Subject::Search, "Brave Search", "search engine"),
@@ -539,6 +545,8 @@ mod tests {
     fn other_words_for_the_same_thing_work_too() {
         for (text, name) in [
             ("dark", "Light"),
+            ("ram", "RAM and CPU"),
+            ("ram saver", "Let tabs sleep after 5 minutes out of sight"),
             ("hide sidebar", "Show the sidebar"),
             ("  SIDEBAR ", "Sidebar"),
             ("animations", "Movement"),
