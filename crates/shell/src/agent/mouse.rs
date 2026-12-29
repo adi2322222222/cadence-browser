@@ -4,6 +4,7 @@ use std::thread;
 use std::time::Instant;
 
 use hedgewren_agent::{Action, Click, Reference};
+use hedgewren_engine::Page;
 
 use super::{ANSWERING, DOUBT, Done, Session, TICK, refusal};
 
@@ -119,7 +120,7 @@ impl Session {
 
     /// Where something in the last screenshot is in the window.
     fn place_in_picture(&mut self, x: f32, y: f32) -> Done<Point> {
-        let Some(((width, height), scale)) = self.known().picture else {
+        let Some(((width, height), scale, size)) = self.known().picture else {
             return Err(
                 "x and y need a screenshot of the visible part of the page. Take one first, \
                         or give a ref."
@@ -131,6 +132,13 @@ impl Session {
                 "The screenshot has {width} by {height} pixels, so this is outside."
             )
             .into());
+        }
+        if self.page(Page::size)? != size {
+            return Err(
+                "The page has another size since that screenshot, because the person looks at \
+                        it. Take a new one."
+                    .into(),
+            );
         }
         Ok((x * scale, y * scale))
     }

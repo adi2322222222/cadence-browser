@@ -35,6 +35,7 @@ use hedgewren_core::{Url, parse_address};
 use hedgewren_engine::{Failure, Later, NoAnswer, Page, leads_home};
 use hedgewren_sandbox::Connection;
 use serde_json::Value;
+use winit::dpi::PhysicalSize;
 
 use self::collect::Collected;
 use self::files::Files;
@@ -417,7 +418,7 @@ struct Known {
     place: String,
     /// The size of its last screenshot, and how many pixels of the page one pixel of that shows. There
     /// is none if that showed more than what was in sight.
-    picture: Option<((u32, u32), f32)>,
+    picture: Option<((u32, u32), f32, PhysicalSize<u32>)>,
     /// Whether the page didn't answer. Such a page may not even leave for another one.
     is_stuck: bool,
 }

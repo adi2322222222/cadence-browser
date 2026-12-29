@@ -760,7 +760,7 @@ fn clean_pages(ui: &mut Ui, parts: &mut Parts) {
         } else if response.clicked() {
             parts.actions.push(Action::Watch(Some(page.id)));
         }
-        response.on_hover_text(format!("{label}\nClick to watch the agent there."));
+        response.on_hover_text(format!("{label}\nClick to see and use it."));
     }
 }
 

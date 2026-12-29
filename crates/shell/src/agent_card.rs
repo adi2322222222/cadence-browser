@@ -238,7 +238,10 @@ fn tell(
             actions.push(Action::GoToAgent);
         }
         if !sight.pages.is_empty()
-            && ui.button("Watch").on_hover_text("Shows its clean pages in the window.").clicked()
+            && ui
+                .button("Watch")
+                .on_hover_text("Shows its clean pages in the window. You can use them too.")
+                .clicked()
         {
             actions.push(Action::Watch(None));
         }
@@ -282,7 +285,7 @@ fn show_print(
     let line = if print.is_at_work || is_wanted { ink() } else { faded() };
     ui.painter().rect_stroke(picture, 0.0, Stroke::new(LINE, line), StrokeKind::Outside);
     parts::text(ui, rect.with_min_y(picture.bottom()), &print.name, look::small(), line);
-    let about = format!("Watch the agent on {}. Nobody is signed in there.", print.name);
+    let about = format!("See and use this page on {}. Nobody is signed in there.", print.name);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &about));
     if response.on_hover_text(about).clicked() {
         actions.push(Action::Watch(Some(page.id)));

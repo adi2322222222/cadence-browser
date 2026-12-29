@@ -16,6 +16,7 @@
 //! It can also open clean pages, which are signed in nowhere and in no tab. `aside.rs` keeps them.
 //! An agent can work in several of them at once, so each has a seat of its own.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
@@ -262,6 +263,8 @@ pub struct Sight<'a> {
     pub pages: Vec<CleanPage<'a>>,
     /// The one that the person watches.
     pub watched: Option<TabId>,
+    /// The menus and messages of that one. Whoever draws them puts back what is still open.
+    pub controls: RefCell<Vec<Control>>,
     /// Whether its page is the one in front.
     pub is_here: bool,
     /// Where it pointed last, in pixels of the page.
@@ -337,6 +340,9 @@ pub struct Held {
     /// What else the agent should know.
     notes: Vec<String>,
     pub pointer: Option<(f32, f32)>,
+    /// When the agent last pointed or typed here, and when the person did.
+    pointed: Option<Instant>,
+    person: Option<Instant>,
 }
 
 impl Held {
@@ -357,7 +363,26 @@ impl Held {
             files: Vec::new(),
             notes: Vec::new(),
             pointer: None,
+            pointed: None,
+            person: None,
         }
+    }
+
+    /// The person clicks or types in the page.
+    pub fn person_uses(&mut self) {
+        self.person = Some(Instant::now());
+        self.note("The person clicked or typed in this page too.");
+    }
+
+    /// When the person last did that.
+    pub fn used_by_person(&self) -> Option<Instant> {
+        self.person
+    }
+
+    /// Whether what the page does now comes from the person and not from the agent, as far as one can
+    /// tell: they were the last one to click or type there. The agent may be waiting for just that.
+    pub fn is_persons_turn(&self) -> bool {
+        self.person.is_some_and(|person| self.pointed.is_none_or(|agent| person > agent))
     }
 
     /// The page goes to another address, or to another place in itself.
@@ -614,6 +639,10 @@ impl Guests {
         self.touched = Some(Instant::now());
     }
 
+    pub fn touched(&self) -> Option<Instant> {
+        self.touched
+    }
+
     /// The agent that uses the browser, if it did nothing for too long.
     fn idle(&self, now: Instant) -> Option<u64> {
         let is_idle = |guest: &&Guest| !guest.is_at_work() && now - guest.used() >= KEPT;
@@ -671,6 +700,7 @@ impl Guests {
             owner: self.guest.as_ref(),
             pages,
             watched,
+            controls: RefCell::default(),
             is_here: held.is_some(),
             pointer: held.and_then(|held| held.pointer),
         }
@@ -736,10 +766,18 @@ impl Browser {
         }
     }
 
-    /// Whether the agent points or types in the page in front, so that the person can't do that.
+    /// Whether the agent points or types in the page that the person sees, so that they have to wait
+    /// for a moment.
     pub fn agent_has_hands(&self) -> bool {
-        self.guests.guest.as_ref().is_some_and(|guest| guest.main.has_hands)
-            && self.agent_needs_front()
+        let Some(guest) = &self.guests.guest else { return false };
+        if self.aside.watch.is_none() {
+            return guest.main.has_hands && self.agent_needs_front();
+        }
+        let held = self.aside.watched().and_then(|tab| tab.agent.as_ref());
+        held.is_some_and(|held| {
+            let desk = held.seat.desk.and_then(|desk| guest.clean.get(&desk));
+            desk.is_some_and(|desk| desk.has_hands && desk.tab == Some(held.id))
+        })
     }
 
     /// Where the tab with this name is, if it belongs to the agent.
@@ -1489,8 +1527,8 @@ impl Browser {
         tab.page.as_ref().map(act).ok_or(Gone::Closed)
     }
 
-    /// The same for what the person can see. Returns nothing if they went to another tab. In a clean
-    /// page, nobody else points or types.
+    /// The same for what the person can see. Returns nothing if they went to another tab. Until
+    /// [`Browser::agent_lets_go`], what the person does there has to wait.
     pub fn with_agent_hands<T>(
         &mut self,
         seat: Seat,
@@ -1498,16 +1536,19 @@ impl Browser {
         act: impl FnOnce(&Page) -> T,
     ) -> Result<Option<T>, Gone> {
         let tab = self.agent_page_tab(seat)?;
-        if let (Some(held), Some(pointer)) = (&mut tab.agent, pointer) {
-            held.pointer = Some(pointer);
+        if let Some(held) = &mut tab.agent {
+            held.pointer = pointer.or(held.pointer);
+            held.pointed = Some(Instant::now());
         }
-        if seat.desk.is_none() && self.has_agent_in_sight() {
-            if let Some(desk) = self.guests.desk(seat) {
-                desk.has_hands = true;
-            }
-            self.request_redraw();
-        } else if pointer.is_some() && self.aside.watch.is_some() {
-            // The window shows the arrow there too.
+        let is_clean = seat.desk.is_some();
+        if (is_clean || self.has_agent_in_sight())
+            && let Some(desk) = self.guests.desk(seat)
+        {
+            desk.has_hands = true;
+        }
+        if !is_clean && self.has_agent_in_sight() || pointer.is_some() && self.aside.watch.is_some()
+        {
+            // The window shows the arrow.
             self.request_redraw();
         }
         self.with_agent_sight(seat, act)
