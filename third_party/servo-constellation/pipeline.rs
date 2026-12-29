@@ -130,6 +130,8 @@ impl Pipeline {
     ) -> Self {
         // Hedgewren patch 8
         event_loop.gate().add_page(id);
+        // Hedgewren patch 34
+        event_loop.gate().place(id, webview_id);
         let pipeline = Self {
             id,
             browsing_context_id,

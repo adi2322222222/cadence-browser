@@ -12,7 +12,9 @@ publish.workspace = true
 arboard.workspace = true
 hedgewren-core.workspace = true
 hedgewren-gate.workspace = true
+hedgewren-media.workspace = true
 hedgewren-sandbox.workspace = true
+hedgewren-sound.workspace = true
 euclid.workspace = true
 glow.workspace = true
 http.workspace = true
@@ -22,6 +24,9 @@ rustls.workspace = true
 serde_json.workspace = true
 servo.workspace = true
 servo-base = "=0.9.0"
+servo-malloc-size-of = "=0.9.0"
+servo-media = "=0.9.0"
+servo-media-dummy = "=0.9.0"
 servo-paint.workspace = true
 tempfile.workspace = true
 uuid.workspace = true
@@ -150,6 +155,10 @@ harness = false
 
 [[test]]
 name = "background_load"
+harness = false
+
+[[test]]
+name = "films"
 harness = false
 
 [lints]

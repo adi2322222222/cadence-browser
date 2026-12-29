@@ -67,6 +67,9 @@ path = "../../crates/gate"
 [dependencies.hedgewren-sandbox]
 path = "../../crates/sandbox"
 
+[dependencies.hedgewren-sound]
+path = "../../crates/sound"
+
 [dependencies.http]
 version = "1"
 
