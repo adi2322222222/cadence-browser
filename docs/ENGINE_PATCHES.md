@@ -63,7 +63,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - Servo reads ahead in a page and asks for its pictures, scripts and style sheets before the page has a policy, so these requests knew nothing of it. The gate notes the policy when a page arrives, and adds it to them (`crates/gate/src/early.rs`). A policy that the page brings in a `<meta>` still comes too late for these.
   - The browser says which tab opened a new one. Only that new tab may get a copy of the session storage of the old one, and only once. A hacked page could copy it from any tab of its website.
   - The rules can give a blocked request something empty to stand in for it, such as a script that does nothing. The network answers with that (`request_interceptor.rs`). Otherwise many pages wait for the script or show a wall.
-  - The rules can give a page or a frame a further Content Security Policy, which forbids it something (`add_policy` in `rules.rs`). The policy of the website still counts, because a page keeps to all of them.
+  - The rules can give a page or a frame a further Content Security Policy, which forbids it something (`add_policy` in `rules.rs`). The policy of the website still counts, because a page keeps to all of them. Ours can't name anyone who gets a report when a page breaks it.
 - **Files that someone asks for:** "Save link", "Save image" and a link with the `download` attribute need no patch. The browser sends the request itself, in the name of the tab, and remembers its number. The gate then turns the answer into a file, also if a tab could show it. This is `errand.rs` in `crates/gate`. A script that runs before the ones of the page, `crates/engine/src/helper.js`, tells the browser about links with that attribute.
 - **Not there yet:** going on after a broken connection.
 - **Tests:** `crates/gate`, `crates/core/src/files.rs`, the tests about files, failures, trackers and this computer in `crates/shell/tests/pages.rs`, `crates/engine/tests/icons.rs`, `crates/engine/tests/web_rules.rs`, and `crates/engine/tests/parts.rs`, in which the window does nothing while the parts of a page load, and `crates/engine/tests/policy.rs`.
@@ -251,6 +251,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - Elements and attributes that XML doesn't know, such as `@click` or `<sodipodi:namedview>`, are left out. Before, one of them made the whole icon disappear.
   - `<use>` also works with the older `xlink:href`, inside of what another `<use>` shows, and if the drawing with that part comes later.
   - `url(#name)`, and the `href` of a gradient or pattern, also reach a part of another drawing on the page. Many websites keep all of their gradients in one hidden drawing, and what used them wasn't drawn.
+  - An `<image>` shows a picture of another file, as dials have their colours. `resvg` loads nothing by itself, so the layout loads it as it loads a background and puts it into the source. SVG files as such pictures, and pictures of more than a million points, stay empty.
   - Words in a drawing have the font of the page. All drawings of a page share their fonts now. Before, only the first drawing with words showed them.
   - Equal drawings share one picture, and it stays until the last one is gone. Drawings that nobody shows any more go after a second.
   - `mask-image` and what belongs to it work with pictures and gradients. All layers of an element are put together into one grey picture, and the element is cut to that.
@@ -384,35 +385,43 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Limits:** `@container style(...)` and `scroll-state(...)` don't work. Seven or more of these boxes in each other can need another moment until all of them fit.
 - **Delete it when:** Servo switches on `layout_css_container_queries_enabled` by itself.
 
-## 28. Pages clean up when they rest
+## 28. A file fetched ahead is asked for as its element would
 
-- **Where:** `messaging.rs`, `event_loop/script_thread.rs` and `dom/document/document.rs` in `third_party/servo-script`, marked "Hedgewren patch 28". When to clean up is in `rest.rs` of `crates/sandbox`.
+- **Where:** `prefetch.rs` and `processingoptions.rs` under `dom` in `third_party/servo-script`, marked "Hedgewren patch 28".
+- **Why:** while a script runs, Servo reads on and asks for files before it gets to their elements. It took `crossorigin` without a value, and a module without the attribute, for "no CORS" and sent no `Origin`. Many file hosts then leave out who may read the answer. Servo kept it in the cache and gave it to the element, which wasn't allowed to use it: the page came up without its style, or blank, often only from the second visit on. speedtest.net did.
+- **What changed:** the fetch ahead uses the same rule as the element.
+- **Tests:** `a_file_fetched_ahead_is_asked_for_as_its_element_would` in `crates/engine/tests/web_rules.rs`.
+- **Delete it when:** Servo's prefetch does this itself.
+
+## 29. Pages clean up when they rest
+
+- **Where:** `messaging.rs`, `event_loop/script_thread.rs` and `dom/document/document.rs` in `third_party/servo-script`, marked "Hedgewren patch 29". When to clean up is in `rest.rs` of `crates/sandbox`.
 - **Why:** the script engine collects garbage only after a page has made a lot of new garbage. It counts its own part, but not the styles and boxes that hang on each element. A page that rests makes no garbage, so what it left behind stayed for good: a page that had thrown away its content several times kept 156 MB, and 37 to 51 MB of that were in use.
 - **What changed:** a page process looks at its own memory a second after it did something. If it has grown, it collects the garbage 4 seconds after a page has loaded and 5 seconds after it went out of sight, and in between when it is a quarter larger than after the last time. Then it gives the free memory back to the system. This never happens within 2 seconds after someone typed, clicked or scrolled, and takes at most 2 % of the time.
 - **Tests:** in `rest.rs`.
 - **Delete it when:** Servo cleans up by itself in pages that rest.
 
-## 29. Tabs that sleep
+## 30. Tabs that sleep
 
-- **Where:** `constellation.rs` in `third_party/servo-constellation` and `upload.rs` in `third_party/servo-net`, marked "Hedgewren patch 29". Which tabs sleep is in `sleep.rs` of `crates/gate`, and what the browser does is in `sleep.rs` and `sleep.js` of `crates/engine`.
+- **Where:** `constellation.rs` in `third_party/servo-constellation` and `upload.rs` in `third_party/servo-net`, marked "Hedgewren patch 30". Which tabs sleep is in `sleep.rs` of `crates/gate`, and what the browser does is in `sleep.rs` and `sleep.js` of `crates/engine`.
 - **Why:** a tab that nobody has looked at for hours takes as much memory as the one in front. Servo can only close it, and then the way back in that tab is gone.
 - **What changed:** when a tab falls asleep, all of its pages end, and their process with them. The engine keeps the address of the page and those of the pages before and after it. When the tab comes back into sight, the page loads again and scrolls to where it was.
 - **What stays awake:** a tab in which someone typed or changed something in a form (what the website filled in by itself doesn't count, as long as nobody clicked in the page), one that is still loading or sending something, one with a page in full screen, one that got its page with a form, and one that belongs together with another tab (see patch 24).
 - **Tests:** `crates/engine/tests/sleep.rs`.
 - **Delete it when:** Servo can unload a tab and load it again.
 
-## 30. A page lets go of its pictures
+## 31. A page lets go of its pictures
 
-- **Where:** `third_party/servo-pixels`, a copy of the published `servo-pixels` 0.9.0, above all `kept.rs`, and `image_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 30".
+- **Where:** `third_party/servo-pixels`, a copy of the published `servo-pixels` 0.9.0, above all `kept.rs`, and `image_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 31".
 - **Why:** every picture was in memory twice, once in the process of the page and once in the browser, which draws it. The page hardly ever needs the pixels again, and they take about ten times as much as the file.
 - **What changed:** once the browser has the pixels, the page only keeps the file. If a script wants to draw the picture on a canvas, the file is read again.
 - **Measured:** the process of a page with 25 large photos takes 85 MB and not 140 (Linux).
 - **Tests:** in `kept.rs`. They run with `cargo test --manifest-path third_party/servo-pixels/Cargo.toml`.
 - **Delete it when:** Servo doesn't keep the pixels in both processes.
 
-## 31. The browser only holds the pictures that it draws
+## 32. The browser only holds the pictures that it draws
 
-- **Where:** `pictures.rs`, `paint.rs` and `painter.rs` in `third_party/servo-paint` and `image_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 31". What stays and what goes is in `pictures.rs` of `crates/gate`.
+- **Where:** `pictures.rs`, `paint.rs` and `painter.rs` in `third_party/servo-paint` and `image_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 32". What stays and what goes is in `pictures.rs` of `crates/gate`.
 - **Why:** the browser kept the pixels of all pictures of all open pages, also of those far below the part that someone reads. That was the largest part of its memory: 96 MB for each page with 25 large photos.
 - **What changed:** pictures from 128 by 128 pixels on share 32 MB. The ones that were drawn longest ago go first, because the graphics card has a copy of what is on the screen. A small version stays, with one pixel for 8 by 8. When a picture comes back into view, the small version is there at once, and the page sends the real one again within a few hundredths of a second.
 - **What isn't changed:** animated pictures, canvases and drawings (SVG) stay as they are, and so do the clean pages of agents. A screenshot waits until all pictures are there.
@@ -427,9 +436,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why. With `--security` it runs the ones about what websites may do to each other, and compares the numbers with `tests/web-platform/security.txt`.
 
-### How to move patches 2, 3, 4 and 8 to 31 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 32 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11, 15 and 31 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patches 18, 27 and 30 change, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patches 21, 24 to 28 and 30 change, it is "Copy servo-script 0.9.0 into the project". For `servo-canvas-traits` and `servo-script-bindings`, which patches 25 and 27 change, it is "Copy servo-canvas-traits and servo-script-bindings 0.9.0 into the project". For `servo-pixels`, which patch 30 changes, it is "Copy servo-pixels 0.9.0 into the project". For `stylo`, which patch 27 changes, it is "Copy stylo 0.25.0 into the project".
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11, 15 and 32 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patches 18, 27 and 31 change, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patches 21, 24 to 29 and 31 change, it is "Copy servo-script 0.9.0 into the project". For `servo-canvas-traits` and `servo-script-bindings`, which patches 25 and 27 change, it is "Copy servo-canvas-traits and servo-script-bindings 0.9.0 into the project". For `servo-pixels`, which patch 31 changes, it is "Copy servo-pixels 0.9.0 into the project". For `stylo`, which patch 27 changes, it is "Copy stylo 0.25.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 

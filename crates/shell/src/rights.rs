@@ -30,6 +30,13 @@ pub struct Rights {
     pub home: bool,
     /// Whether the files that they get stay when they are done.
     pub keeps_files: bool,
+    /// Whether agents on this computer get real tabs, where the person is signed in, and not only
+    /// clean pages.
+    pub tabs: bool,
+    /// The same for agents from afar.
+    pub tabs_afar: bool,
+    /// Whether the person decides about each website that an agent from afar uses in a real tab.
+    pub asks_sites: bool,
 }
 
 impl Default for Rights {
@@ -42,6 +49,10 @@ impl Default for Rights {
             asks: true,
             home: false,
             keeps_files: false,
+            tabs: true,
+            // Whoever paired a program before there was a choice was told that it gets clean pages.
+            tabs_afar: false,
+            asks_sites: true,
         }
     }
 }
@@ -56,6 +67,9 @@ impl Rights {
             asks: true,
             home: false,
             keeps_files: false,
+            tabs: false,
+            tabs_afar: false,
+            asks_sites: true,
         };
         // On Windows, a file can be out of reach for a moment, for example while it is replaced. An
         // agent at work shouldn't lose its tabs because of that.
@@ -92,6 +106,9 @@ mod tests {
             asks: false,
             home: true,
             keeps_files: true,
+            tabs: false,
+            tabs_afar: true,
+            asks_sites: false,
         };
         rights.write(&folder).unwrap();
         assert_eq!(Rights::read(&folder), rights);

@@ -9,7 +9,7 @@ use egui::{
 use crate::aside::{COLUMNS, CleanPage, ROWS};
 use crate::chrome::{Action, TIME_TO_READ};
 use crate::dots;
-use crate::guest::{Guest, MOST_STEPS, Question, Sight, Wish};
+use crate::guest::{Answer, Guest, MOST_STEPS, Question, Sight, Wish};
 use crate::look::{self, CARD, LINE, faded, ground, ink};
 use crate::parts::{self, BUTTON};
 
@@ -94,13 +94,14 @@ impl AgentCard {
     }
 }
 
-/// Asks whether an agent may start, or run a script.
+/// Asks whether an agent may start, use a website or run a script.
 fn ask(
     ui: &mut Ui,
     question: &Question,
     letters: &mut look::MoreLetters,
     actions: &mut Vec<Action>,
 ) {
+    let mut answers = vec![("Allow", Answer::Yes), ("Don't allow", Answer::No)];
     let wait = TIME_TO_READ.saturating_sub(question.since.elapsed());
     // Someone may be about to click in the page, where the buttons are now.
     if !wait.is_zero() {
@@ -122,14 +123,30 @@ fn ask(
                  can watch every step. What it reads usually goes to the company behind the AI."
             });
         }
+        Wish::Site(site) => {
+            letters.load_for(ui.ctx(), site);
+            title(ui, &format!("{program} from afar wants to use {site}"), |_| {});
+            ui.add_space(4.0);
+            ui.label(format!(
+                "It works in a real tab, where {site} knows it as you if you are signed in. What it \
+                 reads there usually goes to the company behind the AI. This time means until the \
+                 agent is done."
+            ));
+            answers = vec![
+                ("This time", Answer::Yes),
+                ("Always", Answer::Always),
+                ("Don't allow", Answer::No),
+            ];
+        }
         Wish::Pair => {
             title(ui, &format!("Let {program} use Hedgewren from afar?"), |_| {});
             ui.add_space(4.0);
             ui.label(
                 "Someone just typed the code from this window. Only press Allow if that was you. While \
                  remote agents are on, it can then come at any time and open clean pages, which are \
-                 signed in nowhere. It can't use your tabs, your files or your home network. What it \
-                 reads usually goes to the company behind the AI.",
+                 signed in nowhere. It gets real tabs only if you choose that in the settings, and \
+                 never your files or your home network. What it reads usually goes to the company \
+                 behind the AI.",
             );
         }
         Wish::Script { site, code } => {
@@ -148,11 +165,9 @@ fn ask(
     ui.add_space(10.0);
     ui.add_enabled_ui(wait.is_zero(), |ui| {
         ui.horizontal(|ui| {
-            for (name, action) in
-                [("Allow", Action::AgentAllow), ("Don't allow", Action::AgentRefuse)]
-            {
+            for (name, answer) in answers {
                 if ui.add(Button::new(name)).clicked() {
-                    actions.push(action);
+                    actions.push(Action::AnswerAgent(answer));
                 }
             }
         });
@@ -197,15 +212,20 @@ fn tell(
         (_, 1) if guest.is_aside() => "a clean page",
         (_, 2..) if guest.is_aside() => "clean pages",
         _ if is_here => "this tab",
+        // The buttons next to it leave less room for that.
+        (Some(_), _) if guest.is_afar() => "a tab",
         (Some(_), _) => "another tab",
         (None, _) => hedgewren_core::NAME,
     };
-    let uses = if guest.is_over { "used" } else { "is using" };
-    let from = if guest.is_afar() { " from afar" } else { "" };
-    title(ui, &format!("{program} {uses} {place}{from}"), |ui| {
+    let uses = match (guest.is_over, guest.is_afar()) {
+        (true, _) => "used",
+        (_, true) => "from afar uses",
+        _ => "is using",
+    };
+    title(ui, &format!("{program} {uses} {place}"), |ui| {
         let what = if guest.is_afar() {
-            "Stops the agent, closes its clean pages and turns remote agents off, until you turn them \
-             on again in the settings."
+            "Stops the agent and turns remote agents off, until you turn them on again in the \
+             settings. Its clean pages close, and its tabs stay open for you."
         } else if sight.pages.is_empty() {
             "Stops the agent. The page stays open."
         } else {

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Hedgewren patch 31: WebRender keeps the pixels of every picture for as long as its page is open.
+//! Hedgewren patch 32: WebRender keeps the pixels of every picture for as long as its page is open.
 //! Large pictures are kept here instead, where only the ones that were needed last stay. WebRender
 //! asks for their pixels when it draws them.
 

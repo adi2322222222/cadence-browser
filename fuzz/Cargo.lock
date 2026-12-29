@@ -1505,8 +1505,10 @@ dependencies = [
  "servo-config",
  "servo-default-resources",
  "servo-net-traits",
+ "servo-profile-traits",
  "servo-storage-traits",
  "servo-url",
+ "tokio",
  "uuid",
 ]
 

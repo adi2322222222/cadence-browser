@@ -264,6 +264,8 @@ pub struct Tab {
     pub closes: bool,
     /// What an agent has to know about this tab, if it uses it.
     pub agent: Option<Held>,
+    /// Whether the page goes on although another tab is in front.
+    pub goes_on_behind: bool,
     /// The address someone just asked for, and the one the page was at when they did.
     asked_for: Option<(Url, Option<Url>)>,
     /// The page that the history knows about, its title, and since when it is there.
@@ -327,6 +329,11 @@ impl Tab {
     /// The name that the agent in this tab has for it, if there is one.
     pub fn held_as(&self) -> Option<TabId> {
         self.agent.as_ref().map(|held| held.id)
+    }
+
+    /// Whether the page draws in a place of its own, so that it can go on behind the one in front.
+    pub fn draws_alone(&self) -> bool {
+        self.page.as_ref().is_some_and(Page::has_own_surface)
     }
 
     /// Takes the tab away from the agent. From then on, it is one like all others.

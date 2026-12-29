@@ -19,7 +19,7 @@ fuzz_target!(|list: &str| {
     check(&mut parser, true, &dressing.style);
     let request = Request {
         url: Url::parse("https://cdn.example/a.js?b=1").unwrap(),
-        page: Some(page),
+        page: Some(page.clone()),
         kind: RequestKind::Script,
         method: "GET".to_owned(),
         asked_by_person: false,
@@ -29,6 +29,13 @@ fuzz_target!(|list: &str| {
     // Leaving out a part of an address never leads to another website.
     if let Some(url) = blocker.without_codes(&request) {
         assert_eq!(url.origin(), request.url.origin());
+    }
+    // A policy names nobody who hears about the page.
+    let visit = Request { url: page, kind: RequestKind::Page, ..request };
+    let policy = blocker.policy(&visit).unwrap_or_default();
+    for part in policy.split([',', ';']) {
+        let name = part.split_ascii_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+        assert!(!name.starts_with("report"), "{policy}");
     }
 });
 

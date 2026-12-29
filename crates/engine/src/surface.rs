@@ -24,6 +24,8 @@ pub struct Surface {
     pub(crate) context: Rc<dyn RenderingContext>,
     /// The window whose graphics card draws this, if any.
     window: Option<Rc<WindowRenderingContext>>,
+    /// Whether this is for one page alone, which can be drawn there while others are in the window.
+    pub(crate) is_own: bool,
 }
 
 impl Surface {
@@ -32,7 +34,7 @@ impl Surface {
         let context = SoftwareRenderingContext::new_with_refresh_driver(size, Pace::new())
             .map_err(|error| format!("can't draw in memory: {error:?}"))?;
         context.make_current().map_err(|error| format!("can't draw in memory: {error:?}"))?;
-        Ok(Self { context: Rc::new(context), window: None })
+        Ok(Self { context: Rc::new(context), window: None, is_own: true })
     }
 
     /// Makes another place to draw, as big as this one, that no window shows. A page that has
@@ -47,7 +49,7 @@ impl Surface {
 
     fn beside(window: &Rc<WindowRenderingContext>, size: PhysicalSize<u32>) -> Self {
         let context = Rc::new(window.offscreen_context(size));
-        Self { context, window: Some(window.clone()) }
+        Self { context, window: Some(window.clone()), is_own: true }
     }
 }
 
@@ -105,10 +107,11 @@ impl WindowSurface {
 
     /// The part that pages draw on.
     pub fn pages(&self) -> Surface {
-        Surface { context: self.pages.clone(), window: Some(self.window.clone()) }
+        let (context, window) = (self.pages.clone(), Some(self.window.clone()));
+        Surface { context, window, is_own: false }
     }
 
-    /// A place of this size for a page that isn't in the window.
+    /// A place of this size for one page alone, which can go on there behind the others.
     pub fn aside(&self, size: PhysicalSize<u32>) -> Surface {
         self.activate();
         Surface::beside(&self.window, size)

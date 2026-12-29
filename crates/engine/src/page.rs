@@ -108,6 +108,8 @@ pub struct Pulse {
 pub struct Page {
     view: WebView,
     surface: Rc<dyn RenderingContext>,
+    /// Whether no other page draws there.
+    has_own_surface: bool,
     listener: Rc<Listener>,
     finder: Finder,
     /// Whether the surface can hold something else than the last picture of this page.
@@ -154,6 +156,7 @@ impl Page {
         Self {
             view,
             surface: surface.context.clone(),
+            has_own_surface: surface.is_own,
             listener,
             finder: Finder::default(),
             is_outdated: Cell::new(true),
@@ -295,6 +298,17 @@ impl Page {
         self.view.paint();
         self.surface.present();
         true
+    }
+
+    /// Whether the page can be drawn while another one is in the window.
+    pub fn has_own_surface(&self) -> bool {
+        self.has_own_surface
+    }
+
+    /// Returns a function that copies the last picture of the page into the window, if the page has a
+    /// surface of its own there.
+    pub fn copy_own_picture(&self) -> Option<CopyPage> {
+        self.has_own_surface.then(|| surface::copy_picture(&*self.surface, None))?
     }
 
     /// Returns a function that copies a part of the last picture of the page into the window. The
@@ -540,6 +554,14 @@ impl Drop for Page {
     }
 }
 
+/// Opens a page of the person's side for an agent that may not go home.
+pub(crate) fn away_from_home(open: impl FnOnce() -> Page) -> Page {
+    hedgewren_gate::open_away_from_home(|| {
+        let page = open();
+        (page.view.id(), page)
+    })
+}
+
 /// Makes the page that `open` opens a clean one, before it can ask for anything.
 pub(crate) fn clean(may_go_home: bool, purpose: Purpose, open: impl FnOnce() -> Page) -> Page {
     hedgewren_gate::open_clean(purpose, || {
@@ -733,8 +755,9 @@ impl WebViewDelegate for Listener {
             return;
         }
         let is_clean = hedgewren_gate::is_clean(view.id());
-        // Nobody sees a clean page, so each one draws in a place of its own.
-        let surface = if is_clean { self.surface.another() } else { Ok(self.surface.clone()) };
+        // What goes on behind the page in the window draws in a place of its own.
+        let is_own = is_clean || self.surface.is_own;
+        let surface = if is_own { self.surface.another() } else { Ok(self.surface.clone()) };
         let surface = match surface {
             Ok(surface) => surface,
             Err(error) => return log::error!("can't open another page: {error}"),

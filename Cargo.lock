@@ -7609,6 +7609,7 @@ dependencies = [
  "once_cell",
  "parking_lot",
  "phf 0.14.0",
+ "png",
  "rayon",
  "rustc-hash",
  "selectors",

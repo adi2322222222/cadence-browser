@@ -8,12 +8,14 @@ use egui::{Align, Button, Layout, Ui, WidgetInfo, WidgetType, vec2};
 
 use crate::chrome::{Action, Sources};
 use crate::downloads::open_file;
+use crate::memory::Memory;
 use crate::mode;
-use crate::parts::{self, check, option};
+use crate::parts::{self, check, option, segments};
 use crate::programs::{self, Problem, Program};
 use crate::remote::{State, Wish};
 use crate::remote_page::RemotePage;
 use crate::rights::Rights;
+use crate::shield::site_row;
 
 /// What the page knows from the disk. It looks there once, when someone opens it.
 pub struct AgentPage {
@@ -51,16 +53,13 @@ impl Default for AgentPage {
 
 impl AgentPage {
     /// Returns what someone wants the window to do.
-    pub fn show(&mut self, ui: &mut Ui, sources: &Sources) -> Option<Action> {
+    pub fn show(&mut self, ui: &mut Ui, memory: &mut Memory, sources: &Sources) -> Option<Action> {
         let clean_pages = sources.sight.pages.len();
         let before = self.rights;
         ui.label(
             "An agent is an AI program, such as Claude, that uses websites for you. It works here \
-             in your window, and a card says what it does. In the tab that you have open, websites \
-             know it as you, so it can see and use whatever you are signed in to. It can also open \
-             clean pages beside your tabs, where nobody is signed in and nothing of yours is \
-             known. It can't see your other tabs, bookmarks, history or passwords. What it reads \
-             usually goes to the company behind the AI.",
+             in your window, and a card says what it does. It can't see your other tabs, bookmarks, \
+             history or passwords. What it reads usually goes to the company behind the AI.",
         );
         ui.add_space(4.0);
         check(ui, &mut self.rights.allowed, "Let agents use Hedgewren");
@@ -77,6 +76,8 @@ impl AgentPage {
             ui.add_space(4.0);
             closes = offer(ui, "Clean pages", &what, "Close them");
         }
+
+        self.places(ui, memory, sources.remote.is_some());
 
         ui.add_space(8.0);
         parts::heading(ui, "Connect an AI program");
@@ -166,6 +167,57 @@ impl AgentPage {
             ui.label(problem);
         }
         closes.then_some(Action::CloseCleanPages).or(wish.map(Action::Remote))
+    }
+
+    /// Whether agents get real tabs or only clean pages.
+    fn places(&mut self, ui: &mut Ui, memory: &mut Memory, has_remote: bool) {
+        const PLACES: [(bool, &str); 2] = [(true, "Real tabs"), (false, "Clean pages")];
+        ui.add_space(8.0);
+        parts::heading(ui, "Where agents work");
+        ui.label(
+            "A real tab is one of yours, with the size and the settings of your window. Websites know \
+             the agent as you there, so it can see and use whatever you are signed in to. You can use \
+             the same tab with your mouse and keyboard.",
+        );
+        ui.label(
+            "A clean page is shut off from all that: nobody is signed in, and nothing of yours is \
+             known. You can watch it. An agent with real tabs can open clean pages too.",
+        );
+        ui.add_space(4.0);
+        ui.label("Agents on this computer");
+        segments(ui, &mut self.rights.tabs, &PLACES);
+        if !has_remote {
+            return;
+        }
+        ui.add_space(4.0);
+        ui.label("Agents from afar, such as Claude on your phone");
+        ui.push_id("afar", |ui| segments(ui, &mut self.rights.tabs_afar, &PLACES));
+        if !self.rights.tabs_afar {
+            return;
+        }
+        ui.add_space(4.0);
+        explained(
+            ui,
+            &mut self.rights.asks_sites,
+            "Ask me for each website",
+            "Before an agent from afar uses a website in a real tab, you say yes for this time or for \
+             always. Without this, it can use every website where you are signed in, also while you \
+             are away.",
+        );
+        if !self.rights.asks_sites {
+            return;
+        }
+        let sites = memory.contents().agent_sites().to_vec();
+        if !sites.is_empty() {
+            ui.add_space(4.0);
+            ui.label("It can always use these:");
+        }
+        for site in sites {
+            if site_row(ui, &site, "Remove") {
+                memory.set_agent_site(&site, false);
+                ui.ctx().request_repaint();
+            }
+        }
     }
 
     fn connections(&mut self, ui: &mut Ui) {

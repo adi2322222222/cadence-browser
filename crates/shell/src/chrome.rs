@@ -23,7 +23,7 @@ use crate::controls;
 use crate::dots;
 use crate::downloads::Downloads;
 use crate::downloads_page::{file_row, show_file, show_offer};
-use crate::guest::Sight;
+use crate::guest::{Answer, Sight};
 use crate::hidden::Hidden;
 use crate::history::History;
 use crate::keeper::Keeper;
@@ -157,9 +157,8 @@ pub enum Action {
     /// The answer when closing would lose files.
     CloseNow,
     KeepOpen,
-    /// The answer to an agent that wants to start.
-    AgentAllow,
-    AgentRefuse,
+    /// The answer to an agent that wants something.
+    AnswerAgent(Answer),
     AgentStop,
     CloseCleanPages,
     CloseCleanPage(TabId),
@@ -651,7 +650,7 @@ impl Chrome {
         }
         page.resize(self.page_size(scale));
         self.is_page_new |= page.paint();
-        if let Some(copy) = (sources.copy_page)() {
+        if let Some(copy) = page.copy_own_picture().or_else(|| (sources.copy_page)()) {
             root.painter().add(egui::PaintCallback {
                 rect: self.page_area,
                 callback: Arc::new(CallbackFn::new(move |info, painter| {

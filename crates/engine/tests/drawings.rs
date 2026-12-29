@@ -23,6 +23,13 @@ const RED: f32 = 0.3;
 const LIME: f32 = 0.6;
 const WHITE: f32 = 1.0;
 
+/// One point of the green that the drawings call lime, as a PNG.
+const GREEN: &[u8] = b"\
+    \x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\
+    \x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde\x00\x00\x00\x0c\x49\x44\x41\
+    \x54\x78\x9c\x63\x60\xf8\xcf\x00\x00\x02\x02\x01\x00\x7b\x09\x81\x78\x00\x00\x00\
+    \x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+
 /// Each row and each drawing in it is 40 pixels wide and high.
 const PAGE: &str = "<!DOCTYPE html><style>
     :root { --brand: red; color-scheme: light dark }
@@ -75,6 +82,9 @@ const PAGE: &str = "<!DOCTYPE html><style>
     ><svg viewBox='0 0 8 8' class=far><path d='M0 0h8v8H0z'/></svg
     ><svg viewBox='0 0 8 8'><path fill='url(\"#farther\")' d='M0 0h8v8H0z'/></svg
     ><svg viewBox='0 0 8 8'><path fill=red clip-path='url(#cut)' d='M0 0h8v8H0z'/></svg
+    ><svg width=40 height=40><defs><clipPath id=side><path d='M0 0h20v40H0z'/></clipPath></defs
+        ><svg><g><image href='green.png' width=40 height=40 preserveAspectRatio=none
+        clip-path='url(#side)'/></g></svg></svg
     ></div>
 <template><svg style='display: none'><symbol id=late viewBox='0 0 8 8'><path fill=lime
     d='M0 0h8v8H0z'/></symbol></svg></template>
@@ -176,8 +186,10 @@ fn main() {
         let masked = [(ink, paper), (ink, paper), all(paper), frame, (BLUE, paper)];
         expect("masks", 1, &masked);
         expect("a hidden part", 2, &[all(ink), all(ink), all(RED)]);
-        // A gradient, one that takes it over, and a clip, all from a drawing that nobody sees.
-        expect("parts of other drawings", 4, &[all(LIME), all(LIME), all(LIME), (RED, paper)]);
+        // A gradient, one that takes it over, and a clip, all from a drawing that nobody sees. Then
+        // a picture of another file, as dials have their colours, cut to its left half.
+        let shared = [all(LIME), all(LIME), all(LIME), (RED, paper), (LIME, paper)];
+        expect("parts of other drawings and files", 4, &shared);
         // Nobody knows how a font looks here, but there is something.
         wait_until("words", 3, 2, &|seen| seen.iter().all(|seen| (seen - paper).abs() > 0.1));
         expect("colours around a point", 5, &[(BLACK, WHITE), (WHITE, BLACK), all(LIME)]);
@@ -227,7 +239,17 @@ fn serve() -> Url {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             let lines = BufReader::new(&stream).lines().map_while(Result::ok);
-            lines.take_while(|line| !line.is_empty()).for_each(drop);
+            let request: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+            if request.first().is_some_and(|line| line.starts_with("GET /green.png ")) {
+                let length = GREEN.len();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {length}\r\n\
+                     Connection: close\r\n\r\n"
+                )
+                .and_then(|()| stream.write_all(GREEN));
+                continue;
+            }
             let _ = write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\

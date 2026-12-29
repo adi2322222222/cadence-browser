@@ -151,10 +151,10 @@ pub(crate) struct Painter {
     /// A counter used to generate new property binding keys for [`WebView`]s.
     property_binding_key_counter: Cell<u64>,
 
-    /// Hedgewren patch 31: the pixels of large pictures.
+    /// Hedgewren patch 32: the pixels of large pictures.
     pictures: SharedPictures,
 
-    /// Hedgewren patch 31: whether this waits until some of the pictures may go.
+    /// Hedgewren patch 32: whether this waits until some of the pictures may go.
     makes_room_later: Arc<AtomicBool>,
 
     timer_refresh_driver: Rc<TimerRefreshDriver>,
@@ -176,7 +176,7 @@ impl Drop for Painter {
             // and after the last page nothing else would come.
             self.webrender_gl.finish();
         }
-        // Hedgewren patch 31
+        // Hedgewren patch 32
         let painter = self.webrender_api.get_namespace_id().0;
         self.pictures
             .borrow_mut()
@@ -191,7 +191,7 @@ pub(crate) struct Shared {
     programs: Rc<webrender::ProgramCache>,
     /// The threads that draw letters.
     workers: Arc<rayon::ThreadPool>,
-    /// Hedgewren patch 31
+    /// Hedgewren patch 32
     pub(crate) pictures: SharedPictures,
 }
 
@@ -331,7 +331,7 @@ impl Painter {
         )
         .expect("Unable to initialize WebRender.");
 
-        // Hedgewren patch 31
+        // Hedgewren patch 32
         webrender_renderer.set_external_image_handler(Box::new(pictures::Handler {
             pictures: paint.shared.pictures.clone(),
             others: external_image_handlers,
@@ -558,7 +558,7 @@ impl Painter {
             self.set_needs_repaint(RepaintReason::FrameStart);
         }
 
-        // Hedgewren patch 31: a screenshot shall not show blurred pictures.
+        // Hedgewren patch 32: a screenshot shall not show blurred pictures.
         self.ask_for_pictures();
         if !self.waits_for_pictures() {
             self.screenshot_taker.maybe_take_screenshots(self);
@@ -566,7 +566,7 @@ impl Painter {
         self.send_pending_paint_metrics_messages_after_composite();
     }
 
-    /// Hedgewren patch 31: notes which page the names of these pictures are for.
+    /// Hedgewren patch 32: notes which page the names of these pictures are for.
     pub(crate) fn note_names(&self, pipeline_id: PipelineId, keys: &[ImageKey]) {
         let mut pictures = self.pictures.borrow_mut();
         for key in keys {
@@ -574,7 +574,7 @@ impl Painter {
         }
     }
 
-    /// Hedgewren patch 31: asks the pages for the pictures that were just drawn, but aren't here
+    /// Hedgewren patch 32: asks the pages for the pictures that were just drawn, but aren't here
     /// any more. Such a message starts with a name that no picture has.
     fn ask_for_pictures(&self) {
         let wanted = self.pictures.borrow_mut().take_wanted();
@@ -595,7 +595,7 @@ impl Painter {
             .waits_for(|name| pictures::painter(name) == painter)
     }
 
-    /// Hedgewren patch 31: lets go of the pictures that weren't needed for longest.
+    /// Hedgewren patch 32: lets go of the pictures that weren't needed for longest.
     fn make_room_for_pictures(&self) {
         if self.makes_room_later.load(Ordering::Relaxed) {
             return;
@@ -1315,7 +1315,7 @@ impl Painter {
         match data {
             SerializableImageData::Raw(shared_memory) => {
                 let mut data = shared_memory.into_arc_vec();
-                // Hedgewren patch 31
+                // Hedgewren patch 32
                 if !is_animated_image && let Some(size) = pictures::size(descriptor) {
                     let mut pictures = self.pictures.borrow_mut();
                     match pictures.keep(pictures::name(key), size, data, Instant::now()) {
@@ -1360,7 +1360,7 @@ impl Painter {
                     if let Some(epoch) = epoch {
                         self.frame_delayer.update_image(key, epoch);
                     }
-                    // Hedgewren patch 31: a page has sent a picture again.
+                    // Hedgewren patch 32: a page has sent a picture again.
                     let is_back = self.pictures.borrow().holds(pictures::name(key));
                     is_picture_back |= is_back;
                     let data = if is_back {

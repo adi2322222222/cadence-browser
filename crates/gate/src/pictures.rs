@@ -1,4 +1,4 @@
-//! The pixels of large pictures that the browser holds for drawing (engine patch 31).
+//! The pixels of large pictures that the browser holds for drawing (engine patch 32).
 //!
 //! The graphics card has a copy of everything that is on the screen, so the pixels here are only
 //! read when a picture comes into view or when the graphics card had to make room. All of them

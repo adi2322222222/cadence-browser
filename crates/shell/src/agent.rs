@@ -41,9 +41,10 @@ use self::files::Files;
 use self::film::Film;
 use self::many::Memory;
 use crate::aside::MOST_PAGES;
-use crate::guest::{COMMANDS, Entry, Gone, Handle, Look, NoPage, Opening, Seat, State};
+use crate::guest::{COMMANDS, Entry, Gone, Handle, Look, NoPage, Opening, Pass, Seat, State};
 use crate::mode;
 use crate::rights::Rights;
+use crate::tab::Tab;
 use crate::window::Browser;
 
 const MOST_TITLE: usize = 300;
@@ -171,7 +172,8 @@ struct Agent {
     number: u64,
     /// Whether this is a command in a terminal. Those only work in clean pages.
     is_command: bool,
-    /// Whether this is a remote agent. Those only get clean pages too, and nothing of this computer.
+    /// Whether this is a remote agent. Those get real tabs only if the person chose that, and nothing
+    /// of this computer.
     is_afar: bool,
     program: String,
     window: Handle,
@@ -217,6 +219,17 @@ impl Agent {
         }
     }
 
+    /// Whether it gets real tabs, and not only clean pages.
+    fn has_tabs(&self, rights: Rights) -> bool {
+        if self.is_afar { rights.tabs_afar } else { rights.tabs }
+    }
+
+    /// Whether an address opens in a clean page, if the agent asks for one or for none. Commands hear
+    /// that they have to ask for it.
+    fn opens_aside(&self, clean: bool) -> bool {
+        clean || !self.is_command && !self.has_tabs(Rights::read(&self.settings))
+    }
+
     /// Passes every call on to the thread that has the page, until there are no more.
     fn work(self: &Arc<Self>, calls: Receiver<Call>) {
         let (main, own) = channel();
@@ -243,7 +256,11 @@ impl Agent {
             Ok(Order { tab: None, tool }) => {
                 let reads = tool.reads_aside();
                 let known = desks.reading.filter(|desk| reads && desks.calls.contains_key(desk));
-                if !reads && !matches!(tool, Tool::OpenPage { clean: true, .. }) {
+                let opens = match tool {
+                    Tool::OpenPage { clean, .. } => self.opens_aside(*clean),
+                    _ => false,
+                };
+                if !reads && !opens {
                     None
                 } else if known.is_some() {
                     known
@@ -507,6 +524,7 @@ impl Session {
         self.ask(job)?.map_err(|gone| match gone {
             Gone::Stopped if is_clean => STOPPED_ASIDE.into(),
             Gone::Stopped => STOPPED.into(),
+            Gone::NotAllowed => NOT_ALLOWED.into(),
             Gone::Closed if is_clean => LOST_ASIDE.into(),
             Gone::Closed => LOST.into(),
         })
@@ -555,9 +573,9 @@ impl Session {
             self.ask(|browser, seat| browser.forget(seat.session))?;
             return Err(TURNED_OFF.into());
         }
-        if before.home != self.rights.home {
-            let closes = !self.rights.home;
-            self.ask(move |browser, seat| browser.close_home_to(seat.session, closes))?;
+        if before != self.rights {
+            let rights = self.rights;
+            self.ask(move |browser, seat| browser.agent_may(seat.session, rights))?;
         }
         Ok(())
     }
@@ -613,10 +631,11 @@ impl Session {
 
     fn obey(&mut self, Order { tab, tool }: Order) -> Done {
         self.look_at_rights()?;
+        let is_real = self.seat.desk.is_none();
+        if is_real && tab.is_some_and(|tab| tab.is_clean) {
+            return Err(LOST_ASIDE.into());
+        }
         if self.agent.is_afar {
-            if self.seat.desk.is_none() {
-                return Err(LOST_ASIDE.into());
-            }
             let counts = |browser: &mut Browser, seat: Seat| {
                 browser.guests.remote.as_mut().is_some_and(|remote| remote.counts(seat.session))
             };
@@ -627,20 +646,22 @@ impl Session {
         if self.agent.is_command && self.seat.desk.is_none() {
             return Err(ONLY_CLEAN.into());
         }
+        if is_real && !self.agent.has_tabs(self.rights) {
+            return Err(NO_TABS.into());
+        }
         if tool.acts() && !self.rights.acts {
             return Err(ONLY_READS.into());
         }
         self.come_in()?;
         self.go_to_tab(tab.unwrap_or(self.tab));
         let step = self.step(&tool)?;
-        let opens_home = self.rights.home;
+        let rights = self.rights;
         // Its own tab must not take the place of the page that this is about.
         let shows = !matches!(tool, Tool::ReadOpenPage {});
-        let begins = move |browser: &mut Browser, seat| {
-            browser.agent_begins(seat, tab, opens_home, step, shows)
-        };
+        let begins =
+            move |browser: &mut Browser, seat| browser.agent_begins(seat, tab, rights, step, shows);
         if self.ask(begins)?.is_err() {
-            if tab.is_some_and(|tab| tab.is_clean) {
+            if !is_real {
                 return Err(LOST_ASIDE.into());
             }
             return Err(format!(
@@ -651,7 +672,7 @@ impl Session {
             .into());
         }
         if let Tool::OpenPage { address, .. } = tool {
-            return self.open(&address);
+            return self.open(&address, tab.is_none());
         }
         match tool {
             Tool::ReadPages(wanted) => return self.read_pages(wanted),
@@ -888,27 +909,65 @@ impl Session {
         Ok(())
     }
 
-    fn open(&mut self, address: &str) -> Done {
+    /// Asks the person whether the agent may use the website at this address, or without one, the one
+    /// that is in its tab. Only an agent from afar has to ask for that, in a real tab.
+    fn ask_for_site(&mut self, address: Option<&Url>) -> Done<()> {
+        let start = Instant::now();
+        loop {
+            let address = address.cloned();
+            let asks = move |browser: &mut Browser, seat| {
+                browser.agent_asks_for_site(seat, address.as_ref())
+            };
+            match self.ask_there(asks)? {
+                Pass::Open => return Ok(()),
+                Pass::Refused(site) => {
+                    return Err(format!(
+                        "The person didn't let you use {site}. Don't try again unless they ask you \
+                         to. In this tab, you can only go on with open_page and another address, or \
+                         with close_tab."
+                    )
+                    .into());
+                }
+                // The question stays, so that they can still say yes.
+                Pass::Asking if start.elapsed() > DECIDING => return Err(NOT_ALLOWED.into()),
+                Pass::Asking => {}
+            }
+            self.still_wanted()?;
+            thread::sleep(TICK * 6);
+            if self.looked.elapsed() >= LOOKING {
+                self.look_at_rights()?;
+            }
+        }
+    }
+
+    /// Opens an address. If the agent named no tab, one from afar gets a `new` one.
+    fn open(&mut self, address: &str, new: bool) -> Done {
         let search = self.ask(|browser, _| browser.chosen_search())?;
         let url = parse_address(address, search).map_err(|error| error.to_string())?;
         if !self.rights.home && leads_home(&url) {
             return Err(self.agent.at_home().into());
         }
-        self.visit(&url)?;
+        self.ask_for_site(Some(&url))?;
+        self.visit_in(&url, new)?;
         self.whole_page()
     }
 
-    /// Opens an address and waits until the page is there.
+    /// Opens an address in the tab that the agent has and waits until the page is there.
     fn visit(&mut self, url: &Url) -> Done<()> {
+        self.visit_in(url, false)
+    }
+
+    fn visit_in(&mut self, url: &Url, new: bool) -> Done<()> {
         let is_stuck = std::mem::take(&mut self.known().is_stuck);
         let end = Instant::now() + PATIENCE;
         loop {
             let url = url.clone();
             let opens =
-                move |browser: &mut Browser, seat| browser.agent_opens(seat, &url, is_stuck);
+                move |browser: &mut Browser, seat| browser.agent_opens(seat, &url, is_stuck, new);
             match self.ask(opens)? {
                 Opening::Done => break,
                 Opening::Busy => {}
+                Opening::TooMany if self.seat.desk.is_none() => return Err(TOO_MANY_TABS.into()),
                 Opening::TooMany => {
                     return Err(format!(
                         "You have {MOST_PAGES} clean pages open, which is the most. Close one with \
@@ -929,6 +988,11 @@ impl Session {
     }
 
     fn read_open_page(&mut self) -> Done {
+        let front = |browser: &mut Browser, _| browser.tabs.front().and_then(Tab::page_address);
+        // Whether it leads home comes first, and nobody has to decide about that.
+        if let Some(address) = self.ask(front)?.filter(|address| !leads_home(address)) {
+            self.ask_for_site(Some(&address))?;
+        }
         match self.ask(|browser, seat| browser.agent_takes_front(seat.session))? {
             Ok(()) => {}
             Err(NoPage::AtHome) => return Err(AT_HOME.into()),
@@ -1115,6 +1179,10 @@ impl Session {
         self.still_wanted()?;
         let state = self.ask_there(|browser, seat| browser.agent_state(seat))?;
         self.go_to_tab(state.tab);
+        // As long as the next page is on its way, there is still the one before.
+        if state.is_closed && !state.is_loading {
+            self.ask_for_site(None)?;
+        }
         self.film_on(&state)?;
         Ok(state)
     }
@@ -1296,13 +1364,19 @@ impl Session {
                 self.settle(QUIET)?;
             }
         };
+        // If the next page came just now, this is the text of the one before.
+        let state = self.state()?;
+        if before.is_none_or(|(visit, _)| visit != state.visits) {
+            self.settle(QUIET)?;
+            return self.whole_page();
+        }
         self.note(if text.is_empty() && note.is_none() {
             "The text of the page is the same as before."
         } else {
             "Only the new lines are shown."
         })?;
         note.map(|note| self.note(note)).transpose()?;
-        if self.state()?.asked_after(self.began) {
+        if state.asked_after(self.began) {
             self.note(WAITS)?;
         }
         self.describe(Some(&text))
@@ -1392,6 +1466,14 @@ const FILE_FROM_AFAR: &str = "The website sent a file, but clean pages save none
 const TOO_MANY_CALLS: &str = "This was too much for one day. Hedgewren goes on for you tomorrow.";
 
 const ONLY_CLEAN: &str = "Commands only work in clean pages, and not in the tabs of the person.";
+const NO_TABS: &str = "The person only gives you clean pages, where nobody is signed in. open_page opens \
+                       one. The person can choose real tabs for you in the settings of Hedgewren, \
+                       under Agent.";
+const NOT_ALLOWED: &str = "Hedgewren asks the person whether you may use this website, and they haven't \
+                           answered yet. Ask them to press Always or This time at the bottom of the \
+                           window of Hedgewren and to tell you when they did. Then try again.";
+const TOO_MANY_TABS: &str = "You have as many tabs open as you can have. Close one with close_tab, or \
+                             open the address in one of them with tab.";
 const PRESS_ALLOW: &str = "Waiting for someone to press Allow in the window of Hedgewren";
 
 /// The same for a person or a script at a terminal, if it is meant for an agent.

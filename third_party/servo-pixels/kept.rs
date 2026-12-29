@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Hedgewren patch 30: the pixels of a picture, which are only in memory while someone needs them.
+//! Hedgewren patch 31: the pixels of a picture, which are only in memory while someone needs them.
 //!
 //! What draws the page has a copy of its own. In the page itself, hardly anything ever reads them
 //! again, and they take about ten times as much memory as the file that they came from. So a picture

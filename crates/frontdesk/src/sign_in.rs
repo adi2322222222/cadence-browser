@@ -210,8 +210,9 @@ pub fn ask_for_code(request: &Request, wish: &Wish, said: Option<Said>) -> Strin
     page(
         &format!("Let {program} use Hedgewren"),
         &format!(
-            "<p>{program} gets clean pages on your computer, where nobody is signed in. It can't see your \
-             tabs, your files or your home network.</p>{alert}<form method=post action=/authorize>{kept}\
+            "<p>{program} gets clean pages on your computer, where nobody is signed in, unless you choose \
+             real tabs for it in the settings of Hedgewren. It never gets your files or your home \
+             network.</p>{alert}<form method=post action=/authorize>{kept}\
              <label for=code>The code in the window of Hedgewren</label>\
              <input id=code name=code inputmode=numeric autocomplete=one-time-code \
              maxlength={} required autofocus>\

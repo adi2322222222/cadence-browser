@@ -346,7 +346,7 @@ pub struct ScriptThread {
     #[no_trace]
     timer_scheduler: RefCell<TimerScheduler>,
 
-    /// Hedgewren patch 28: when this process gives back the memory that its pages don't need.
+    /// Hedgewren patch 29: when this process gives back the memory that its pages don't need.
     #[no_trace]
     rest: RefCell<Rest>,
 
@@ -1448,7 +1448,7 @@ impl ScriptThread {
         }
 
         debug!("Processing {} messages", sequential.len());
-        // Hedgewren patch 28: being woken only to look at the memory is no work.
+        // Hedgewren patch 29: being woken only to look at the memory is no work.
         if sequential.iter().any(|message| !matches!(message, MixedMessage::TimerFired)) {
             self.rest.borrow_mut().note_work(Instant::now());
         }
@@ -1494,12 +1494,12 @@ impl ScriptThread {
         ControlFlow::Continue(())
     }
 
-    /// Hedgewren patch 28: a page is complete, or gone.
+    /// Hedgewren patch 29: a page is complete, or gone.
     pub(crate) fn note_load(&self) {
         self.rest.borrow_mut().note_load(Instant::now());
     }
 
-    /// Hedgewren patch 28: collects garbage and gives the memory back to the system. Upstream leaves
+    /// Hedgewren patch 29: collects garbage and gives the memory back to the system. Upstream leaves
     /// that to the script engine, which waits for a lot of new garbage, and a page that rests makes none.
     fn clean_up_if_due(&self, cx: &mut JSContext) {
         let start = Instant::now();
@@ -1551,7 +1551,7 @@ impl ScriptThread {
         }
 
         let category = self.categorize_msg(&message);
-        // Hedgewren patch 28
+        // Hedgewren patch 29
         if matches!(category, ScriptThreadEventCategory::InputEvent) {
             self.rest.borrow_mut().note_input(Instant::now());
         }
@@ -2938,7 +2938,7 @@ impl ScriptThread {
         match window {
             Some(window) => {
                 window.set_throttled(throttled);
-                // Hedgewren patch 28
+                // Hedgewren patch 29
                 let hidden = self
                     .documents
                     .borrow()
@@ -3333,7 +3333,7 @@ impl ScriptThread {
         // Abort the parser, if any,
         // to prevent any further incoming networking messages from being handled.
         let document = self.documents.borrow_mut().remove(pipeline_id);
-        // Hedgewren patch 28
+        // Hedgewren patch 29
         self.note_load();
         if let Some(document) = document {
             // We should never have a pipeline that's still an incomplete load, but also has a Document.

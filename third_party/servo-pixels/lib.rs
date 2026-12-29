@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 mod decoding;
-/// Hedgewren patch 30
+/// Hedgewren patch 31
 mod kept;
 mod snapshot;
 
@@ -351,7 +351,7 @@ pub struct RasterImage {
     pub id: Option<ImageKey>,
     pub cors_status: CorsStatus,
     pub load_time: Option<CrossProcessInstant>,
-    /// Hedgewren patch 30: these may have to be read again.
+    /// Hedgewren patch 31: these may have to be read again.
     pub bytes: Pixels,
     pub frames: Vec<ImageFrame>,
     /// Whether or not all of the frames of this image are opaque.
@@ -391,7 +391,7 @@ impl ImageFrame {
     }
 }
 
-/// Hedgewren patch 30: what an [ImageFrame] is like, without its pixels. Nobody needs them here.
+/// Hedgewren patch 31: what an [ImageFrame] is like, without its pixels. Nobody needs them here.
 pub struct ImageFrameView {
     pub delay: Option<Duration>,
     pub width: u32,

@@ -1586,7 +1586,7 @@ impl Document {
     }
 
     pub(crate) fn notify_embedder_of_load_completion(&self) {
-        // Hedgewren patch 28
+        // Hedgewren patch 29
         with_script_thread(|script_thread| script_thread.note_load());
         if self.window().is_top_level() && !self.loader().aborted() {
             self.send_to_embedder(EmbedderMsg::NotifyLoadStatusChanged(

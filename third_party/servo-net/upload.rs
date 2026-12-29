@@ -33,7 +33,7 @@ pub struct Upload {
     /// How much the server still expects. The page process says how long everything is, but nobody
     /// believes it: what is too much would look like the next request to the server.
     left: u64,
-    /// Hedgewren patch 29: the tab doesn't fall asleep before everything is sent.
+    /// Hedgewren patch 30: the tab doesn't fall asleep before everything is sent.
     _sending: Sending,
 }
 

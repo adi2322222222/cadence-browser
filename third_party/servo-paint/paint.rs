@@ -962,7 +962,7 @@ impl Paint {
                 )
             })
             .collect::<Vec<_>>();
-        // Hedgewren patch 31
+        // Hedgewren patch 32
         if let Some(painter) = &painter {
             painter.note_names(pipeline_id, &image_keys);
         }

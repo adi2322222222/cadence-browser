@@ -27,7 +27,7 @@ A bad list of logs could let a certificate through that isn't public, or stop we
 More than that isn't possible, because the browser leaves out every rule that could do it. [Tests](../crates/blocker/src/lib.rs) give it lists with such rules:
 
 - **No code:** some built-in scripts can put any text into a page, which is as good as code of their own. New rules for them don't count, only the ones that came with the browser. So a new rule of this kind from uBlock Origin works from the next version on.
-- **Nothing gets out:** a rule for the look of a page can't load a picture or another file. With that, it could tell someone what is on the page, letter by letter.
+- **Nothing gets out:** a rule for the look of a page can't load a picture or another file. With that, it could tell someone what is on the page, letter by letter. And a rule that forbids a page something with a policy can't name an address that gets a report about it.
 - **No words:** a rule for the look of a page can't write something on it, such as "Your account is locked, call this number".
 - **No other page:** a rule can open the address that is inside of a link instead of the link. It can't make up an address.
 - **Only this page:** a list can't get out of the page it is used on, or reach files and programs.

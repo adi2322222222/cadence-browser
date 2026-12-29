@@ -473,7 +473,7 @@ impl ScriptThreadReceivers {
         task_queue: &TaskQueue<MainThreadScriptMsg>,
         timer_scheduler: &TimerScheduler,
         fully_active: &FxHashSet<PipelineId>,
-        // Hedgewren patch 28: when to come back even if there is nothing to do.
+        // Hedgewren patch 29: when to come back even if there is nothing to do.
         next_look: Option<Instant>,
     ) -> MixedMessage {
         let mut select = Select::new();
@@ -531,7 +531,7 @@ impl ScriptThreadReceivers {
             }
         };
 
-        // Hedgewren patch 28
+        // Hedgewren patch 29
         let deadlines = [timer_scheduler.next_deadline(), next_look];
         if let Some(deadline) = deadlines.into_iter().flatten().min() {
             select

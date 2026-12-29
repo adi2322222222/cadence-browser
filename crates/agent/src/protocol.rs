@@ -76,8 +76,7 @@ pub fn read(line: &str) -> Incoming {
     read_from(line, false)
 }
 
-/// Reads one line from an agent that works somewhere else. It only gets clean pages, so it learns
-/// nothing of the rest.
+/// Reads one line from an agent that works somewhere else, which learns what is different there.
 pub fn read_from_afar(line: &str) -> Incoming {
     read_from(line, true)
 }
@@ -155,11 +154,7 @@ fn read_from(line: &str, is_afar: bool) -> Incoming {
         }
         "tools/call" => {
             let name = parameters["name"].as_str().unwrap_or_default();
-            let order = match is_afar {
-                true => Order::read_afar(name, &parameters["arguments"]),
-                false => Order::read(name, &parameters["arguments"]),
-            };
-            match order {
+            match Order::read(name, &parameters["arguments"]) {
                 Some(order) => {
                     let progress = parameters["_meta"].get("progressToken").cloned();
                     Incoming::Call(Call { id: id.clone(), order, is_modern, progress })
@@ -303,38 +298,17 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_from_afar_knows_only_clean_pages() {
+    fn an_agent_from_afar_learns_where_it_can_work() {
         let reply = |line: &str| match read_from_afar(line) {
             Incoming::Reply(line) => line,
             other => panic!("{other:?}"),
         };
         let greeting = reply(r#"{"id":1,"method":"initialize","params":{}}"#);
-        assert!(greeting.contains("clean page") && !greeting.contains("read_open_page"));
+        assert!(greeting.contains("clean page") && greeting.contains("real tab"));
         let list = reply(r#"{"id":1,"method":"tools/list"}"#);
-        assert!(!list.contains("read_open_page") && !list.contains(r#""clean":{"#), "{list}");
+        assert!(list.contains("read_open_page") && list.contains(r#""clean":{"#), "{list}");
         // Nothing here can open a file on that computer.
         assert!(!list.contains("in a file") && !list.contains("as a file"), "{list}");
-
-        let call = |name: &str, arguments: Value| {
-            let parameters = json!({ "name": name, "arguments": arguments });
-            let line = json!({ "id": 1, "method": "tools/call", "params": parameters });
-            match read_from_afar(&line.to_string()) {
-                Incoming::Call(call) => call.order,
-                other => panic!("{other:?}"),
-            }
-        };
-        for arguments in
-            [json!({ "address": "a.example" }), json!({ "address": "a.example", "clean": false })]
-        {
-            let order = call("open_page", arguments).unwrap();
-            assert!(matches!(order.tool, tools::Tool::OpenPage { clean: true, .. }));
-        }
-        assert!(call("click", json!({ "tab": "c1", "ref": "e1" })).is_ok());
-        // The tab of the person.
-        assert!(call("click", json!({ "tab": "t1", "ref": "e1" })).is_err());
-        assert!(call("open_page", json!({ "tab": "t1", "address": "a.example" })).is_err());
-        let open = r#"{"id":1,"method":"tools/call","params":{"name":"read_open_page"}}"#;
-        assert!(reply(open).contains("Unknown tool"));
     }
 
     #[test]

@@ -548,7 +548,7 @@ pub struct Constellation<STF, SWF> {
     /// Hedgewren patch 5: pages that have to close but haven't yet, and since when.
     closing: HashMap<PipelineId, Instant>,
 
-    /// Hedgewren patch 29: the page of each tab that sleeps, and what it takes to load it again.
+    /// Hedgewren patch 30: the page of each tab that sleeps, and what it takes to load it again.
     sleeping: HashMap<WebViewId, (PipelineId, LoadData)>,
 
     /// The async runtime.
@@ -1541,7 +1541,7 @@ where
                     load_data.headers.extend(url_request.headers);
                 }
 
-                // Hedgewren patch 29
+                // Hedgewren patch 30
                 if self.sleeping.contains_key(&webview_id) {
                     return self.wake_up(webview_id, Some(load_data));
                 }
@@ -1703,7 +1703,7 @@ where
                 self.forward_accessibility_action(action_request);
             },
             EmbedderToConstellationMessage::ClearSessionHistory(webview_id) => {
-                // Hedgewren patch 29: the browser has no message of its own for this.
+                // Hedgewren patch 30: the browser has no message of its own for this.
                 if hedgewren_gate::has_to_sleep(webview_id) {
                     return self.fall_asleep(webview_id);
                 }
@@ -3773,7 +3773,7 @@ where
             .send(ConstellationToEmbedderMsg::WebViewClosed(webview_id));
 
         // Step 5. Remove traversable from the user agent's top-level traversable set.
-        // Hedgewren patch 29
+        // Hedgewren patch 30
         self.sleeping.remove(&webview_id);
         hedgewren_gate::note_sleep(webview_id, false);
         if let Some(mut webview) = self.webviews.remove(&webview_id) {
@@ -5888,13 +5888,13 @@ where
                 pipeline.send_throttle_messages(hidden);
             }
         }
-        // Hedgewren patch 29
+        // Hedgewren patch 30
         if !hidden {
             self.wake_up(webview_id, None);
         }
     }
 
-    /// Hedgewren patch 29: ends every page of a tab, but keeps what it takes to load them again. A
+    /// Hedgewren patch 30: ends every page of a tab, but keeps what it takes to load them again. A
     /// page stays if that would lose something: if it came as the answer to a form, or if another
     /// tab may still talk to it.
     fn fall_asleep(&mut self, webview_id: WebViewId) {
@@ -5948,7 +5948,7 @@ where
         hedgewren_gate::note_sleep(webview_id, true);
     }
 
-    /// Hedgewren patch 29: loads the page of a sleeping tab again, or another one in its place.
+    /// Hedgewren patch 30: loads the page of a sleeping tab again, or another one in its place.
     fn wake_up(&mut self, webview_id: WebViewId, other: Option<LoadData>) {
         let Some((pipeline_id, load_data)) = self.sleeping.remove(&webview_id) else {
             return;

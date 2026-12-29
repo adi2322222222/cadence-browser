@@ -1,4 +1,4 @@
-# Hedgewren patch 30: a picture can let go of its pixels and read its file again.
+# Hedgewren patch 31: a picture can let go of its pixels and read its file again.
 #
 # The published source of servo-pixels 0.9.0. Every change is marked "Hedgewren patch".
 # See docs/ENGINE_PATCHES.md.

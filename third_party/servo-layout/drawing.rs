@@ -13,6 +13,7 @@
 //! a drawing, and because `resvg` refuses all of it for one name that XML doesn't know.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -25,7 +26,9 @@ use malloc_size_of_derive::MallocSizeOf;
 use net_traits::image_cache::{Image, PendingImageId, RasterizationResult, VectorImage};
 use net_traits::request::InternalRequest;
 use parking_lot::Mutex;
-use pixels::ImageMetadata;
+use pixels::{
+    ImageMetadata, PixelFormat, RasterImage, SnapshotAlphaMode, SnapshotPixelFormat,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
 use servo_url::ServoUrl;
@@ -61,6 +64,19 @@ const MOST_LATE: usize = 4096;
 /// How many parts of other drawings one can show, and how long the source of each can be.
 const MOST_COPIES: usize = 64;
 const LONGEST_COPY: usize = 1024 * 1024;
+
+/// How many points a picture inside of a drawing can have, and how long all of a page may be. Each
+/// is a part of the source, which is read again whenever the drawing changes.
+const MOST_POINTS: u64 = 1024 * 1024;
+const MOST_PICTURE_BYTES: usize = 16 * 1024 * 1024;
+
+/// The pictures of other files that drawings show, each as an address that holds all of it.
+/// `resvg` loads nothing by itself.
+#[derive(Default)]
+pub(crate) struct Pictures {
+    known: FxHashMap<ServoUrl, Arc<str>>,
+    bytes: usize,
+}
 
 /// The drawing of one `<svg>` element. The box and what is on the screen share it, so that new
 /// colours need no new layout.
@@ -387,6 +403,31 @@ fn find<'dom>(root: ServoLayoutNode<'dom>, name: &Atom) -> Option<ServoLayoutNod
     None
 }
 
+/// The first frame of a picture, as a PNG in an address.
+fn as_address(image: &RasterImage) -> Option<String> {
+    let (width, height) = (image.metadata.width, image.metadata.height);
+    if u64::from(width) * u64::from(height) > MOST_POINTS ||
+        !matches!(image.format, PixelFormat::RGBA8 | PixelFormat::BGRA8)
+    {
+        return None;
+    }
+    let mut points = image.as_snapshot();
+    points.transform(
+        SnapshotAlphaMode::Transparent {
+            premultiplied: false,
+        },
+        SnapshotPixelFormat::RGBA,
+    );
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(points.as_raw_bytes()).ok()?;
+    writer.finish().ok()?;
+    Some(format!("data:image/png;base64,{}", BASE64.encode(file)))
+}
+
 fn color(color: AbsoluteColor) -> String {
     let color = color.to_color_space(ColorSpace::Srgb);
     let part = |part: f32| (part.clamp(0., 1.) * 255.).round() as u8;
@@ -418,6 +459,7 @@ fn paint(paint: &SVGPaint, style: &ComputedValues) -> Option<String> {
 struct Writer<'dom, 'a> {
     root: ServoLayoutNode<'dom>,
     context: &'a SharedStyleContext<'a>,
+    resolver: &'a ImageResolver,
     late: &'a Mutex<Late>,
     source: String,
     /// The names of everything in the drawing, and of what a `<use>` in it shows.
@@ -441,6 +483,7 @@ impl<'dom, 'a> Writer<'dom, 'a> {
         Self {
             root,
             context: &context.style_context,
+            resolver: &context.image_resolver,
             late: &context.image_resolver.late,
             source: String::new(),
             names: FxHashSet::default(),
@@ -539,6 +582,13 @@ impl<'dom, 'a> Writer<'dom, 'a> {
             let Some(value) = value else {
                 continue;
             };
+            if *name == local_name!("href") &&
+                &**element.local_name() == "image" &&
+                let Some(picture) = self.picture(value)
+            {
+                attributes.push((name, picture.to_string().into()));
+                continue;
+            }
             let part = || value.trim().strip_prefix('#').map(Atom::from);
             match *name {
                 local_name!("id") => _ = self.names.insert(Atom::from(value)),
@@ -576,6 +626,39 @@ impl<'dom, 'a> Writer<'dom, 'a> {
         }
         self.source.push('>');
         inherited
+    }
+
+    /// The picture of another file that an `<image>` shows, once it has arrived. The layout asks
+    /// for it as for a background, and draws the box again when it is there.
+    fn picture(&self, address: &str) -> Option<Arc<str>> {
+        // Nothing, or a name in this drawing, would be the address of the page itself.
+        let address = address.trim();
+        if address.is_empty() || address.starts_with('#') {
+            return None;
+        }
+        let url = ServoUrl::parse_with_base(Some(&self.resolver.url), address).ok()?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return None;
+        }
+        if let Some(known) = self.resolver.pictures.lock().known.get(&url) {
+            return Some(known.clone());
+        }
+        let Some(Image::Raster(image)) = self.resolver.get_or_request_drawing(
+            self.root.opaque(),
+            url.clone(),
+            LayoutImageDestination::BoxTreeConstruction,
+            InternalRequest::No,
+        ) else {
+            return None;
+        };
+        let picture: Arc<str> = as_address(&image)?.into();
+        let mut pictures = self.resolver.pictures.lock();
+        if pictures.bytes + picture.len() > MOST_PICTURE_BYTES {
+            *pictures = Pictures::default();
+        }
+        pictures.bytes += picture.len();
+        pictures.known.insert(url, picture.clone());
+        Some(picture)
     }
 
     fn style(

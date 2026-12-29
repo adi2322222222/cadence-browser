@@ -29,6 +29,13 @@ pub const VERSIONS: &[Version] = &[
         number: "0.0.8",
         changes: &[
             Change {
+                icon: dots::ROBOT,
+                what: "Claude can use your tabs from anywhere",
+                how: "Choose real tabs for agents from afar in the settings, under Agent. They are \
+                      as big as yours and signed in as you, and you decide about each website.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::SCREEN,
                 what: "More websites work",
                 how: "Pages that load while you scroll no longer stay empty, bold letters look \

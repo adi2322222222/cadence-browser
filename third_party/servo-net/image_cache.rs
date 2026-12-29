@@ -186,7 +186,7 @@ fn decode_bytes_sync(
     DecoderMsg { key, image }
 }
 
-/// Hedgewren patch 31: also says whether this page can send the picture again.
+/// Hedgewren patch 32: also says whether this page can send the picture again.
 fn descriptor_and_data(image: &RasterImage) -> (ImageDescriptor, SerializableImageData, bool) {
     let (mut descriptor, data, should_be_cached) =
         image.webrender_image_descriptor_and_data_for_frame(0);
@@ -208,7 +208,7 @@ fn set_webrender_image_key(
     let (descriptor, data, should_be_cached) = descriptor_and_data(image);
     paint_api.add_image(image_key, descriptor, data, should_be_cached);
     image.id = Some(image_key);
-    // Hedgewren patch 30: what draws the page has a copy now.
+    // Hedgewren patch 31: what draws the page has a copy now.
     image.bytes.let_go();
 }
 
@@ -1641,7 +1641,7 @@ impl ImageCache for ImageCacheImpl {
                                 content_type,
                                 usvg_options,
                             );
-                            // Hedgewren patch 30
+                            // Hedgewren patch 31
                             if let Some(DecodedImage::Raster(image)) = &msg.image {
                                 image.bytes.came_from(&bytes);
                             }
@@ -1673,7 +1673,7 @@ impl ImageCache for ImageCacheImpl {
         // the state to anything else enforces that we have the exclusive write access to the KeyCache.
         let store = self.store.clone();
 
-        // Hedgewren patch 31: such a message asks for pictures that this page has sent before.
+        // Hedgewren patch 32: such a message asks for pictures that this page has sent before.
         if let [WebRenderImageKey(_, 0), wanted @ ..] = image_keys.as_slice() &&
             wanted.iter().any(|key| key.1 != 0)
         {
@@ -1715,7 +1715,7 @@ impl ImageCache for ImageCacheImpl {
     }
 }
 
-/// Hedgewren patch 31: what draws the page let go of these pictures, and needs them again.
+/// Hedgewren patch 32: what draws the page let go of these pictures, and needs them again.
 fn send_again(store: &Mutex<ImageCacheStore>, wanted: &FxHashSet<WebRenderImageKey>) {
     let images: Vec<_> = store
         .lock()

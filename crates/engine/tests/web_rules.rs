@@ -145,6 +145,18 @@ const LEADER: &str = "<!DOCTYPE html><a href=/free target=_top>On</a>
     <script>document.querySelector('a').click();</script>";
 const FREE: &str = "<title>free</title>";
 
+/// The HTML parser asks for these before it has got to their elements, and the elements may use what
+/// it got. The files are on another website, which only says who may read them to whoever says where
+/// they come from, as many file hosts do.
+const AHEAD: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,><script></script>
+    <script type=module crossorigin src=http://localhost:PORT/ahead-module></script>
+    <script type=module src=http://localhost:PORT/ahead-second-module></script>
+    <link rel=stylesheet crossorigin href=http://localhost:PORT/ahead-sheet><body><script>
+        onload = () => setTimeout(() => {
+            document.title = `${window.first} ${window.second} ${getComputedStyle(document.body).color}`;
+        }, 100);
+    </script>";
+
 /// Everything that anyone was asked for.
 static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -201,6 +213,10 @@ fn main() {
     println!("test a_page_doesnt_learn_the_address_of_a_frame ... ok");
     assert_eq!(title_of("/sign-out"), "before: session=mine, after:");
     println!("test a_script_can_delete_a_cookie ... ok");
+    assert_eq!(title_of("/ahead"), "true true rgb(0, 128, 0)");
+    let asked = ASKED.lock().unwrap().clone();
+    assert!(!asked.iter().any(|path| path.ends_with("without an origin")), "{asked:?}");
+    println!("test a_file_fetched_ahead_is_asked_for_as_its_element_would ... ok");
     let port = elsewhere.port().unwrap();
     for host in ["127.0.0.1", "localhost"] {
         assert_eq!(title_of(&format!("/send#{host}:{port}")), "asked with GET");
@@ -220,6 +236,7 @@ fn main() {
 
 /// Starts a website and returns its address.
 fn serve(listener: TcpListener) -> Url {
+    let port = listener.local_addr().unwrap().port();
     let address = format!("http://{}/", listener.local_addr().unwrap());
     thread::spawn(move || {
         for stream in listener.incoming() {
@@ -228,10 +245,37 @@ fn serve(listener: TcpListener) -> Url {
             let request: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
             let path = request.first().and_then(|line| line.split(' ').nth(1)).unwrap_or_default();
             ASKED.lock().unwrap().push(path.to_owned());
+            if path.starts_with("/ahead-") {
+                let origin = request.iter().find_map(|line| {
+                    let (name, value) = line.split_once(": ")?;
+                    name.eq_ignore_ascii_case("origin").then_some(value)
+                });
+                let allow = match origin {
+                    Some(origin) => format!("Access-Control-Allow-Origin: {origin}\r\n"),
+                    None => {
+                        ASKED.lock().unwrap().push(format!("{path} without an origin"));
+                        String::new()
+                    }
+                };
+                let (kind, body) = match path {
+                    "/ahead-module" => ("text/javascript", "window.first = true;"),
+                    "/ahead-second-module" => ("text/javascript", "window.second = true;"),
+                    _ => ("text/css", "body { color: rgb(0, 128, 0) }"),
+                };
+                let length = body.len();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n\
+                     Cache-Control: max-age=3600\r\n{allow}Connection: close\r\n\r\n{body}"
+                );
+                continue;
+            }
             let method =
                 request.first().and_then(|line| line.split(' ').next()).unwrap_or_default();
             let arrived = format!("<title>asked with {method}</title>");
+            let ahead = AHEAD.replace("PORT", &port.to_string());
             let (body, policy) = match path {
+                "/ahead" => (ahead.as_str(), "default-src * 'unsafe-inline'"),
                 "/hacked" => (HACKED, POLICY),
                 "/rude" => (RUDE, "default-src * 'unsafe-inline'"),
                 "/forms" => (FORMS, FORM_POLICY),

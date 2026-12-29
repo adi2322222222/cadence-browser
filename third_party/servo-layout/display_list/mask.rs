@@ -563,7 +563,7 @@ fn draw_picture(
     let Some(frame) = image.frames.first() else {
         return result;
     };
-    // Hedgewren patch 30
+    // Hedgewren patch 31
     let bytes = image.bytes.get();
     let Some(bytes) = bytes.get(frame.byte_range.clone()) else {
         return result;

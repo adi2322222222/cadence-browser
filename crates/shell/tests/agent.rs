@@ -867,3 +867,36 @@ fn picture_sheets_shrink_after_a_tab_closes() {
     assert!(open > before + 55, "the page needs too little for this test");
     assert!(after < limit);
 }
+
+/// The next page can come at any moment, also while the agent gets its answer.
+#[test]
+fn an_answer_is_about_one_page() {
+    let site = Site::answering(|request| match path(request) {
+        "/" => {
+            let button = |wait: u32| {
+                format!(
+                    "<button onclick='setTimeout(() => location = `/next`, {wait})'>{wait}</button>"
+                )
+            };
+            page(&format!(
+                "<p>The first page</p>{}",
+                [300, 380, 420, 460, 500, 600].map(button).concat()
+            ))
+        }
+        _ => page("<title>Next</title><p>The second page</p>"),
+    });
+    let mut agent = agent!(&json!({}), None);
+    for wait in ["300", "380", "420", "460", "500", "600"] {
+        let first = agent.open(&site.address());
+        let next = agent.call("click", json!({ "ref": first.reference(wait) }));
+        assert_eq!(
+            next.text.contains("/next"),
+            next.text.contains("The second page"),
+            "{wait}: {}",
+            next.text
+        );
+        // Otherwise it could still leave while the next round opens the first page.
+        let there = agent.call("wait_for", json!({ "text": "The second page" }));
+        assert!(!there.failed, "{}", there.text);
+    }
+}
