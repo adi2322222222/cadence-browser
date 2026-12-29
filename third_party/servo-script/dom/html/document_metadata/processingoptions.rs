@@ -336,7 +336,8 @@ impl LinkProcessingOptions {
 
 pub(crate) fn determine_cors_settings_for_token(token: &str) -> Option<CorsSettings> {
     match_ignore_ascii_case! { token,
-        "anonymous" => Some(CorsSettings::Anonymous),
+        // Hedgewren patch 28: a `crossorigin` without a value means this too.
+        "" | "anonymous" => Some(CorsSettings::Anonymous),
         "use-credentials" => Some(CorsSettings::UseCredentials),
         _ => None,
     }

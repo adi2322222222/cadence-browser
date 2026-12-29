@@ -155,6 +155,10 @@ features = ["macros"]
 version = "=0.9.0"
 package = "servo-pixels"
 
+# Hedgewren patch 18.
+[dependencies.png]
+version = "0.18"
+
 [dependencies.profile_traits]
 version = "=0.9.0"
 package = "servo-profile-traits"
