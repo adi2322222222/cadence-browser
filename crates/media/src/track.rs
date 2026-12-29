@@ -144,7 +144,11 @@ impl Track {
 
     /// Its size as people see it, once it is turned.
     pub fn upright(&self) -> (u32, u32) {
-        if self.quarter_turns % 2 == 1 { (self.height, self.width) } else { (self.width, self.height) }
+        if self.quarter_turns % 2 == 1 {
+            (self.height, self.width)
+        } else {
+            (self.width, self.height)
+        }
     }
 }
 

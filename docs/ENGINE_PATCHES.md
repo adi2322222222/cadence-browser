@@ -472,6 +472,14 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `crates/engine/tests/films.rs`.
 - **Delete it when:** the bar of Servo does the same.
 
+## 39. The Opus decoder writes no notes
+
+- **Where:** `third_party/opus-decoder`, a copy of the published `opus-decoder` 0.1.1. It isn't part of Servo.
+- **Why:** its author forgot the code for finding a mistake in it. For every packet, it tried to write a note into a file. The sandbox forbids that, but it has no place in a browser.
+- **What changed:** those lines are gone, and nothing else.
+- **Tests:** in `films.rs` of `crates/media`.
+- **Delete it when:** a newer version comes without them.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.

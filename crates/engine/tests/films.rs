@@ -283,7 +283,8 @@ fn answer(mut stream: &TcpStream, status: &str, kind: &str, body: &[u8]) {
 }
 
 fn film(name: &str) -> Option<Vec<u8>> {
-    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../media/tests/files").join(name)).ok()
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../media/tests/files").join(name))
+        .ok()
 }
 
 fn kind(name: &str) -> &'static str {
@@ -315,7 +316,11 @@ fn serve(stream: &TcpStream) {
         }
     }
     let page = |script: &str, address: &str| {
-        let is_known = if address.contains("live") || address.ends_with("/pieces.mp4") { "false" } else { "true" };
+        let is_known = if address.contains("live") || address.ends_with("/pieces.mp4") {
+            "false"
+        } else {
+            "true"
+        };
         let script = script.replace("ADDRESS", &format!("'{address}'")).replace("KNOWN", is_known);
         answer(stream, "200 OK", "text/html", format!("{TOOLS}{script}").as_bytes());
     };
@@ -324,7 +329,9 @@ fn serve(stream: &TcpStream) {
     } else if let Some(address) = path.strip_prefix("/sound") {
         page(SOUND, address);
     } else if let Some(name) = path.strip_prefix("/ranges/") {
-        let Some(film) = film(name) else { return answer(stream, "404 Not found", "text/html", b"") };
+        let Some(film) = film(name) else {
+            return answer(stream, "404 Not found", "text/html", b"");
+        };
         let from = from.unwrap_or(0).min(film.len());
         let size = film.len();
         let status = format!("206 Partial\r\nContent-Range: bytes {from}-{}/{size}", size - 1);
@@ -360,8 +367,11 @@ fn main() {
 
     let folder = tempfile::tempdir().unwrap();
     let (sender, wakeups) = sync_channel(1);
-    let engine =
-        Engine::start(Box::new(Waker(sender)), folder.path(), Arc::new(|_: &Request| Verdict::Allow));
+    let engine = Engine::start(
+        Box::new(Waker(sender)),
+        folder.path(),
+        Arc::new(|_: &Request| Verdict::Allow),
+    );
     let surface = Surface::offscreen(SIZE).unwrap();
     let open = |path: &str| {
         let url = Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
@@ -405,7 +415,8 @@ fn main() {
             }
             let _ = wakeups.recv_timeout(Duration::from_millis(16));
         }
-        let wrong: Vec<_> = pages.iter().filter(|(_, page)| title(page).as_deref() != Some("right")).collect();
+        let wrong: Vec<_> =
+            pages.iter().filter(|(_, page)| title(page).as_deref() != Some("right")).collect();
         for (path, page) in &wrong {
             println!("{path}: {:?}", page.title());
         }
@@ -419,13 +430,23 @@ fn main() {
         }
     };
 
-    let with = |start: &str, names: &[&str]| names.iter().map(|name| format!("{start}/{name}")).collect::<Vec<_>>();
+    let with = |start: &str, names: &[&str]| {
+        names.iter().map(|name| format!("{start}/{name}")).collect::<Vec<_>>()
+    };
     test("films_play_and_jump", &with("/film/ranges", &["start.mp4", "end.mp4", "vp9.webm"]));
-    test("films_in_pieces_play", &with("/film/ranges", &["pieces.mp4", "pieces-with-list.mp4", "live.webm"]));
+    test(
+        "films_in_pieces_play",
+        &with("/film/ranges", &["pieces.mp4", "pieces-with-list.mp4", "live.webm"]),
+    );
     test("newer_and_older_films_play", &with("/film/ranges", &["av1.mp4", "av1.webm", "vp8.webm"]));
-    test("films_play_from_simple_servers", &with("/film/whole", &["start.mp4", "end.mp4", "vp9.webm"]));
+    test(
+        "films_play_from_simple_servers",
+        &with("/film/whole", &["start.mp4", "end.mp4", "vp9.webm"]),
+    );
     // These want a click, so they have to be in front.
-    for path in with("/sound/ranges", &["sound.mp3", "sound.flac", "sound.ogg", "sound.opus", "sound.wav"]) {
+    for path in
+        with("/sound/ranges", &["sound.mp3", "sound.flac", "sound.ogg", "sound.opus", "sound.wav"])
+    {
         test("sound_plays", &[path]);
     }
     if only.as_ref().is_none_or(|only| "tabs_tell_of_their_sound".contains(only)) {
@@ -439,7 +460,8 @@ fn main() {
                 let _ = wakeups.recv_timeout(Duration::from_millis(16));
             }
         };
-        let has_news = || page.take_events().iter().any(|event| matches!(event, PageEvent::Changed));
+        let has_news =
+            || page.take_events().iter().any(|event| matches!(event, PageEvent::Changed));
         wait_until("it wants a click", &|| page.title().as_deref() == Some("click"));
         page.take_events();
         assert!(!page.is_sounding(), "it sounds before the click");
@@ -449,7 +471,12 @@ fn main() {
         page.mute(true);
         page.fall_asleep();
         wait_until("it plays to its end", &|| page.title().as_deref() == Some("right"));
-        assert!(page.is_muted() && !page.sleeps(), "muted: {}, asleep: {}", page.is_muted(), page.sleeps());
+        assert!(
+            page.is_muted() && !page.sleeps(),
+            "muted: {}, asleep: {}",
+            page.is_muted(),
+            page.sleeps()
+        );
         page.take_events();
         wait_until("it is quiet again", &|| has_news() && !page.is_sounding());
         println!("test tabs_tell_of_their_sound ... ok");

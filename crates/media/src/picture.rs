@@ -25,9 +25,15 @@ impl Samples {
             Self::Words(samples) => {
                 let shift = depth.saturating_sub(8);
                 room.clear();
-                room.extend(samples.get(from..from + width).unwrap_or(&[]).iter().map(|word| (word >> shift) as u8));
+                room.extend(
+                    samples
+                        .get(from..from + width)
+                        .unwrap_or(&[])
+                        .iter()
+                        .map(|word| (word >> shift) as u8),
+                );
                 room
-            },
+            }
         }
     }
 }
@@ -70,7 +76,10 @@ impl Mix {
             black: if full { 0 } else { 16 },
             light: f64::round(light * 16384.0) as i16,
             red: tint(2.0 * (1.0 - red)),
-            green: (tint(-2.0 * blue * (1.0 - blue) / green), tint(-2.0 * red * (1.0 - red) / green)),
+            green: (
+                tint(-2.0 * blue * (1.0 - blue) / green),
+                tint(-2.0 * red * (1.0 - red) / green),
+            ),
             blue: tint(2.0 * (1.0 - blue)),
         }
     }
@@ -137,7 +146,9 @@ impl Picture {
     pub(crate) fn is_whole(&self) -> bool {
         let (wide, high) = self.tint_size();
         let sizes = [self.width * self.height, wide * high, wide * high];
-        self.width > 0 && self.height > 0 && matches!(self.planes.len(), 1 | 3)
+        self.width > 0
+            && self.height > 0
+            && matches!(self.planes.len(), 1 | 3)
             && self.planes.iter().zip(sizes).all(|(plane, size)| plane.len() >= size)
     }
 
@@ -160,13 +171,16 @@ impl Picture {
             let light = self.planes[0].row(row * width, width, self.depth, &mut first);
             let from = if self.halved.1 { row / 2 } else { row } * wide;
             let (blue, red) = match &self.planes[..] {
-                [_, blue, red] => {
-                    (blue.row(from, wide, self.depth, &mut second), red.row(from, wide, self.depth, &mut third))
-                },
+                [_, blue, red] => (
+                    blue.row(from, wide, self.depth, &mut second),
+                    red.row(from, wide, self.depth, &mut third),
+                ),
                 _ => (&grey[..], &grey[..]),
             };
             if matrix == Matrix::Identity && !self.halved.0 {
-                for (((out, green), blue), red) in out.as_chunks_mut::<4>().0.iter_mut().zip(light).zip(blue).zip(red) {
+                for (((out, green), blue), red) in
+                    out.as_chunks_mut::<4>().0.iter_mut().zip(light).zip(blue).zip(red)
+                {
                     *out = [*blue, *green, *red, 255];
                 }
             } else if self.halved.0 {
@@ -179,7 +193,12 @@ impl Picture {
     }
 }
 
-fn turn(screen: Vec<u8>, width: usize, height: usize, quarter_turns: u8) -> (Vec<u8>, usize, usize) {
+fn turn(
+    screen: Vec<u8>,
+    width: usize,
+    height: usize,
+    quarter_turns: u8,
+) -> (Vec<u8>, usize, usize) {
     let (points, _) = screen.as_chunks::<4>();
     match quarter_turns % 4 {
         0 => (screen, width, height),
@@ -193,7 +212,7 @@ fn turn(screen: Vec<u8>, width: usize, height: usize, quarter_turns: u8) -> (Vec
                 *out = points[from_row * width + from_column];
             }
             (turned, height, width)
-        },
+        }
     }
 }
 
@@ -207,7 +226,11 @@ mod tests {
             length: 0,
             width: 3,
             height: 3,
-            planes: vec![Samples::Bytes(vec![light; 9]), Samples::Bytes(vec![blue; 4]), Samples::Bytes(vec![red; 4])],
+            planes: vec![
+                Samples::Bytes(vec![light; 9]),
+                Samples::Bytes(vec![blue; 4]),
+                Samples::Bytes(vec![red; 4]),
+            ],
             halved: (true, true),
             depth: 8,
             colour,

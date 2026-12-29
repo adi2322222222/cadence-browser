@@ -3,7 +3,9 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions, well_known as known};
+use symphonia::core::codecs::audio::{
+    AudioCodecParameters, AudioDecoder, AudioDecoderOptions, well_known as known,
+};
 
 use crate::resample::{Frame, RATE, Resampler};
 use crate::track::{Broken, Codec, Micros, Packet, SECOND, Track};
@@ -47,9 +49,13 @@ impl Order {
             (4, _) => &[LEFT, RIGHT, BACK_LEFT, BACK_RIGHT],
             (3 | 5, Self::Wave) => &[LEFT, RIGHT, BOTH, BACK_LEFT, BACK_RIGHT],
             (7, Self::Wave) => &[LEFT, RIGHT, BOTH, BASS, BACK, BACK_LEFT, BACK_RIGHT],
-            (_, Self::Wave) => &[LEFT, RIGHT, BOTH, BASS, BACK_LEFT, BACK_RIGHT, BACK_LEFT, BACK_RIGHT],
+            (_, Self::Wave) => {
+                &[LEFT, RIGHT, BOTH, BASS, BACK_LEFT, BACK_RIGHT, BACK_LEFT, BACK_RIGHT]
+            }
             (7, Self::Xiph) => &[LEFT, BOTH, RIGHT, BACK_LEFT, BACK_RIGHT, BACK, BASS],
-            (8, Self::Xiph) => &[LEFT, BOTH, RIGHT, BACK_LEFT, BACK_RIGHT, BACK_LEFT, BACK_RIGHT, BASS],
+            (8, Self::Xiph) => {
+                &[LEFT, BOTH, RIGHT, BACK_LEFT, BACK_RIGHT, BACK_LEFT, BACK_RIGHT, BASS]
+            }
             (_, Self::Xiph) => &[LEFT, BOTH, RIGHT, BACK_LEFT, BACK_RIGHT, BASS],
             _ => &[BOTH, LEFT, RIGHT, BACK_LEFT, BACK_RIGHT, BASS],
         };
@@ -60,11 +66,12 @@ impl Order {
 /// Puts any number of channels onto two.
 fn mix(samples: &[f32], channels: usize, order: Order, out: &mut Vec<Frame>) {
     match channels {
-        0 => {},
+        0 => {}
         1 => out.extend(samples.iter().map(|sample| [*sample; 2])),
         2 => out.extend(samples.as_chunks::<2>().0),
         _ => {
-            let shares: Vec<Frame> = (0..channels).map(|channel| order.share(channel, channels)).collect();
+            let shares: Vec<Frame> =
+                (0..channels).map(|channel| order.share(channel, channels)).collect();
             // Quieter by as much as all of them together could be too loud.
             let most = shares.iter().map(|share| share[0]).sum::<f32>().max(1.0);
             out.extend(samples.chunks_exact(channels).map(|frame| {
@@ -75,7 +82,7 @@ fn mix(samples: &[f32], channels: usize, order: Order, out: &mut Vec<Frame>) {
                 }
                 both
             }));
-        },
+        }
     }
 }
 
@@ -83,19 +90,41 @@ fn opus(setup: &[u8], channels: u16) -> Option<Decoder> {
     let wrong = |_| ();
     if setup.len() < 19 {
         let channels = usize::from(channels.clamp(1, 2));
-        let decoder = opus_decoder::OpusMultistreamDecoder::new(RATE, channels, 1, channels - 1, &[0, 1][..channels]);
-        return Some(Decoder::Opus { decoder: Box::new(decoder.map_err(wrong).ok()?), channels, louder: 1.0 });
+        let decoder = opus_decoder::OpusMultistreamDecoder::new(
+            RATE,
+            channels,
+            1,
+            channels - 1,
+            &[0, 1][..channels],
+        );
+        return Some(Decoder::Opus {
+            decoder: Box::new(decoder.map_err(wrong).ok()?),
+            channels,
+            louder: 1.0,
+        });
     }
     let channels = usize::from(setup[9]);
     let louder = i16::from_le_bytes([setup[16], setup[17]]);
     let louder = 10_f32.powf(f32::from(louder) / 256.0 / 20.0);
     let decoder = if setup[18] == 0 {
         let channels = channels.clamp(1, 2);
-        opus_decoder::OpusMultistreamDecoder::new(RATE, channels, 1, channels - 1, &[0, 1][..channels])
+        opus_decoder::OpusMultistreamDecoder::new(
+            RATE,
+            channels,
+            1,
+            channels - 1,
+            &[0, 1][..channels],
+        )
     } else {
         let (streams, pairs) = (*setup.get(19)?, *setup.get(20)?);
         let places = setup.get(21..21 + channels).filter(|_| channels <= 8)?;
-        opus_decoder::OpusMultistreamDecoder::new(RATE, channels, streams.into(), pairs.into(), places)
+        opus_decoder::OpusMultistreamDecoder::new(
+            RATE,
+            channels,
+            streams.into(),
+            pairs.into(),
+            places,
+        )
     };
     Some(Decoder::Opus { decoder: Box::new(decoder.map_err(wrong).ok()?), channels, louder })
 }
@@ -103,7 +132,11 @@ fn opus(setup: &[u8], channels: u16) -> Option<Decoder> {
 fn decoder(track: &Track) -> Option<Decoder> {
     let codec = match track.codec {
         Codec::Aac if track.setup.is_empty() => return Some(Decoder::Aac(Box::default())),
-        Codec::Aac => return Some(Decoder::Aac(Box::new(rusty_aac::AacDecoder::with_config_bytes(&track.setup).ok()?))),
+        Codec::Aac => {
+            return Some(Decoder::Aac(Box::new(
+                rusty_aac::AacDecoder::with_config_bytes(&track.setup).ok()?,
+            )));
+        }
         Codec::Opus => return opus(&track.setup, track.channels),
         Codec::Vorbis => known::CODEC_ID_VORBIS,
         Codec::Mp3 => known::CODEC_ID_MP3,
@@ -120,7 +153,7 @@ fn decoder(track: &Track) -> Option<Decoder> {
                 params.with_extra_data(track.setup.as_ref().into());
             }
             params
-        },
+        }
     };
     let options = AudioDecoderOptions::default().gapless(false);
     symphonia::default::get_codecs().make_audio_decoder(&params, &options).ok().map(Decoder::Other)
@@ -184,7 +217,7 @@ impl Sound {
                 if let Some(new) = decoder(&self.track) {
                     self.decoder = new;
                 }
-            },
+            }
         }
         self.resampler.reset();
         self.due = None;
@@ -208,7 +241,11 @@ impl Sound {
             Ok(Ok(unpacked)) => unpacked,
             result => {
                 if let Ok(Err(why)) = &result {
-                    log::debug!("A packet of {} at {} can't be unpacked: {why}", self.track.codec.name(), packet.at);
+                    log::debug!(
+                        "A packet of {} at {} can't be unpacked: {why}",
+                        self.track.codec.name(),
+                        packet.at
+                    );
                 }
                 self.broken += 1;
                 if self.broken > MOST_BROKEN || (!self.any && self.broken > 20) {
@@ -218,7 +255,7 @@ impl Sound {
                     self.reset(self.from);
                 }
                 return Ok(Ready::default());
-            },
+            }
         };
         self.broken = 0;
         if channels == 0 || rate == 0 || samples.is_empty() {
@@ -257,7 +294,7 @@ impl Sound {
                     ready.drain(..frames(-gap).min(ready.len()));
                 }
                 if gap > LONGEST_GAP { at } else { due }
-            },
+            }
         };
         self.due = Some(at + length(ready.len()));
         if at < self.from {
@@ -279,21 +316,28 @@ fn unpack(decoder: &mut Decoder, packet: &Packet) -> Result<(Vec<f32>, usize, u3
         Decoder::Opus { decoder, channels, louder } => {
             // 120 ms, the longest that a packet can be.
             let mut samples = vec![0.0; 5760 * *channels];
-            let count = decoder.decode_float(&packet.data, &mut samples, false).map_err(|error| error.to_string())?;
+            let count = decoder
+                .decode_float(&packet.data, &mut samples, false)
+                .map_err(|error| error.to_string())?;
             samples.truncate(count * *channels);
             if (*louder - 1.0).abs() > 1e-6 {
                 samples.iter_mut().for_each(|sample| *sample *= *louder);
             }
             Ok((samples, *channels, RATE))
-        },
+        }
         Decoder::Other(decoder) => {
-            let packet = symphonia::core::packet::Packet::new(0, 0.into(), 0_u64.into(), packet.data.as_ref());
+            let packet = symphonia::core::packet::Packet::new(
+                0,
+                0.into(),
+                0_u64.into(),
+                packet.data.as_ref(),
+            );
             let audio = decoder.decode(&packet).map_err(|error| error.to_string())?;
             let (channels, rate) = (audio.spec().channels().count(), audio.spec().rate());
             let mut samples = Vec::new();
             audio.copy_to_vec_interleaved(&mut samples);
             Ok((samples, channels, rate))
-        },
+        }
     }
 }
 
@@ -364,7 +408,10 @@ mod tests {
                 let mut out = Vec::new();
                 mix(&vec![1.0; channels], channels, order, &mut out);
                 let [left, right] = out[0];
-                assert!((left - right).abs() < 1e-6 && (0.99..=1.01).contains(&left), "{order:?} {channels}: {left} {right}");
+                assert!(
+                    (left - right).abs() < 1e-6 && (0.99..=1.01).contains(&left),
+                    "{order:?} {channels}: {left} {right}"
+                );
             }
         }
     }

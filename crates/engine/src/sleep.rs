@@ -45,7 +45,11 @@ impl Page {
     /// [`PageEvent::FellAsleep`] tells when it sleeps.
     pub fn fall_asleep(&self) {
         // Who listens to a page doesn't have to look at it.
-        if self.sleeps() || self.is_loading() || self.is_sounding() || self.listener().sleep.typed.get() {
+        if self.sleeps()
+            || self.is_loading()
+            || self.is_sounding()
+            || self.listener().sleep.typed.get()
+        {
             return;
         }
         let (view, listener) = (self.view().clone(), Rc::downgrade(self.listener()));

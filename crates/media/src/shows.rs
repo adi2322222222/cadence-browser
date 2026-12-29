@@ -98,7 +98,9 @@ struct Cinema {
 
 impl Cinema {
     fn new(name: &str) -> Self {
-        Self::with(|stage| Player::new(stage, Some(Website::store(file(name), true).0), Slip::default()))
+        Self::with(|stage| {
+            Player::new(stage, Some(Website::store(file(name), true).0), Slip::default())
+        })
     }
 
     fn with(player: impl FnOnce(Box<dyn Stage>) -> Player) -> Self {
@@ -123,7 +125,7 @@ impl Cinema {
                     if wanted(&news) {
                         return news;
                     }
-                },
+                }
             }
         }
     }
@@ -223,7 +225,8 @@ fn says_when_it_cannot_play() {
     for data in [vec![], b"<html>not a film</html>".to_vec(), file("start.mp4")[..200].to_vec()] {
         let (sender, seen) = channel();
         let stage = Room { seen: Mutex::new(sender), speaker: Arc::default() };
-        let _player = Player::new(Box::new(stage), Some(Website::store(data, true).0), Slip::default());
+        let _player =
+            Player::new(Box::new(stage), Some(Website::store(data, true).0), Slip::default());
         let news = seen.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(matches!(news, Seen::News(News::Broken(_))));
     }
@@ -245,7 +248,9 @@ fn cut(data: &[u8], sizes: &[usize]) -> Vec<Vec<u8>> {
 fn a_website_can_build_a_film_from_pieces() {
     for (name, kind) in [("pieces.mp4", Container::Mp4), ("vp9.webm", Container::WebM)] {
         let source = Arc::new(Source::default());
-        let mut cinema = Cinema::with(|stage| Player::new(stage, None, Slip { source: Some(source.clone()), ..Slip::default() }));
+        let mut cinema = Cinema::with(|stage| {
+            Player::new(stage, None, Slip { source: Some(source.clone()), ..Slip::default() })
+        });
         let buffer = source.add(kind);
         let parts = cut(&file(name), &[1, 700, 13, 2_000]);
         let half = parts.len() / 2;
@@ -256,10 +261,17 @@ fn a_website_can_build_a_film_from_pieces() {
         cinema.ready();
         let here = source.buffered();
         assert_eq!(here.len(), 1, "{name}: {here:?}");
-        assert!(here[0].start < 50_000 && (500_000..2_900_000).contains(&here[0].end), "{name}: {here:?}");
+        assert!(
+            here[0].start < 50_000 && (500_000..2_900_000).contains(&here[0].end),
+            "{name}: {here:?}"
+        );
         cinema.player.play(true);
         cinema.until("a stop", |news| matches!(news, News::Stalled));
-        assert!((cinema.player.now() - here[0].end).abs() < 200_000, "{name}: {} {here:?}", cinema.player.now());
+        assert!(
+            (cinema.player.now() - here[0].end).abs() < 200_000,
+            "{name}: {} {here:?}",
+            cinema.player.now()
+        );
         for part in &parts[half..] {
             source.append(buffer, part).unwrap();
         }
@@ -348,7 +360,10 @@ fn a_full_buffer_says_so() {
     // Far behind what people see, everything may go.
     assert_eq!(source.make_room(buffer, 80 << 20, 60 * SECOND), Ok(()));
     assert!(source.buffered().is_empty());
-    assert_eq!(source.append(buffer, b"\x00\x00nonsense"), Err(Refused::Broken(Broken::File("not a WebM file"))));
+    assert_eq!(
+        source.append(buffer, b"\x00\x00nonsense"),
+        Err(Refused::Broken(Broken::File("not a WebM file")))
+    );
 }
 
 #[test]

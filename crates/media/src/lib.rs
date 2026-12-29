@@ -32,4 +32,6 @@ pub use player::{Line, News, Player, Stage, THREAD};
 pub use resample::{Frame, RATE, Resampler};
 pub use slip::{Counts, Slip};
 pub use store::{Network, Store};
-pub use track::{Broken, Codec, Colour, Head, Kind, Matrix, Micros, Packet, SECOND, Track, seconds};
+pub use track::{
+    Broken, Codec, Colour, Head, Kind, Matrix, Micros, Packet, SECOND, Track, seconds,
+};

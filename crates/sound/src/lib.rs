@@ -29,14 +29,30 @@ const MOST_LINES: usize = 64;
 #[derive(Debug, Deserialize, Serialize)]
 pub enum Order {
     /// The page is Servo's name for it, in two numbers.
-    Open { line: u32, page: (u32, u32) },
-    Write { line: u32, frames: Vec<Frame> },
-    Play { line: u32, play: bool },
+    Open {
+        line: u32,
+        page: (u32, u32),
+    },
+    Write {
+        line: u32,
+        frames: Vec<Frame>,
+    },
+    Play {
+        line: u32,
+        play: bool,
+    },
     /// Throws away what waits. `turn` comes back with the answers after that.
-    Clear { line: u32, turn: u32 },
+    Clear {
+        line: u32,
+        turn: u32,
+    },
     /// Asks how much people have heard.
-    Ask { line: u32 },
-    Close { line: u32 },
+    Ask {
+        line: u32,
+    },
+    Close {
+        line: u32,
+    },
 }
 
 /// How many frames of a line people have heard since it was cleared.

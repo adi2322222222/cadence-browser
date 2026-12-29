@@ -33,7 +33,8 @@ mod windows {
     /// what they need.
     pub(crate) fn open(mixer: &Arc<Mixer>) -> Option<Device> {
         let device = cpal::default_host().default_output_device()?;
-        let config = StreamConfig { channels: 2, sample_rate: RATE, buffer_size: BufferSize::Default };
+        let config =
+            StreamConfig { channels: 2, sample_rate: RATE, buffer_size: BufferSize::Default };
         let is_broken = Arc::new(AtomicBool::new(false));
         let mixer = mixer.clone();
         let mut frames = vec![[0.0; 2]; MOST_AT_ONCE];
@@ -52,7 +53,10 @@ mod windows {
         let broke = is_broken.clone();
         let on_error = move |error: cpal::Error| {
             // Too late once is no reason to start again.
-            if !matches!(error.kind(), ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged) {
+            if !matches!(
+                error.kind(),
+                ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged
+            ) {
                 broke.store(true, Ordering::Relaxed);
             }
         };

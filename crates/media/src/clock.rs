@@ -20,7 +20,9 @@ impl Clock {
     }
 
     pub fn now(&self) -> Micros {
-        let gone = self.since.map_or(0.0, |since| since.elapsed().as_secs_f64() * self.speed * SECOND as f64);
+        let gone = self
+            .since
+            .map_or(0.0, |since| since.elapsed().as_secs_f64() * self.speed * SECOND as f64);
         self.at.saturating_add(gone as Micros).min(self.most.max(self.at))
     }
 

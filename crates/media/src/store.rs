@@ -70,7 +70,9 @@ impl Inner {
 
     fn read(&self, at: u64, out: &mut [u8]) -> usize {
         let Some((start, part)) = self.parts.range(..=at).next_back() else { return 0 };
-        let Some(part) = usize::try_from(at - start).ok().and_then(|from| part.get(from..)) else { return 0 };
+        let Some(part) = usize::try_from(at - start).ok().and_then(|from| part.get(from..)) else {
+            return 0;
+        };
         let count = part.len().min(out.len());
         out[..count].copy_from_slice(&part[..count]);
         count
@@ -83,19 +85,25 @@ impl Inner {
             let known = usize::try_from(here - self.write).unwrap_or(usize::MAX).min(bytes.len());
             self.write += known as u64;
             bytes = &bytes[known..];
-            let room = self.parts.range(self.write..).next().map_or(u64::MAX, |(start, _)| start - self.write);
+            let room = self
+                .parts
+                .range(self.write..)
+                .next()
+                .map_or(u64::MAX, |(start, _)| start - self.write);
             let new = bytes.len().min(usize::try_from(room).unwrap_or(usize::MAX)).min(PART);
             if new == 0 {
                 continue;
             }
             let (now, rest) = bytes.split_at(new);
             match self.parts.range_mut(..self.write).next_back() {
-                Some((start, part)) if start + part.len() as u64 == self.write && part.len() + new <= PART => {
+                Some((start, part))
+                    if start + part.len() as u64 == self.write && part.len() + new <= PART =>
+                {
                     part.extend_from_slice(now);
-                },
+                }
                 _ => {
                     self.parts.insert(self.write, now.to_vec());
-                },
+                }
             }
             self.total += new as u64;
             self.write += new as u64;
@@ -242,7 +250,11 @@ impl Store {
     fn go_on(inner: &mut Inner) -> Ask {
         let through = inner.through(inner.reading);
         let most = if inner.playing { AHEAD } else { AHEAD_AT_REST };
-        if inner.full && inner.asked.is_none() && through - inner.reading < most / 2 && Some(through) != inner.size {
+        if inner.full
+            && inner.asked.is_none()
+            && through - inner.reading < most / 2
+            && Some(through) != inner.size
+        {
             inner.asked = Some(through);
             return Ask { from: Some(through), enough: false };
         }
@@ -271,7 +283,8 @@ impl Store {
             if inner.size.is_some_and(|size| at >= size) {
                 return Ok(0);
             }
-            let comes = !inner.ended && !inner.full && at >= inner.write && at - inner.write <= NEAR;
+            let comes =
+                !inner.ended && !inner.full && at >= inner.write && at - inner.write <= NEAR;
             if !comes && inner.asked != Some(at) {
                 if inner.seekable {
                     if inner.ended && at == inner.write {
@@ -377,7 +390,13 @@ pub(crate) mod tests {
     impl Website {
         pub fn store(file: Vec<u8>, seekable: bool) -> (Arc<Store>, Arc<Mutex<Vec<u64>>>) {
             let asked = Arc::<Mutex<Vec<u64>>>::default();
-            let website = Arc::new(Self { file, seekable, store: Mutex::default(), current: Arc::default(), asked: asked.clone() });
+            let website = Arc::new(Self {
+                file,
+                seekable,
+                store: Mutex::default(),
+                current: Arc::default(),
+                asked: asked.clone(),
+            });
             let store = Store::new(Box::new(website.clone()));
             *website.store.lock().unwrap() = Arc::downgrade(&store);
             store.set_size(website.file.len() as u64);

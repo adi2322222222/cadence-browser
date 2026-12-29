@@ -52,7 +52,7 @@ impl Parser {
                     stream.flush(out);
                 }
                 Ok(())
-            },
+            }
         }
     }
 
@@ -117,7 +117,12 @@ impl Lane {
         // Packets that are unpacked early or late can still be shown in there.
         let near = range.start.saturating_sub(5 * SECOND)..range.end.saturating_add(5 * SECOND);
         let hit = |packet: &Packet| range.contains(&packet.at);
-        let gone: Vec<Micros> = self.packets.range(near).filter(|(_, packet)| hit(packet)).map(|(key, _)| *key).collect();
+        let gone: Vec<Micros> = self
+            .packets
+            .range(near)
+            .filter(|(_, packet)| hit(packet))
+            .map(|(key, _)| *key)
+            .collect();
         let Some(last) = gone.last().copied() else { return };
         let mut lost: Vec<Micros> = Vec::new();
         if self.kind == Kind::Picture {
@@ -144,14 +149,18 @@ impl Lane {
     }
 
     fn buffered(&self) -> Vec<Range<Micros>> {
-        let mut shown: Vec<Range<Micros>> = self.packets.values().map(|packet| packet.at..packet.end()).collect();
+        let mut shown: Vec<Range<Micros>> =
+            self.packets.values().map(|packet| packet.at..packet.end()).collect();
         shown.sort_unstable_by_key(|range| range.start);
         let mut ranges: Vec<Range<Micros>> = Vec::new();
         for range in shown {
             match ranges.last_mut() {
-                Some(last) if range.start <= last.end + 2 * (range.end - range.start).clamp(1_000, GAP / 2) => {
+                Some(last)
+                    if range.start
+                        <= last.end + 2 * (range.end - range.start).clamp(1_000, GAP / 2) =>
+                {
                     last.end = last.end.max(range.end);
-                },
+                }
                 _ => ranges.push(range),
             }
         }
@@ -228,7 +237,9 @@ impl Buffer {
 
     /// "Coded frame processing".
     fn packet(&mut self, mut packet: Packet) {
-        let Some(index) = self.lanes.iter().position(|lane| lane.track.id == packet.track) else { return };
+        let Some(index) = self.lanes.iter().position(|lane| lane.track.id == packet.track) else {
+            return;
+        };
         if self.sequence
             && let Some(start) = self.group_start.take()
         {
@@ -247,7 +258,8 @@ impl Buffer {
         };
         shift(&mut packet, self.offset);
         if let Some((last, length)) = self.lanes[index].last
-            && (packet.unpack_at < last || packet.unpack_at - last > 2 * length.max(packet.length).max(1_000))
+            && (packet.unpack_at < last
+                || packet.unpack_at - last > 2 * length.max(packet.length).max(1_000))
         {
             // The film goes on somewhere else.
             if self.sequence {
@@ -264,7 +276,9 @@ impl Buffer {
         let lane = &mut self.lanes[index];
         let end = packet.end();
         // A bit of room, because numbers with a point are never exact.
-        if packet.at < self.window.start.saturating_sub(1_000) || end > self.window.end.saturating_add(1_000) {
+        if packet.at < self.window.start.saturating_sub(1_000)
+            || end > self.window.end.saturating_add(1_000)
+        {
             lane.needs_key = true;
             return;
         }
@@ -419,7 +433,10 @@ impl Source {
     pub fn change_type(&self, id: u32, container: Container) {
         self.with(id, |buffer| {
             buffer.parser = Parser::new(container);
-            buffer.lanes.iter_mut().for_each(|lane| (lane.last, lane.high, lane.needs_key) = (None, None, true));
+            buffer
+                .lanes
+                .iter_mut()
+                .for_each(|lane| (lane.last, lane.high, lane.needs_key) = (None, None, true));
         });
     }
 
@@ -448,7 +465,10 @@ impl Source {
     pub fn reset(&self, id: u32) {
         self.with(id, |buffer| {
             buffer.parser.reset();
-            buffer.lanes.iter_mut().for_each(|lane| (lane.last, lane.high, lane.needs_key) = (None, None, true));
+            buffer
+                .lanes
+                .iter_mut()
+                .for_each(|lane| (lane.last, lane.high, lane.needs_key) = (None, None, true));
             if buffer.sequence {
                 buffer.group_start = Some(buffer.group_end);
             }
@@ -477,27 +497,45 @@ impl Source {
 
     pub fn buffered(&self) -> Vec<Range<Micros>> {
         let inner = self.lock();
-        let all: Vec<_> = inner.buffers.values().filter(|buffer| buffer.started).map(|buffer| buffer.buffered(inner.ended)).collect();
-        let last = all.iter().filter_map(|ranges| ranges.last()).map(|range| range.end).max().unwrap_or(0);
+        let all: Vec<_> = inner
+            .buffers
+            .values()
+            .filter(|buffer| buffer.started)
+            .map(|buffer| buffer.buffered(inner.ended))
+            .collect();
+        let last =
+            all.iter().filter_map(|ranges| ranges.last()).map(|range| range.end).max().unwrap_or(0);
         let all = all.into_iter().map(|mut ranges| {
-            if inner.ended && let Some(range) = ranges.last_mut() {
+            if inner.ended
+                && let Some(range) = ranges.last_mut()
+            {
                 range.end = last;
             }
             ranges
         });
-        all.reduce(|a, b| both(&a, &b)).unwrap_or_default()
+        let mut all = all.reduce(|a, b| both(&a, &b)).unwrap_or_default();
+        // A picture that is shown for no time at all is nothing to play.
+        all.retain(|range| range.start < range.end);
+        all
     }
 
     /// The end of the last packet, which `endOfStream` turns into the length of the film.
     pub fn end(&self) -> Micros {
-        self.lock().buffers.values().flat_map(|buffer| &buffer.lanes).map(Lane::end).max().unwrap_or(0)
+        self.lock()
+            .buffers
+            .values()
+            .flat_map(|buffer| &buffer.lanes)
+            .map(Lane::end)
+            .max()
+            .unwrap_or(0)
     }
 
     /// When the last picture or sound starts.
     pub fn last_start(&self) -> Micros {
         let inner = self.lock();
         let lanes = inner.buffers.values().flat_map(|buffer| &buffer.lanes);
-        let last = lanes.flat_map(|lane| lane.packets.values().rev().take(20)).map(|packet| packet.at);
+        let last =
+            lanes.flat_map(|lane| lane.packets.values().rev().take(20)).map(|packet| packet.at);
         last.max().unwrap_or(0)
     }
 
@@ -507,7 +545,11 @@ impl Source {
         if inner.buffers.is_empty() || inner.buffers.values().any(|buffer| !buffer.started) {
             return None;
         }
-        let tracks = inner.buffers.values().flat_map(|buffer| &buffer.lanes).map(|lane| (*lane.track).clone());
+        let tracks = inner
+            .buffers
+            .values()
+            .flat_map(|buffer| &buffer.lanes)
+            .map(|lane| (*lane.track).clone());
         Some(Head { tracks: tracks.collect(), length: None })
     }
 
@@ -521,7 +563,11 @@ impl Source {
                 return Err(Broken::Stopped);
             }
             let inner = self.lock();
-            drop(self.changed.wait_timeout(inner, Duration::from_millis(500)).unwrap_or_else(PoisonError::into_inner));
+            drop(
+                self.changed
+                    .wait_timeout(inner, Duration::from_millis(500))
+                    .unwrap_or_else(PoisonError::into_inner),
+            );
         }
     }
 }
@@ -543,7 +589,9 @@ impl Feed for Pieces {
     fn next(&mut self, kind: Kind) -> Result<Next, Broken> {
         let inner = self.source.lock();
         let over = if inner.ended { Next::End } else { Next::Later };
-        let Some(lane) = inner.buffers.values().flat_map(|buffer| &buffer.lanes).find(|lane| lane.kind == kind) else {
+        let Some(lane) =
+            inner.buffers.values().flat_map(|buffer| &buffer.lanes).find(|lane| lane.kind == kind)
+        else {
             return Ok(over);
         };
         let place = &mut self.places[kind as usize];
@@ -551,27 +599,35 @@ impl Feed for Pieces {
             Place::Jump(to) => {
                 // The last one that stands on its own and is shown by then.
                 let near = lane.packets.range(..=to.saturating_add(2 * SECOND)).rev();
-                let start = near.filter(|(_, packet)| packet.key).find(|(_, packet)| packet.at <= to);
+                let start =
+                    near.filter(|(_, packet)| packet.key).find(|(_, packet)| packet.at <= to);
                 let start = start.map(|(_, packet)| packet);
                 // It only helps if nothing is missing between it and the place.
                 let start = start.filter(|start| {
-                    lane.packets.range(start.unpack_at..).try_fold(start.end(), |end, (_, packet)| {
-                        if end >= to {
-                            // Far enough.
-                            Err(true)
-                        } else if packet.at > end + GAP {
-                            Err(false)
-                        } else {
-                            Ok(end.max(packet.end()))
-                        }
-                    }).map_or_else(|there| there, |end| end + GAP > to)
+                    lane.packets
+                        .range(start.unpack_at..)
+                        .try_fold(start.end(), |end, (_, packet)| {
+                            if end >= to {
+                                // Far enough.
+                                Err(true)
+                            } else if packet.at > end + GAP {
+                                Err(false)
+                            } else {
+                                Ok(end.max(packet.end()))
+                            }
+                        })
+                        .map_or_else(|there| there, |end| end + GAP > to)
                 });
                 start.or_else(|| {
-                    let next = lane.packets.range(to..).map(|(_, packet)| packet).find(|packet| packet.key)?;
+                    let next = lane
+                        .packets
+                        .range(to..)
+                        .map(|(_, packet)| packet)
+                        .find(|packet| packet.key)?;
                     let late = if to == 0 { LATE_START } else { GAP };
                     (next.at <= to + late).then_some(next)
                 })
-            },
+            }
             Place::After(last, end) => {
                 let next = lane.packets.range(last + 1..).next().map(|(_, packet)| packet);
                 // If someone replaced what we were in, the next one can need packets that we never had.
@@ -579,11 +635,14 @@ impl Feed for Pieces {
                     if next.key || lane.packets.contains_key(&last) {
                         Some(next)
                     } else {
-                        lane.packets.range(last + 1..).map(|(_, packet)| packet).find(|packet| packet.key)
+                        lane.packets
+                            .range(last + 1..)
+                            .map(|(_, packet)| packet)
+                            .find(|packet| packet.key)
                     }
                 });
                 next.filter(|next| next.at.min(next.unpack_at) <= end + GAP)
-            },
+            }
         };
         let Some(packet) = found else {
             let more = matches!(*place, Place::After(last, end) if lane.packets.range(last + 1..).any(|(_, packet)| packet.at > end));

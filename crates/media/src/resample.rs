@@ -123,7 +123,12 @@ mod tests {
     }
 
     fn note(note: f64, rate: u32) -> Vec<Frame> {
-        (0..rate).map(|index| [(std::f64::consts::TAU * note * f64::from(index) / f64::from(rate)).sin() as f32; 2]).collect()
+        (0..rate)
+            .map(|index| {
+                [(std::f64::consts::TAU * note * f64::from(index) / f64::from(rate)).sin() as f32;
+                    2]
+            })
+            .collect()
     }
 
     #[test]

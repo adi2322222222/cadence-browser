@@ -45,7 +45,9 @@ fn boxes(data: &[u8]) -> Boxes<'_> {
 }
 
 fn find<'a>(data: &'a [u8], path: &[&Name]) -> Option<&'a [u8]> {
-    path.iter().try_fold(data, |data, wanted| boxes(data).find(|(name, _)| name == *wanted).map(|(_, inside)| inside))
+    path.iter().try_fold(data, |data, wanted| {
+        boxes(data).find(|(name, _)| name == *wanted).map(|(_, inside)| inside)
+    })
 }
 
 /// The size of a box and of its header, from its first bytes. A size of `None` means up to the end.
@@ -156,14 +158,18 @@ impl Table {
     /// Which time a part of the file covers, if any packet is wholly inside of it.
     pub fn covered(&self, part: std::ops::Range<u64>) -> Option<(Micros, Micros)> {
         let first = self.samples.partition_point(|sample| sample.at < part.start);
-        let end = self.samples.partition_point(|sample| sample.at.saturating_add(sample.size.into()) <= part.end);
+        let end = self
+            .samples
+            .partition_point(|sample| sample.at.saturating_add(sample.size.into()) <= part.end);
         let (first, last) = (self.samples.get(first)?, self.samples.get(end.checked_sub(1)?)?);
         let end = self.time(last.unpack_at.saturating_add(last.length.into()));
         Some((self.time(first.unpack_at), end)).filter(|(start, end)| start < end)
     }
 
     fn end(&self) -> Micros {
-        self.samples.last().map_or(0, |last| self.time(last.unpack_at.saturating_add(last.length.into())))
+        self.samples
+            .last()
+            .map_or(0, |last| self.time(last.unpack_at.saturating_add(last.length.into())))
     }
 }
 
@@ -181,7 +187,9 @@ pub(crate) fn moov(data: &[u8]) -> Result<Moov, Broken> {
     let movie = find(data, &[b"mvhd"]).and_then(clock);
     let extends = find(data, &[b"mvex"]);
     for (_, inside) in boxes(data).filter(|(name, _)| name == b"trak").take(MOST_TRACKS) {
-        let Some((track, mut table)) = trak(inside, movie.map_or(1000, |(scale, _)| scale))? else { continue };
+        let Some((track, mut table)) = trak(inside, movie.map_or(1000, |(scale, _)| scale))? else {
+            continue;
+        };
         if let Some(extends) = extends {
             table.defaults = defaults(extends, track.id).unwrap_or_default();
         }
@@ -231,16 +239,22 @@ fn defaults(extends: &[u8], id: u64) -> Option<Defaults> {
 }
 
 fn trak(data: &[u8], movie_scale: u32) -> Result<Option<(Track, Table)>, Broken> {
-    let kind = find(data, &[b"mdia", b"hdlr"]).and_then(|data| data.get(8..12)).and_then(|kind| match kind {
-        b"vide" => Some(Kind::Picture),
-        b"soun" => Some(Kind::Sound),
-        _ => None,
-    });
+    let kind =
+        find(data, &[b"mdia", b"hdlr"]).and_then(|data| data.get(8..12)).and_then(
+            |kind| match kind {
+                b"vide" => Some(Kind::Picture),
+                b"soun" => Some(Kind::Sound),
+                _ => None,
+            },
+        );
     let Some(kind) = kind else { return Ok(None) };
     let (id, quarter_turns) =
         find(data, &[b"tkhd"]).and_then(tkhd).ok_or(Broken::File("a track without a name"))?;
-    let (scale, _) = find(data, &[b"mdia", b"mdhd"]).and_then(clock).ok_or(Broken::File("a track without a clock"))?;
-    let list = find(data, &[b"mdia", b"minf", b"stbl"]).ok_or(Broken::File("a track without a list"))?;
+    let (scale, _) = find(data, &[b"mdia", b"mdhd"])
+        .and_then(clock)
+        .ok_or(Broken::File("a track without a clock"))?;
+    let list =
+        find(data, &[b"mdia", b"minf", b"stbl"]).ok_or(Broken::File("a track without a list"))?;
     let mut track = find(list, &[b"stsd"])
         .and_then(|data| entry(data, id, kind))
         .unwrap_or_else(|| Track::new(id, kind, Codec::Unknown(*b"    ")));
@@ -248,9 +262,19 @@ fn trak(data: &[u8], movie_scale: u32) -> Result<Option<(Track, Table)>, Broken>
     if track.rate == 0 && kind == Kind::Sound {
         track.rate = scale;
     }
-    let (skip, wait) = find(data, &[b"edts", b"elst"]).and_then(|data| edits(data, movie_scale)).unwrap_or((0, 0));
+    let (skip, wait) =
+        find(data, &[b"edts", b"elst"]).and_then(|data| edits(data, movie_scale)).unwrap_or((0, 0));
     let samples = if track.codec.is_known() { samples(list, kind)? } else { Vec::new() };
-    let table = Table { track: id, kind, scale, skip, wait, samples, defaults: Defaults::default(), next: 0 };
+    let table = Table {
+        track: id,
+        kind,
+        scale,
+        skip,
+        wait,
+        samples,
+        defaults: Defaults::default(),
+        next: 0,
+    };
     Ok(Some((track, table)))
 }
 
@@ -308,7 +332,10 @@ fn picture_entry(name: Name, data: &[u8], id: u64) -> Option<Track> {
         b"avc1" | b"avc3" => (Codec::H264, find(inside, &[b"avcC"])?),
         b"vp08" => (Codec::Vp8, &[][..]),
         b"vp09" => (Codec::Vp9, find(inside, &[b"vpcC"]).unwrap_or_default()),
-        b"av01" => (Codec::Av1, find(inside, &[b"av1C"]).and_then(|data| data.get(4..)).unwrap_or_default()),
+        b"av01" => (
+            Codec::Av1,
+            find(inside, &[b"av1C"]).and_then(|data| data.get(4..)).unwrap_or_default(),
+        ),
         _ => (Codec::Unknown(name), &[][..]),
     };
     let mut track = Track::new(id, Kind::Picture, codec);
@@ -354,7 +381,7 @@ fn sound_entry(name: Name, data: &[u8], id: u64) -> Option<Track> {
     match version {
         1 => bytes.skip(16)?,
         2 => bytes.skip(36)?,
-        _ => {},
+        _ => {}
     }
     let inside = bytes.rest();
     let mut setup: Arc<[u8]> = Arc::new([]);
@@ -368,17 +395,17 @@ fn sound_entry(name: Name, data: &[u8], id: u64) -> Option<Track> {
                 0x69 | 0x6b => Codec::Mp3,
                 _ => Codec::Unknown(name),
             }
-        },
+        }
         b".mp3" => Codec::Mp3,
         b"Opus" => {
             setup = opus_head(find(inside, &[b"dOps"])?)?.into();
             Codec::Opus
-        },
+        }
         b"fLaC" => {
             // Four bytes of the box, and four in front of the block that the decoder wants.
             setup = find(inside, &[b"dfLa"])?.get(8..42)?.into();
             Codec::Flac
-        },
+        }
         b"ulaw" => Codec::Plain(plain::CODEC_ID_PCM_MULAW),
         b"alaw" => Codec::Plain(plain::CODEC_ID_PCM_ALAW),
         _ => Codec::Unknown(name),
@@ -445,7 +472,8 @@ fn descriptor(data: &[u8]) -> Option<(u8, &[u8])> {
     let mut bytes = Bytes::new(inside);
     let kind = bytes.u8()?;
     bytes.skip(12)?;
-    let config = next(&mut bytes).filter(|(tag, _)| *tag == 5).map_or(&[][..], |(_, config)| config);
+    let config =
+        next(&mut bytes).filter(|(tag, _)| *tag == 5).map_or(&[][..], |(_, config)| config);
     Some((kind, config))
 }
 
@@ -469,7 +497,9 @@ fn samples(tables: &[u8], kind: Kind) -> Result<Vec<Sample>, Broken> {
     // chunks have, but only where that changes.
     let (wide, count, mut places) = match list(tables, b"stco") {
         Some((_, count, places)) => (false, count, places),
-        None => list(tables, b"co64").map(|(_, count, places)| (true, count, places)).ok_or(broken.clone())?,
+        None => list(tables, b"co64")
+            .map(|(_, count, places)| (true, count, places))
+            .ok_or(broken.clone())?,
     };
     let (_, groups, mut groups_left) = list(tables, b"stsc").ok_or(broken.clone())?;
     let mut group = |left: &mut u32| -> Option<(u32, u32)> {
@@ -492,7 +522,14 @@ fn samples(tables: &[u8], kind: Kind) -> Result<Vec<Sample>, Broken> {
         }
         for _ in 0..each {
             let Some(size) = sizes.next() else { break };
-            samples.push(Sample { at, size, unpack_at: 0, later: 0, length: 0, key: kind == Kind::Sound });
+            samples.push(Sample {
+                at,
+                size,
+                unpack_at: 0,
+                later: 0,
+                length: 0,
+                key: kind == Kind::Sound,
+            });
             at = at.checked_add(size.into()).ok_or(broken.clone())?;
         }
         if sizes.peek().is_none() {
@@ -527,11 +564,13 @@ fn samples(tables: &[u8], kind: Kind) -> Result<Vec<Sample>, Broken> {
         Some((_, count, mut keys)) => {
             for _ in 0..count {
                 let Some(key) = keys.u32() else { break };
-                if let Some(sample) = (key as usize).checked_sub(1).and_then(|index| samples.get_mut(index)) {
+                if let Some(sample) =
+                    (key as usize).checked_sub(1).and_then(|index| samples.get_mut(index))
+                {
                     sample.key = true;
                 }
             }
-        },
+        }
         // Without this list, every one is.
         None => samples.iter_mut().for_each(|sample| sample.key = true),
     }
@@ -562,9 +601,13 @@ fn sizes(tables: &[u8]) -> Result<Vec<u32>, Broken> {
     let data = bytes.rest();
     (0..count)
         .map(|index| match bits {
-            4 => data.get(index / 2).map(|byte| u32::from(if index % 2 == 0 { byte >> 4 } else { byte & 15 })),
+            4 => data
+                .get(index / 2)
+                .map(|byte| u32::from(if index % 2 == 0 { byte >> 4 } else { byte & 15 })),
             8 => data.get(index).map(|byte| u32::from(*byte)),
-            16 => data.get(index * 2..index * 2 + 2).map(|two| u32::from(two[0]) << 8 | u32::from(two[1])),
+            16 => data
+                .get(index * 2..index * 2 + 2)
+                .map(|two| u32::from(two[0]) << 8 | u32::from(two[1])),
             _ => None,
         })
         .collect::<Option<_>>()
@@ -582,12 +625,20 @@ fn moof(data: &[u8], start: u64, tables: &mut [Table]) -> Result<Vec<Place>, Bro
     Ok(places)
 }
 
-fn piece(traf: &[u8], start: u64, previous: u64, tables: &mut [Table], places: &mut Vec<Place>) -> Option<u64> {
+fn piece(
+    traf: &[u8],
+    start: u64,
+    previous: u64,
+    tables: &mut [Table],
+    places: &mut Vec<Place>,
+) -> Option<u64> {
     let mut bytes = Bytes::new(find(traf, &[b"tfhd"])?);
     let flags = bytes.u32()?;
     let id = u64::from(bytes.u32()?);
     // A track that `moov` left out, or that we can't play.
-    let Some(table) = tables.iter_mut().find(|table| table.track == id) else { return Some(previous) };
+    let Some(table) = tables.iter_mut().find(|table| table.track == id) else {
+        return Some(previous);
+    };
     let mut base = if flags & 0x2_0000 != 0 { start } else { previous };
     if flags & 1 != 0 {
         base = bytes.u64()?;
@@ -726,7 +777,11 @@ impl Stream {
     pub fn push(&mut self, bytes: &[u8], out: &mut Vec<Piece>) -> Result<(), Broken> {
         self.buffer.push(bytes);
         while !self.buffer.is_skipping() {
-            let goes_on = if let Some(end) = self.inside { self.packets(end, out) } else { self.next_box(out)? };
+            let goes_on = if let Some(end) = self.inside {
+                self.packets(end, out)
+            } else {
+                self.next_box(out)?
+            };
             if !goes_on {
                 break;
             }
@@ -751,7 +806,9 @@ impl Stream {
             }
             // Fits, because the box could hold it.
             let Some(before) = usize::try_from(place.at - at).ok() else { return false };
-            let Some(data) = self.buffer.unread().get(before..).and_then(|data| data.get(..place.size as usize)) else {
+            let Some(data) =
+                self.buffer.unread().get(before..).and_then(|data| data.get(..place.size as usize))
+            else {
                 return false;
             };
             let data = Arc::from(data);
@@ -773,7 +830,9 @@ impl Stream {
             return Err(Broken::File("not an MP4 file"));
         }
         let at = self.buffer.at();
-        let end = size.map_or(Some(u64::MAX), |size| at.checked_add(size)).ok_or(Broken::File("a broken box"))?;
+        let end = size
+            .map_or(Some(u64::MAX), |size| at.checked_add(size))
+            .ok_or(Broken::File("a broken box"))?;
         if size.is_some_and(|size| size < head) {
             return Err(Broken::File("a broken box"));
         }
@@ -781,10 +840,14 @@ impl Stream {
             b"mdat" => {
                 self.inside = Some(end);
                 self.buffer.skip(head);
-            },
+            }
             b"moov" | b"moof" | b"sidx" => {
-                let size = size.filter(|size| *size <= MOST_HEADER).ok_or(Broken::File("a header that is too large"))?;
-                let Some(data) = self.buffer.unread().get(..size as usize) else { return Ok(false) };
+                let size = size
+                    .filter(|size| *size <= MOST_HEADER)
+                    .ok_or(Broken::File("a header that is too large"))?;
+                let Some(data) = self.buffer.unread().get(..size as usize) else {
+                    return Ok(false);
+                };
                 let data = &data[head as usize..];
                 match &name {
                     b"moov" => {
@@ -792,25 +855,29 @@ impl Stream {
                         out.push(Piece::Head(moov.head.clone()));
                         self.moov = Some(moov);
                         self.expected.clear();
-                    },
+                    }
                     b"moof" => {
-                        let moov = self.moov.as_mut().ok_or(Broken::File("a piece before the head"))?;
+                        let moov =
+                            self.moov.as_mut().ok_or(Broken::File("a piece before the head"))?;
                         self.expected = moof(data, at, &mut moov.tables)?.into();
                         let first = self.expected.iter().map(|place| place.packet.at).min();
                         if let Some(first) = first
-                            && self.seen.last().is_none_or(|(time, seen)| *time < first && *seen < at)
+                            && self
+                                .seen
+                                .last()
+                                .is_none_or(|(time, seen)| *time < first && *seen < at)
                         {
                             self.seen.push((first, at));
                         }
-                    },
+                    }
                     _ => {
                         if let Some((index, length)) = index(data, end) {
                             (self.index, self.length) = (index, Some(length));
                         }
-                    },
+                    }
                 }
                 self.buffer.skip(size);
-            },
+            }
             _ => self.buffer.skip(size.unwrap_or(u64::MAX)),
         }
         Ok(true)

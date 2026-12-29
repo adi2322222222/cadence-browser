@@ -49,14 +49,17 @@ fn codec(name: &str, family: Family) -> Option<bool> {
     let web = family == Family::WebM;
     Some(match kind.as_str() {
         "avc1" | "avc3" => {
-            let profile = rest.first().and_then(|part| u32::from_str_radix(part.get(..6)?, 16).ok()).map(|all| all >> 16);
+            let profile = rest
+                .first()
+                .and_then(|part| u32::from_str_radix(part.get(..6)?, 16).ok())
+                .map(|all| all >> 16);
             // Baseline, Main, Extended and High. The others have more than eight bits, or more colours.
             mp4 && match profile {
                 Some(profile) => matches!(profile, 66 | 77 | 88 | 100),
                 // An old way to write it.
                 None => rest.first().is_some_and(|old| matches!(*old, "66" | "77" | "100")),
             }
-        },
+        }
         "vp8" | "vp8.0" => web,
         "vp9" => web,
         "vp08" => mp4 || web,
@@ -64,11 +67,14 @@ fn codec(name: &str, family: Family) -> Option<bool> {
         "av01" => (mp4 || web) && number(0) == Some(0) && rest.len() >= 3,
         "mp4a" => {
             mp4 && match rest.first().map(|kind| kind.to_ascii_lowercase()).as_deref() {
-                Some("40") => matches!(number(1), Some(2 | 5 | 29)) || rest.get(1).is_some_and(|kind| matches!(*kind, "02" | "05")),
+                Some("40") => {
+                    matches!(number(1), Some(2 | 5 | 29))
+                        || rest.get(1).is_some_and(|kind| matches!(*kind, "02" | "05"))
+                }
                 Some("67" | "69" | "6b") => true,
                 _ => false,
             }
-        },
+        }
         "opus" => mp4 || web || family == Family::Ogg,
         "vorbis" => web || family == Family::Ogg,
         "flac" => mp4 || family == Family::Ogg || family == Family::Flac,
@@ -93,7 +99,9 @@ fn family(kind: &str) -> Option<Family> {
 
 fn answer(name: &str) -> (Answer, Option<Family>) {
     let (kind, rest) = name.split_once(';').unwrap_or((name, ""));
-    let Some(family) = family(kind.trim().to_ascii_lowercase().as_str()) else { return (Answer::No, None) };
+    let Some(family) = family(kind.trim().to_ascii_lowercase().as_str()) else {
+        return (Answer::No, None);
+    };
     let mut said = None;
     let (mut width, mut height, mut speed) = (0.0, 0.0, 0.0);
     for (name, value) in parameters(rest) {
@@ -103,11 +111,13 @@ fn answer(name: &str) -> (Answer, Option<Family>) {
             "width" => width = value.parse().unwrap_or(0.0),
             "height" => height = value.parse().unwrap_or(0.0),
             "framerate" => speed = value.parse().unwrap_or(0.0),
-            "channels" if value.parse::<f64>().is_ok_and(|channels| channels > 8.0) => return (Answer::No, Some(family)),
+            "channels" if value.parse::<f64>().is_ok_and(|channels| channels > 8.0) => {
+                return (Answer::No, Some(family));
+            }
             // For films in HDR, 3D and with other things that we don't have.
             "eotf" if value != "bt709" => return (Answer::No, Some(family)),
             "cryptoblockformat" => return (Answer::No, Some(family)),
-            _ => {},
+            _ => {}
         }
     }
     let (long, short) = (f64::max(width, height), f64::min(width, height));
@@ -176,8 +186,14 @@ mod tests {
         ] {
             assert_eq!(can_play(name), wanted, "{name}");
         }
-        assert_eq!(can_play_in_pieces("video/webm; codecs=\"vp9\"; width=1920; height=1080; framerate=60"), Some(Container::WebM));
-        assert_eq!(can_play_in_pieces("video/webm; codecs=\"vp9\"; width=3840; height=2160; framerate=30"), None);
+        assert_eq!(
+            can_play_in_pieces("video/webm; codecs=\"vp9\"; width=1920; height=1080; framerate=60"),
+            Some(Container::WebM)
+        );
+        assert_eq!(
+            can_play_in_pieces("video/webm; codecs=\"vp9\"; width=3840; height=2160; framerate=30"),
+            None
+        );
         assert_eq!(can_play_in_pieces("video/webm; codecs=\"vp9\"; eotf=smpte2084"), None);
         assert_eq!(can_play_in_pieces("video/webm; codecs=\"vp9\"; eotf=catavision"), None);
         assert_eq!(can_play_in_pieces("audio/mpeg"), None);

@@ -30,6 +30,7 @@ overflow-checks = true
 
 [patch.crates-io]
 ipc-channel = { path = "../third_party/ipc-channel" }
+opus-decoder = { path = "../third_party/opus-decoder" }
 
 [[bin]]
 name = "address"

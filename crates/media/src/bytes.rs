@@ -124,7 +124,10 @@ mod tests {
     fn reads_golomb_numbers() {
         // 1, 010, 011, 00100
         let mut bits = Bits::new(&[0b1010_0110, 0b0100_0000]);
-        assert_eq!([bits.golomb(), bits.golomb(), bits.golomb(), bits.golomb()], [Some(0), Some(1), Some(2), Some(3)]);
+        assert_eq!(
+            [bits.golomb(), bits.golomb(), bits.golomb(), bits.golomb()],
+            [Some(0), Some(1), Some(2), Some(3)]
+        );
         let mut bits = Bits::new(&[0b0100_1100]);
         assert_eq!([bits.signed_golomb(), bits.signed_golomb()], [Some(1), Some(-1)]);
     }

@@ -37,7 +37,10 @@ pub(crate) fn report_panics() {
         let message = info.payload_as_str().unwrap_or("unknown error");
         eprintln!("crash: {message} ({})", location(info));
         // A broken film stops its player, but not the page.
-        if std::thread::current().name().is_some_and(|name| name.starts_with(hedgewren_media::THREAD)) {
+        if std::thread::current()
+            .name()
+            .is_some_and(|name| name.starts_with(hedgewren_media::THREAD))
+        {
             return;
         }
         if !servo::should_panic_hook_suppress_termination() {

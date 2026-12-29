@@ -171,6 +171,7 @@ codegen-units = 16
 [patch.crates-io]
 ipc-channel = { path = "third_party/ipc-channel" }
 mozjs = { path = "third_party/mozjs" }
+opus-decoder = { path = "third_party/opus-decoder" }
 servo-canvas = { path = "third_party/servo-canvas" }
 servo-canvas-traits = { path = "third_party/servo-canvas-traits" }
 servo-constellation = { path = "third_party/servo-constellation" }

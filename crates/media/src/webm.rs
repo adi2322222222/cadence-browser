@@ -155,7 +155,11 @@ impl Stream {
         };
         let Some((size, second)) = size(&data[first..]) else {
             let broken = data.get(first) == Some(&0);
-            return if broken { Err(Broken::File("an element with a broken size")) } else { Ok(false) };
+            return if broken {
+                Err(Broken::File("an element with a broken size"))
+            } else {
+                Ok(false)
+            };
         };
         let head = first + second;
         match id {
@@ -168,42 +172,59 @@ impl Stream {
                     self.cluster = None;
                     self.starts = at;
                 }
-            },
+            }
             EBML | SEEK_HEAD | INFO | TRACKS | CUES | TIME | SIMPLE_BLOCK | BLOCK_GROUP => {
                 let size = size.filter(|size| *size <= MOST_HEADER);
                 let size = size.ok_or(Broken::File("an element that is too large"))?;
-                let Some(inside) = data.get(head..).and_then(|data| data.get(..size as usize)) else { return Ok(false) };
+                let Some(inside) = data.get(head..).and_then(|data| data.get(..size as usize))
+                else {
+                    return Ok(false);
+                };
                 match id {
                     EBML => ebml(inside)?,
-                    SEEK_HEAD => self.cues_at = cues_at(inside).and_then(|at| at.checked_add(self.segment)),
+                    SEEK_HEAD => {
+                        self.cues_at = cues_at(inside).and_then(|at| at.checked_add(self.segment))
+                    }
                     INFO => {
                         for (id, inside) in Elements(inside) {
                             match id {
                                 0x2ad7b1 => self.scale = number(inside).clamp(1, 1_000_000_000_000),
                                 0x4489 => self.length = float(inside),
-                                _ => {},
+                                _ => {}
                             }
                         }
-                    },
+                    }
                     TRACKS => {
-                        self.lanes = Elements(inside).filter(|(id, _)| *id == 0xae).filter_map(|(_, data)| lane(data)).collect();
+                        self.lanes = Elements(inside)
+                            .filter(|(id, _)| *id == 0xae)
+                            .filter_map(|(_, data)| lane(data))
+                            .collect();
                         let length = self.length.map(|length| length * self.scale as f64 / 1000.0);
-                        let length = length.filter(|length| *length > 0.0 && *length < 1e18).map(|length| length as Micros);
-                        out.push(Piece::Head(Head { tracks: self.lanes.iter().map(|lane| lane.track.clone()).collect(), length }));
-                    },
+                        let length = length
+                            .filter(|length| *length > 0.0 && *length < 1e18)
+                            .map(|length| length as Micros);
+                        out.push(Piece::Head(Head {
+                            tracks: self.lanes.iter().map(|lane| lane.track.clone()).collect(),
+                            length,
+                        }));
+                    }
                     CUES => self.cues = cues(inside, self.scale, self.segment),
                     TIME => {
                         let ticks = number(inside);
                         self.cluster = Some(ticks);
                         let time = self.micros(i64::try_from(ticks).unwrap_or(i64::MAX));
-                        if self.seen.last().is_none_or(|(before, place)| *before < time && *place < self.starts) {
+                        if self
+                            .seen
+                            .last()
+                            .is_none_or(|(before, place)| *before < time && *place < self.starts)
+                        {
                             self.seen.push((time, self.starts));
                         }
-                    },
+                    }
                     SIMPLE_BLOCK => {
                         let inside = Arc::<[u8]>::from(inside);
                         self.block(&inside, None, None, out)?;
-                    },
+                    }
                     _ => {
                         let (mut block, mut length, mut key) = (None, None, true);
                         for (id, inside) in Elements(inside) {
@@ -211,21 +232,21 @@ impl Stream {
                                 0xa1 => block = Some(Arc::<[u8]>::from(inside)),
                                 0x9b => length = Some(number(inside)),
                                 0xfb => key = false,
-                                _ => {},
+                                _ => {}
                             }
                         }
                         if let Some(block) = block {
                             self.block(&block, length, Some(key), out)?;
                         }
-                    },
+                    }
                 }
                 self.buffer.skip(head as u64 + size);
-            },
+            }
             _ => {
                 // Tags, chapters, fonts, and everything that comes later than these rules.
                 let size = size.ok_or(Broken::File("an element without a size"))?;
                 self.buffer.skip((head as u64).saturating_add(size));
-            },
+            }
         }
         Ok(true)
     }
@@ -235,17 +256,28 @@ impl Stream {
         Micros::try_from(exact.clamp(-(1 << 55), 1 << 55)).unwrap_or(0)
     }
 
-    fn block(&mut self, data: &[u8], length: Option<u64>, key: Option<bool>, out: &mut Vec<Piece>) -> Result<(), Broken> {
+    fn block(
+        &mut self,
+        data: &[u8],
+        length: Option<u64>,
+        key: Option<bool>,
+        out: &mut Vec<Piece>,
+    ) -> Result<(), Broken> {
         let broken = Broken::File("a broken block");
         let (track, long) = size(data).ok_or(broken.clone())?;
         let rest = &data[long..];
         let (&[high, low, flags], rest) = rest.split_first_chunk().ok_or(broken.clone())?;
         let cluster = self.cluster.ok_or(Broken::File("a block without a time"))?;
-        let time = i64::try_from(cluster).ok().and_then(|time| time.checked_add(i16::from_be_bytes([high, low]).into()));
+        let time = i64::try_from(cluster)
+            .ok()
+            .and_then(|time| time.checked_add(i16::from_be_bytes([high, low]).into()));
         let time = self.micros(time.ok_or(broken.clone())?);
-        let length = length.map(|length| self.micros(i64::try_from(length).unwrap_or(0)).min(LONGEST));
+        let length =
+            length.map(|length| self.micros(i64::try_from(length).unwrap_or(0)).min(LONGEST));
         let key = key.unwrap_or(flags & 0x80 != 0);
-        let Some(lane) = self.lanes.iter_mut().find(|lane| Some(lane.track.id) == track) else { return Ok(()) };
+        let Some(lane) = self.lanes.iter_mut().find(|lane| Some(lane.track.id) == track) else {
+            return Ok(());
+        };
         let frames = laced(rest, (flags >> 1) & 3).ok_or(broken)?;
         let mut time = time - lane.delay;
         let count = frames.len() as i64;
@@ -283,7 +315,9 @@ impl Stream {
 fn ebml(data: &[u8]) -> Result<(), Broken> {
     let kind = Elements(data).find(|(id, _)| *id == 0x4282).map(|(_, kind)| kind);
     match kind {
-        Some(kind) if !kind.starts_with(b"webm") && !kind.starts_with(b"matroska") => Err(Broken::Unknown),
+        Some(kind) if !kind.starts_with(b"webm") && !kind.starts_with(b"matroska") => {
+            Err(Broken::Unknown)
+        }
         _ => Ok(()),
     }
 }
@@ -304,7 +338,10 @@ fn cues(data: &[u8], scale: u64, segment: u64) -> Vec<(Micros, u64)> {
             let places = Elements(point).find(|(id, _)| *id == 0xb7)?.1;
             let place = number(Elements(places).find(|(id, _)| *id == 0xf1)?.1);
             let time = u128::from(time) * u128::from(scale) / 1000;
-            Some((Micros::try_from(time).ok().filter(|time| *time < 1 << 55)?, segment.checked_add(place)?))
+            Some((
+                Micros::try_from(time).ok().filter(|time| *time < 1 << 55)?,
+                segment.checked_add(place)?,
+            ))
         })
         .collect();
     cues.sort_unstable();
@@ -336,7 +373,9 @@ fn lane(data: &[u8]) -> Option<Lane> {
         b"A_PCM/FLOAT/IEEE" => Codec::Plain(plain::CODEC_ID_PCM_F32LE),
         _ => Codec::Unknown(*b"webm"),
     };
-    let encrypted = find(0x6d80).is_some_and(|data| Elements(data).any(|(_, data)| Elements(data).any(|(id, _)| id == 0x5035)));
+    let encrypted = find(0x6d80).is_some_and(|data| {
+        Elements(data).any(|(_, data)| Elements(data).any(|(id, _)| id == 0x5035))
+    });
     let mut track = Track::new(id, kind, if encrypted { Codec::Unknown(*b"encr") } else { codec });
     track.setup = match codec {
         Codec::Av1 => setup.get(4..).unwrap_or_default().into(),
@@ -357,11 +396,11 @@ fn lane(data: &[u8]) -> Option<Lane> {
                             (0x55b1, matrix) => track.colour.matrix = Matrix::from_number(matrix),
                             (0x55b9, 1) => track.colour.full = Some(false),
                             (0x55b9, 2) => track.colour.full = Some(true),
-                            _ => {},
+                            _ => {}
                         }
                     }
-                },
-                _ => {},
+                }
+                _ => {}
             }
         }
     }
@@ -371,13 +410,16 @@ fn lane(data: &[u8]) -> Option<Lane> {
             match id {
                 0xb5 => track.rate = float(inside).map_or(0, |rate| rate as u32),
                 0x9f => track.channels = u16::try_from(number(inside)).unwrap_or(0),
-                _ => {},
+                _ => {}
             }
         }
     }
-    let each = find(0x23e383).map(|data| Micros::try_from(number(data) / 1000).unwrap_or(0).min(LONGEST));
+    let each =
+        find(0x23e383).map(|data| Micros::try_from(number(data) / 1000).unwrap_or(0).min(LONGEST));
     // A run-up longer than a second makes no sense.
-    let delay = find(0x56aa).map_or(0, |data| Micros::try_from(number(data) / 1000).unwrap_or(0).min(crate::track::SECOND));
+    let delay = find(0x56aa).map_or(0, |data| {
+        Micros::try_from(number(data) / 1000).unwrap_or(0).min(crate::track::SECOND)
+    });
     Some(Lane { track, delay, each: each.filter(|each| *each > 0), last: 0, waiting: None })
 }
 
@@ -404,7 +446,7 @@ fn laced(data: &[u8], how: u8) -> Option<Vec<&[u8]>> {
                 }
                 sizes.push(size);
             }
-        },
+        }
         // Each one as the difference to the one before.
         3 => {
             let mut now = 0_i64;
@@ -415,14 +457,14 @@ fn laced(data: &[u8], how: u8) -> Option<Vec<&[u8]>> {
                 now = if index == 1 { number } else { now + number - ((1 << (7 * long - 1)) - 1) };
                 sizes.push(usize::try_from(now).ok()?);
             }
-        },
+        }
         // All the same.
         _ => {
             if rest.len() % count != 0 || rest.is_empty() {
                 return None;
             }
             return Some(rest.chunks(rest.len() / count).collect());
-        },
+        }
     }
     let mut frames = Vec::with_capacity(count);
     for size in sizes {
@@ -454,4 +496,3 @@ pub(crate) fn opus_length(packet: &[u8]) -> Option<Micros> {
 pub(crate) fn is_one(data: &[u8]) -> bool {
     id(data).is_some_and(|(id, _)| id == EBML)
 }
-

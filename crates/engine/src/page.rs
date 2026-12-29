@@ -195,7 +195,9 @@ impl Page {
             self.finder.complete(&self.view);
         }
         let is_sounding = self.is_sounding();
-        if self.finder.work(&self.view) || self.listener.was_sounding.replace(is_sounding) != is_sounding {
+        if self.finder.work(&self.view)
+            || self.listener.was_sounding.replace(is_sounding) != is_sounding
+        {
             events.push(PageEvent::Changed);
         }
         events

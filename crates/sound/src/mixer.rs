@@ -70,10 +70,12 @@ impl Mix {
         }
         let step = 1.0 / out.len() as f32;
         for line in self.lines.values_mut().filter(|line| line.is_playing) {
-            let wanted = if line.tab.is_some_and(|tab| !self.muted.contains(&tab)) { 1.0 } else { 0.0 };
+            let wanted =
+                if line.tab.is_some_and(|tab| !self.muted.contains(&tab)) { 1.0 } else { 0.0 };
             let count = out.len().min(line.waiting.len());
             let mut loudest = 0_f32;
-            for (index, (out, frame)) in out.iter_mut().zip(line.waiting.drain(..count)).enumerate() {
+            for (index, (out, frame)) in out.iter_mut().zip(line.waiting.drain(..count)).enumerate()
+            {
                 let loud = line.loud + (wanted - line.loud) * index as f32 * step;
                 loudest = loudest.max(frame[0].abs()).max(frame[1].abs());
                 out[0] += frame[0] * loud;
@@ -94,7 +96,8 @@ impl Mix {
 
     /// How many frames of a line people have heard.
     fn heard(&self, line: &Line) -> u64 {
-        let on_the_way = self.passed.map_or(Duration::ZERO, |(at, delay)| delay.saturating_sub(at.elapsed()));
+        let on_the_way =
+            self.passed.map_or(Duration::ZERO, |(at, delay)| delay.saturating_sub(at.elapsed()));
         line.gone.saturating_sub((on_the_way.as_secs_f64() * f64::from(RATE)) as u64)
     }
 
@@ -104,7 +107,8 @@ impl Mix {
 
     /// Whether other tabs sound than the ones that people know of.
     fn is_news(&mut self, now: Instant) -> bool {
-        let sounds = |line: &Line| line.sounded.is_some_and(|at| now.saturating_duration_since(at) < ECHO);
+        let sounds =
+            |line: &Line| line.sounded.is_some_and(|at| now.saturating_duration_since(at) < ECHO);
         let sounding = self.lines.values().filter(|line| line.is_playing && sounds(line));
         let sounding: HashSet<_> = sounding.filter_map(|line| line.tab).collect();
         let is_news = sounding != self.sounding;
@@ -187,7 +191,12 @@ impl Mixer {
         lock(&self.mix).fill(out, Instant::now(), delay);
     }
 
-    fn take(self: &Arc<Self>, process: u64, order: Order, tab: impl FnOnce((u32, u32)) -> Option<WebViewId>) -> Option<Answer> {
+    fn take(
+        self: &Arc<Self>,
+        process: u64,
+        order: Order,
+        tab: impl FnOnce((u32, u32)) -> Option<WebViewId>,
+    ) -> Option<Answer> {
         let mut mix = lock(&self.mix);
         match order {
             Order::Open { line, page } => {
@@ -201,7 +210,11 @@ impl Mixer {
                 let line = mix.lines.get_mut(&(process, line))?;
                 let room = MOST_WAITING.saturating_sub(line.waiting.len());
                 // A hacked page could send noise that harms loudspeakers.
-                let clean = |frame: Frame| frame.map(|sample| if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 });
+                let clean = |frame: Frame| {
+                    frame.map(
+                        |sample| if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 },
+                    )
+                };
                 line.waiting.extend(frames.into_iter().take(room).map(clean));
             }
             Order::Play { line, play } => {
@@ -292,7 +305,9 @@ mod tests {
     fn start(mixer: &Arc<Mixer>, process: u64, tab: Option<WebViewId>) {
         // Nobody has to look after these.
         lock(&mixer.mix).is_awake = true;
-        mixer.take(process, Order::Open { line: 0, page: PAGE }, |page| tab.filter(|_| page == PAGE));
+        mixer.take(process, Order::Open { line: 0, page: PAGE }, |page| {
+            tab.filter(|_| page == PAGE)
+        });
         mixer.take(process, Order::Play { line: 0, play: true }, |_| None);
     }
 
@@ -353,7 +368,11 @@ mod tests {
         assert_eq!(ask(&mixer), Answer { line: 0, turn: 0, heard: 0 });
         lock(&mixer.mix).fill(&mut [[0.0; 2]; 480], Instant::now(), Duration::from_secs(1));
         assert_eq!(ask(&mixer).heard, 0, "it comes out only in a second");
-        lock(&mixer.mix).fill(&mut [[0.0; 2]; 480], Instant::now() - Duration::from_secs(1), Duration::ZERO);
+        lock(&mixer.mix).fill(
+            &mut [[0.0; 2]; 480],
+            Instant::now() - Duration::from_secs(1),
+            Duration::ZERO,
+        );
         assert_eq!(ask(&mixer).heard, 700);
         mixer.take(1, Order::Clear { line: 0, turn: 5 }, |_| None);
         assert_eq!(ask(&mixer), Answer { line: 0, turn: 5, heard: 0 });

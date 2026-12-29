@@ -246,7 +246,12 @@ impl Gate {
     fn place_of(&self, page: (u32, u32)) -> Option<WebViewId> {
         let pages = self.pages();
         let is_it = |id: &PipelineId| (id.namespace_id.0, id.index.0.get()) == page;
-        pages.places.iter().find(|(id, _)| is_it(id)).map(|(_, tab)| *tab).filter(|_| pages.clean.is_none())
+        pages
+            .places
+            .iter()
+            .find(|(id, _)| is_it(id))
+            .map(|(_, tab)| *tab)
+            .filter(|_| pages.clean.is_none())
     }
 
     /// Announces that a page runs in this process.

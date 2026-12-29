@@ -45,19 +45,23 @@ impl Cover {
     pub fn times(&self, parts: &[Range<u64>], size: Option<u64>) -> Vec<Range<Micros>> {
         let cover = |part: &Range<u64>| match self {
             Self::Tables(tables) => {
-                let mut times = tables.iter().filter(|table| table.len() > 0).map(|table| table.covered(part.clone()));
+                let mut times = tables
+                    .iter()
+                    .filter(|table| table.len() > 0)
+                    .map(|table| table.covered(part.clone()));
                 let first = times.next()??;
                 let (start, end) = times.try_fold(first, |(start, end), other| {
                     let other = other?;
                     Some((start.max(other.0), end.min(other.1)))
                 })?;
                 Some(start.max(0)..end)
-            },
+            }
             Self::Even(length) => {
-                let (length, size) = (i128::from((*length)?), i128::from(size.filter(|size| *size > 0)?));
+                let (length, size) =
+                    (i128::from((*length)?), i128::from(size.filter(|size| *size > 0)?));
                 let time = |at: u64| Micros::try_from(i128::from(at) * length / size).ok();
                 Some(time(part.start)?..time(part.end)?)
-            },
+            }
         };
         parts.iter().filter_map(cover).filter(|times| times.start < times.end).collect()
     }
@@ -84,7 +88,12 @@ pub(crate) fn open(store: &Arc<Store>) -> Result<Opened, Broken> {
     if webm::is_one(start) {
         return web(store);
     }
-    if matches!(start.get(4..8), Some(b"ftyp" | b"styp" | b"moov" | b"moof" | b"mdat" | b"free" | b"skip" | b"wide" | b"sidx")) {
+    if matches!(
+        start.get(4..8),
+        Some(
+            b"ftyp" | b"styp" | b"moov" | b"moof" | b"mdat" | b"free" | b"skip" | b"wide" | b"sidx"
+        )
+    ) {
         return movie(store);
     }
     let mut at = 0;
@@ -135,7 +144,11 @@ fn movie(store: &Arc<Store>) -> Result<Opened, Broken> {
             let mut data = vec![0; usize::try_from(size - head).unwrap_or(0)];
             store.read_exact(at + head, &mut data)?;
             let moov = mp4::moov(&data)?;
-            return if moov.in_pieces { pieces(store, moov, at + size) } else { tables(store, moov) };
+            return if moov.in_pieces {
+                pieces(store, moov, at + size)
+            } else {
+                tables(store, moov)
+            };
         }
         at = at.checked_add(size).ok_or(Broken::File("a broken box"))?;
     }
@@ -143,11 +156,16 @@ fn movie(store: &Arc<Store>) -> Result<Opened, Broken> {
 
 fn tables(store: &Arc<Store>, moov: Moov) -> Result<Opened, Broken> {
     let ids = chosen(&moov.head)?;
-    let next = ids.map(|id| Some((moov.tables.iter().position(|table| Some(table.track) == id)?, 0)));
+    let next =
+        ids.map(|id| Some((moov.tables.iter().position(|table| Some(table.track) == id)?, 0)));
     let tables: Vec<Table> = moov.tables;
     let tables = Arc::new(tables);
     let cover = Cover::Tables(tables.clone());
-    Ok(Opened { head: moov.head, feed: Box::new(Tables { store: store.clone(), tables, next }), cover })
+    Ok(Opened {
+        head: moov.head,
+        feed: Box::new(Tables { store: store.clone(), tables, next }),
+        cover,
+    })
 }
 
 impl Feed for Tables {
@@ -220,7 +238,16 @@ fn pieces(store: &Arc<Store>, moov: Moov, at: u64) -> Result<Opened, Broken> {
     let mut head = moov.head.clone();
     let ids = chosen(&head)?;
     let stream = Stream::Mp4(mp4::Stream::after(moov, at));
-    let mut feed = Pieces { store: store.clone(), stream, at, first: at, ids, queues: Default::default(), ended: false, room: vec![0; 64 << 10] };
+    let mut feed = Pieces {
+        store: store.clone(),
+        stream,
+        at,
+        first: at,
+        ids,
+        queues: Default::default(),
+        ended: false,
+        room: vec![0; 64 << 10],
+    };
     // Often only the list of pieces says how long the film is, and it comes next.
     let mut next = [0; 8];
     if head.length.is_none() && store.read_exact(at, &mut next).is_ok() && &next[4..] == b"sidx" {
@@ -278,12 +305,12 @@ impl Pieces {
                     // Some live videos repeat it.
                     self.ids = chosen(&new)?;
                     head = Some(new);
-                },
+                }
                 Piece::Packet(packet) => {
                     if let Some(kind) = self.ids.iter().position(|id| *id == Some(packet.track)) {
                         self.queues[kind].push_back(packet);
                     }
-                },
+                }
             }
         }
         Ok(head)
@@ -298,7 +325,11 @@ impl Pieces {
 
     fn read_cues(&mut self) {
         let Stream::WebM(stream) = &mut self.stream else { return };
-        let Some(at) = stream.cues_at.filter(|_| stream.cues.is_empty() && self.store.is_seekable()) else { return };
+        let Some(at) =
+            stream.cues_at.filter(|_| stream.cues.is_empty() && self.store.is_seekable())
+        else {
+            return;
+        };
         let end = self.store.size().unwrap_or(u64::MAX).min(at.saturating_add(8 << 20));
         let mut data = vec![0; usize::try_from(end.saturating_sub(at)).unwrap_or(0).min(8 << 20)];
         let mut here = 0;
@@ -358,7 +389,9 @@ impl Feed for Pieces {
             let early = sound.partition_point(|packet| packet.end() < to - SECOND / 10);
             sound.drain(..early);
             let there = if video { &self.queues[0] } else { &self.queues[1] };
-            if self.ended || there.back().is_some_and(|packet| packet.at.min(packet.unpack_at) >= to) {
+            if self.ended
+                || there.back().is_some_and(|packet| packet.at.min(packet.unpack_at) >= to)
+            {
                 return Ok(());
             }
             self.read_more()?;
@@ -385,9 +418,12 @@ impl Adts {
         if second & 0xf6 != 0xf0 {
             return None;
         }
-        let rate = *[96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]
-            .get(usize::from(third >> 2 & 15))?;
-        let size = usize::from(fourth & 3) << 11 | usize::from(fifth) << 3 | usize::from(sixth >> 5);
+        let rate = *[
+            96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
+        ]
+        .get(usize::from(third >> 2 & 15))?;
+        let size =
+            usize::from(fourth & 3) << 11 | usize::from(fifth) << 3 | usize::from(sixth >> 5);
         (size > 7).then_some((size, rate))
     }
 
@@ -410,12 +446,18 @@ fn adts(store: &Arc<Store>, first: u64) -> Result<Opened, Broken> {
         return Err(Broken::File("a broken AAC file"));
     }
     feed.speed = (feed.at - first) as f64 / (feed.time() as f64 / SECOND as f64);
-    let length = store.size().map(|size| (size.saturating_sub(first) as f64 / feed.speed * SECOND as f64) as Micros);
+    let length = store
+        .size()
+        .map(|size| (size.saturating_sub(first) as f64 / feed.speed * SECOND as f64) as Micros);
     (feed.at, feed.count) = (first, 0);
     let mut track = Track::new(1, Kind::Sound, Codec::Aac);
     track.rate = rate;
     track.channels = 2;
-    Ok(Opened { head: Head { tracks: vec![track], length }, feed: Box::new(feed), cover: Cover::Even(length) })
+    Ok(Opened {
+        head: Head { tracks: vec![track], length },
+        feed: Box::new(feed),
+        cover: Cover::Even(length),
+    })
 }
 
 impl Feed for Adts {
@@ -478,18 +520,29 @@ struct Other {
 }
 
 fn time(clock: TimeBase, at: Timestamp) -> Micros {
-    Micros::try_from(clock.calc_time_saturating(at).as_micros().clamp(-(1 << 55), 1 << 55)).unwrap_or(0)
+    Micros::try_from(clock.calc_time_saturating(at).as_micros().clamp(-(1 << 55), 1 << 55))
+        .unwrap_or(0)
 }
 
 fn other(store: &Arc<Store>) -> Result<Opened, Broken> {
-    let stream = MediaSourceStream::new(Box::new(Reader { store: store.clone(), at: 0 }), Default::default());
-    let reader = symphonia::default::get_probe().probe(&Hint::new(), stream, FormatOptions::default(), MetadataOptions::default());
+    let stream = MediaSourceStream::new(
+        Box::new(Reader { store: store.clone(), at: 0 }),
+        Default::default(),
+    );
+    let reader = symphonia::default::get_probe().probe(
+        &Hint::new(),
+        stream,
+        FormatOptions::default(),
+        MetadataOptions::default(),
+    );
     let reader = reader.map_err(|error| {
         log::debug!("Can't open a file: {error}");
         Broken::Unknown
     })?;
     let found = reader.default_track(TrackType::Audio).ok_or(Broken::Unknown)?;
-    let Some(CodecParameters::Audio(params)) = &found.codec_params else { return Err(Broken::Unknown) };
+    let Some(CodecParameters::Audio(params)) = &found.codec_params else {
+        return Err(Broken::Unknown);
+    };
     let codec = match params.codec {
         known::CODEC_ID_VORBIS => Codec::Vorbis,
         known::CODEC_ID_OPUS => Codec::Opus,
@@ -500,13 +553,20 @@ fn other(store: &Arc<Store>) -> Result<Opened, Broken> {
     let mut track = Track::new(found.id.into(), Kind::Sound, codec);
     track.setup = params.extra_data.as_deref().unwrap_or_default().into();
     track.rate = params.sample_rate.unwrap_or(0);
-    track.channels = params.channels.as_ref().map_or(2, |channels| channels.count().try_into().unwrap_or(2));
+    track.channels =
+        params.channels.as_ref().map_or(2, |channels| channels.count().try_into().unwrap_or(2));
     track.params = Some(Arc::new(params.clone()));
     let clock = found.time_base.ok_or(Broken::File("sound without a clock"))?;
     let length = found.duration.map(|length| clock.calc_duration_saturating(length).as_micros());
-    let length = length.and_then(|length| Micros::try_from(length).ok()).filter(|length| *length > 0 && *length < 1 << 55);
+    let length = length
+        .and_then(|length| Micros::try_from(length).ok())
+        .filter(|length| *length > 0 && *length < 1 << 55);
     let feed = Other { track: found.id, clock, reader, ended: false };
-    Ok(Opened { head: Head { tracks: vec![track], length }, feed: Box::new(feed), cover: Cover::Even(length) })
+    Ok(Opened {
+        head: Head { tracks: vec![track], length },
+        feed: Box::new(feed),
+        cover: Cover::Even(length),
+    })
 }
 
 impl Feed for Other {
@@ -520,7 +580,7 @@ impl Feed for Other {
                 Ok(None) => {
                     self.ended = true;
                     return Ok(Next::End);
-                },
+                }
                 Err(error) => return Err(why(&error)),
             };
             if packet.track_id != self.track {
@@ -528,7 +588,9 @@ impl Feed for Other {
             }
             let at = time(self.clock, packet.pts);
             let span = |count: symphonia::core::units::Duration| {
-                Micros::try_from(self.clock.calc_duration_saturating(count).as_micros()).unwrap_or(0).min(60 * SECOND)
+                Micros::try_from(self.clock.calc_duration_saturating(count).as_micros())
+                    .unwrap_or(0)
+                    .min(60 * SECOND)
             };
             let most = span(packet.dur) + span(packet.trim_start);
             return Ok(Next::Packet(Packet {
@@ -556,7 +618,7 @@ impl Feed for Other {
                 // Behind the end.
                 self.ended = true;
                 Ok(())
-            },
+            }
             Err(error) => Err(why(&error)),
         }
     }

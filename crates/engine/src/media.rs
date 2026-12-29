@@ -11,14 +11,19 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hedgewren_media::{self as media, Answer, Frame, Kind, Micros, Network, News, RATE, Resampler, SECOND, Slip, Stage, Store, THREAD, seconds};
+use hedgewren_media::{
+    self as media, Answer, Frame, Kind, Micros, Network, News, RATE, Resampler, SECOND, Slip,
+    Stage, Store, THREAD, seconds,
+};
 use hedgewren_sound::page::Line;
 use log::warn;
-use servo_malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
 use servo_base::generic_channel::{self, GenericCallback, GenericReceiver};
+use servo_malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
 use servo_media::audio::block::Chunk;
 use servo_media::audio::context::{AudioContext, AudioContextOptions};
-use servo_media::audio::decoder::{AudioDecoder, AudioDecoderCallbacks, AudioDecoderError, AudioDecoderOptions};
+use servo_media::audio::decoder::{
+    AudioDecoder, AudioDecoderCallbacks, AudioDecoderError, AudioDecoderOptions,
+};
 use servo_media::audio::render_thread::{AudioRenderThreadMsg, SinkEosCallback};
 use servo_media::audio::sink::{AudioSink, AudioSinkError};
 use servo_media::audio::{AudioBackend, AudioStreamReader};
@@ -26,13 +31,17 @@ use servo_media::player::audio::AudioRenderer;
 use servo_media::player::context::PlayerGLContext;
 use servo_media::player::metadata::Metadata;
 use servo_media::player::video::{Buffer, VideoFrame, VideoFrameData, VideoFrameRenderer};
-use servo_media::player::{PlaybackState, Player, PlayerError, PlayerEvent, SeekLock, SeekLockMsg, StreamType};
+use servo_media::player::{
+    PlaybackState, Player, PlayerError, PlayerEvent, SeekLock, SeekLockMsg, StreamType,
+};
 use servo_media::streams::capture::MediaTrackConstraintSet;
 use servo_media::streams::device_monitor::MediaDeviceMonitor;
 use servo_media::streams::registry::MediaStreamId;
 use servo_media::streams::{MediaOutput, MediaSocket, MediaStreamType};
 use servo_media::webrtc::{WebRtcController, WebRtcSignaller};
-use servo_media::{Backend, ClientContextId, MediaInstance, MediaInstanceError, ServoMedia, SupportsMediaType};
+use servo_media::{
+    Backend, ClientContextId, MediaInstance, MediaInstanceError, ServoMedia, SupportsMediaType,
+};
 use servo_media_dummy::{DummyBackend, DummyPlayer};
 
 /// How much sound of a website that makes its own waits for the loudspeakers. More makes games slow to
@@ -61,18 +70,22 @@ type Page = (u32, u32);
 /// Servo keeps the two numbers to itself.
 fn page(id: &ClientContextId) -> Page {
     let text = format!("{id:?}");
-    let mut numbers = text.split(|letter: char| !letter.is_ascii_digit()).filter_map(|part| part.parse().ok());
+    let mut numbers =
+        text.split(|letter: char| !letter.is_ascii_digit()).filter_map(|part| part.parse().ok());
     (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0))
 }
+
+/// Something that plays.
+type Instance = Weak<Mutex<dyn MediaInstance>>;
 
 /// Everything in a page that plays.
 #[derive(Default)]
 struct Films {
-    instances: Mutex<HashMap<ClientContextId, Vec<Weak<Mutex<dyn MediaInstance>>>>>,
+    instances: Mutex<HashMap<ClientContextId, Vec<Instance>>>,
 }
 
 impl Films {
-    fn add(&self, id: &ClientContextId, instance: Weak<Mutex<dyn MediaInstance>>) {
+    fn add(&self, id: &ClientContextId, instance: Instance) {
         let mut instances = lock(&self.instances);
         instances.retain(|_, all| {
             all.retain(|instance| instance.strong_count() > 0);
@@ -81,7 +94,11 @@ impl Films {
         instances.entry(*id).or_default().push(instance);
     }
 
-    fn each(&self, id: &ClientContextId, work: impl Fn(&dyn MediaInstance) -> Result<(), MediaInstanceError>) {
+    fn each(
+        &self,
+        id: &ClientContextId,
+        work: impl Fn(&dyn MediaInstance) -> Result<(), MediaInstanceError>,
+    ) {
         let instances: Vec<_> = {
             let instances = lock(&self.instances);
             instances.get(id).into_iter().flatten().filter_map(Weak::upgrade).collect()
@@ -112,7 +129,7 @@ impl Backend for Films {
         let is_playing = Arc::default();
         let page = page(id);
         let screen = Screen {
-            events: events.clone(),
+            events,
             pictures,
             sound,
             page,
@@ -120,7 +137,7 @@ impl Backend for Films {
             store: store.clone(),
         };
         let player = media::Player::new(Box::new(screen), store.clone(), slip);
-        let film = Film { id: next_id(), player, store, events, is_playing, wishes: Mutex::default() };
+        let film = Film { id: next_id(), player, store, is_playing, wishes: Mutex::default() };
         let film = Arc::new(Mutex::new(film));
         let instance: Weak<Mutex<Film>> = Arc::downgrade(&film);
         self.add(id, instance);
@@ -139,7 +156,10 @@ impl Backend for Films {
         DummyBackend.create_stream_output()
     }
 
-    fn create_stream_and_socket(&self, kind: MediaStreamType) -> (Box<dyn MediaSocket>, MediaStreamId) {
+    fn create_stream_and_socket(
+        &self,
+        kind: MediaStreamType,
+    ) -> (Box<dyn MediaSocket>, MediaStreamId) {
         DummyBackend.create_stream_and_socket(kind)
     }
 
@@ -293,12 +313,18 @@ fn duration(time: Micros) -> Duration {
 /// Whether it plays, as Servo wants to hear it.
 fn state(is_playing: &AtomicBool) -> PlayerEvent {
     let is_playing = is_playing.load(Ordering::Relaxed);
-    PlayerEvent::StateChanged(if is_playing { PlaybackState::Playing } else { PlaybackState::Paused })
+    PlayerEvent::StateChanged(if is_playing {
+        PlaybackState::Playing
+    } else {
+        PlaybackState::Paused
+    })
 }
 
 impl Stage for Screen {
     fn show(&self, points: Vec<u8>, width: u32, height: u32) {
-        let (Some(pictures), Ok(width), Ok(height)) = (&self.pictures, width.try_into(), height.try_into()) else {
+        let (Some(pictures), Ok(width), Ok(height)) =
+            (&self.pictures, width.try_into(), height.try_into())
+        else {
             return;
         };
         if let Some(frame) = VideoFrame::new(width, height, Arc::new(Points(Arc::new(points)))) {
@@ -311,11 +337,17 @@ impl Stage for Screen {
         let event = match news {
             News::Head(head) => {
                 let picture = head.first(Kind::Picture);
-                let names = |kind| head.first(kind).map(|track| track.codec.name().to_owned()).into_iter().collect();
-                let (width, height) = picture.map_or((0, 0), |track| match track.quarter_turns % 2 {
-                    0 => (track.width, track.height),
-                    _ => (track.height, track.width),
-                });
+                let names = |kind| {
+                    head.first(kind)
+                        .map(|track| track.codec.name().to_owned())
+                        .into_iter()
+                        .collect()
+                };
+                let (width, height) =
+                    picture.map_or((0, 0), |track| match track.quarter_turns % 2 {
+                        0 => (track.width, track.height),
+                        _ => (track.height, track.width),
+                    });
                 let is_seekable = self.store.as_ref().is_none_or(|store| store.is_seekable());
                 PlayerEvent::MetadataUpdated(Metadata {
                     duration: head.length.map(duration),
@@ -343,7 +375,9 @@ impl Stage for Screen {
 
     fn line(&self) -> Box<dyn media::Line> {
         match &self.sound {
-            Some(sound) => Box::new(ToWebsite { sound: sound.clone(), since: None, before: 0, sent: 0 }),
+            Some(sound) => {
+                Box::new(ToWebsite { sound: sound.clone(), since: None, before: 0, sent: 0 })
+            }
             None => Box::new(ToLoudspeakers(Line::new(self.page))),
         }
     }
@@ -416,7 +450,14 @@ struct Wishes {
 
 impl Default for Wishes {
     fn default() -> Self {
-        Self { volume: 1.0, is_muted: false, speed: 1.0, has_sound: true, is_playing: false, is_away: false }
+        Self {
+            volume: 1.0,
+            is_muted: false,
+            speed: 1.0,
+            has_sound: true,
+            is_playing: false,
+            is_away: false,
+        }
     }
 }
 
@@ -426,7 +467,6 @@ struct Film {
     player: media::Player,
     /// `None` if a website puts the film together.
     store: Option<Arc<Store>>,
-    events: GenericCallback<PlayerEvent>,
     is_playing: Arc<AtomicBool>,
     wishes: Mutex<Wishes>,
 }
@@ -613,7 +653,10 @@ impl AudioBackend for Films {
         Ok(Sink { page: *lock(&PAGE), inner: Arc::default() })
     }
 
-    fn make_streamreader(id: MediaStreamId, rate: f32) -> Result<Box<dyn AudioStreamReader + Send>, AudioSinkError> {
+    fn make_streamreader(
+        id: MediaStreamId,
+        rate: f32,
+    ) -> Result<Box<dyn AudioStreamReader + Send>, AudioSinkError> {
         DummyBackend::make_streamreader(id, rate)
     }
 }
@@ -621,7 +664,12 @@ impl AudioBackend for Films {
 struct Decoder;
 
 impl AudioDecoder for Decoder {
-    fn decode(&self, data: Vec<u8>, answer: AudioDecoderCallbacks, options: Option<AudioDecoderOptions>) {
+    fn decode(
+        &self,
+        data: Vec<u8>,
+        answer: AudioDecoderCallbacks,
+        options: Option<AudioDecoderOptions>,
+    ) {
         let rate = options.unwrap_or_default().sample_rate;
         // The same as with films: a broken file is no crash.
         let name = format!("{THREAD} decoder");
@@ -685,7 +733,12 @@ fn tick(inner: &Weak<Mutex<SinkInner>>) {
             inner.is_ticking = false;
             return;
         }
-        if !inner.is_full() && inner.servo.as_ref().is_none_or(|servo| servo.send(AudioRenderThreadMsg::SinkNeedData).is_err()) {
+        if !inner.is_full()
+            && inner
+                .servo
+                .as_ref()
+                .is_none_or(|servo| servo.send(AudioRenderThreadMsg::SinkNeedData).is_err())
+        {
             return;
         }
         drop(inner);
@@ -715,7 +768,8 @@ impl AudioSink for Sink {
         }
         if inner.servo.is_some() && !inner.is_ticking {
             let weak = Arc::downgrade(&self.inner);
-            let thread = thread::Builder::new().name(format!("{THREAD} tick")).spawn(move || tick(&weak));
+            let thread =
+                thread::Builder::new().name(format!("{THREAD} tick")).spawn(move || tick(&weak));
             inner.is_ticking = thread.map_err(|_| AudioSinkError::StateChangeFailed).is_ok();
         }
         Ok(())
@@ -741,7 +795,8 @@ impl AudioSink for Sink {
         block.explicit_silence();
         let sides = block.chan_count();
         let (left, right) = (block.data_chan(0), block.data_chan(if sides > 1 { 1 } else { 0 }));
-        let frames: Vec<Frame> = left.iter().zip(right).map(|(left, right)| [*left, *right]).collect();
+        let frames: Vec<Frame> =
+            left.iter().zip(right).map(|(left, right)| [*left, *right]).collect();
         match &mut inner.resampler {
             Some(resampler) => resampler.push(&frames, &mut inner.waiting),
             None => inner.waiting.extend(frames),

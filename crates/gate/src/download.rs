@@ -563,7 +563,14 @@ mod tests {
         }
 
         let is_file = |kind, disposition| start(Destination::Document, kind, disposition);
-        for kind in ["text/html", "text/plain; charset=latin1", "text/x-rust", "image/png", "video/mp4", "*/*"] {
+        for kind in [
+            "text/html",
+            "text/plain; charset=latin1",
+            "text/x-rust",
+            "image/png",
+            "video/mp4",
+            "*/*",
+        ] {
             assert!(!is_file(kind, "inline"), "{kind}");
             assert!(is_file(kind, "attachment"), "{kind}");
         }

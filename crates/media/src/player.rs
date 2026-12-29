@@ -5,8 +5,8 @@
 
 use std::collections::VecDeque;
 use std::ops::Range;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -189,9 +189,15 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn wait<'a>(&self, state: MutexGuard<'a, State>, most: Option<Duration>) -> MutexGuard<'a, State> {
+    fn wait<'a>(
+        &self,
+        state: MutexGuard<'a, State>,
+        most: Option<Duration>,
+    ) -> MutexGuard<'a, State> {
         match most {
-            Some(most) => self.news.wait_timeout(state, most).unwrap_or_else(PoisonError::into_inner).0,
+            Some(most) => {
+                self.news.wait_timeout(state, most).unwrap_or_else(PoisonError::into_inner).0
+            }
             None => self.news.wait(state).unwrap_or_else(PoisonError::into_inner),
         }
     }
@@ -242,7 +248,14 @@ impl Player {
             cover: Cover::Even(None),
             broken: false,
         };
-        let shared = Arc::new(Shared { state: Mutex::new(state), news: Condvar::new(), stage, store, source, counts });
+        let shared = Arc::new(Shared {
+            state: Mutex::new(state),
+            news: Condvar::new(),
+            stage,
+            store,
+            source,
+            counts,
+        });
         spawn(&shared, "file", read);
         Self { shared }
     }
@@ -316,7 +329,7 @@ impl Player {
         let state = self.shared.lock();
         if matches!(state.cover, Cover::Even(None)) {
             // Nobody knows how long it is, so this is all that is certain.
-            return if state.end > 0 { vec![0..state.end] } else { Vec::new() };
+            return Some(0..state.end).filter(|all| !all.is_empty()).into_iter().collect();
         }
         let cover = state.cover.clone();
         drop(state);
@@ -364,11 +377,12 @@ fn part<'scope>(
     name: &str,
     work: impl FnOnce() + Send + 'scope,
 ) {
-    let thread = thread::Builder::new().name(format!("{THREAD} {name}")).spawn_scoped(scope, move || {
-        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_err() {
-            shared.fail(Broken::File("something in it that we didn't expect"));
-        }
-    });
+    let thread =
+        thread::Builder::new().name(format!("{THREAD} {name}")).spawn_scoped(scope, move || {
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_err() {
+                shared.fail(Broken::File("something in it that we didn't expect"));
+            }
+        });
     if thread.is_err() {
         shared.fail(Broken::File("no room for another player"));
     }
@@ -394,7 +408,7 @@ fn read(shared: &Arc<Shared>) {
                 }
             }));
             source.open(&|| shared.lock().closed)
-        },
+        }
         (None, None) => return,
     };
     let opened = match opened {
@@ -408,7 +422,9 @@ fn read(shared: &Arc<Shared>) {
     let voice = opened.head.first(Kind::Sound).map(Sound::new).transpose();
     let (video, voice) = match (video, voice) {
         // One of them is better than nothing.
-        (Err(why), Err(_)) | (Err(why), Ok(None)) | (Ok(None), Err(why)) => return shared.fail(why),
+        (Err(why), Err(_)) | (Err(why), Ok(None)) | (Ok(None), Err(why)) => {
+            return shared.fail(why);
+        }
         (video, voice) => (video.ok().flatten(), voice.ok().flatten()),
     };
     let mut state = shared.lock();
@@ -455,7 +471,7 @@ fn read_on(shared: &Shared, feed: &mut dyn Feed) -> Result<(), Broken> {
             let there = feed.seek(to);
             state = shared.lock();
             match there {
-                Err(Broken::Stopped) => {},
+                Err(Broken::Stopped) => {}
                 other => other?,
             }
             continue;
@@ -467,8 +483,12 @@ fn read_on(shared: &Shared, feed: &mut dyn Feed) -> Result<(), Broken> {
             queue.used && !queue.ended && !queue.is_full(most)
         };
         let mut kinds = [Kind::Picture, Kind::Sound];
-        kinds.sort_by_key(|kind| state.queues[*kind as usize].packets.back().map_or(Micros::MIN, |last| last.unpack_at));
-        let Some(kind) = kinds.into_iter().find(|kind| wanted(*kind as usize) && !later[*kind as usize]) else {
+        kinds.sort_by_key(|kind| {
+            state.queues[*kind as usize].packets.back().map_or(Micros::MIN, |last| last.unpack_at)
+        });
+        let Some(kind) =
+            kinds.into_iter().find(|kind| wanted(*kind as usize) && !later[*kind as usize])
+        else {
             // Ask again once something changes.
             let asked = std::mem::take(&mut later);
             let most = if asked != [false; 2] { Some(Duration::from_millis(500)) } else { None };
@@ -490,14 +510,14 @@ fn read_on(shared: &Shared, feed: &mut dyn Feed) -> Result<(), Broken> {
                 state.end = state.end.max(packet.end());
                 state.queues[kind as usize].push(packet);
                 shared.news.notify_all();
-            },
+            }
             Ok(Next::End) => {
                 state.queues[kind as usize].ended = true;
                 shared.news.notify_all();
-            },
+            }
             Ok(Next::Later) => later[kind as usize] = true,
             Err(Broken::Stopped) if state.closed => return Ok(()),
-            Err(Broken::Stopped) => {},
+            Err(Broken::Stopped) => {}
             Err(why) => return Err(why),
         }
     }
@@ -530,7 +550,8 @@ fn unpack_pictures(shared: &Shared, mut video: Video) {
         let now = state.clock.now();
         let queue = &mut state.queues[0];
         if queue.packets.front().is_some_and(|packet| packet.at < now - SECOND / 2)
-            && let Some(key) = queue.packets.iter().rposition(|packet| packet.key && packet.at <= now)
+            && let Some(key) =
+                queue.packets.iter().rposition(|packet| packet.key && packet.at <= now)
         {
             for _ in 0..key {
                 queue.pop();
@@ -554,8 +575,14 @@ fn unpack_pictures(shared: &Shared, mut video: Video) {
         let from = state.landing.unwrap_or(Micros::MIN);
         drop(state);
         shared.news.notify_all();
-        if let Some(track) = packet.setup.as_ref().filter(|track| current.as_ref().is_none_or(|now| !Arc::ptr_eq(now, track))) {
-            if current.is_some() && let Err(why) = video.change(track) {
+        if let Some(track) = packet
+            .setup
+            .as_ref()
+            .filter(|track| current.as_ref().is_none_or(|now| !Arc::ptr_eq(now, track)))
+        {
+            if current.is_some()
+                && let Err(why) = video.change(track)
+            {
                 return shared.fail(why);
             }
             current = Some(track.clone());
@@ -736,8 +763,14 @@ fn unpack_sound(shared: &Shared, mut voice: Sound) {
         };
         drop(state);
         shared.news.notify_all();
-        if let Some(track) = packet.setup.as_ref().filter(|track| current.as_ref().is_none_or(|now| !Arc::ptr_eq(now, track))) {
-            if current.is_some() && let Err(why) = voice.change(track) {
+        if let Some(track) = packet
+            .setup
+            .as_ref()
+            .filter(|track| current.as_ref().is_none_or(|now| !Arc::ptr_eq(now, track)))
+        {
+            if current.is_some()
+                && let Err(why) = voice.change(track)
+            {
                 return shared.fail(why);
             }
             current = Some(track.clone());
@@ -746,12 +779,13 @@ fn unpack_sound(shared: &Shared, mut voice: Sound) {
             Ok(ready) => {
                 if !ready.frames.is_empty() && next.is_none() {
                     // The pictures can start first.
-                    let silence = (ready.at - start).clamp(0, 10 * SECOND) * Micros::from(RATE) / SECOND;
+                    let silence =
+                        (ready.at - start).clamp(0, 10 * SECOND) * Micros::from(RATE) / SECOND;
                     stretch.push(&vec![[0.0; 2]; silence as usize]);
                     next = Some(ready.at - silence * SECOND / Micros::from(RATE));
                 }
                 stretch.push(&ready.frames);
-            },
+            }
             Err(why) => return shared.fail(why),
         }
         state = shared.lock();
@@ -774,7 +808,10 @@ fn show(shared: &Shared) {
             let picture = if film { state.pictures.pop_front() } else { None };
             let sound = !state.has_voice() || state.sound_until > to || state.queues[1].ended;
             let ready = picture.is_some() || (state.pictures_ended && state.pictures.is_empty());
-            if ready && !sound && let Some(picture) = picture {
+            if ready
+                && !sound
+                && let Some(picture) = picture
+            {
                 state.pictures.push_front(picture);
                 state = shared.wait(state, None);
                 continue;
@@ -818,10 +855,12 @@ fn show(shared: &Shared) {
             queue.used && queue.packets.is_empty() && !queue.ended
         };
         if state.stalled {
-            let enough = |queue: &Queue| !queue.used || queue.ended || queue.length() >= ENOUGH || queue.bytes > AHEAD.1 / 2;
+            let enough = |queue: &Queue| {
+                !queue.used || queue.ended || queue.length() >= ENOUGH || queue.bytes > AHEAD.1 / 2
+            };
             let there = !state.pictures.is_empty() || !missing(&state, 0);
             let voice = !state.has_voice() || state.sound_until > now + SECOND / 50;
-            if there && voice && state.queues.iter().all(|queue| enough(queue)) {
+            if there && voice && state.queues.iter().all(enough) {
                 state.stalled = false;
                 state.settle();
                 drop(state);
@@ -834,9 +873,16 @@ fn show(shared: &Shared) {
             continue;
         }
         if state.runs() {
-            let picture = state.pictures.is_empty() && !state.pictures_ended && missing(&state, 0) && now > last_end + LATE;
+            let picture = state.pictures.is_empty()
+                && !state.pictures_ended
+                && missing(&state, 0)
+                && now > last_end + LATE;
             let voice = missing(&state, 1)
-                && if state.has_voice() { now >= state.sound_until - 1_000 } else { now > state.sound_until + LATE };
+                && if state.has_voice() {
+                    now >= state.sound_until - 1_000
+                } else {
+                    now > state.sound_until + LATE
+                };
             if picture || voice {
                 state.stalled = true;
                 state.settle();
@@ -909,7 +955,8 @@ fn show(shared: &Shared) {
 
 fn put(shared: &Shared, picture: &Picture, quarter_turns: u8) {
     let (points, width, height) = picture.to_screen(quarter_turns);
-    if let (Ok(width), Ok(height), false) = (width.try_into(), height.try_into(), points.is_empty()) {
+    if let (Ok(width), Ok(height), false) = (width.try_into(), height.try_into(), points.is_empty())
+    {
         shared.counts.shown.fetch_add(1, Ordering::Relaxed);
         shared.stage.show(points, width, height);
     }

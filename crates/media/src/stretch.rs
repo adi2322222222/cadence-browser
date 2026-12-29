@@ -77,10 +77,14 @@ impl Stretch {
         if !self.tail.is_empty() {
             let score = |start: usize| alike(&self.tail, &self.room[start..start + HOP]);
             let near = |range: std::ops::RangeInclusive<usize>, step| {
-                range.step_by(step).map(|start| (score(start), start)).max_by(|a, b| a.0.total_cmp(&b.0))
+                range
+                    .step_by(step)
+                    .map(|start| (score(start), start))
+                    .max_by(|a, b| a.0.total_cmp(&b.0))
             };
             let rough = near(first..=last, 8).map_or(from, |(_, start)| start);
-            best = near(rough.saturating_sub(7).max(first)..=(rough + 7).min(last), 1).map_or(from, |(_, start)| start);
+            best = near(rough.saturating_sub(7).max(first)..=(rough + 7).min(last), 1)
+                .map_or(from, |(_, start)| start);
         }
         let mut piece = self.room[best..best + HOP].to_vec();
         fade(&mut piece, &self.tail);
@@ -122,8 +126,9 @@ mod tests {
 
     #[test]
     fn voices_stay_as_high_as_they_were() {
-        let sound: Vec<Frame> =
-            (0..RATE).map(|index| [(std::f32::consts::TAU * 220.0 * index as f32 / RATE as f32).sin(); 2]).collect();
+        let sound: Vec<Frame> = (0..RATE)
+            .map(|index| [(std::f32::consts::TAU * 220.0 * index as f32 / RATE as f32).sin(); 2])
+            .collect();
         for speed in [0.5, 0.75, 1.0, 1.25, 2.0, 3.0] {
             let mut stretch = Stretch::default();
             let (mut out, mut moved) = (Vec::new(), 0.0);

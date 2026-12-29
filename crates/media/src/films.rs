@@ -54,16 +54,20 @@ impl Player {
                         let video = self.video.as_mut().unwrap();
                         video.unpack(&packet).unwrap();
                         pictures.extend(std::iter::from_fn(|| video.next()));
-                    },
+                    }
                     (Next::Packet(packet), Kind::Sound) => {
                         let ready = self.sound.as_mut().unwrap().unpack(&packet).unwrap();
                         if frames.is_empty() && !ready.frames.is_empty() {
-                            assert!((ready.at - from.max(0)).abs() < 60_000, "starts at {} and not at {from}", ready.at);
+                            assert!(
+                                (ready.at - from.max(0)).abs() < 60_000,
+                                "starts at {} and not at {from}",
+                                ready.at
+                            );
                         }
                         frames.extend(ready.frames);
-                    },
+                    }
                     (Next::End, _) => ends[kind as usize] = true,
-                    (Next::Later, _) => {},
+                    (Next::Later, _) => {}
                 }
             }
         }
@@ -93,7 +97,11 @@ fn note(frames: &[Frame]) -> f64 {
 
 fn check_pictures(name: &str, pictures: &[Picture], from: Micros) {
     let wanted = ((3 * SECOND - from) / 40_000) as usize;
-    assert!(pictures.len().abs_diff(wanted) <= 1, "{name}: {} pictures and not {wanted}", pictures.len());
+    assert!(
+        pictures.len().abs_diff(wanted) <= 1,
+        "{name}: {} pictures and not {wanted}",
+        pictures.len()
+    );
     assert!(pictures.is_sorted_by_key(|picture| picture.at), "{name}: out of order");
     for picture in pictures {
         // The name of a colour ends in the middle of the second in which it is seen.
@@ -103,7 +111,10 @@ fn check_pictures(name: &str, pictures: &[Picture], from: Micros) {
         let middle: [u8; 3] = screen[(60 * 160 + 80) * 4..][..3].try_into().unwrap();
         let brightest = middle.iter().enumerate().max_by_key(|(_, value)| **value).unwrap().0;
         assert_eq!(brightest as i64, 2 - second, "{name}: {middle:?} at {}", picture.at);
-        assert!(middle[brightest] > 200 && middle.iter().filter(|value| **value < 60).count() == 2, "{name}: {middle:?}");
+        assert!(
+            middle[brightest] > 200 && middle.iter().filter(|value| **value < 60).count() == 2,
+            "{name}: {middle:?}"
+        );
     }
 }
 
@@ -123,10 +134,18 @@ fn check_sound(name: &str, frames: &[Frame], from: Micros) {
 }
 
 const FILMS: [&str; 9] = [
-    "end.mp4", "start.mp4", "pieces.mp4", "pieces-with-list.mp4", "vp9.webm", "vp8.webm", "live.webm", "av1.webm",
+    "end.mp4",
+    "start.mp4",
+    "pieces.mp4",
+    "pieces-with-list.mp4",
+    "vp9.webm",
+    "vp8.webm",
+    "live.webm",
+    "av1.webm",
     "av1.mp4",
 ];
-const SOUNDS: [&str; 6] = ["sound.mp3", "sound.flac", "sound.ogg", "sound.opus", "sound.wav", "sound.aac"];
+const SOUNDS: [&str; 6] =
+    ["sound.mp3", "sound.flac", "sound.ogg", "sound.opus", "sound.wav", "sound.aac"];
 
 #[test]
 fn every_film_plays() {
@@ -137,7 +156,8 @@ fn every_film_plays() {
             check_pictures(name, &pictures, 0);
             check_sound(name, &frames, 0);
             if name != "live.webm" && name != "pieces.mp4" {
-                let length = player.opened.head.length.unwrap_or_else(|| panic!("{name} has no length"));
+                let length =
+                    player.opened.head.length.unwrap_or_else(|| panic!("{name} has no length"));
                 assert!((length - 3 * SECOND).abs() < 60_000, "{name}: {length}");
             }
         }
@@ -196,10 +216,10 @@ fn says_which_times_are_here() {
         let store = store(name, seekable);
         let opened = open(&store).unwrap();
         let size = store.size();
-        let all = opened.cover.times(&[0..size.unwrap()], size);
+        let all = opened.cover.times(std::slice::from_ref(&(0..size.unwrap())), size);
         assert_eq!(all.len(), 1, "{name}");
         assert!(all[0].start < 60_000 && all[0].end > 2_800_000, "{name}: {all:?}");
-        let half = opened.cover.times(&[0..size.unwrap() / 2], size);
+        let half = opened.cover.times(std::slice::from_ref(&(0..size.unwrap() / 2)), size);
         assert!(half[0].end > 500_000 && half[0].end < 2_500_000, "{name}: {half:?}");
     }
 }

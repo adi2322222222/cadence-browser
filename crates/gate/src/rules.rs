@@ -311,7 +311,8 @@ mod tests {
     #[test]
     fn films_come_but_no_ads() {
         let rules = rules_for(NEWS);
-        for (address, decision) in [(NEWS, Decision::Send), ("data:video/mp4,", Decision::Internal)] {
+        for (address, decision) in [(NEWS, Decision::Send), ("data:video/mp4,", Decision::Internal)]
+        {
             let film = part(address, Destination::Video);
             assert_eq!(decide_part(&rules, &film, at(NEWS)), decision);
         }

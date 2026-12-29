@@ -43,17 +43,19 @@ fn decoder(track: &Track) -> Result<Decoder, Broken> {
             let mut decoder = vp8_decoder::Decoder::new();
             decoder.set_max_pixels(MOST_POINTS);
             Decoder::Vp8(Box::new(decoder))
-        },
+        }
         Codec::Vp9 => Decoder::Vp9(Box::default()),
         Codec::Av1 => {
             let parser = heifer_av1_dec::FrameParser::from_config(&track.setup)
                 .or_else(|_| heifer_av1_dec::FrameParser::from_config(&[]))
                 .map_err(|_| Broken::File("a broken AV1 head"))?;
             // More than this many bring little for one video, and the page needs the others.
-            let threads = std::thread::available_parallelism().map_or(1, |threads| threads.get().div_ceil(2).min(4));
-            let decoder = heifer_av1_dec::Decoder::new().with_threads(threads).with_max_pixels(MOST_POINTS);
+            let threads = std::thread::available_parallelism()
+                .map_or(1, |threads| threads.get().div_ceil(2).min(4));
+            let decoder =
+                heifer_av1_dec::Decoder::new().with_threads(threads).with_max_pixels(MOST_POINTS);
             Decoder::Av1(Box::new((parser, decoder)))
-        },
+        }
         _ => return Err(Broken::Unknown),
     })
 }
@@ -117,11 +119,20 @@ impl Video {
                 self.broken = 0;
                 self.any |= !pictures.is_empty();
                 let colour = self.track.colour.or(self.colour);
-                self.held.extend(pictures.into_iter().map(|picture| Picture { colour, ..picture }).filter(Picture::is_whole));
-            },
+                self.held.extend(
+                    pictures
+                        .into_iter()
+                        .map(|picture| Picture { colour, ..picture })
+                        .filter(Picture::is_whole),
+                );
+            }
             result => {
                 if let Ok(Err(why)) = &result {
-                    log::debug!("A packet of {} at {} can't be unpacked: {why}", self.track.codec.name(), packet.at);
+                    log::debug!(
+                        "A packet of {} at {} can't be unpacked: {why}",
+                        self.track.codec.name(),
+                        packet.at
+                    );
                 }
                 self.broken += 1;
                 if self.broken > MOST_BROKEN || (packet.key && !self.any && self.broken > 2) {
@@ -131,7 +142,7 @@ impl Video {
                     self.decoder = decoder(&self.track)?;
                     self.lost = true;
                 }
-            },
+            }
         }
         self.release(packet.rest_from, MOST_HELD);
         Ok(())
@@ -146,8 +157,11 @@ impl Video {
     }
 }
 
-
-fn unpack(decoder: &mut Decoder, colour: &mut Colour, packet: &Packet) -> Result<Vec<Picture>, String> {
+fn unpack(
+    decoder: &mut Decoder,
+    colour: &mut Colour,
+    packet: &Packet,
+) -> Result<Vec<Picture>, String> {
     let picture = |width: usize, height: usize, planes, halved, depth| Picture {
         at: packet.at,
         length: packet.length,
@@ -165,11 +179,20 @@ fn unpack(decoder: &mut Decoder, colour: &mut Colour, packet: &Packet) -> Result
             *colour = decoder.colour;
             let picture = |(width, height, planes)| picture(width, height, planes, (true, true), 8);
             Ok(frame.map(picture).into_iter().collect())
-        },
+        }
         Decoder::Vp8(decoder) => {
-            let Some(frame) = decoder.decode(data).map_err(|error| error.to_string())? else { return Ok(Vec::new()) };
+            let Some(frame) = decoder.decode(data).map_err(|error| error.to_string())? else {
+                return Ok(Vec::new());
+            };
             let tight = |plane: &[u8], stride: usize, width: usize, height: usize| {
-                Samples::Bytes(plane.chunks(stride.max(1)).take(height).flat_map(|row| &row[..width.min(row.len())]).copied().collect())
+                Samples::Bytes(
+                    plane
+                        .chunks(stride.max(1))
+                        .take(height)
+                        .flat_map(|row| &row[..width.min(row.len())])
+                        .copied()
+                        .collect(),
+                )
             };
             let (width, height) = (frame.width as usize, frame.height as usize);
             let (wide, high) = (frame.chroma_width() as usize, frame.chroma_height() as usize);
@@ -179,7 +202,7 @@ fn unpack(decoder: &mut Decoder, colour: &mut Colour, packet: &Packet) -> Result
                 tight(frame.v, frame.uv_stride, wide, high),
             ];
             Ok(vec![picture(width, height, planes, (true, true), 8)])
-        },
+        }
         Decoder::Vp9(decoder) => {
             if let Some((width, height, said)) = vp9_head(data) {
                 if u64::from(width) * u64::from(height) > MOST_POINTS {
@@ -195,20 +218,33 @@ fn unpack(decoder: &mut Decoder, colour: &mut Colour, packet: &Packet) -> Result
                         let wide = frame.bit_depth > 8;
                         let planes = frame.planes.into_iter().map(|plane| {
                             if wide {
-                                Samples::Words(plane.as_chunks().0.iter().map(|two| u16::from_le_bytes(*two)).collect())
+                                Samples::Words(
+                                    plane
+                                        .as_chunks()
+                                        .0
+                                        .iter()
+                                        .map(|two| u16::from_le_bytes(*two))
+                                        .collect(),
+                                )
                             } else {
                                 Samples::Bytes(plane)
                             }
                         });
                         let halved = (frame.subsampling_x == 1, frame.subsampling_y == 1);
                         let (width, height) = (frame.width as usize, frame.height as usize);
-                        pictures.push(picture(width, height, planes.collect(), halved, frame.bit_depth as u8));
-                    },
+                        pictures.push(picture(
+                            width,
+                            height,
+                            planes.collect(),
+                            halved,
+                            frame.bit_depth as u8,
+                        ));
+                    }
                     Err(rusty_vp9::Error::Again | rusty_vp9::Error::Eof) => return Ok(pictures),
                     Err(error) => return Err(error.to_string()),
                 }
             }
-        },
+        }
         Decoder::Av1(both) => {
             let (parser, decoder) = &mut **both;
             if packet.key
@@ -221,17 +257,27 @@ fn unpack(decoder: &mut Decoder, colour: &mut Colour, packet: &Packet) -> Result
             }
             let mut pictures = Vec::new();
             for frame in parser.parse(data).map_err(|error| error.to_string())? {
-                let Some(shown) = decoder.decode_native(&frame).map_err(|error| error.to_string())? else { continue };
+                let Some(shown) =
+                    decoder.decode_native(&frame).map_err(|error| error.to_string())?
+                else {
+                    continue;
+                };
                 let planes = match shown.planes {
                     SamplePlanes::U8(planes) => planes.into_iter().map(Samples::Bytes).collect(),
                     SamplePlanes::U16(planes) => planes.into_iter().map(Samples::Words).collect(),
                 };
                 let halved = (shown.subsampling_x, shown.subsampling_y);
-                pictures.push(picture(shown.width as usize, shown.height as usize, planes, halved, shown.bit_depth));
+                pictures.push(picture(
+                    shown.width as usize,
+                    shown.height as usize,
+                    planes,
+                    halved,
+                    shown.bit_depth,
+                ));
             }
             // A video with layers has several of the same picture. The last one is the best.
             Ok(pictures.pop().into_iter().collect())
-        },
+        }
     }
 }
 
@@ -274,7 +320,9 @@ fn vp9_head(data: &[u8]) -> Option<(u32, u32, Colour)> {
 }
 
 fn av1_head(data: &[u8]) -> Option<heifer_av1_dec::SequenceHeader> {
-    let head = heifer_av1_dec::obus(data).map_while(Result::ok).find(|obu| obu.obu_type == ObuType::SequenceHeader)?;
+    let head = heifer_av1_dec::obus(data)
+        .map_while(Result::ok)
+        .find(|obu| obu.obu_type == ObuType::SequenceHeader)?;
     heifer_av1_dec::SequenceHeader::parse(head.payload).ok()
 }
 
@@ -292,8 +340,13 @@ const MARK: &[u8] = &[0, 0, 0, 1];
 
 impl H264 {
     fn new(setup: &[u8]) -> Result<Self, Broken> {
-        let mut new =
-            Self { decoder: rusty_h264_decoder::Decoder::new(), heads: Vec::new(), size: None, colour: Colour::default(), room: Vec::new() };
+        let mut new = Self {
+            decoder: rusty_h264_decoder::Decoder::new(),
+            heads: Vec::new(),
+            size: None,
+            colour: Colour::default(),
+            room: Vec::new(),
+        };
         if !setup.is_empty() {
             new.read_setup(setup).ok_or(Broken::File("a broken H.264 head"))?;
         }
@@ -319,7 +372,11 @@ impl H264 {
         Some(())
     }
 
-    fn unpack(&mut self, data: &[u8], key: bool) -> Result<Option<(usize, usize, Vec<Samples>)>, String> {
+    fn unpack(
+        &mut self,
+        data: &[u8],
+        key: bool,
+    ) -> Result<Option<(usize, usize, Vec<Samples>)>, String> {
         self.room.clear();
         if key {
             self.room.extend(&self.heads);
@@ -328,7 +385,8 @@ impl H264 {
             let mut bytes = Bytes::new(data);
             while bytes.left() > 0 {
                 let part = bytes.take(long).and_then(|size| {
-                    let size = size.iter().fold(0_usize, |size, byte| (size << 8) | usize::from(*byte));
+                    let size =
+                        size.iter().fold(0_usize, |size, byte| (size << 8) | usize::from(*byte));
                     bytes.take(size)
                 });
                 let part = part.ok_or("a part with a broken size")?;
@@ -342,7 +400,9 @@ impl H264 {
             self.room.extend(data);
         }
         let frame = self.decoder.decode(&self.room).map_err(|error| error.to_string())?;
-        Ok(frame.map(|frame| (frame.width, frame.height, [frame.y, frame.u, frame.v].map(Samples::Bytes).to_vec())))
+        Ok(frame.map(|frame| {
+            (frame.width, frame.height, [frame.y, frame.u, frame.v].map(Samples::Bytes).to_vec())
+        }))
     }
 }
 
@@ -390,7 +450,7 @@ fn sps_colour(head: &[u8]) -> Option<Colour> {
     match bits.golomb()? {
         0 => {
             bits.golomb()?;
-        },
+        }
         1 => {
             bits.bit()?;
             bits.golomb()?;
@@ -398,8 +458,8 @@ fn sps_colour(head: &[u8]) -> Option<Colour> {
             for _ in 0..bits.golomb()?.min(255) {
                 bits.golomb()?;
             }
-        },
-        _ => {},
+        }
+        _ => {}
     }
     bits.golomb()?;
     bits.bit()?;

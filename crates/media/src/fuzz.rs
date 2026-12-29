@@ -1,5 +1,6 @@
 //! For the machine that sends broken files, see `fuzz/README.md`. It isn't part of the browser.
 
+use std::panic::{catch_unwind, set_hook, take_hook};
 use std::sync::{Arc, Once};
 
 use crate::feed::{Next, Opened, open};
@@ -46,9 +47,12 @@ fn walk(opened: &mut Opened, size: usize) {
 
 /// A file as it comes from a website.
 pub fn read(data: &[u8]) {
-    if let Some(mut opened) = whole(data) {
-        walk(&mut opened, data.len());
-    }
+    only_ours();
+    let _ = catch_unwind(|| {
+        if let Some(mut opened) = whole(data) {
+            walk(&mut opened, data.len());
+        }
+    });
 }
 
 /// The same from a website that hands over the pieces itself. The first bytes say how it cuts them.
@@ -60,7 +64,8 @@ pub fn read_pieces(data: &[u8]) {
     let offset = (Micros::from(how[1]) - 128) * 100_000;
     source.with(buffer, |buffer| buffer.offset = offset);
     for part in data.chunks(usize::from(how[2]) * 8 + 1) {
-        if source.make_room(buffer, part.len(), 0).is_err() || source.append(buffer, part).is_err() {
+        if source.make_room(buffer, part.len(), 0).is_err() || source.append(buffer, part).is_err()
+        {
             break;
         }
     }
@@ -78,14 +83,31 @@ pub fn read_pieces(data: &[u8]) {
     }
 }
 
-/// Unpacks everything. The code that does it isn't ours and may stop in the middle: the player
-/// catches that. It must end, and not fill the memory.
+/// Unpacks everything. It must end, and not fill the memory.
 pub fn unpack(data: &[u8]) {
-    static QUIET: Once = Once::new();
-    // Without this, a stop that the player catches would count as a find.
-    QUIET.call_once(|| std::panic::set_hook(Box::new(|_| ())));
+    only_ours();
+    let _ = catch_unwind(|| unpack_some(data));
+}
+
+/// The code that unpacks isn't ours, and what reads some kinds of sound isn't either. If that stops in
+/// the middle, the player catches it, so it isn't a find.
+fn only_ours() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let usual = take_hook();
+        set_hook(Box::new(move |panic| {
+            if panic.location().is_none_or(|place| place.file().contains("crates/media")) {
+                usual(panic);
+            }
+        }));
+    });
+}
+
+fn unpack_some(data: &[u8]) {
     let Some(mut opened) = whole(data) else { return };
-    if let Some(mut video) = opened.head.first(Kind::Picture).and_then(|track| Video::new(track).ok()) {
+    if let Some(mut video) =
+        opened.head.first(Kind::Picture).and_then(|track| Video::new(track).ok())
+    {
         // Large pictures take their time, and a few show as much as many.
         for _ in 0..8 {
             let Ok(Next::Packet(packet)) = opened.feed.next(Kind::Picture) else { break };
@@ -97,7 +119,8 @@ pub fn unpack(data: &[u8]) {
             }
         }
     }
-    if let Some(mut sound) = opened.head.first(Kind::Sound).and_then(|track| Sound::new(track).ok()) {
+    if let Some(mut sound) = opened.head.first(Kind::Sound).and_then(|track| Sound::new(track).ok())
+    {
         for _ in 0..500 {
             let Ok(Next::Packet(packet)) = opened.feed.next(Kind::Sound) else { break };
             if sound.unpack(&packet).is_err() {

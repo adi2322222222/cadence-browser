@@ -944,7 +944,8 @@ impl PageRow<'_> {
         // Two of them would lie on top of each other.
         let mut has_tip = false;
         if let Some(is_muted) = self.sound {
-            let place = Rect::from_center_size(pos2(right - 9.0, rect.center().y), Vec2::splat(20.0));
+            let place =
+                Rect::from_center_size(pos2(right - 9.0, rect.center().y), Vec2::splat(20.0));
             let button = ui.interact(place, response.id.with("sound"), Sense::click());
             let (name, icon) =
                 if is_muted { ("Unmute", dots::MUTED) } else { ("Mute", dots::LOUDSPEAKER) };
