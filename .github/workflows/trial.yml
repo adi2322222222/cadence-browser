@@ -1,0 +1,23 @@
+# A trial. Must not ship.
+name: Trial
+on:
+  push:
+    branches: [claude/project-thread-1effm2]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install --yes xvfb libegl1 libgles2 libgl1-mesa-dri libxkbcommon-x11-0 libfontconfig1-dev libfreetype-dev
+      - run: cargo build --locked -p hedgewren-engine --example zz_logo
+      - run: |
+          for seconds in 8 12; do
+            xvfb-run -a target/debug/examples/zz_logo $seconds page.png trial/logo.js 'https://www.google.com/search?q=servo+browser' | cut -c1-30000 | tee out.txt
+            grep -q '^SVG' out.txt && break
+          done
+          echo PICTURE; base64 -w 8000 page.png | sed 's/^/PNG /'
