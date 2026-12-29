@@ -3108,12 +3108,18 @@ impl HTMLMediaElement {
         );
     }
 
-    fn playback_seek_done(&self, cx: &JSContext, position: f64) {
+    fn playback_seek_done(&self, cx: &mut JSContext, position: f64) {
         // If the seek was initiated by script or by the user agent itself continue with the
         // following steps, otherwise abort.
         let delta = (position - self.current_seek_position.get()).abs();
         if !self.seeking.get() || delta > SEEK_POSITION_THRESHOLD {
             return;
+        }
+
+        // Hedgewren patch 34: the picture of the new place is there. The page hears so before `seeked`, or it
+        // can't draw the film yet.
+        if self.ready_state.get() == ReadyState::HaveMetadata {
+            self.change_ready_state(cx, ReadyState::HaveCurrentData);
         }
 
         // <https://html.spec.whatwg.org/multipage/#dom-media-seek>

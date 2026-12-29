@@ -374,8 +374,26 @@ impl Feed for Pieces {
             Stream::WebM(stream) => (&stream.cues, &stream.seen),
         };
         let places = if known.is_empty() { seen } else { known };
-        let place = places[..places.partition_point(|(time, _)| *time <= to)].last();
-        let place = place.map_or(self.first, |(_, at)| *at);
+        let places = &places[..places.partition_point(|(time, _)| *time <= to)];
+        // The list has the time of unpacking for some files. If the first picture there comes later than
+        // `to`, the right one is in the piece before.
+        let mut before: Vec<u64> = places.iter().rev().take(3).map(|(_, at)| *at).collect();
+        if places.len() < 3 {
+            before.push(self.first);
+        }
+        for place in before {
+            self.read_on_from(place, to)?;
+            if self.queues[0].front().is_none_or(|packet| packet.at <= to) {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Pieces {
+    /// Jumps to a piece and reads until `to` is there.
+    fn read_on_from(&mut self, place: u64, to: Micros) -> Result<(), Broken> {
         self.jump(place);
         let video = self.ids[0].is_some();
         // Without a list this can be far too early. Read on until the time is reached, and keep only what

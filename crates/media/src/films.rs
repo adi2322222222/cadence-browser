@@ -179,9 +179,11 @@ fn every_sound_plays() {
 fn films_go_on_from_anywhere() {
     for name in FILMS {
         let mut player = Player::new(name, true);
-        for from in [2_200_000, 400_000, 1_000_000, 0, 1_700_000] {
+        for from in [2_200_000, 400_000, 1_000_000, 0, 1_500_000, 1_700_000] {
             player.opened.feed.seek(from).unwrap();
             let (pictures, frames) = player.rest(from);
+            let first = pictures[0].at;
+            assert!(first <= from.max(3_000), "{name}: {first} is the first one from {from} on");
             check_pictures(name, &pictures, from);
             check_sound(name, &frames, from);
         }

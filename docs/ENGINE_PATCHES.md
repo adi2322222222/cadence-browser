@@ -463,7 +463,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Why:** Servo plays films only with GStreamer, which is a large program in C with a hole every few months. Our decoders are in Rust and run in the process of the page, which can't reach files or the network. That process can't reach the loudspeakers either.
 - **What changed:**
   - Every page process gets a connection for its sound, next to those for the network and the storage. The gate says to which tab it belongs, and the browser mixes it.
-  - The ready states of a film are those of the standard. Servo said "enough data" before there was any, forgot to take it back after a jump, and stopped for a moment each time a film started over.
+  - The ready states of a film are those of the standard. Servo said "enough data" before there was any, forgot to take it back after a jump, and stopped for a moment each time a film started over. `seeked` comes once the picture of the new place can be drawn.
   - A film that plays goes on when the website calls `play()` once more. Servo stopped it, so films on TikTok stood still.
   - A `<source>` with an empty type is tried. Servo skipped it, so films in Shaka Player never started.
   - A film with `preload="none"` waits until the page calls `load()` or `play()`. Servo either loaded it at once or, when the film had moved in the page, never: films on Streamable didn't start.

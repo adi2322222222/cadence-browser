@@ -652,8 +652,9 @@ fn unpack_sound(shared: &Shared, mut voice: Sound) {
         }
         let silent = state.loud <= 0.0 || !SPEEDS.contains(&state.speed);
         if state.turn != turn || silent != line.is_none() {
-            // Start again: after a jump, or because someone turned the sound on or off.
-            start = if state.turn != turn { state.landing.unwrap_or(0) } else { state.clock.now() };
+            // Start again: after a jump, or because someone turned the sound on or off. Without sound, the
+            // pictures don't wait for us, and may have arrived already.
+            start = state.landing.unwrap_or(state.clock.now());
             turn = state.turn;
             if let Some(line) = &mut line {
                 line.clear();

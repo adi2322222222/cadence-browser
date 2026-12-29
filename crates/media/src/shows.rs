@@ -404,3 +404,24 @@ fn sound_plays_again_after_its_end() {
     let took = start.elapsed().as_secs_f64();
     assert!((0.8..1.6).contains(&took), "took {took} s");
 }
+
+#[test]
+fn a_silent_film_stays_where_it_jumped() {
+    // Several at once, so that the threads of a player come in any order.
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            scope.spawn(|| {
+                let mut cinema = Cinema::new("start.mp4");
+                cinema.player.set_loudness(0.0);
+                cinema.ready();
+                for turn in 0..40 {
+                    let to = 100_000 + turn % 7 * 400_000;
+                    cinema.player.jump(to);
+                    cinema.until("the jump", |news| matches!(news, News::Jumped(_)));
+                    std::thread::sleep(Duration::from_millis(2));
+                    assert_eq!(cinema.player.now(), to);
+                }
+            });
+        }
+    });
+}
