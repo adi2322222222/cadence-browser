@@ -100,6 +100,9 @@ fn main() {
                 .then(|| (all[0] + all[2] / 2.0, all[1] + all[3] / 2.0))
         });
         let at = place.into_iter().find(|at| at.1 > 0.0 && at.1 < 800.0).unwrap_or((640.0, 400.0));
+        for line in page.console().lines.iter().take(250) {
+            println!("  1 {}: {}", line.level, line.text.chars().take(200).collect::<String>());
+        }
         // A script of an agent fences the page in, so it starts afresh.
         page.reload();
         wait(&page, 15);
@@ -116,7 +119,7 @@ fn main() {
         let files: String =
             page.files().files.iter().map(|file| format!("{}\n", file.address)).collect();
         std::fs::write(format!("{folder}/{number}.txt"), files).unwrap();
-        for line in page.console().lines.iter().filter(|line| line.level != "log").take(25) {
+        for line in page.console().lines.iter().filter(|line| line.level != "log").take(250) {
             println!("  {}: {}", line.level, line.text.chars().take(300).collect::<String>());
         }
     }

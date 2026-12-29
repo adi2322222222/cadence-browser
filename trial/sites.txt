@@ -1,12 +1,6 @@
-https://www.tiktok.com/@scout2015/video/6718335390845095173
-https://www.dailymotion.com/ a[href*="/video/"]
 https://www.npr.org/podcasts/510289/planet-money .audio-module-controls-toggle
 https://streamable.com/moo
-https://www.apple.com/ video
-https://www.dw.com/en/live-tv/channel-english button[aria-label*=lay]
-https://www.arte.tv/en/ a[href*="/videos/"]
-https://mixkit.co/free-stock-video/ video
-https://www.mixcloud.com/discover/ button[aria-label*=lay]
-https://tunein.com/radio/BBC-World-Service-s24948/ [data-testid*=lay]
-https://giphy.com/ video
-https://www.tiktok.com/explore a[href*="/video/"]
+https://www.tiktok.com/@scout2015/video/6718335390845095173
+https://streamable.com/
+https://www.npr.org/ 
+https://www.dailymotion.com/ a[href*="/video/"]
