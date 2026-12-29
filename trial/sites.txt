@@ -1,16 +1,16 @@
-https://player.vimeo.com/video/76979871
-https://plyr.io/
-https://www.twitch.tv/monstercat
-https://soundcloud.com/forss/flickermood .playButton
-https://www.ted.com/talks/sir_ken_robinson_do_schools_kill_creativity
-https://www.dailymotion.com/video/x5e9eog
-https://vimeo.com/1084537
-https://hlsjs.video-dev.org/demo/
-https://www.w3schools.com/html/html_youtube.asp iframe[src*=youtube]
 https://www.tiktok.com/@scout2015/video/6718335390845095173
-https://c418.bandcamp.com/album/minecraft-volume-alpha .playbutton
-https://videojs.org/
-https://www.w3schools.com/tags/tryit.asp?filename=tryhtml5_audio iframe
-https://radioparadise.com/listen/channels/main-mix
-https://www.reddit.com/r/aww/top/ shreddit-player-2
-https://shaka-player-demo.appspot.com/demo/
+https://plyr.io/
+https://www.twitch.tv/directory/category/just-chatting a[data-a-target=preview-card-image-link]
+https://soundcloud.com/forss/flickermood .playButton
+https://player.vimeo.com/video/22439234
+https://www.dailymotion.com/ a[href*="/video/"]
+https://open.spotify.com/embed/track/4uLU6hMCjMI75M1A2tKUQC [data-testid=play-pause-button]
+https://en.wikipedia.org/wiki/File:Moonlight.ogg audio
+https://rumble.com/ a.videostream__link
+https://odysee.com/ a[href*="/@"][href*=":"]
+https://kick.com/ a[href*="/"] img
+https://www.ted.com/talks/sir_ken_robinson_do_schools_kill_creativity
+https://radioparadise.com/player [class*=play]
+https://www.npr.org/podcasts/510289/planet-money .audio-module-controls-toggle
+https://9gag.com/ video
+https://www.bbc.co.uk/sounds/play/live/bbc_world_service button[class*=play]

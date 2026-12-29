@@ -15,7 +15,7 @@ Get-ChildItem out/*.png | ForEach-Object {
     [Convert]::ToBase64String($bytes.ToArray()) -split "(.{8000})" -ne "" | ForEach-Object { "PICTURE $name $_" }
 }
 $env:RUST_LOG = ''
-node trial/dump.mjs $(if ($Part -eq 0) { 0 } elseif ($Part -eq 1) { 1 } elseif ($Part -eq 3) { 11 })
+
 if ($Part -eq 0) {
     $env:HEDGEWREN_FOLDER = Join-Path ([IO.Path]::GetFullPath($HOME)) "look-$PID"
     [void](New-Item -ItemType Directory -Force $env:HEDGEWREN_FOLDER)

@@ -17,7 +17,7 @@ const STATE: &str = r"
     } };
     look(document);
     const box = e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); };
-    const chosen = '@@@' && document.querySelector('@@@');
+    const chosen = `@@@` && document.querySelector(`@@@`);
     return JSON.stringify({ chosen: chosen ? { box: box(chosen) } : 0, title: document.title, mse: typeof MediaSource, frames: [...document.querySelectorAll('iframe')].map(f => f.src.slice(0, 100)).filter(Boolean).slice(0, 6),
       media: all.slice(0, 6).map(e => ({ kind: e.localName, src: (e.currentSrc || e.src).slice(0, 120), ready: e.readyState, net: e.networkState, at: e.currentTime, of: String(e.duration), paused: e.paused, muted: e.muted, error: e.error && e.error.code + ' ' + e.error.message, size: [e.videoWidth, e.videoHeight], box: box(e),
         buffered: Array.from({ length: e.buffered.length }, (_, i) => [e.buffered.start(i), e.buffered.end(i)]), quality: e.getVideoPlaybackQuality ? [e.getVideoPlaybackQuality().totalVideoFrames, e.getVideoPlaybackQuality().droppedVideoFrames] : null })) }, null, 1);
