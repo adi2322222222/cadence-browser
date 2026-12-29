@@ -13,13 +13,14 @@ use hedgewren_core::{Url, site};
 use hedgewren_engine::{Control, Page, PageEvent, Purpose, leads_home};
 use winit::dpi::PhysicalSize;
 
+use crate::controls;
 use crate::guest::{Guests, Held, Opening, Seat, is_same_page};
 use crate::icon::Icon;
 use crate::inks::{self, Colours};
 use crate::tab::Tab;
 use crate::tally::Tally;
 use crate::watch::Watch;
-use crate::window::Browser;
+use crate::window::{Browser, Shown};
 use crate::{dots, look};
 
 /// How many clean pages an agent can have at once, with those that its pages opened.
@@ -27,6 +28,8 @@ pub const MOST_PAGES: usize = 8;
 /// How many more pages can be open that an agent only reads. They need about half as much memory as
 /// the others, and more of them at once are slower.
 const MOST_TO_READ: usize = 8;
+/// How large a page is until the person looks at it. Then it gets the size of the window, and stays
+/// like that, or it would change under the hands of the agent each time.
 const SIZE: PhysicalSize<u32> = PhysicalSize::new(1280, 800);
 
 /// How long a page goes on after the last thing that the agent did there.
@@ -39,8 +42,8 @@ pub const COLUMNS: usize = 48;
 pub const ROWS: usize = 30;
 /// How often it changes at most. Some pages move all the time.
 const PRINT_TIME: Duration = Duration::from_millis(700);
-/// How often a page is drawn at most: while the agent does something there, and otherwise. Nobody
-/// sees every picture, and the window of the person needs the time.
+/// How often a page is drawn at most that isn't in the window: while the agent does something there,
+/// and otherwise. Nobody sees every picture, and the window of the person needs the time.
 const PACE: [Duration; 2] = [Duration::from_millis(30), Duration::from_millis(250)];
 
 /// The clean pages that are open, the oldest first.
@@ -72,14 +75,18 @@ struct Place {
     /// Whether the page looks different than its small picture.
     is_outdated: bool,
     has_picture: bool,
-    /// Whether it looks different than in the window, if the person watches it.
-    is_new: bool,
 }
 
 impl Place {
     /// Whether the person can see this page, and it has this name.
     fn is(&self, id: TabId) -> bool {
         !self.is_to_read && self.tab.held_as() == Some(id)
+    }
+
+    /// When someone last used it: the agent, or the person.
+    fn last_used(&self, by_agent: Instant) -> Instant {
+        let person = self.tab.agent.as_ref().and_then(Held::used_by_person);
+        person.map_or(by_agent, |person| person.max(by_agent))
     }
 
     fn in_sight(&self) -> Option<CleanPage<'_>> {
@@ -133,10 +140,12 @@ impl Aside {
         self.at_work().or_else(newest)
     }
 
-    /// Shows the last picture of a page in the window again.
-    pub fn renew(&mut self, id: TabId) {
+    /// From now on, the window draws this page. So nothing is left to draw here.
+    pub fn hand_over(&mut self, id: TabId) {
         for place in self.places.iter_mut().filter(|place| place.is(id)) {
-            place.is_new = true;
+            if std::mem::take(&mut place.has_news) {
+                (place.has_picture, place.is_outdated) = (true, true);
+            }
         }
     }
 
@@ -147,25 +156,15 @@ impl Aside {
         }
     }
 
-    /// Whether there is a picture of the page that the person watches.
-    fn has_watched_picture(&self) -> bool {
-        let Some(watch) = &self.watch else { return false };
-        self.places.iter().any(|place| place.is(watch.id) && place.has_picture)
-    }
-
     /// The tab that the person watches.
     pub fn watched(&self) -> Option<&Tab> {
         let watch = self.watch.as_ref()?;
         self.places.iter().find(|place| place.is(watch.id)).map(|place| &place.tab)
     }
 
-    /// Whether that has a new picture since the last call.
-    pub fn take_new_picture(&mut self) -> bool {
-        let Some(watch) = &self.watch else { return false };
-        let mut places = self.places.iter_mut();
-        places
-            .find(|place| place.is(watch.id))
-            .is_some_and(|place| std::mem::take(&mut place.is_new))
+    pub fn watched_mut(&mut self) -> Option<&mut Tab> {
+        let watch = self.watch.as_ref()?;
+        self.places.iter_mut().find(|place| place.is(watch.id)).map(|place| &mut place.tab)
     }
 
     /// All pages, each with its name if the person can see it.
@@ -214,7 +213,6 @@ impl Aside {
             print,
             is_outdated,
             has_picture: false,
-            is_new: false,
         });
     }
 
@@ -230,7 +228,8 @@ impl Aside {
             };
             // One page may have opened another, and the agent is only in one of them.
             place.print.is_at_work = desk.is_at_work && desk.tab == place.tab.held_as();
-            let rests = desk.used + AWAKE;
+            let used = place.last_used(desk.used);
+            let rests = used + AWAKE;
             let is_watched = watched.is_some_and(|id| place.is(id));
             let is_awake = desk.is_at_work || is_watched || now < rests;
             if std::mem::replace(&mut place.is_awake, is_awake) != is_awake
@@ -238,7 +237,7 @@ impl Aside {
             {
                 if is_awake { page.show() } else { page.hide() }
             }
-            let time = if now < rests { rests } else { desk.used + KEPT };
+            let time = if now < rests { rests } else { used + KEPT };
             // One that is at work says so when it is done.
             next = next.into_iter().chain(Some(time).filter(|time| now < *time)).min();
         }
@@ -248,17 +247,15 @@ impl Aside {
     /// Draws the pages that have something new. Returns when the next one is due.
     fn draw(&mut self, now: Instant) -> Option<Instant> {
         let mut next = None;
-        let watched = self.watch.as_ref().map(|watch| watch.id);
         let to_draw = |place: &&mut Place| place.has_news && place.is_awake && !place.is_to_read;
         for place in self.places.iter_mut().filter(to_draw) {
-            let is_watched = watched.is_some_and(|id| place.is(id));
-            let due = place.drawn + PACE[usize::from(!place.print.is_at_work && !is_watched)];
+            let due = place.drawn + PACE[usize::from(!place.print.is_at_work)];
             if now < due {
                 next = next.into_iter().chain([due]).min();
             } else if let Some(page) = &place.tab.page {
                 page.paint();
                 (place.has_news, place.drawn, place.is_outdated) = (false, now, true);
-                (place.has_picture, place.is_new) = (true, true);
+                place.has_picture = true;
             }
         }
         next
@@ -277,6 +274,8 @@ impl Browser {
         let opens_home = self.guests.guest(seat.session).is_some_and(|guest| guest.opens_home);
         let Some(desk) = self.guests.desk(seat) else { return Opening::Failed };
         let id = desk.tab;
+        // While the person looks at the pages of the agent, the next one probably comes to the window.
+        let (size, scale) = if self.aside.watch.is_some() { self.room() } else { (SIZE, 1.0) };
         if let Some(tab) = id.and_then(|id| self.aside.get_mut(seat, id)) {
             // A message box would keep the page from leaving.
             tab.controls.clear();
@@ -287,10 +286,10 @@ impl Browser {
                 Some(page) => page.load(url.clone()),
                 None => {
                     tab.page = None;
-                    let surface = self.surface.aside(SIZE);
+                    let surface = self.surface.aside(size);
                     let use_it = Purpose::Use;
                     let page =
-                        self.engine.open_clean(url.clone(), &surface, 1.0, opens_home, use_it);
+                        self.engine.open_clean(url.clone(), &surface, scale, opens_home, use_it);
                     page.show();
                     page.keep_logs(true);
                     tab.page = Some(page);
@@ -308,8 +307,8 @@ impl Browser {
         if self.aside.count() >= MOST_PAGES {
             return Opening::TooMany;
         }
-        let surface = self.surface.aside(SIZE);
-        let page = self.engine.open_clean(url.clone(), &surface, 1.0, opens_home, Purpose::Use);
+        let surface = self.surface.aside(size);
+        let page = self.engine.open_clean(url.clone(), &surface, scale, opens_home, Purpose::Use);
         page.show();
         let mut tab = Tab::with_page(page);
         tab.ask_for(url.clone());
@@ -359,12 +358,19 @@ impl Browser {
             desk.tab = Some(id);
         }
         self.request_redraw();
-        // Whoever watches the page sees what comes out of it.
+        // Whoever watches the page sees what comes out of it, unless they open a link behind it.
         if let Some(watch) = self.aside.watch
             && opener == Some(watch.id)
+            && !(self.opens_behind() && self.is_persons_turn())
         {
             self.show_clean_page(id, watch.follows);
         }
+    }
+
+    /// Whether the person was the last one to use the page that they watch.
+    fn is_persons_turn(&self) -> bool {
+        let held = self.aside.watched().and_then(|tab| tab.agent.as_ref());
+        held.is_some_and(Held::is_persons_turn)
     }
 
     /// Decides whether clean pages of this computer and the home network open. One that is there
@@ -411,29 +417,52 @@ impl Browser {
         let mut has_new_address = false;
         let mut has_new_title = false;
         let mut visited = Vec::new();
-        for Place { tab, has_news, print, is_to_read, .. } in &mut self.aside.places {
+        let mut has_new_picture = false;
+        let mut cursor_changed = false;
+        let mut has_left = false;
+        let mut shown = Vec::new();
+        let watched = self.aside.watch.map(|watch| watch.id);
+        for Place { tab, has_news, print, is_to_read, is_outdated, has_picture, .. } in
+            &mut self.aside.places
+        {
+            let is_watched = watched.is_some() && tab.held_as() == watched;
             let events = tab.page.as_ref().map(Page::take_events).unwrap_or_default();
             for event in events {
                 let Some(held) = &mut tab.agent else { continue };
                 held.take_in(&event);
+                // A menu is for the one who opened it.
+                let is_persons = is_watched && (!print.is_at_work || held.is_persons_turn());
                 match event {
+                    // The window draws it right away, like every page in front.
+                    PageEvent::NewFrame if is_watched && self.is_visible => {
+                        redraw |= !std::mem::replace(has_picture, true);
+                        *is_outdated = true;
+                        has_new_picture = true;
+                    }
                     PageEvent::NewFrame => *has_news = true,
                     PageEvent::Changed => {
                         tab.page_changed();
                         has_new_title |= !*is_to_read;
+                        // It also says where the link under the pointer leads.
+                        redraw |= is_watched;
                     }
-                    PageEvent::CursorChanged => {}
+                    PageEvent::CursorChanged => cursor_changed |= is_watched,
                     PageEvent::Loaded => tab.arrived(),
                     // Pages of agents never sleep.
                     PageEvent::FellAsleep => {}
                     PageEvent::Leaving(address) => {
                         let session = held.seat.session;
                         tab.leave(&address);
+                        has_left |= is_watched;
                         visited.push((session, address));
                     }
                     PageEvent::Failed { address, why } => tab.failed(address, why),
-                    // Nobody asked for the file, so it is deleted right here.
-                    PageEvent::File { in_tab, .. } => {
+                    PageEvent::File { download, in_tab } => {
+                        // If the person didn't ask for the file, it is deleted right here.
+                        if is_watched && held.is_persons_turn() {
+                            tab.offer(download);
+                            redraw = true;
+                        }
                         if in_tab {
                             tab.stay();
                         }
@@ -455,12 +484,31 @@ impl Browser {
                     PageEvent::Closed => closed.push((held.seat, held.id, held.opener)),
                     // Without anyone to answer, a message box closes.
                     PageEvent::Control(_) if *is_to_read => {}
-                    PageEvent::Control(control) => {
-                        if !held.declines(&control) && matches!(control, Control::SimpleDialog(_)) {
-                            tab.controls.push(control);
+                    PageEvent::Control(Control::InputMethod(field)) => {
+                        if is_watched {
+                            shown.push(Shown::Field(field));
                         }
                     }
-                    PageEvent::ControlGone(id) => tab.controls.retain(|control| control.id() != id),
+                    PageEvent::Control(Control::FilePicker(wanted)) if is_persons => {
+                        shown.push(Shown::Picker(wanted, tab.address()));
+                    }
+                    PageEvent::Control(control) => {
+                        let is_message = matches!(control, Control::SimpleDialog(_));
+                        if is_message || is_persons && controls::is_supported(&control) {
+                            tab.controls.push(control);
+                            redraw |= is_watched;
+                        } else if !is_persons {
+                            held.declines(&control);
+                        }
+                    }
+                    PageEvent::ControlGone(id) => {
+                        tab.controls.retain(|control| control.id() != id);
+                        redraw |= is_watched;
+                        shown.push(Shown::Gone(id));
+                    }
+                    PageEvent::FullScreen(is_full) if is_persons => {
+                        shown.push(Shown::Full(is_full, tab.address()));
+                    }
                     PageEvent::FullScreen(_) => {
                         if let Some(page) = &tab.page {
                             page.leave_full_screen();
@@ -486,8 +534,25 @@ impl Browser {
         for (session, address) in visited {
             self.agent_visits(session, &address);
         }
+        for shown in shown {
+            self.take_in(shown);
+        }
+        if has_left {
+            self.leaves_page();
+        }
+        if cursor_changed {
+            self.update_cursor();
+        }
+        if has_new_picture {
+            self.show_picture();
+        }
         for (seat, from, page) in opened {
             if self.aside.count() >= MOST_PAGES {
+                if watched == Some(from) {
+                    self.tell(
+                        "The agent has eight pages, and there can't be more. Close one first.",
+                    );
+                }
                 if let Some(held) =
                     self.aside.get_mut(seat, from).and_then(|tab| tab.agent.as_mut())
                 {
@@ -529,9 +594,11 @@ impl Browser {
         let now = Instant::now();
         let guests = &mut self.guests;
         let mut old = Vec::new();
-        for held in self.aside.pages() {
+        for place in &self.aside.places {
+            let Some(held) = &place.tab.agent else { continue };
             let desk = guests.desk(held.seat);
-            if desk.is_none_or(|desk| !desk.is_at_work && now >= desk.used + KEPT) {
+            if desk.is_none_or(|desk| !desk.is_at_work && now >= place.last_used(desk.used) + KEPT)
+            {
                 old.push(held.id);
             }
         }
@@ -540,15 +607,7 @@ impl Browser {
         }
         let rouse = self.aside.rouse(&mut self.guests, now, self.is_visible);
         let follow = self.follow_agent(now);
-        let had_picture = self.aside.has_watched_picture();
         let next = rouse.into_iter().chain(self.aside.draw(now)).chain(follow).min();
-        if self.aside.has_watched_picture() != had_picture {
-            // Until now, the window only said that the page is on its way.
-            self.request_redraw();
-        }
-        if self.aside.watch.is_some() {
-            self.show_new_picture();
-        }
         // The card isn't there while someone watches a page.
         if !self.is_visible || self.guests.shown().is_none() || self.aside.watch.is_some() {
             return next;

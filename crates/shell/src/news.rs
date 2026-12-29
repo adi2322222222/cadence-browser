@@ -178,9 +178,9 @@ pub const VERSIONS: &[Version] = &[
             },
             Change {
                 icon: dots::SCREEN,
-                what: "Watch what an agent does",
-                how: "Its pages are in the sidebar, below your tabs. Click one, or press Watch on \
-                      the card, and you see it live in your window. Esc leads back to your tab.",
+                what: "Use the pages of an agent yourself",
+                how: "They are in the sidebar, below your tabs. Click one, or press Watch on the \
+                      card. You see it live, and can click and type there, also while the agent works.",
                 offers_look: false,
             },
             Change {

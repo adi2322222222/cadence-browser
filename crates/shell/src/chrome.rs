@@ -14,7 +14,7 @@ use egui::{
 use egui_glow::CallbackFn;
 use hedgewren_agent::TabId;
 use hedgewren_core::{AddressError, Preset, Tabs, Url, is_onion, parse_address, site};
-use hedgewren_engine::{CopyPage, Failure, Found, Page};
+use hedgewren_engine::{Control, CopyPage, Failure, Found, Page};
 use winit::dpi::PhysicalSize;
 
 use crate::agent_card::AgentCard;
@@ -186,7 +186,6 @@ impl Action {
                 | Self::Bookmark
                 | Self::Zoom(_)
                 | Self::FillScreen
-                | Self::StartFinding
                 | Self::FastScripts(_)
                 | Self::Shield { .. }
                 | Self::Protect(_)
@@ -234,8 +233,6 @@ pub struct Chrome {
     questions: Questions,
     /// Where the page goes, in egui's units.
     page_area: Rect,
-    /// Where the clean page is that the person watches.
-    watched_area: Rect,
     /// Whether the page got a new picture that the window doesn't show yet.
     pub is_page_new: bool,
     find: FindBar,
@@ -317,7 +314,6 @@ impl Default for Chrome {
             questions: Questions { files: Vec::new(), asked: Instant::now() },
             // Until the window is drawn, nobody knows the real place.
             page_area: Rect::from_min_size(Pos2::ZERO, ROUND_SIZE * 5.0),
-            watched_area: Rect::NOTHING,
             is_page_new: false,
             find: FindBar {
                 is_open: false,
@@ -333,10 +329,6 @@ impl Default for Chrome {
 impl Chrome {
     pub fn page_area(&self) -> Rect {
         self.page_area
-    }
-
-    pub fn watched_area(&self) -> Rect {
-        self.watched_area
     }
 
     /// The size of the page in pixels.
@@ -438,7 +430,7 @@ impl Chrome {
         let space = tabs.space();
         if let Some(page) = watched {
             self.start.put_away();
-            self.watch(root, page, memory, sources, &mut actions);
+            self.watch(root, page, is_alone, memory, sources, &mut actions);
         } else if let Some(tab) = tabs.front_mut() {
             if tab.page.is_none() && Trouble::with(tab).is_none() {
                 // The scene also goes behind the toolbar, so it comes first.
@@ -460,11 +452,13 @@ impl Chrome {
         actions
     }
 
-    /// Shows a clean page of an agent in place of the tab in front.
+    /// Shows a clean page of an agent in place of the tab in front. The person can use it like one of
+    /// their own, so it is as large and as sharp as those.
     fn watch(
         &mut self,
         root: &mut Ui,
-        page: &CleanPage,
+        clean: &CleanPage,
+        is_alone: bool,
         memory: &Memory,
         sources: &Sources,
         actions: &mut Vec<Action>,
@@ -474,13 +468,21 @@ impl Chrome {
             Side::Left => SidebarButton::Left,
             Side::Right => SidebarButton::Right,
         };
-        watch::show_bar(root, page, &sources.sight, button, &mut self.letters, actions);
-        if self.wants_to_close {
-            // Only the question belongs here, and not what the tab behind it offers.
-            self.files(root, &Tab::default(), sources.downloads, actions);
+        if !is_alone {
+            watch::show_bar(root, clean, &sources.sight, button, &mut self.letters, actions);
+        }
+        if !is_alone || self.wants_to_close {
+            self.files(root, clean.tab, sources.downloads, actions);
         }
         self.page_area = root.available_rect_before_wrap();
-        self.watched_area = watch::show_page(root, self.page_area, page);
+        root.painter().rect_filled(self.page_area, 0.0, paper());
+        if let Some(page) = clean.tab.page.as_ref().filter(|_| !clean.tab.crashed) {
+            page.set_scale(root.ctx().pixels_per_point());
+            let controls = sources.sight.controls.take();
+            let controls = self.use_page(root, page, clean.tab, controls, sources, actions);
+            sources.sight.controls.replace(controls);
+        }
+        watch::show_over_page(root, self.page_area, clean, is_alone);
     }
 
     fn toolbar(
@@ -648,7 +650,23 @@ impl Chrome {
             // The margin of the page. It would cover the picture on the start page.
             root.painter().rect_filled(all, 0.0, ground());
         }
-        page.resize(self.page_size(scale));
+        let controls = std::mem::take(&mut tab.controls);
+        let controls = self.use_page(root, page, tab, controls, sources, actions);
+        tab.controls = controls;
+    }
+
+    /// Shows a page and everything that belongs to it: where a link leads, what someone looks for, and
+    /// its menus. Returns those that are still open.
+    fn use_page(
+        &mut self,
+        root: &Ui,
+        page: &Page,
+        tab: &Tab,
+        controls: Vec<Control>,
+        sources: &Sources,
+        actions: &mut Vec<Action>,
+    ) -> Vec<Control> {
+        page.resize(self.page_size(root.ctx().pixels_per_point()));
         self.is_page_new |= page.paint();
         if let Some(copy) = page.copy_own_picture().or_else(|| (sources.copy_page)()) {
             root.painter().add(egui::PaintCallback {
@@ -669,12 +687,9 @@ impl Chrome {
             self.find.show(root.ctx(), self.page_area, page.found(), actions);
         }
         let from = tab.address().as_ref().and_then(site).unwrap_or("This page").to_owned();
-        let controls = std::mem::take(&mut tab.controls).into_iter();
-        tab.controls = controls
-            .filter_map(|control| {
-                controls::show(root.ctx(), control, page, &from, self.page_area.min, actions)
-            })
-            .collect();
+        let show =
+            |control| controls::show(root.ctx(), control, page, &from, self.page_area.min, actions);
+        controls.into_iter().filter_map(show).collect()
     }
 
     /// The short message, at the top of the page. Someone can click through it.
