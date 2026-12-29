@@ -17,7 +17,8 @@ const STATE: &str = r"
     } };
     look(document);
     const box = e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); };
-    return JSON.stringify({ title: document.title, mse: typeof MediaSource, frames: [...document.querySelectorAll('iframe')].map(f => f.src.slice(0, 100)).filter(Boolean).slice(0, 6),
+    const chosen = '@@@' && document.querySelector('@@@');
+    return JSON.stringify({ chosen: chosen ? { box: box(chosen) } : 0, title: document.title, mse: typeof MediaSource, frames: [...document.querySelectorAll('iframe')].map(f => f.src.slice(0, 100)).filter(Boolean).slice(0, 6),
       media: all.slice(0, 6).map(e => ({ kind: e.localName, src: (e.currentSrc || e.src).slice(0, 120), ready: e.readyState, net: e.networkState, at: e.currentTime, of: String(e.duration), paused: e.paused, muted: e.muted, error: e.error && e.error.code + ' ' + e.error.message, size: [e.videoWidth, e.videoHeight], box: box(e),
         buffered: Array.from({ length: e.buffered.length }, (_, i) => [e.buffered.start(i), e.buffered.end(i)]), quality: e.getVideoPlaybackQuality ? [e.getVideoPlaybackQuality().totalVideoFrames, e.getVideoPlaybackQuality().droppedVideoFrames] : null })) }, null, 1);
 ";
@@ -43,8 +44,8 @@ fn main() {
             let _ = wakeups.recv_timeout(Duration::from_millis(16));
         }
     };
-    let state = |page: &Page| -> String {
-        let (script, _start) = page.run_script(STATE, Form::Commands);
+    let state = |page: &Page, chosen: &str| -> String {
+        let (script, _start) = page.run_script(&STATE.replace("@@@", chosen), Form::Commands);
         for _ in 0..20 {
             wait(page, 1);
             let answer = page.look_at_script(&script);
@@ -71,6 +72,7 @@ fn main() {
             continue;
         }
         println!("==== {number} {address}");
+        let (address, chosen) = address.split_once(' ').unwrap_or((address, ""));
         let page = engine.open(Url::parse(address).unwrap(), &surface, 1.0);
         page.resize(SIZE);
         page.show();
@@ -82,7 +84,7 @@ fn main() {
         };
         wait(&page, 15);
         look("first");
-        let first = state(&page);
+        let first = state(&page, chosen);
         println!("-- first\n{first}");
         // The middle of the first film that has a size.
         let numbers = |line: &str| -> Vec<f32> {
@@ -105,10 +107,13 @@ fn main() {
         wait(&page, 10);
         look("clicked");
         println!("sounding {} after a click at {at:?}", page.is_sounding());
-        println!("-- then\n{}", state(&page));
+        println!("-- then\n{}", state(&page, chosen));
         wait(&page, 5);
         look("later");
-        println!("-- later\n{}", state(&page));
+        println!("-- later\n{}", state(&page, chosen));
+        let files: String =
+            page.files().files.iter().map(|file| format!("{}\n", file.address)).collect();
+        std::fs::write(format!("{folder}/{number}.txt"), files).unwrap();
         for line in page.console().lines.iter().filter(|line| line.level != "log").take(25) {
             println!("  {}: {}", line.level, line.text.chars().take(300).collect::<String>());
         }
