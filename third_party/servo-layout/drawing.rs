@@ -15,6 +15,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use app_units::Au;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use cssparser::Parser;
@@ -48,9 +49,10 @@ use style::values::specified::Color;
 use style_traits::{ParsingMode, ToCss};
 use web_atoms::{LocalName, local_name, ns};
 use webrender_api::ImageKey;
-use webrender_api::units::DeviceIntSize;
+use webrender_api::units::{DeviceIntSize, LayoutSize};
 
 use crate::context::{ImageResolver, LayoutContext};
+use crate::display_list::empty_box;
 use crate::dom::NodeExt;
 
 /// The image cache draws these at once instead of loading them like a file (`image_cache.rs`).
@@ -70,6 +72,9 @@ const LONGEST_COPY: usize = 1024 * 1024;
 /// is a part of the source, which is read again whenever the drawing changes.
 const MOST_POINTS: u64 = 1024 * 1024;
 const MOST_PICTURE_BYTES: usize = 16 * 1024 * 1024;
+
+/// How many boxes of the page a drawing can have in it. Each is a picture too.
+const MOST_BOXES: usize = 32;
 
 /// The pictures of other files that drawings show, each as an address that holds all of it.
 /// `resvg` loads nothing by itself.
@@ -419,12 +424,16 @@ fn as_address(image: &RasterImage) -> Option<String> {
         },
         SnapshotPixelFormat::RGBA,
     );
+    png_as_address(width, height, points.as_raw_bytes())
+}
+
+fn png_as_address(width: u32, height: u32, points: &[u8]) -> Option<String> {
     let mut file = Vec::new();
     let mut encoder = png::Encoder::new(&mut file, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_compression(png::Compression::Fast);
     let mut writer = encoder.write_header().ok()?;
-    writer.write_image_data(points.as_raw_bytes()).ok()?;
+    writer.write_image_data(points).ok()?;
     writer.finish().ok()?;
     Some(format!("data:image/png;base64,{}", BASE64.encode(file)))
 }
@@ -473,6 +482,66 @@ fn path_of_clip(node: ServoLayoutNode<'_>) -> Option<(String, String)> {
     Some((rule.into(), path.into()))
 }
 
+/// An empty box of the page that is in a drawing, as a picture.
+struct PageBox {
+    address: String,
+    width: f32,
+    height: f32,
+}
+
+/// Draws the box in a `<foreignObject>`, or `None` if there is more in it than one empty box. Words on
+/// a page need a layout, which a drawing doesn't have, and a box without its words could cover others.
+fn page_box(node: ServoLayoutNode<'_>) -> Option<PageBox> {
+    let object = node.as_element()?;
+    let is_space = |node: &ServoLayoutNode<'_>| {
+        node.as_element().is_none() &&
+            (!node.is_text_node() || node.text_content().trim().is_empty())
+    };
+    let mut children = node.dom_children().filter(|child| !is_space(child));
+    let (inside, None) = (children.next()?, children.next()) else {
+        return None;
+    };
+    if !inside.dom_children().all(|child| is_space(&child)) {
+        return None;
+    }
+    let element = inside.as_element()?;
+    // SAFETY: This only reads the name of the element.
+    #[expect(unsafe_code)]
+    let is_html = *unsafe { element.dangerous_style_element() }.namespace() == ns!(html);
+    // These show something of their own.
+    if !is_html || !["div", "span", "p", "section"].contains(&&**element.local_name()) {
+        return None;
+    }
+    element.style_data()?;
+    let style = element.element_data().styles.get_primary().cloned()?;
+    if *style.get_display() == Display::None ||
+        *style.get_visibility() != Visibility::Visible ||
+        !style.get_box().transform.0.is_empty()
+    {
+        return None;
+    }
+    let length = |name: LocalName| {
+        let value = object.attribute_as_str(&ns!(), &name)?.trim();
+        let length: f32 = value.strip_suffix("px").unwrap_or(value).parse().ok()?;
+        (length.is_finite() && length > 0.).then_some(length)
+    };
+    let (width, height) = (length(local_name!("width"))?, length(local_name!("height"))?);
+    let used = |size: &Size, whole: f32| match size {
+        Size::LengthPercentage(length) => {
+            Some(length.0.to_used_value(Au::from_f32_px(whole)).to_f32_px())
+        },
+        _ => None,
+    };
+    let width = used(style.get_width(), width).unwrap_or(width);
+    let height = used(style.get_height(), height)?;
+    let picture = empty_box::draw(&style, LayoutSize::new(width, height))?;
+    Some(PageBox {
+        address: png_as_address(picture.width, picture.height, &picture.points)?,
+        width,
+        height,
+    })
+}
+
 struct Writer<'dom, 'a> {
     root: ServoLayoutNode<'dom>,
     context: &'a SharedStyleContext<'a>,
@@ -482,6 +551,8 @@ struct Writer<'dom, 'a> {
     /// The names of everything in the drawing, and of what a `<use>` in it shows.
     names: FxHashSet<Atom>,
     wanted: Vec<Atom>,
+    /// How many boxes of the page are in the drawing.
+    boxes: usize,
 }
 
 enum Step<'dom> {
@@ -505,6 +576,7 @@ impl<'dom, 'a> Writer<'dom, 'a> {
             source: String::new(),
             names: FxHashSet::default(),
             wanted: Vec::new(),
+            boxes: 0,
         }
     }
 
@@ -544,10 +616,22 @@ impl<'dom, 'a> Writer<'dom, 'a> {
                     escape(&node.text_content(), &mut self.source);
                 },
                 Step::Start(node, inherited) => {
-                    let Some(element) = node.as_element().filter(is_drawn) else {
+                    let Some(element) = node.as_element() else {
                         continue;
                     };
-                    let inherited = self.write_tag(node, &element, is_copy, inherited);
+                    if is_page_part(&element) &&
+                        self.boxes < MOST_BOXES &&
+                        let Some(page_box) = page_box(node)
+                    {
+                        self.boxes += 1;
+                        self.write_tag(node, &element, is_copy, inherited, Some(page_box));
+                        self.source.push_str("</image>");
+                        continue;
+                    }
+                    if !is_drawn(&element) {
+                        continue;
+                    }
+                    let inherited = self.write_tag(node, &element, is_copy, inherited, None);
                     // Everything else goes in front of the end of the drawing.
                     if node != self.root {
                         steps.push(Step::End(element.local_name().clone()));
@@ -580,6 +664,7 @@ impl<'dom, 'a> Writer<'dom, 'a> {
         element: &ServoLayoutElement<'dom>,
         is_copy: bool,
         inherited: Inherited,
+        page_box: Option<PageBox>,
     ) -> Inherited {
         let mut names: Vec<LocalName> = Vec::new();
         // SAFETY: This only reads the names of the attributes.
@@ -636,8 +721,25 @@ impl<'dom, 'a> Writer<'dom, 'a> {
             self.write_clip(&rule, &path, &mut attributes);
         }
 
+        let mut name = &**element.local_name();
+        if let Some(PageBox {
+            address,
+            width,
+            height,
+        }) = page_box
+        {
+            name = "image";
+            attributes.retain(|(name, _)| !["width", "height", "href"].contains(name));
+            attributes.extend([
+                ("width", width.to_string().into()),
+                ("height", height.to_string().into()),
+                ("preserveAspectRatio", "none".into()),
+                ("href", address.into()),
+            ]);
+        }
+
         self.source.push('<');
-        self.source.push_str(element.local_name());
+        self.source.push_str(name);
         for (name, value) in attributes {
             self.source.push(' ');
             self.source.push_str(name);
@@ -894,6 +996,14 @@ fn is_name(name: &str) -> bool {
     name.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_') &&
         name.chars()
             .all(|letter| letter.is_ascii_alphanumeric() || "-_.".contains(letter))
+}
+
+/// Whether this puts a part of a page into a drawing.
+fn is_page_part(element: &ServoLayoutElement<'_>) -> bool {
+    // SAFETY: This only reads the name of the element.
+    #[expect(unsafe_code)]
+    let is_svg = *unsafe { element.dangerous_style_element() }.namespace() == ns!(svg);
+    is_svg && &**element.local_name() == "foreignObject"
 }
 
 /// Whether `resvg` may see an element. Some programs that make drawings leave notes of their own in

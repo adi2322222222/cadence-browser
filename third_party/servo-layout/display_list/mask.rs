@@ -645,30 +645,6 @@ fn draw_gradient(
         size.width / pixels.width as f32,
         size.height / pixels.height as f32,
     );
-    let place = |point: LayoutPoint| match gradient.shape {
-        Shape::Linear { start, end } => {
-            let line = end - start;
-            let length = line.square_length();
-            if length > 0. {
-                (point - start).dot(line) / length
-            } else {
-                1.
-            }
-        },
-        Shape::Radial { center, radii } => {
-            let point = point - center;
-            if radii.width > 0. && radii.height > 0. {
-                (point.x / radii.width).hypot(point.y / radii.height)
-            } else {
-                f32::MAX
-            }
-        },
-        Shape::Conic { center, angle } => {
-            let point = point - center;
-            let turn = point.x.atan2(-point.y) - angle;
-            (turn / std::f32::consts::TAU).rem_euclid(1.)
-        },
-    };
     // Most gradients go straight to one side, and then all lines or all pixels of a line are equal.
     // The end of the line can be off by a tiny bit, because it comes from an angle.
     let (is_across, is_down) = match gradient.shape {
@@ -692,7 +668,7 @@ fn draw_gradient(
                 (x as i32 as f32 + 0.5) * scale.width,
                 (y as i32 as f32 + 0.5) * scale.height,
             );
-            let value = value_at(&stops, place(point), gradient.extend_mode);
+            let value = value_at(&stops, place_in(&gradient.shape, point), gradient.extend_mode);
             result.push((value * 255.).round() as u8);
         }
     }
@@ -708,21 +684,60 @@ fn draw_gradient(
     result
 }
 
-fn value_at(stops: &[(f32, f32)], mut place: f32, extend_mode: ExtendMode) -> f32 {
-    let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
-        return 0.;
-    };
-    if extend_mode == ExtendMode::Repeat && last.0 > first.0 {
-        place = first.0 + (place - first.0).rem_euclid(last.0 - first.0);
+/// How far along the gradient this point is. The gradient goes from 0 to 1.
+pub(super) fn place_in(shape: &Shape, point: LayoutPoint) -> f32 {
+    match *shape {
+        Shape::Linear { start, end } => {
+            let line = end - start;
+            let length = line.square_length();
+            if length > 0. {
+                (point - start).dot(line) / length
+            } else {
+                1.
+            }
+        },
+        Shape::Radial { center, radii } => {
+            let point = point - center;
+            if radii.width > 0. && radii.height > 0. {
+                (point.x / radii.width).hypot(point.y / radii.height)
+            } else {
+                f32::MAX
+            }
+        },
+        Shape::Conic { center, angle } => {
+            let point = point - center;
+            let turn = point.x.atan2(-point.y) - angle;
+            (turn / std::f32::consts::TAU).rem_euclid(1.)
+        },
     }
-    if place < first.0 {
-        return first.1;
+}
+
+/// The two stops that this place is between, and how much of the second one it has.
+pub(super) fn stop_at<Stop>(
+    stops: &[Stop],
+    offset: impl Fn(&Stop) -> f32,
+    mut place: f32,
+    extend_mode: ExtendMode,
+) -> Option<(&Stop, &Stop, f32)> {
+    let (first, last) = (stops.first()?, stops.last()?);
+    let (start, end) = (offset(first), offset(last));
+    if extend_mode == ExtendMode::Repeat && end > start {
+        place = start + (place - start).rem_euclid(end - start);
     }
-    let next = stops.partition_point(|stop| stop.0 <= place);
+    if place < start {
+        return Some((first, first, 0.));
+    }
+    let next = stops.partition_point(|stop| offset(stop) <= place);
     let (Some(before), Some(after)) = (stops.get(next.wrapping_sub(1)), stops.get(next)) else {
-        return last.1;
+        return Some((last, last, 0.));
     };
-    before.1 + (after.1 - before.1) * (place - before.0) / (after.0 - before.0)
+    let share = (place - offset(before)) / (offset(after) - offset(before));
+    Some((before, after, share))
+}
+
+fn value_at(stops: &[(f32, f32)], place: f32, extend_mode: ExtendMode) -> f32 {
+    stop_at(stops, |stop| stop.0, place, extend_mode)
+        .map_or(0., |(before, after, share)| before.1 + (after.1 - before.1) * share)
 }
 
 /// The masks of a page that WebRender has.
