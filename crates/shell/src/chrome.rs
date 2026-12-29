@@ -29,6 +29,7 @@ use crate::history::History;
 use crate::keeper::Keeper;
 use crate::look::{self, CARD, CONTROL, LARGE, LINE, accent, faded, ground, ink, paper, shade};
 use crate::memory::{Bar, Kept, Memory, Side};
+use crate::meter::Meter;
 use crate::motion;
 use crate::parts::{self, BUTTON, ROW_HEIGHT, field_menu, icon_button, menu, menu_item, popup};
 use crate::remote::{self, Remote};
@@ -95,6 +96,8 @@ pub enum Action {
     Protection,
     /// The page on which someone can watch a hacked page try to get out.
     BreakIn,
+    /// The page of the settings about what takes RAM.
+    Developer,
     /// Deletes what websites stored.
     ForgetSites,
     Back,
@@ -210,6 +213,8 @@ pub struct Sources<'a> {
     pub sight: Sight<'a>,
     /// The agents that work somewhere else. A hidden window has none.
     pub remote: Option<&'a Remote>,
+    /// What takes how much RAM.
+    pub meter: &'a Meter,
     /// Returns a function that copies the last picture of the page into the window.
     pub copy_page: &'a dyn Fn() -> Option<CopyPage>,
 }
@@ -1155,6 +1160,7 @@ fn more_choices(
         ("Copy address", "", Action::CopyAddress(address.clone())),
         ("Full screen", "F11", Action::FillScreen),
         ("Downloads", "Ctrl+J", Action::Downloads),
+        ("Developer", "F12", Action::Developer),
         ("Open in system browser", "", Action::OpenInSystemBrowser),
     ] {
         // From a hidden window, no way leads to a program that goes to the internet directly.
@@ -1497,6 +1503,7 @@ mod tests {
                 hidden: None,
                 remote: None,
                 sight: Sight::default(),
+                meter: &Meter::new(Box::new(Waker)),
                 copy_page: &|| None,
             };
             let mut show = || {

@@ -12,6 +12,7 @@
 use std::io::Error;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process;
+use std::time::Duration;
 
 mod break_in;
 #[cfg(windows)]
@@ -40,6 +41,42 @@ pub use linux::{Awake, PreciseTimer, enter_browser, enter_page_process};
 fn work_and_end(work: impl FnOnce()) -> ! {
     let worked = catch_unwind(AssertUnwindSafe(work)).is_ok();
     process::exit(if worked { 0 } else { 1 })
+}
+
+/// What a program takes from the computer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// The bytes of memory that it alone uses, like in the Task Manager of Windows. What it shares with
+    /// other programs doesn't count.
+    pub memory: u64,
+    /// How long the processors have worked for it since it started, all of them together.
+    pub work: Duration,
+}
+
+/// Measures the program with this number, or returns `None` if it is gone.
+pub fn usage(process: u32) -> Option<Usage> {
+    #[cfg(windows)]
+    return windows::usage(process);
+    #[cfg(target_os = "linux")]
+    return linux::usage(process);
+}
+
+/// The memory that this program asked the system for in small pieces. What the graphics card, the code
+/// and the threads need is not in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Heap {
+    /// The bytes that are in use.
+    pub used: u64,
+    /// The bytes that are free again, but that the system hasn't got back yet.
+    pub spare: u64,
+}
+
+/// Measures the heap of this program.
+pub fn heap() -> Heap {
+    #[cfg(windows)]
+    return windows::heap();
+    #[cfg(target_os = "linux")]
+    return linux::heap();
 }
 
 fn cannot_start(error: &Error) -> ! {

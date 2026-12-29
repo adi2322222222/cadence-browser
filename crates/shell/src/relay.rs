@@ -60,6 +60,11 @@ impl Relay {
         &self.password
     }
 
+    /// The number that the system gave it.
+    pub fn process(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn take_news(&self) -> impl Iterator<Item = RelayNews> {
         self.news.try_iter()
     }

@@ -57,6 +57,13 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: false,
             },
             Change {
+                icon: dots::CHIP,
+                what: "See what takes your RAM",
+                how: "F12 lists every tab with its RAM and CPU, the largest first. Click on one to see \
+                      what it needs the RAM for, or to close it.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::DISSOLVE,
                 what: "Every press answers",
                 how: "A wave of dots goes over what you press, everywhere in the window. It is \

@@ -168,6 +168,12 @@ impl Aside {
             .is_some_and(|place| std::mem::take(&mut place.is_new))
     }
 
+    /// All pages, each with its name if the person can see it.
+    pub fn tabs(&self) -> impl Iterator<Item = (&Tab, Option<TabId>)> {
+        let name = |place: &Place| place.tab.held_as().filter(|_| !place.is_to_read);
+        self.places.iter().map(move |place| (&place.tab, name(place)))
+    }
+
     /// The addresses of all pages.
     pub fn addresses(&self) -> impl Iterator<Item = Url> {
         self.places.iter().filter_map(|place| place.tab.address())

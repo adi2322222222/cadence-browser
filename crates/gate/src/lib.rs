@@ -30,6 +30,7 @@ pub mod opaque;
 mod page_file;
 mod route;
 mod rules;
+mod running;
 #[cfg(any(test, fuzzing))]
 mod test_requests;
 
@@ -67,6 +68,7 @@ pub use rules::{
     Decision, Reply, Rules, add_policy, check_part, decide, dress, hides_origin, kind,
     shorten_referrer,
 };
+pub use running::{Parts, Running, ask as ask_for_parts, running};
 
 /// The part of an origin that belongs to one owner: `example.co.uk` for
 /// `https://shop.example.co.uk`. Pages without an address, such as `data:` pages, have none.

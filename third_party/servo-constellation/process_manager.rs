@@ -18,7 +18,8 @@ pub enum Process {
 }
 
 impl Process {
-    fn pid(&self) -> u32 {
+    /// Hedgewren patch 8: public, so that the gate can hear it.
+    pub(crate) fn pid(&self) -> u32 {
         match self {
             Self::Unsandboxed(child) => child.id(),
             Self::Sandboxed(pid) => *pid,
@@ -106,8 +107,8 @@ impl ProcessManager {
     pub fn remove(&mut self, index: usize) {
         let (mut process, ..) = self.processes.swap_remove(index);
         debug!("Removing process pid={}", process.pid());
-        // Hedgewren patch 8: page processes don't know the memory profiler, so there is nothing to
-        // take back.
+        // Hedgewren patch 8: page processes only know the memory profiler in their gate, which ends with
+        // them, so there is nothing to take back.
         // Hedgewren patch 5: its pages are gone, but a shared worker of them keeps it alive. All pages
         // of all tabs wait here, so nobody may take their time.
         process.end();

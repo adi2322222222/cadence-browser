@@ -33,6 +33,7 @@ use crate::icon::Icon;
 use crate::keeper::Keeper;
 use crate::left::{LeftTab, MOST_KEPT};
 use crate::memory::{Light, Memory};
+use crate::meter::Meter;
 use crate::recent::is_same;
 use crate::rules::Shield;
 use crate::start::Front;
@@ -123,6 +124,7 @@ pub struct Browser {
     pub memory: Memory,
     pub keeper: Keeper,
     updates: Updates,
+    meter: Meter,
     /// The connection, if this is a hidden window.
     hidden: Option<Hidden>,
     pub tidy: Tidy,
@@ -237,6 +239,7 @@ impl Browser {
             memory,
             keeper: Keeper::new(),
             updates: Updates::new(Box::new(Waker(proxy.clone()))).with_lists(shield.clone()),
+            meter: Meter::new(Box::new(Waker(proxy.clone()))),
             hidden: is_hidden.then(|| Hidden::new(Box::new(Waker(proxy.clone())))),
             tidy: Tidy::default(),
             // An agent would send what it reads to its company, and not through the Tor network.
@@ -677,6 +680,7 @@ impl Browser {
             }
             Action::Settings => self.bring_to_front(Front::settings()),
             Action::Protection => self.bring_to_front(Front::protection()),
+            Action::Developer => self.bring_to_front(Front::developer()),
             Action::History if self.memory.is_open() => {
                 self.bring_to_front(Front::history(&self.keeper));
             }
@@ -1181,7 +1185,7 @@ impl Browser {
     fn update(&mut self) {
         self.serve_guests();
         self.engine.work();
-        if self.downloads.work() | self.updates.work() {
+        if self.downloads.work() | self.updates.work() | self.meter.work() {
             self.request_redraw();
         }
         self.follow_relay();
@@ -1502,6 +1506,7 @@ impl Browser {
         self.chrome.is_page_new |= self.page().is_some_and(Page::paint);
         self.surface.activate();
         let mut actions = Vec::new();
+        self.meter.arrange(self.tabs.iter(), self.aside.tabs());
         let sources = Sources {
             downloads: &self.downloads,
             updates: &self.updates,
@@ -1513,11 +1518,17 @@ impl Browser {
                 self.aside.watch.map(|watch| watch.id),
             ),
             remote: self.guests.remote.as_ref(),
+            meter: &self.meter,
             copy_page: &|| self.surface.copy_page(),
         };
         self.ui.run(&self.window, |root| {
             actions = self.chrome.show(root, &mut self.tabs, &mut self.memory, &sources);
         });
+        let relay = self.hidden.as_ref().and_then(Hidden::relay);
+        if let Some(time) = self.meter.go_on(&self.engine, relay) {
+            let pause = time.saturating_duration_since(Instant::now());
+            self.ui.egui_ctx.request_repaint_after(pause);
+        }
         if self.reports {
             eprintln!("hedgewren: layout");
         }
@@ -1836,6 +1847,7 @@ impl Browser {
                 }
             }
             Key::Named(NamedKey::F6) if plain => self.edit_address(),
+            Key::Named(NamedKey::F12) if plain => self.act(Action::Developer),
             Key::Named(NamedKey::F9) if plain => self.act(Action::ToggleSidebar),
             Key::Character(text) if control || control_shift => {
                 match text.to_lowercase().as_str() {
