@@ -68,10 +68,17 @@ const SELECT_BOX_STYLE: &str = "
     display: flex;
     align-items: center;
     height: 100%;
-    gap: 4px;
+    appearance: inherit;
 ";
 
-const TEXT_CONTAINER_STYLE: &str = "flex: 1;";
+const TEXT_CONTAINER_STYLE: &str = "flex: 1; white-space: pre; overflow: clip;";
+
+/// Hedgewren patch 33: a `<select>` is as wide as its longest option, not as the chosen one.
+const LONGEST_STYLE: &str = "height: 0; overflow: clip; visibility: hidden; white-space: pre;";
+
+/// Hedgewren patch 33: the space around the words. Like the arrow it is a `<span>`, and those go
+/// away with `appearance: none` (`adjust_for_own_look` in `stylo/style_adjuster.rs`).
+const SPACE_STYLE: &str = "appearance: inherit; width: 4px; padding-block: 1px;";
 
 const CHEVRON_CONTAINER_STYLE: &str = "
     background-image: url('data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"180\" height=\"180\" viewBox=\"0 0 180 180\"> <path d=\"M10 50h160L90 130z\" style=\"fill:currentcolor\"/> </svg>');
@@ -79,11 +86,11 @@ const CHEVRON_CONTAINER_STYLE: &str = "
     background-repeat: no-repeat;
     background-position: center;
 
-    vertical-align: middle;
-    line-height: 1;
-    display: inline-block;
+    appearance: inherit;
+    flex: none;
     width: 0.75em;
     height: 0.75em;
+    margin-inline: 4px;
 ";
 
 #[derive(JSTraceable, MallocSizeOf)]
@@ -140,6 +147,8 @@ pub(crate) struct HTMLSelectElement {
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 struct ShadowTree {
     selected_option: Dom<Text>,
+    /// Hedgewren patch 33.
+    longest_options: Dom<Text>,
 }
 
 impl UAShadowRoot<ShadowTree> for HTMLSelectElement {
@@ -151,6 +160,19 @@ impl UAShadowRoot<ShadowTree> for HTMLSelectElement {
         shadow_root
             .upcast::<Node>()
             .AppendChild(cx, select_box.upcast::<Node>())
+            .unwrap();
+
+        let space = self.create_element_in_ua_shadowroot(cx, local_name!("span"));
+        space.set_string_attribute(cx, &local_name!("style"), SPACE_STYLE.into());
+        select_box
+            .upcast::<Node>()
+            .AppendChild(cx, space.upcast::<Node>())
+            .unwrap();
+
+        let nothing = Text::new(cx, DOMString::from("\u{200B}"), &document);
+        space
+            .upcast::<Node>()
+            .AppendChild(cx, nothing.upcast::<Node>())
             .unwrap();
 
         let text_container = self.create_element_in_ua_shadowroot(cx, local_name!("div"));
@@ -166,7 +188,19 @@ impl UAShadowRoot<ShadowTree> for HTMLSelectElement {
             .AppendChild(cx, text.upcast::<Node>())
             .unwrap();
 
-        let chevron_container = self.create_element_in_ua_shadowroot(cx, local_name!("div"));
+        let longest = self.create_element_in_ua_shadowroot(cx, local_name!("div"));
+        longest.set_string_attribute(cx, &local_name!("style"), LONGEST_STYLE.into());
+        text_container
+            .upcast::<Node>()
+            .AppendChild(cx, longest.upcast::<Node>())
+            .unwrap();
+        let longest_options = Text::new(cx, DOMString::new(), &document);
+        longest
+            .upcast::<Node>()
+            .AppendChild(cx, longest_options.upcast::<Node>())
+            .unwrap();
+
+        let chevron_container = self.create_element_in_ua_shadowroot(cx, local_name!("span"));
         chevron_container.set_string_attribute(
             cx,
             &local_name!("style"),
@@ -182,6 +216,7 @@ impl UAShadowRoot<ShadowTree> for HTMLSelectElement {
             .safe_borrow_mut(cx.no_gc())
             .insert(ShadowTree {
                 selected_option: text.as_traced(),
+                longest_options: longest_options.as_traced(),
             });
     }
 
@@ -466,6 +501,35 @@ impl HTMLSelectElement {
             .selected_option
             .upcast::<CharacterData>()
             .SetData(cx, displayed_text.trim().into());
+
+        if self.list_of_options(cx.no_gc()).next().is_none() {
+            shadow_tree
+                .longest_options
+                .upcast::<CharacterData>()
+                .SetData(cx, DOMString::new());
+        }
+    }
+
+    /// Hedgewren patch 33: remembers the label of a new option if it is one of the three longest.
+    /// Which of those is the widest depends on the letters. Going through all options here would
+    /// take long in a long list, because this is called for each of them.
+    pub(crate) fn note_width_of_option(&self, cx: &mut JSContext, option: &HTMLOptionElement) {
+        let label = itertools::join(option.displayed_label().str().split_whitespace(), " ");
+        let shadow_tree = self.shadow_tree(cx);
+        let text = shadow_tree.longest_options.upcast::<CharacterData>();
+        let known = text.Data().str().to_owned();
+        let length = |label: &&str| std::cmp::Reverse(label.chars().count());
+        let mut longest: Vec<&str> = known.split('\n').filter(|label| !label.is_empty()).collect();
+        if label.is_empty() || longest.contains(&&*label) {
+            return;
+        }
+        longest.push(&label);
+        longest.sort_by_key(length);
+        longest.truncate(3);
+        let longest = longest.join("\n");
+        if longest != known {
+            text.SetData(cx, longest.into());
+        }
     }
 
     pub(crate) fn selected_option<'b>(

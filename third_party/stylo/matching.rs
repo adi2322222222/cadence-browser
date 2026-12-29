@@ -766,12 +766,48 @@ trait PrivateMatchMethods: TElement {
             );
         }
 
+        // Hedgewren patch 33: the animations that scripts made. Their values belong to the style
+        // without any animation.
+        if !animation_set.scripted.is_empty() {
+            let rules = context
+                .shared
+                .stylist
+                .rule_tree()
+                .remove_animation_rules(new_values.rules());
+            let mut resolver = StyleResolverForElement::new(
+                *self,
+                context,
+                RuleInclusion::All,
+                PseudoElementResolution::IfApplicable,
+            );
+            let base_style = if rules == *new_values.rules() {
+                new_values.clone()
+            } else {
+                resolver
+                    .cascade_style_and_visited_with_default_parents(CascadeInputs {
+                        rules: Some(rules),
+                        visited_rules: new_values.visited_rules().cloned(),
+                        flags: new_values.flags.for_cascade_inputs(),
+                        included_cascade_flags: RuleCascadeFlags::empty(),
+                    })
+                    .0
+            };
+            for animation in &mut animation_set.scripted {
+                if animation.needs_steps(&base_style) {
+                    animation.compute_steps(*self, shared_context, &base_style, &mut resolver);
+                    animation_set.dirty = true;
+                }
+            }
+        }
+
         animation_set.update_transitions_for_new_style(
             might_need_transitions_update,
             &shared_context,
             old_values.as_ref(),
             after_change_style.as_ref().unwrap_or(new_values),
         );
+
+        animation_set.released.clear();
 
         // This should change the computed values in the style, so we don't need
         // to mark this set as dirty.

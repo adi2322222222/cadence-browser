@@ -67,6 +67,13 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
 
     #[inline]
     fn overflow(&self) -> taffy::Point<taffy::Overflow> {
+        // Hedgewren patch 33: a text field doesn't get narrower than its content by itself.
+        if self.fragment_flags.contains(FragmentFlags::IS_TEXT_FIELD) {
+            return taffy::Point {
+                x: taffy::Overflow::Visible,
+                y: taffy::Overflow::Visible,
+            };
+        }
         let box_styles = self.style.get_box();
         taffy::Point {
             x: convert::overflow(box_styles.overflow_x),

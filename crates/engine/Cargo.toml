@@ -82,6 +82,10 @@ name = "today"
 harness = false
 
 [[test]]
+name = "websites"
+harness = false
+
+[[test]]
 name = "drawings"
 harness = false
 
@@ -159,6 +163,10 @@ harness = false
 
 [[test]]
 name = "films"
+harness = false
+
+[[test]]
+name = "ways"
 harness = false
 
 [[test]]

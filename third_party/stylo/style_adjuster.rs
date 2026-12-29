@@ -780,10 +780,21 @@ impl<'a, 'b: 'a> StyleAdjuster<'a, 'b> {
     /// the computed value of 'line-height' is 'normal'.
     ///
     /// https://github.com/w3c/csswg-drafts/issues/3257
-    fn adjust_for_appearance<E>(&mut self, element: Option<E>)
-    where
+    ///
+    /// Hedgewren patch 33: two more things follow from the appearance. A control keeps its own look
+    /// (`-moz-default-appearance`) only while the website leaves its border and its ground alone,
+    /// and the arrow of a `<select>` goes away with `appearance: none`.
+    /// https://drafts.csswg.org/css-ui-4/#appearance-disabling-properties
+    fn adjust_for_appearance<E>(
+        &mut self,
+        element: Option<E>,
+        author_or_user_specified_properties: &LonghandIdSet,
+    ) where
         E: TElement,
     {
+        #[cfg(feature = "servo")]
+        self.adjust_for_own_look(element, author_or_user_specified_properties);
+
         use crate::properties::longhands::appearance::computed_value::T as Appearance;
         use crate::properties::longhands::line_height::computed_value::T as LineHeight;
 
@@ -808,6 +819,60 @@ impl<'a, 'b: 'a> StyleAdjuster<'a, 'b> {
             self.style
                 .mutate_font()
                 .set_line_height(LineHeight::normal());
+        }
+    }
+
+    /// Hedgewren patch 33, see `adjust_for_appearance`.
+    #[cfg(feature = "servo")]
+    fn adjust_for_own_look<E>(&mut self, element: Option<E>, specified: &LonghandIdSet)
+    where
+        E: TElement,
+    {
+        use crate::dom::TShadowRoot;
+        use crate::properties::LonghandId;
+        use crate::properties::longhands::appearance::computed_value::T as Appearance;
+
+        const DISABLING: [LonghandId; 18] = [
+            LonghandId::BackgroundColor,
+            LonghandId::BackgroundImage,
+            LonghandId::BorderTopColor,
+            LonghandId::BorderRightColor,
+            LonghandId::BorderBottomColor,
+            LonghandId::BorderLeftColor,
+            LonghandId::BorderTopStyle,
+            LonghandId::BorderRightStyle,
+            LonghandId::BorderBottomStyle,
+            LonghandId::BorderLeftStyle,
+            LonghandId::BorderTopWidth,
+            LonghandId::BorderRightWidth,
+            LonghandId::BorderBottomWidth,
+            LonghandId::BorderLeftWidth,
+            LonghandId::BorderTopLeftRadius,
+            LonghandId::BorderTopRightRadius,
+            LonghandId::BorderBottomRightRadius,
+            LonghandId::BorderBottomLeftRadius,
+        ];
+
+        let box_ = self.style.get_box();
+        let no_look = *box_.get_appearance() == Appearance::None;
+        if *box_.get__moz_default_appearance() != Appearance::None
+            && (no_look || DISABLING.into_iter().any(|id| specified.contains(id)))
+        {
+            self.style
+                .mutate_box()
+                .set__moz_default_appearance(Appearance::None);
+        }
+        if no_look
+            && self.style.pseudo.is_none()
+            && element.is_some_and(|element| {
+                *element.local_name() == *local_name!("span")
+                    && element.containing_shadow().is_some_and(|shadow| {
+                        let host = shadow.host();
+                        host.is_html_element() && *host.local_name() == *local_name!("select")
+                    })
+            })
+        {
+            self.style.mutate_box().set_display(Display::None);
         }
     }
 
@@ -1087,7 +1152,7 @@ impl<'a, 'b: 'a> StyleAdjuster<'a, 'b> {
         self.adjust_for_writing_mode(layout_parent_style);
         #[cfg(feature = "gecko")]
         self.adjust_for_ruby(element);
-        self.adjust_for_appearance(element);
+        self.adjust_for_appearance(element, author_or_user_specified_properties);
         #[cfg(feature = "gecko")]
         self.adjust_for_marker_pseudo(author_or_user_specified_properties);
         if !try_tactic.is_empty() {

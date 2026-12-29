@@ -23,11 +23,12 @@ use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use script_bindings::domstring::TracedDOMString;
 use script_bindings::refcounted::Trusted;
 use serde::{Deserialize, Serialize};
+use servo_arc::Arc as ServoArc;
 use servo_base::id::PipelineId;
 use servo_constellation_traits::ScriptToConstellationMessage;
 use style::animation::{
     Animation, AnimationSetKey, AnimationState, DocumentAnimationSet, ElementAnimationSet,
-    KeyframesIterationState, Transition,
+    KeyframesIterationState, ScriptedAnimation, Transition,
 };
 use style::dom::OpaqueNode;
 use style::selector_parser::PseudoElement;
@@ -35,6 +36,7 @@ use stylo_atoms::Atom;
 use timers::TimerId;
 
 use crate::dom::NodeFlags;
+use crate::dom::animation::{Animation as ScriptAnimation, AnimationNews};
 use crate::dom::animationevent::AnimationEvent;
 use crate::dom::bindings::codegen::Bindings::AnimationEventBinding::AnimationEventInit;
 use crate::dom::bindings::codegen::Bindings::EventBinding::EventInit;
@@ -45,6 +47,7 @@ use crate::dom::bindings::root::{Dom, DomRoot};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::bindings::trace::NoTrace;
 use crate::dom::event::Event;
+use crate::dom::keyframeeffect::KeyframeEffect;
 use crate::dom::node::{Node, NodeDamage, NodeTraits, from_untrusted_node_address};
 use crate::dom::transitionevent::TransitionEvent;
 use crate::dom::window::Window;
@@ -85,6 +88,16 @@ pub(crate) struct AnimationManager {
     /// The [`TimerId`] of the currently scheduled animated image update callback.
     #[no_trace]
     image_callback_timer_id: Cell<Option<TimerId>>,
+
+    /// Hedgewren patch 33: the animations that scripts made and that still do something, in the
+    /// order in which they were made.
+    script_animations: DomRefCell<Vec<Dom<ScriptAnimation>>>,
+
+    /// Hedgewren patch 33: what scripts still have to hear about their animations.
+    script_news: DomRefCell<Vec<(Dom<ScriptAnimation>, AnimationNews)>>,
+
+    /// Hedgewren patch 33
+    last_script_animation_number: Cell<u64>,
 }
 
 impl AnimationManager {
@@ -98,7 +111,166 @@ impl AnimationManager {
             pending_events: Default::default(),
             timeline_value_at_last_dirty: Cell::new(0.0),
             image_callback_timer_id: Default::default(),
+            script_animations: Default::default(),
+            script_news: Default::default(),
+            last_script_animation_number: Cell::new(0),
         }
+    }
+
+    pub(crate) fn next_script_animation_number(&self) -> u64 {
+        let number = self.last_script_animation_number.get() + 1;
+        self.last_script_animation_number.set(number);
+        number
+    }
+
+    /// The animations that scripts made and that still do something.
+    pub(crate) fn script_animations(&self) -> Vec<DomRoot<ScriptAnimation>> {
+        self.script_animations
+            .borrow()
+            .iter()
+            .map(|animation| animation.as_rooted())
+            .collect()
+    }
+
+    /// Moves an animation of a script on from now on, or no longer if it does nothing.
+    pub(crate) fn follow_script_animation(&self, window: &Window, animation: &ScriptAnimation) {
+        {
+            let mut animations = self.script_animations.borrow_mut();
+            let known = animations
+                .iter()
+                .position(|other| other.number() == animation.number());
+            match (known, animation.is_relevant()) {
+                (None, true) => {
+                    let place = animations
+                        .iter()
+                        .position(|other| other.number() > animation.number())
+                        .unwrap_or(animations.len());
+                    animations.insert(place, Dom::from_ref(animation));
+                },
+                (Some(place), false) => {
+                    animations.remove(place);
+                },
+                _ => {},
+            }
+        }
+        self.update_running_animations_presence(window, self.anything_runs());
+    }
+
+    pub(crate) fn add_script_news(
+        &self,
+        window: &Window,
+        animation: &ScriptAnimation,
+        news: AnimationNews,
+    ) {
+        self.script_news
+            .borrow_mut()
+            .push((Dom::from_ref(animation), news));
+        self.handle_animation_presence_or_pending_events_change(window);
+    }
+
+    /// Tells the style of the target how far the animation is.
+    pub(crate) fn set_script_effect(
+        &self,
+        effect: &KeyframeEffect,
+        number: u64,
+        progress: Option<f64>,
+        is_over: bool,
+    ) {
+        let Some(target) = effect.target() else {
+            return;
+        };
+        if progress.is_none() {
+            return self.remove_script_effect(effect, number);
+        }
+        let node = target.upcast::<Node>();
+        let key = AnimationSetKey::new(node.to_opaque(), effect.pseudo_element());
+        let keyframes = effect.keyframes_for_style();
+        {
+            let mut sets = self.sets.sets.write();
+            let animations = &mut sets.entry(key).or_default().scripted;
+            let place = match animations.iter().position(|other| other.id >= number) {
+                Some(place) if animations[place].id == number => place,
+                place => {
+                    let place = place.unwrap_or(animations.len());
+                    animations.insert(
+                        place,
+                        ScriptedAnimation::new(number, keyframes.clone(), effect.composition()),
+                    );
+                    place
+                },
+            };
+            let animation = &mut animations[place];
+            if !ServoArc::ptr_eq(&animation.keyframes, &keyframes) {
+                *animation =
+                    ScriptedAnimation::new(number, keyframes.clone(), effect.composition());
+            }
+            if animation.progress == progress && animation.is_over == is_over {
+                return;
+            }
+            animation.progress = progress;
+            animation.is_over = is_over;
+            // <https://drafts.csswg.org/web-animations-1/#removing-replaced-animations>
+            if is_over {
+                let mut index = 0;
+                animations.retain(|other| {
+                    index += 1;
+                    index > place ||
+                        !other.is_over ||
+                        !other
+                            .keyframes
+                            .properties_changed
+                            .iter()
+                            .all(|property| keyframes.properties_changed.contains(property))
+                });
+            }
+        }
+        self.rooted_animation_nodes
+            .borrow_mut()
+            .entry(NoTrace(node.to_opaque()))
+            .or_insert_with(|| Dom::from_ref(node));
+        node.set_flag(NodeFlags::HAS_EVER_ANIMATED, true);
+        self.dirty_for_script(node);
+    }
+
+    pub(crate) fn remove_script_effect(&self, effect: &KeyframeEffect, number: u64) {
+        let Some(target) = effect.target() else {
+            return;
+        };
+        let node = target.upcast::<Node>();
+        let key = AnimationSetKey::new(node.to_opaque(), effect.pseudo_element());
+        {
+            let mut sets = self.sets.sets.write();
+            let Some(set) = sets.get_mut(&key) else {
+                return;
+            };
+            let Some(place) = set.scripted.iter().position(|other| other.id == number) else {
+                return;
+            };
+            let animation = set.scripted.remove(place);
+            for property in animation.keyframes.properties_changed.iter() {
+                set.released.insert(property);
+            }
+        }
+        self.dirty_for_script(node);
+    }
+
+    #[expect(unsafe_code)]
+    fn dirty_for_script(&self, node: &Node) {
+        // SAFETY: Marking a node allocates nothing in the script engine, so nothing is collected.
+        let no_gc = unsafe { NoGC::new() };
+        node.dirty(&no_gc, NodeDamage::Style);
+    }
+
+    fn anything_runs(&self) -> bool {
+        self.sets
+            .sets
+            .read()
+            .values()
+            .any(|state| state.needs_animation_ticks()) ||
+            self.script_animations
+                .borrow()
+                .iter()
+                .any(|animation| animation.needs_ticks())
     }
 
     pub(crate) fn animating_images(&self) -> Arc<RwLock<AnimatingImages>> {
@@ -115,6 +287,8 @@ impl AnimationManager {
         self.rooted_animation_nodes.borrow_mut().clear();
         self.rooted_image_nodes.borrow_mut().clear();
         self.pending_events.borrow_mut().clear();
+        self.script_animations.borrow_mut().clear();
+        self.script_news.borrow_mut().clear();
     }
 
     // Mark all animations dirty, if they haven't been marked dirty since the
@@ -144,6 +318,14 @@ impl AnimationManager {
     }
 
     pub(crate) fn update_for_new_timeline_value(&self, window: &Window, now: f64) {
+        // Hedgewren patch 33
+        for animation in self.script_animations() {
+            animation.tick();
+        }
+        self.script_animations
+            .borrow_mut()
+            .retain(|animation| animation.is_relevant());
+
         let pipeline_id = window.pipeline_id();
         let mut sets = self.sets.sets.write();
 
@@ -224,11 +406,20 @@ impl AnimationManager {
             self.handle_new_animations(key, set, now, pipeline_id);
         }
 
+        // Hedgewren patch 33: all styles are up to date now.
+        for set in sets.values_mut() {
+            set.released.clear();
+        }
+
         // Remove empty states from our collection of states in order to free
         // up space as soon as we are no longer tracking any animations for
         // a node.
         sets.retain(|_, state| !state.is_empty());
-        let have_running_animations = sets.values().any(|state| state.needs_animation_ticks());
+        let have_running_animations = sets.values().any(|state| state.needs_animation_ticks()) ||
+            self.script_animations
+                .borrow()
+                .iter()
+                .any(|animation| animation.needs_ticks());
 
         self.update_running_animations_presence(window, have_running_animations);
 
@@ -339,7 +530,8 @@ impl AnimationManager {
 
     fn handle_animation_presence_or_pending_events_change(&self, window: &Window) {
         let has_running_animations = self.has_running_animations.get();
-        let has_pending_events = !self.pending_events.borrow().is_empty();
+        let has_pending_events =
+            !self.pending_events.borrow().is_empty() || !self.script_news.borrow().is_empty();
 
         // Do not send the AnimationCallbacksAbsent state until all pending
         // animation events are delivered.
@@ -619,13 +811,21 @@ impl AnimationManager {
     /// An implementation of the final steps of
     /// <https://drafts.csswg.org/web-animations-1/#update-animations-and-send-events>.
     pub(crate) fn send_pending_events(&self, window: &Window, cx: &mut js::context::JSContext) {
+        // Hedgewren patch 33
+        let news = std::mem::take(&mut *self.script_news.safe_borrow_mut(cx.no_gc()));
+        let had_news = !news.is_empty();
+        rooted_vec!(let animations <- news.iter().map(|(animation, _)| Dom::from_ref(&**animation)));
+        for (animation, (_, news)) in animations.iter().zip(&news) {
+            animation.send(cx, *news);
+        }
+
         // > 4. Let events to dispatch be a copy of doc’s pending animation event queue.
         // > 5. Clear doc’s pending animation event queue.
         //
         // Take all of the events here, in case sending one of these events
         // triggers adding new events by forcing a layout.
         let events = std::mem::take(&mut *self.pending_events.safe_borrow_mut(cx.no_gc()));
-        if events.is_empty() {
+        if events.is_empty() && !had_news {
             return;
         }
 

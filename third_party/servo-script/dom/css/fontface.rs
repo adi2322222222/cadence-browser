@@ -474,6 +474,23 @@ impl FontFace {
         }
     }
 
+    /// Hedgewren patch 33: a font of a style sheet is there now, or there is none. Servo loads these
+    /// fonts by itself and never told the object, so scripts waited for them forever.
+    pub(super) fn end_loading_for_css(&self, cx: &mut JSContext, is_there: bool) {
+        if is_there {
+            self.status.set(FontFaceLoadStatus::Loaded);
+            self.font_status_promise.resolve_native(cx, &self);
+        } else {
+            self.status.set(FontFaceLoadStatus::Error);
+            // Nobody has to listen to fonts that no script asked for.
+            let _ = self.font_status_promise.set_promise_is_handled(cx);
+            self.font_status_promise.reject_error(
+                cx,
+                Error::Network(Some("Failed to load font data".into())),
+            );
+        }
+    }
+
     pub(super) fn set_associated_font_face_set(&self, font_face_set: &FontFaceSet) {
         self.font_face_set.set(Some(font_face_set));
     }

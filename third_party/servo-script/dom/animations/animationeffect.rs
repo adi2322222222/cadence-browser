@@ -4,6 +4,7 @@
 
 use cssparser::Parser;
 use dom_struct::dom_struct;
+use js::context::JSContext;
 use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::AnimationEffectBinding::{
     AnimationEffectMethods, ComputedEffectTiming, EffectTiming, FillMode, OptionalEffectTiming,
@@ -13,16 +14,19 @@ use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use script_bindings::error::{Error, Fallible};
 use script_bindings::num::Finite;
 use script_bindings::reflector::Reflector;
-use script_bindings::root::Dom;
+use script_bindings::root::{Dom, DomRoot};
 use script_bindings::str::DOMString;
 use style::parser::Parse;
 use style::stylesheets::CssRuleType;
-use style::values::generics::easing::TimingKeyword;
+use style::values::generics::easing::{BeforeFlag, TimingKeyword};
 use style::values::specified::TimingFunction;
 use style_traits::{ParsingMode, ToCss};
 
 use crate::css::css::parser_context_for_document;
 use crate::dom::Window;
+use crate::dom::animation::Animation;
+use crate::dom::bindings::codegen::Bindings::AnimationBinding::AnimationMethods;
+use crate::dom::bindings::root::MutNullableDom;
 use crate::dom::bindings::codegen::UnionTypes::UnrestrictedDoubleOrString;
 
 /// <https://drafts.csswg.org/web-animations-1/#animationeffect>
@@ -34,6 +38,9 @@ pub(crate) struct AnimationEffect {
     window: Dom<Window>,
 
     specified_timing_properties: DomRefCell<SpecifiedTimingProperties>,
+
+    /// Hedgewren patch 33: the animation that plays this effect.
+    animation: MutNullableDom<Animation>,
 }
 
 #[derive(Clone, JSTraceable, MallocSizeOf)]
@@ -83,7 +90,105 @@ impl AnimationEffect {
                 playback_direction: PlaybackDirection::Normal,
                 easing_function: TimingFunction::Keyword(TimingKeyword::Linear),
             }),
+            animation: Default::default(),
         }
+    }
+
+    /// Hedgewren patch 33
+    pub(crate) fn set_animation(&self, animation: Option<&Animation>) {
+        self.animation.set(animation);
+    }
+
+    /// Hedgewren patch 33
+    pub(crate) fn animation(&self) -> Option<DomRoot<Animation>> {
+        self.animation.get()
+    }
+
+    /// <https://drafts.csswg.org/web-animations-1/#calculating-the-active-duration>
+    fn active_duration(&self) -> f64 {
+        let timing = self.specified_timing_properties.borrow();
+        let duration = timing.iteration_duration.computed_value();
+        if duration == 0. || timing.iteration_count == 0. {
+            return 0.;
+        }
+        duration * timing.iteration_count
+    }
+
+    /// <https://drafts.csswg.org/web-animations-1/#end-time>
+    pub(crate) fn end_time(&self) -> f64 {
+        let timing = self.specified_timing_properties.borrow();
+        (*timing.start_delay + self.active_duration() + *timing.end_delay).max(0.)
+    }
+
+    /// Hedgewren patch 33: how far the effect is at this time, which can be a little below 0 or
+    /// above 1. `None` if it has no effect.
+    pub(crate) fn progress(&self, time: f64, playback_rate: f64) -> Option<f64> {
+        self.progress_and_iteration(time, playback_rate)
+            .map(|(progress, _)| progress)
+    }
+
+    /// <https://drafts.csswg.org/web-animations-1/#core-animation-effect-calculations>
+    fn progress_and_iteration(&self, time: f64, playback_rate: f64) -> Option<(f64, f64)> {
+        let timing = self.specified_timing_properties.borrow();
+        let duration = timing.iteration_duration.computed_value();
+        let count = timing.iteration_count;
+        let delay = *timing.start_delay;
+        let active = self.active_duration();
+        let end = self.end_time();
+        let fills_before = matches!(timing.fill_mode, FillMode::Backwards | FillMode::Both);
+        let fills_after = matches!(timing.fill_mode, FillMode::Forwards | FillMode::Both);
+
+        let begins = delay.min(end).max(0.);
+        let ends = (delay + active).min(end).max(0.);
+        let is_before = time < begins || (playback_rate < 0. && time == begins);
+        let is_after = !is_before && (time > ends || (playback_rate >= 0. && time == ends));
+        let active_time = if is_before {
+            fills_before.then(|| (time - delay).max(0.))?
+        } else if is_after {
+            fills_after.then(|| (time - delay).min(active).max(0.))?
+        } else {
+            time - delay
+        };
+
+        let overall = *timing.iteration_start +
+            if duration == 0. {
+                if is_before { 0. } else { count }
+            } else {
+                active_time / duration
+            };
+        let mut simple = if overall.is_infinite() {
+            *timing.iteration_start % 1.
+        } else {
+            overall % 1.
+        };
+        if simple == 0. && !is_before && active_time == active && count != 0. {
+            simple = 1.;
+        }
+        let iteration = if is_after && count.is_infinite() {
+            f64::INFINITY
+        } else if simple == 1. {
+            overall.floor() - 1.
+        } else {
+            overall.floor()
+        };
+        let is_odd = iteration.is_finite() && iteration % 2. != 0.;
+        let is_reversed = match timing.playback_direction {
+            PlaybackDirection::Normal => false,
+            PlaybackDirection::Reverse => true,
+            PlaybackDirection::Alternate => is_odd,
+            PlaybackDirection::Alternate_reverse => !is_odd,
+        };
+        let directed = if is_reversed { 1. - simple } else { simple };
+        let is_before_flag = if (is_before && !is_reversed) || (is_after && is_reversed) {
+            BeforeFlag::Set
+        } else {
+            BeforeFlag::Unset
+        };
+        let progress = timing
+            .easing_function
+            .to_computed_value_without_context()
+            .calculate_output(directed, is_before_flag, 1. / (200. * duration.max(1.) / 1000.));
+        Some((progress, iteration))
     }
 
     pub(crate) fn window(&self) -> &Window {
@@ -260,6 +365,16 @@ impl AnimationEffectMethods<crate::DomTypeHolder> for AnimationEffect {
             specified_timing_properties.fill_mode
         };
 
+        // Hedgewren patch 33
+        let animation = self.animation();
+        let time = animation
+            .as_ref()
+            .and_then(|animation| animation.GetCurrentTime())
+            .map(|time| *time);
+        let now = animation.zip(time).and_then(|(animation, time)| {
+            self.progress_and_iteration(time, *animation.PlaybackRate())
+        });
+
         ComputedEffectTiming {
             parent: EffectTiming {
                 delay: specified_timing_properties.start_delay,
@@ -274,20 +389,23 @@ impl AnimationEffectMethods<crate::DomTypeHolder> for AnimationEffect {
                 iterationStart: specified_timing_properties.iteration_start,
                 iterations: specified_timing_properties.iteration_count,
             },
-            // FIXME: These are just placeholder values
-            endTime: None,
-            activeDuration: None,
-            localTime: None,
-            progress: None,
-            currentIteration: None,
+            endTime: Some(self.end_time()),
+            activeDuration: Some(self.active_duration()),
+            localTime: Some(time.and_then(Finite::new)),
+            progress: Some(now.and_then(|(progress, _)| Finite::new(progress))),
+            currentIteration: Some(now.map(|(_, iteration)| iteration)),
         }
     }
 
     /// <https://drafts.csswg.org/web-animations-1/#dom-animationeffect-updatetiming>
-    fn UpdateTiming(&self, timing: &OptionalEffectTiming) -> Fallible<()> {
+    fn UpdateTiming(&self, _cx: &mut JSContext, timing: &OptionalEffectTiming) -> Fallible<()> {
         // > Updates the specified timing properties of this animation effect by performing the procedure
         // > to update the timing properties of an animation effect passing the timing parameter as input.
-        self.update_the_timing_properties(timing)
+        self.update_the_timing_properties(timing)?;
+        if let Some(animation) = self.animation() {
+            animation.effect_changed();
+        }
+        Ok(())
     }
 }
 

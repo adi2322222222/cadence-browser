@@ -2584,6 +2584,8 @@ impl VirtualMethods for HTMLInputElement {
             local_name!("size") => {
                 let size = mutation.new_value(attr).map(|value| value.as_uint());
                 self.size.set(size.unwrap_or(DEFAULT_INPUT_SIZE));
+                // Hedgewren patch 33: the width of the content.
+                self.upcast::<Node>().dirty(cx.no_gc(), NodeDamage::Other);
             },
             local_name!("type") => {
                 let element = self.upcast::<Element>();

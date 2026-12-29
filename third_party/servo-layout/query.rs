@@ -91,6 +91,42 @@ bitflags! {
     }
 }
 
+/// Hedgewren patch 33: the area of a fragment, and for an inline box also those of the blocks
+/// inside it, as in `<a><div>…</div></a>`. The inline box alone has no size then, but scripts of
+/// websites want to know where the link is.
+/// <https://drafts.csswg.org/cssom-view/#dom-element-getclientrects>
+fn area_rects_with_blocks(
+    fragment: &Fragment,
+    area: BoxAreaType,
+    layout_thread: &LayoutThread,
+) -> Vec<Rect<Au, CSSPixel>> {
+    let mut rects = Vec::new();
+    let mut inline_boxes = vec![fragment.clone()];
+    while let Some(fragment) = inline_boxes.pop() {
+        let Some(inline_box) = fragment
+            .retrieve_box_fragment()
+            .filter(|fragment| fragment.with_style().is_inline_box())
+        else {
+            continue;
+        };
+        for child in &inline_box.children {
+            let Fragment::Box(child_box) = child else {
+                continue;
+            };
+            let child_box = child_box.with_style();
+            if child_box.is_inline_box() {
+                inline_boxes.push(child.clone());
+            } else if !child_box.is_atomic_inline_level() {
+                rects.extend(child.cumulative_box_area_rect(area, layout_thread.into()));
+            }
+        }
+    }
+    if rects.is_empty() {
+        rects.extend(fragment.cumulative_box_area_rect(area, layout_thread.into()));
+    }
+    rects
+}
+
 pub(crate) fn process_box_area_request(
     layout_thread: &LayoutThread,
     stacking_context_tree: &StackingContextTree,
@@ -109,7 +145,7 @@ pub(crate) fn process_box_area_request(
                         .retrieve_box_fragment()
                         .is_none_or(|fragment| !fragment.with_style().is_inline_box())
             })
-            .filter_map(|node| node.cumulative_box_area_rect(area, layout_thread.into()))
+            .flat_map(|fragment| area_rects_with_blocks(fragment, area, layout_thread))
             .peekable();
 
         rects.peek()?;
@@ -141,7 +177,7 @@ pub(crate) fn process_box_areas_request(
 
     let rects = fragments
         .into_iter()
-        .filter_map(move |fragment| fragment.cumulative_box_area_rect(area, layout_thread.into()));
+        .flat_map(move |fragment| area_rects_with_blocks(&fragment, area, layout_thread));
 
     let Some(transform) = transform else {
         return rects

@@ -1,0 +1,47 @@
+<style>
+    @keyframes wide { from { width: 11px } to { width: 11px } }
+    @keyframes high { from { height: 22px } to { height: 22px } }
+    #both { animation: 1000s wide, 1000s high }
+    #late { transition: opacity .01s }
+</style>
+<i id=both></i><i id=box></i><i id=late></i><i id=none style='display: none'></i>
+<script>
+    const look = (element, name) => getComputedStyle(element)[name];
+    test = async () => {
+        const heard = [sizes('both')];
+        const at = (time, ...rest) => {
+            const animation = box.animate(...rest);
+            animation.pause();
+            animation.currentTime = time;
+            return animation;
+        };
+        let animation = at(50, [{ width: '0px' }, { width: '100px' }], 100);
+        heard.push(look(box, 'width'), animation.playState, box.getAnimations().length);
+        animation.cancel();
+        heard.push(look(box, 'width'), animation.playState);
+        animation = at(150, { width: ['0px', '100px'] }, { duration: 100, direction: 'alternate', iterations: 2 });
+        heard.push(look(box, 'width'), animation.effect.getComputedTiming().currentIteration);
+        animation.cancel();
+        // Sizes of letters count as they are now.
+        box.style.fontSize = '10px';
+        animation = at(50, { width: ['1em', '3em'] }, 100);
+        heard.push(look(box, 'width'));
+        box.style.fontSize = '20px';
+        heard.push(look(box, 'width'));
+        animation.cancel();
+        animation = box.animate({ width: '77px' }, { duration: 20, fill: 'forwards' });
+        await animation.finished;
+        heard.push(look(box, 'width'));
+        animation.commitStyles();
+        animation.cancel();
+        heard.push(box.style.width);
+        await late.animate({ opacity: [0, 1] }, 20).finished;
+        await none.animate({ opacity: [0, 1] }, 20).finished;
+        const stopped = box.animate({ opacity: 0 }, 1000);
+        const end = stopped.finished.catch(error => error.name);
+        stopped.cancel();
+        heard.push(await end);
+        try { box.animate({ opacity: 0 }, { duration: -1 }); } catch (error) { heard.push(error.name); }
+        return heard;
+    };
+</script>

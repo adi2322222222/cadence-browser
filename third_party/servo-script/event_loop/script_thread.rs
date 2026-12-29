@@ -2903,6 +2903,10 @@ impl ScriptThread {
                 self.devtools_state
                     .notify_pipeline_created(new_pipeline_info.new_pipeline_id);
 
+                // Hedgewren patch 33
+                self.task_queue
+                    .reopen_pipeline(&new_pipeline_info.new_pipeline_id);
+
                 // Kick off the fetch for the new resource.
                 let webview_state = self.shared_webview_state(&new_pipeline_info.webview_state);
                 self.pre_page_load(cx, InProgressLoad::new(new_pipeline_info, webview_state));
@@ -3380,6 +3384,11 @@ impl ScriptThread {
                 window.clear_js_runtime();
             }
         }
+
+        // Hedgewren patch 33: Servo kept what was still loading. A page that moves to another process
+        // and back has the same name again, and then the old entry got the new answer.
+        self.incomplete_loads.borrow_mut().retain(|load| load.pipeline_id != pipeline_id);
+        self.incomplete_parser_contexts.0.borrow_mut().retain(|(page, _)| *page != pipeline_id);
 
         // Prevent any further work for this Pipeline.
         self.task_queue

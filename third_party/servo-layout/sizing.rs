@@ -132,9 +132,20 @@ impl From<Au> for ContentSizes {
 pub(crate) fn compute_ratio_dependent_block_size(
     preferred_aspect_ratio: Option<AspectRatio>,
     inline_size: Au,
-) -> Option<Au> {
-    preferred_aspect_ratio
-        .map(|ratio| ratio.compute_dependent_size(LogicalAxis::Block, inline_size))
+) -> Option<RatioDependentSize> {
+    preferred_aspect_ratio.map(|ratio| RatioDependentSize {
+        size: ratio.compute_dependent_size(LogicalAxis::Block, inline_size),
+        grows_with_content: ratio.grows_with_content,
+    })
+}
+
+/// Hedgewren patch 33: a block size that comes from a preferred aspect ratio.
+#[derive(Clone, Copy)]
+pub(crate) struct RatioDependentSize {
+    pub size: Au,
+    /// Whether the box still becomes at least as high as its content.
+    /// <https://drafts.csswg.org/css-sizing-4/#aspect-ratio-minimum>
+    pub grows_with_content: bool,
 }
 
 #[expect(clippy::too_many_arguments)]
@@ -721,13 +732,34 @@ impl Sizes {
         stretch_size: Option<Au>,
         get_content_size: impl FnOnce() -> ContentSizes,
         is_table: bool,
-        get_ratio_dependent_block_size: impl FnOnce() -> Option<Au>,
+        get_ratio_dependent_block_size: impl FnOnce() -> Option<RatioDependentSize>,
     ) -> Au {
-        let get_content_size = || match get_ratio_dependent_block_size() {
-            // FIXME: This ignores the automatic content-based minimum size.
-            Some(size) if axis == LogicalAxis::Block => ContentSizes::from(size),
-            _ => get_content_size(),
-        };
+        let is_stretched = self.preferred.is_initial() &&
+            matches!(automatic_size, Size::Stretch) &&
+            stretch_size.is_some();
+        if axis == LogicalAxis::Block &&
+            !is_stretched &&
+            !is_table &&
+            let Some(ratio) = get_ratio_dependent_block_size()
+        {
+            let (preferred, mut min, max) = self.resolve_each(
+                automatic_size,
+                get_automatic_minimum_size,
+                stretch_size,
+                || ratio.size.into(),
+                is_table,
+            );
+            if ratio.grows_with_content &&
+                self.min.is_initial() &&
+                self.preferred
+                    .maybe_resolve_extrinsic(stretch_size)
+                    .is_none()
+            {
+                let content_size = get_content_size().min_content;
+                min.max_assign(max.map_or(content_size, |max| content_size.min(max)));
+            }
+            return preferred.clamp_between_extremums(min, max);
+        }
         if is_table && axis == LogicalAxis::Block {
             // The intrinsic block size of a table already takes sizing properties into account,
             // but it can be a smaller amount if there are collapsed rows.
@@ -828,7 +860,7 @@ struct LazySizeData<'a> {
     get_automatic_minimum_size: fn() -> Au,
     stretch_size: Option<Au>,
     is_table: bool,
-    ratio_dependent_block_size: Option<Au>,
+    ratio_dependent_block_size: Option<RatioDependentSize>,
 }
 
 /// Represents a size that can't be fully resolved until the intrinsic size
@@ -847,7 +879,7 @@ impl<'a> LazySize<'a> {
         get_automatic_minimum_size: fn() -> Au,
         stretch_size: Option<Au>,
         is_table: bool,
-        ratio_dependent_block_size: Option<Au>,
+        ratio_dependent_block_size: Option<RatioDependentSize>,
     ) -> Self {
         Self {
             result: OnceCell::new(),

@@ -113,6 +113,9 @@ use webrender_api::units::{DeviceIntSize, DevicePixel, LayoutPixel, LayoutPoint}
 use crate::dom::StatelessWorkletThreadPool;
 use crate::dom::bindings::callback::RootedCallback;
 use crate::dom::bindings::codegen::Bindings::AnimationFrameProviderBinding::FrameRequestCallback;
+use crate::dom::bindings::codegen::Bindings::IdleDeadlineBinding::{
+    IdleRequestCallback, IdleRequestOptions,
+};
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::{
     DocumentMethods, DocumentReadyState, NamedPropertyValue,
 };
@@ -197,13 +200,16 @@ use crate::dom::webgpu::identityhub::IdentityHub;
 use crate::dom::window::layout_image::fetch_image_for_layout;
 use crate::dom::window::screen::Screen;
 use crate::dom::window::scrolling_box::{ScrollingBox, ScrollingBoxSource};
+use crate::dom::window::idledeadline::IdleCallback;
 use crate::dom::window::useractivation::UserActivationTimestamp;
 use crate::dom::windowproxy::{WindowProxy, WindowProxyHandler};
 use crate::dom::worklet::Worklet;
 use crate::dom::workletglobalscope::WorkletGlobalScopeType;
 use crate::event_loop::script_thread::ScriptThread;
 use crate::event_loop::script_window_proxies::ScriptWindowProxies;
-use crate::event_loop::timers::{IsInterval, OneshotTimers, TimerCallback};
+use crate::event_loop::timers::{
+    IsInterval, OneshotTimerCallback, OneshotTimers, TimerCallback,
+};
 use crate::event_loop::webdriver_handlers::find_node_by_unique_id_in_document;
 use crate::fetch::fetch;
 use crate::fetch::network_listener::{ResourceTimingListener, submit_timing};
@@ -1980,6 +1986,24 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         Ok(())
     }
 
+    /// <https://w3c.github.io/requestidlecallback/#the-requestidlecallback-method>
+    /// Hedgewren patch 33: after everything that already waits.
+    fn RequestIdleCallback(
+        &self,
+        callback: RootedCallback<IdleRequestCallback>,
+        _options: &IdleRequestOptions,
+    ) -> u32 {
+        let callback = OneshotTimerCallback::Idle(IdleCallback::new(callback.to_traced()));
+        self.as_global_scope()
+            .schedule_callback(callback, Duration::from_millis(1))
+            .number()
+    }
+
+    /// <https://w3c.github.io/requestidlecallback/#the-cancelidlecallback-method>
+    fn CancelIdleCallback(&self, handle: u32) {
+        self.as_global_scope().unschedule_idle_callback(handle);
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#dom-window-postmessage>
     fn PostMessage(
         &self,
@@ -3612,6 +3636,17 @@ impl Window {
     /// triggering a reflow if any change occurred.
     pub(crate) fn set_viewport_details(&self, viewport_details: ViewportDetails) {
         self.viewport_details.set(viewport_details);
+        // Hedgewren patch 33: only the page itself hears about zooming. In a frame, the part in sight
+        // is always as large as the frame.
+        if !self.is_top_level() &&
+            let Some(visual_viewport) = self.visual_viewport.get()
+        {
+            let whole = PinchZoomInfos::new_from_viewport_size(viewport_details.size);
+            let changes = visual_viewport.update_from_pinch_zoom_infos(whole);
+            if changes.intersects(VisualViewportChanges::DimensionChanged) {
+                self.has_changed_visual_viewport_dimension.set(true);
+            }
+        }
         if !self.layout_mut().set_viewport_details(viewport_details) {
             return;
         }

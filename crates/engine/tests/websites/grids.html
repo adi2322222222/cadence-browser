@@ -1,0 +1,20 @@
+<style>
+    .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 210px }
+    .card { display: grid; grid-row: span 3; grid-template-rows: subgrid; gap: 4px; padding: 5px }
+    .names { display: grid; grid-template-rows: [top] auto [middle] auto [bottom] auto [end]; width: 100px }
+    .inside { display: grid; grid-row: middle / end; grid-template-rows: subgrid }
+    .wide { display: grid; grid-template-columns: 1fr 3fr; width: 200px }
+    .across { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid }
+</style>
+<div class=cards>
+    <div class=card id=left><i id=a style='height: 10px'></i><i id=b style='height: 50px'></i><i id=c></i></div>
+    <div class=card id=right><i id=d style='height: 30px'></i><i id=e></i><i id=f style='height: 7px'></i></div>
+</div>
+<div class=names>
+    <i id=g style='grid-row: bottom; height: 11px'></i>
+    <div class=inside><i id=h style='grid-row: bottom; height: 13px'></i><i id=k style='grid-row: middle; height: 17px'></i></div>
+</div>
+<div class=wide><div class=across><i id=l>A</i><i id=m>A</i></div></div>
+<script>
+    test = () => boxes('left', 'right', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'k', 'l', 'm');
+</script>

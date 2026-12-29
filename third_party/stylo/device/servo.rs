@@ -148,8 +148,18 @@ impl Device {
         _element: Option<()>,
     ) -> NonNegativeLength {
         (match font.line_height {
-            // TODO: compute `normal` from the font metrics
-            LineHeight::Normal => CSSPixelLength::new(0.),
+            // Hedgewren patch 33: the units `lh` and `rlh` were 0 here.
+            LineHeight::Normal => {
+                self.extra
+                    .font_metrics_provider
+                    .query_font_metrics(
+                        false,
+                        font,
+                        font.font_size.computed_size(),
+                        QueryFontMetricsFlags::empty(),
+                    )
+                    .line_height
+            },
             LineHeight::Number(number) => font.font_size.computed_size() * number.0,
             LineHeight::Length(length) => length.0,
         })
@@ -519,7 +529,7 @@ impl Device {
                 | SystemColor::Buttonshadow
                 | SystemColor::Threedface
                 | SystemColor::Threedhighlight
-                | SystemColor::Threedlightshadow => srgb(220, 220, 220),
+                | SystemColor::Threedlightshadow => srgb(239, 239, 239), // Hedgewren patch 33: as in Chrome
                 SystemColor::Buttontext => srgb(0, 0, 0),
                 SystemColor::Canvas
                 // Deprecated system colors (CSS Color 4) mapped to Canvas.

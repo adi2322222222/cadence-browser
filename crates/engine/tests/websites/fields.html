@@ -1,0 +1,21 @@
+<style>
+    @scope (.menu) to (.other) { i { width: 33px } :scope { height: 44px } }
+    input, button, textarea, select { font: 500 20px/20px weights }
+    .plain { appearance: none; border: 0; padding: 0; margin: 0 }
+</style>
+<input type=checkbox id=tick><input type=radio id=dot><button id=button>AAA</button>
+<button id=plain class=plain>AAA</button>
+<select id=list><option>A<option>AAAAAA</select>
+<select id=bare class=plain><option>A<option>AAAAAA</select>
+<textarea id=area rows=3 class=plain></textarea>
+<input id=field style='width: 50px'>
+<div class=menu id=menu><i id=mine></i><div class=other><i id=not></i></div></div>
+<div style='display: flex; flex-direction: column; width: 90px'><input id=wide class=plain></div>
+<script>
+    test = () => {
+        const chosen = getComputedStyle(tick);
+        return sizes('tick', 'dot', 'button', 'plain', 'field', 'menu', 'mine', 'not', 'wide') +
+            [chosen.marginLeft, area.offsetHeight, list.offsetWidth > bare.offsetWidth, bare.offsetWidth >= 60,
+            getComputedStyle(plain).appearance];
+    };
+</script>

@@ -152,6 +152,8 @@ impl PlatformFontMethods for PlatformFont {
             strikeout_offset: au(measures.strikethrough_position),
             leading: au(measures.line_gap),
             x_height: au(measures.x_height),
+            // Hedgewren patch 33: for `text-box`.
+            cap_height: au(hedgewren_typeface::height_of_capitals(&self.font)),
             em_size: self.size,
             ascent: au(measures.ascent),
             descent: au(measures.descent),

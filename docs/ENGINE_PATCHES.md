@@ -1,6 +1,6 @@
 # Changes we carry on top of Servo
 
-Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, number 18 is for icons that nobody could see, number 19 makes computers look alike, numbers 20 to 24 are for what a website and the network could still do, number 25 lets dials on websites fill, number 26 makes downloads and uploads as fast as in other browsers, and numbers 34 to 38 let films and sound play. Delete an entry as soon as Servo ships the same fix.
+Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, number 18 is for icons that nobody could see, number 19 makes computers look alike, numbers 20 to 24 are for what a website and the network could still do, number 25 lets dials on websites fill, number 26 makes downloads and uploads as fast as in other browsers, number 33 is for websites that looked wrong or got stuck, and numbers 34 to 38 let films and sound play. Delete an entry as soon as Servo ships the same fix.
 
 The numbers are the ones in the plan. Servo doesn't accept AI-written code, so never send any of these upstream.
 
@@ -331,7 +331,6 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - `Cross-Origin-Embedder-Policy` is only looked at to tell whether two pages want the same. What it protects, shared memory and exact clocks, is off.
   - Nobody gets a report (`report-to`, `Cross-Origin-Opener-Policy-Report-Only`).
   - If someone goes back in the same tab to a page that is still in memory, whoever knew that page knows it again.
-  - A window loses its name when its page moves to another process.
 - **Delete it when:** Servo does this.
 
 ## 25. Colours that go around a point
@@ -428,6 +427,35 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** in `pictures.rs` of `crates/gate`, and `crates/engine/tests/pictures.rs`.
 - **Delete it when:** Servo or WebRender limits the pictures that it holds.
 
+## 33. Websites look and work as in Chrome
+
+- **Where:** `third_party/servo-layout`, `third_party/stylo`, `third_party/servo-script`, `third_party/servo-script-bindings`, `third_party/servo-fonts`, `third_party/servo-constellation` and a few lines of `third_party/servo-paint` and `third_party/servo-net`. Changed places are marked "Hedgewren patch 33". New files are `cut.rs`, `columns.rs`, `taffy/subgrid.rs` and `display_list/over_frames.rs` in the layout, and `idledeadline.rs` in the scripts. The name of a window goes through `crates/gate/src/apart.rs`, and `settings.rs` in `crates/engine` switches some of it on.
+- **Why:** on 28 December 2026 we opened 40 well-known websites in Hedgewren and in Chrome and compared the place and size of every box. Many differed, because the engine didn't know a rule or understood it differently. Some sign-ins got stuck on the way.
+- **What changed in how pages look:**
+  - **Rules that Servo didn't know:** `:has()`, `@scope`, `subgrid`, `text-wrap: balance`, `text-box`, `zoom`, `backdrop-filter`, `background-clip: text`, `-webkit-line-clamp`, the units `cap`, `lh` and `rlh`, names that begin with `-webkit-`, and style sheets made by scripts (`adoptedStyleSheets`).
+  - **Text:** cut text ends in dots, and long words break where the page allows it. A line is as high as in Chrome, in whole pixels.
+  - **Columns:** `columns` puts text into columns of the same height, also with `column-span: all` for what is directly in it, and `break-before`, `break-after` and `break-inside`.
+  - **Buttons, fields, ticks and lists** are as large as in Chrome.
+  - **Boxes:** rows are as wide as what is in them, what grows inside something that grows fills it, boxes with `aspect-ratio` grow with their content, and `100%` is exactly as wide as the box around it.
+  - **Drawings** are cut to a `clip-path: path()`, as in Google's "G".
+  - **Style sheets in components:** a `<style>` that came into a shadow tree later, left it or changed its `media` there, didn't count.
+  - Scripts get the place of a link around a whole card.
+- **What changed in how pages work:**
+  - **Clicks over frames:** WebRender only told us which page is under the pointer, and a frame was always on top. So a click on anything that lay over a frame went to the frame. Google's "Sign in with Google" button is an empty layer over a frame of Google, so it did nothing on Reddit, LinkedIn and Pinterest. Now a page says where it lies over its frames, and a frame with `pointer-events: none` lets the pointer through (`crates/gate/src/through.rs`).
+  - **Forms:** patch 21 gave a form the rules of its page. Then `connect-src` and `default-src` counted for it too, although they are only about what a page loads. Forms on careful websites ended in an error, such as Reddit's sign-in. Now only `form-action` counts.
+  - **Sign-ins:** a page no longer hangs when another website sends the person back to the one before. A window keeps its name (`window.name`) when its page moves to another process. If no other page can reach the window by it, the name stays with the website that gave it.
+  - **A second address** opened while the first one still loads replaces it. Before, nothing happened.
+  - **Scripts** can move things (`element.animate()`, `getAnimations()`), wait for a quiet moment (`requestIdleCallback`), bring fonts and wait for them (`FontFace`, `document.fonts.load()`), and hear when a picture in a drawing is there. `pointer-events` knows the words for drawings. They also hear how much of a page or a frame is in sight (`visualViewport`), which menus and dialogs go by. An element can have several animations from its style sheet.
+  - The list of what a page loaded says why something failed, and so does the error when a page reaches for another website.
+- **Tests:** `crates/engine/tests/websites.rs` measures the pages in `crates/engine/tests/websites`, and the answers are the ones that Chrome gave. `ways.rs` has the ways there and back, `windows.rs` the names, `frames.rs` the clicks over frames, and `web_rules.rs` the forms.
+- **Limits:**
+  - Lines between columns (`column-rule`) aren't drawn. Tables, pictures and small boxes with a background aren't cut at the end of a column. A box that goes on in the next column tells scripts only its first part.
+  - `document.fonts.load()` loads all weights of a family.
+  - `getAnimations()` lists only what scripts moved. Animations can't follow the scroll bar.
+  - A broken picture inside a drawing doesn't tell the page. In a drawing, `clip-path` only knows `path()`, counted from the corner of the drawing.
+  - Not there yet: `counter()`, vertical writing, `scroll-snap`, `content-visibility`, `@starting-style`.
+- **Delete it when:** Servo does these things itself. Many are small, so look at each one.
+
 ## 34. Films and sound
 
 - **Where:** `pipeline.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, and `htmlmediaelement.rs` and `dom/audio/audiocontext.rs` in `third_party/servo-script`, marked "Hedgewren patch 34". The player is our own: `crates/media` reads and unpacks films, `crates/sound` brings sound to the loudspeakers, and `media.rs` of `crates/engine` gives both to Servo.
@@ -490,7 +518,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ### How to move patches 2, 3, 4 and 8 to 38 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11, 15 and 32 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patches 18, 27 and 31 change, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patches 21, 24 to 29, 31, 34 to 36 and 38 change, it is "Copy servo-script 0.9.0 into the project". For `servo-canvas-traits` and `servo-script-bindings`, which patches 25, 27 and 36 change, it is "Copy servo-canvas-traits and servo-script-bindings 0.9.0 into the project". For `servo-pixels`, which patch 31 changes, it is "Copy servo-pixels 0.9.0 into the project". For `servo-media-audio`, which patch 37 changes, it is "Copy servo-media-audio 0.9.0 into the project". For `stylo`, which patch 27 changes, it is "Copy stylo 0.25.0 into the project".
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11, 15, 32 and 33 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patches 18, 27, 31 and 33 change, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patches 21, 24 to 29, 31, 33 to 36 and 38 change, it is "Copy servo-script 0.9.0 into the project". For `servo-canvas-traits` and `servo-script-bindings`, which patches 25, 27, 33 and 36 change, it is "Copy servo-canvas-traits and servo-script-bindings 0.9.0 into the project". For `servo-pixels`, which patch 31 changes, it is "Copy servo-pixels 0.9.0 into the project". For `servo-media-audio`, which patch 37 changes, it is "Copy servo-media-audio 0.9.0 into the project". For `stylo`, which patches 27 and 33 change, it is "Copy stylo 0.25.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 

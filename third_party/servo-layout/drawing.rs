@@ -41,6 +41,7 @@ use style::parser::ParserContext;
 use style::properties::{ComputedValues, LonghandId, PropertyDeclarationId};
 use style::stylesheets::Origin;
 use style::values::AtomIdent;
+use style::values::computed::basic_shape::ClipPath;
 use style::values::computed::{Display, SVGPaint, Size, Visibility};
 use style::values::generics::svg::GenericSVGPaintKind;
 use style::values::specified::Color;
@@ -456,6 +457,22 @@ fn paint(paint: &SVGPaint, style: &ComputedValues) -> Option<String> {
     }
 }
 
+/// Hedgewren patch 33: the rule and the path of a `clip-path: path(…)`.
+fn path_of_clip(node: ServoLayoutNode<'_>) -> Option<(String, String)> {
+    let element = node.as_element()?;
+    element.style_data()?;
+    let style = element.element_data().styles.get_primary().cloned()?;
+    let clip = &style.get_svg().clip_path;
+    if !matches!(clip, ClipPath::Shape(..)) {
+        return None;
+    }
+    let clip = clip.to_css_string();
+    let (rule, rest) = clip.strip_prefix("path(")?.split_once('"')?;
+    let (path, _) = rest.split_once('"')?;
+    let rule = if rule.contains("evenodd") { "evenodd" } else { "nonzero" };
+    Some((rule.into(), path.into()))
+}
+
 struct Writer<'dom, 'a> {
     root: ServoLayoutNode<'dom>,
     context: &'a SharedStyleContext<'a>,
@@ -614,6 +631,10 @@ impl<'dom, 'a> Writer<'dom, 'a> {
         // What the page says about the place that a copy comes from doesn't count here.
         let styled = (!is_copy).then_some(node);
         let inherited = self.style(styled, node == self.root, inherited, &mut attributes);
+        // Hedgewren patch 33
+        if node != self.root && let Some((rule, path)) = styled.and_then(path_of_clip) {
+            self.write_clip(&rule, &path, &mut attributes);
+        }
 
         self.source.push('<');
         self.source.push_str(element.local_name());
@@ -626,6 +647,25 @@ impl<'dom, 'a> Writer<'dom, 'a> {
         }
         self.source.push('>');
         inherited
+    }
+
+    /// Hedgewren patch 33: `resvg` only cuts to a `<clipPath>`, not to a `path()` of a style sheet.
+    /// The path counts from the corner of the drawing, and not from the one of the element.
+    fn write_clip(&mut self, rule: &str, path: &str, attributes: &mut Vec<Attribute<'_>>) {
+        let name = format!("hedgewren-clip-{}", self.names.len());
+        self.source.push_str("<clipPath id=\"");
+        self.source.push_str(&name);
+        self.source.push_str("\"><path clip-rule=\"");
+        self.source.push_str(rule);
+        self.source.push_str("\" d=\"");
+        escape(path, &mut self.source);
+        self.source.push_str("\"/></clipPath>");
+        let words = format!("clip-path:url(#{name}) !important;");
+        self.names.insert(Atom::from(name));
+        match attributes.iter_mut().find(|(name, _)| *name == "style") {
+            Some((_, value)) => *value = format!("{words}{value}").into(),
+            None => attributes.push(("style", words.into())),
+        }
     }
 
     /// The picture of another file that an `<image>` shows, once it has arrived. The layout asks

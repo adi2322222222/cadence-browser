@@ -123,6 +123,8 @@ pub struct File {
 pub struct FileAnswer {
     /// Nothing if no answer came.
     pub status: Option<u16>,
+    /// Why no answer came, in the engine's words.
+    pub failure: Option<String>,
     /// The number of bytes after unpacking.
     pub size: usize,
     pub took: Duration,
@@ -202,6 +204,7 @@ impl Underway {
         let from = answer.url().map(|url| url.clone().into_url());
         file.answer = Some(FileAnswer {
             status: answer.status.try_code().map(|code| code.as_u16()),
+            failure: response.get_network_error().map(|error| format!("{error:?}")),
             size,
             took: self.since.elapsed(),
             from: from.filter(|from| *from != file.address),

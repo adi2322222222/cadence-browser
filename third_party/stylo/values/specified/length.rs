@@ -1034,8 +1034,10 @@ pub fn compute_unitless_value_as_servo_character_width(
 ) -> computed::Length {
     // This applies the *converting a character width to pixels* algorithm
     // as specified in HTML5 § 14.5.4.
-    let average_advance = reference_font_size * 0.5;
-    let max_advance = reference_font_size;
+    // Hedgewren patch 33: the widths of Arial, which every other browser has here on Windows, so
+    // that a field is as wide as there.
+    let average_advance = reference_font_size * 0.4414;
+    let max_advance = reference_font_size * 2.6646;
     (average_advance * (value - 1.0) + max_advance).finite()
 }
 

@@ -60,7 +60,7 @@ impl Measures {
             descent,
             line_gap,
             x_height: match metrics.x_height.unwrap_or_default().to_f32() {
-                0. => height_of_x(font).unwrap_or(units_per_em / 2.),
+                0. => height_of(font, 'x').unwrap_or(units_per_em / 2.),
                 height => height,
             },
             underline_position: underline.position.to_f32(),
@@ -71,10 +71,18 @@ impl Measures {
     }
 }
 
-fn height_of_x(font: &Font) -> Option<f32> {
-    // A font of symbols has something else in the place of the x.
-    let x = glyph(font, 'x').filter(|_| !font.charmap().unicode_is_symbol())?;
-    let [_, bottom, _, height] = bounds(font, x, false)?;
+/// How high capital letters are. Many old fonts don't say it, so the letter H is measured then.
+pub fn height_of_capitals(font: &Font) -> f32 {
+    match font.metrics().cap_height.unwrap_or_default().to_f32() {
+        0. => height_of(font, 'H').unwrap_or_else(|| Measures::of(font).ascent),
+        height => height,
+    }
+}
+
+fn height_of(font: &Font, letter: char) -> Option<f32> {
+    // A font of symbols has something else in the place of the letter.
+    let glyph = glyph(font, letter).filter(|_| !font.charmap().unicode_is_symbol())?;
+    let [_, bottom, _, height] = bounds(font, glyph, false)?;
     Some(bottom + height)
 }
 
