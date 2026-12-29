@@ -1,16 +1,12 @@
 https://www.tiktok.com/@scout2015/video/6718335390845095173
-https://plyr.io/
-https://www.twitch.tv/directory/category/just-chatting a[data-a-target=preview-card-image-link]
-https://soundcloud.com/forss/flickermood .playButton
-https://player.vimeo.com/video/22439234
 https://www.dailymotion.com/ a[href*="/video/"]
-https://open.spotify.com/embed/track/4uLU6hMCjMI75M1A2tKUQC [data-testid=play-pause-button]
-https://en.wikipedia.org/wiki/File:Moonlight.ogg audio
-https://rumble.com/ a.videostream__link
-https://odysee.com/ a[href*="/@"][href*=":"]
-https://kick.com/ a[href*="/"] img
-https://www.ted.com/talks/sir_ken_robinson_do_schools_kill_creativity
-https://radioparadise.com/player [class*=play]
 https://www.npr.org/podcasts/510289/planet-money .audio-module-controls-toggle
-https://9gag.com/ video
-https://www.bbc.co.uk/sounds/play/live/bbc_world_service button[class*=play]
+https://streamable.com/moo
+https://www.apple.com/ video
+https://www.dw.com/en/live-tv/channel-english button[aria-label*=lay]
+https://www.arte.tv/en/ a[href*="/videos/"]
+https://mixkit.co/free-stock-video/ video
+https://www.mixcloud.com/discover/ button[aria-label*=lay]
+https://tunein.com/radio/BBC-World-Service-s24948/ [data-testid*=lay]
+https://giphy.com/ video
+https://www.tiktok.com/explore a[href*="/video/"]

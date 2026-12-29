@@ -8,7 +8,7 @@ const call = async (name, args) => { const m = await ask('tools/call', { name, a
 const sleep = s => new Promise(r => setTimeout(r, s * 1000));
 const shot = async (tab, name) => { const p = await call('take_screenshot', { tab }); console.log(`SHOT ${name} ${p.picture ? '' : p.text.slice(0, 200)}`); if (p.picture) for (let i = 0; i < p.picture.length; i += 8000) console.log(`PICTURE ${name} ${p.picture.slice(i, i + 8000)}`); };
 await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'trial', version: '1' } });
-for (const [n, address] of ['https://www.youtube.com/watch?v=aqz-KE-bpKQ', 'https://www.tiktok.com/@scout2015/video/6718335390845095173', 'https://www.w3schools.com/html/html5_video.asp'].entries()) {
+for (const [n, address] of ['https://www.tiktok.com/@scout2015/video/6718335390845095173'].entries()) {
   const p = await call('open_page', { address, clean: false }); const tab = /Tab: (\w+)/.exec(p.text)?.[1];
   console.log(`==== shell ${address}\n${p.text.slice(0, 1500)}`); await sleep(10); await shot(tab, `shell${n}a`);
   const c = await call('click', { tab, x: 480, y: 330 }); console.log(c.text.slice(0, 600)); await sleep(8); await shot(tab, `shell${n}b`); await sleep(4); await shot(tab, `shell${n}c`);

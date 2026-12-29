@@ -46,6 +46,7 @@ fn main() {
     };
     let state = |page: &Page, chosen: &str| -> String {
         let (script, _start) = page.run_script(&STATE.replace("@@@", chosen), Form::Commands);
+        let mut last = "never tried";
         for _ in 0..20 {
             wait(page, 1);
             let answer = page.look_at_script(&script);
@@ -60,11 +61,12 @@ fn main() {
             };
             match outcome {
                 Some(Outcome::Text(text)) => return text,
-                Some(Outcome::Waiting) | None => {}
+                Some(Outcome::Waiting) => last = "it waits",
+                None => last = "it hangs",
                 Some(other) => return format!("{other:?}"),
             }
         }
-        "no answer".into()
+        format!("no answer: {last}")
     };
     let list = std::fs::read_to_string(list).unwrap();
     for (number, address) in list.lines().filter(|line| !line.is_empty()).enumerate() {
