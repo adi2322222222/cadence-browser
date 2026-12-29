@@ -224,6 +224,10 @@ impl Sound {
         self.from = from;
     }
 
+    pub fn track(&self) -> &Track {
+        &self.track
+    }
+
     /// Goes on with another track, without a gap.
     pub fn change(&mut self, track: &Track) -> Result<(), Broken> {
         let (due, from) = (self.due, self.from);

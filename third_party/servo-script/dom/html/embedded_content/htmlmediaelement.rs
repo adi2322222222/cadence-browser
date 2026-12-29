@@ -509,7 +509,10 @@ impl HTMLMediaElement {
                     error!("Could not play media: {error:?}");
                 }
             }
-        } else if is_playing &&
+        // Hedgewren patch 34: a film that plays already goes on. It stopped when a website called
+        // `play()` twice.
+        } else if !self.is_potentially_playing() &&
+            is_playing &&
             let Some(ref player) = *self.player.borrow() &&
             let Err(error) = player.lock().unwrap().pause()
         {

@@ -25,6 +25,7 @@ use xml5ever::serialize::TraversalScope;
 
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
 use crate::dom::bindings::codegen::Bindings::NodeBinding::NodeMethods;
+use crate::dom::bindings::codegen::Bindings::SVGSVGElementBinding::SVGSVGElementMethods;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::{DomRoot, LayoutDom};
@@ -51,6 +52,8 @@ pub(crate) struct SVGSVGElement {
     // on each layout and must be invalidated when the subtree changes.
     #[no_trace]
     cached_serialized_data_url: AtomicRefCell<Option<Result<ServoUrl, ()>>>,
+    /// Hedgewren patch 34
+    animations_paused: Cell<bool>,
 }
 
 impl SVGSVGElement {
@@ -64,6 +67,7 @@ impl SVGSVGElement {
             uuid: Uuid::new_v4(),
             viewbox_ratio: Default::default(),
             cached_serialized_data_url: Default::default(),
+            animations_paused: Default::default(),
         }
     }
 
@@ -242,6 +246,25 @@ impl<'dom> LayoutDom<'dom, SVGSVGElement> {
             view_box_ratio,
             svg_id,
         }
+    }
+}
+
+// Hedgewren patch 34: nothing moves in a drawing here, so there is nothing to stop. But SoundCloud calls
+// these when someone presses play, and without them the music never started.
+impl SVGSVGElementMethods<crate::DomTypeHolder> for SVGSVGElement {
+    /// <https://svgwg.org/specs/animations/#__svg__SVGSVGElement__pauseAnimations>
+    fn PauseAnimations(&self) {
+        self.animations_paused.set(true);
+    }
+
+    /// <https://svgwg.org/specs/animations/#__svg__SVGSVGElement__unpauseAnimations>
+    fn UnpauseAnimations(&self) {
+        self.animations_paused.set(false);
+    }
+
+    /// <https://svgwg.org/specs/animations/#__svg__SVGSVGElement__animationsPaused>
+    fn AnimationsPaused(&self) -> bool {
+        self.animations_paused.get()
     }
 }
 

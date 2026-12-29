@@ -580,7 +580,8 @@ fn unpack_pictures(shared: &Shared, mut video: Video) {
             .as_ref()
             .filter(|track| current.as_ref().is_none_or(|now| !Arc::ptr_eq(now, track)))
         {
-            if current.is_some()
+            // A website can change its mind about the quality before the first packet.
+            if (current.is_some() || !video.track().is_unpacked_like(track))
                 && let Err(why) = video.change(track)
             {
                 return shared.fail(why);
@@ -768,7 +769,8 @@ fn unpack_sound(shared: &Shared, mut voice: Sound) {
             .as_ref()
             .filter(|track| current.as_ref().is_none_or(|now| !Arc::ptr_eq(now, track)))
         {
-            if current.is_some()
+            // A website can change its mind about the quality before the first packet.
+            if (current.is_some() || !voice.track().is_unpacked_like(track))
                 && let Err(why) = voice.change(track)
             {
                 return shared.fail(why);

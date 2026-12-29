@@ -304,6 +304,28 @@ fn a_website_can_build_a_film_from_pieces() {
     }
 }
 
+/// Players often fetch the head of one quality and then take another one.
+#[test]
+fn the_quality_can_change_before_the_first_picture() {
+    let source = Arc::new(Source::default());
+    let mut cinema = Cinema::with(|stage| {
+        Player::new(stage, None, Slip { source: Some(source.clone()), ..Slip::default() })
+    });
+    let buffer = source.add(Container::WebM);
+    let first = file("vp9.webm");
+    let cluster = first.windows(4).position(|mark| mark == [0x1f, 0x43, 0xb6, 0x75]).unwrap();
+    source.append(buffer, &first[..cluster]).unwrap();
+    cinema.until("the head", |news| matches!(news, News::Head(_)));
+    source.reset(buffer);
+    source.append(buffer, &file("av1.webm")).unwrap();
+    source.set_ended(true);
+    cinema.ready();
+    cinema.player.play(true);
+    cinema.end();
+    cinema.check_colours("av1.webm");
+    assert!(cinema.pictures.len() > 50, "{}", cinema.pictures.len());
+}
+
 #[test]
 fn pieces_end_where_they_end() {
     let data = file("only-pictures.mp4");

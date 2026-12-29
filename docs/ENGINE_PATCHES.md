@@ -458,11 +458,14 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 34. Films and sound
 
-- **Where:** `pipeline.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, and `htmlmediaelement.rs` and `dom/audio/audiocontext.rs` in `third_party/servo-script`, marked "Hedgewren patch 34". The player is our own: `crates/media` reads and unpacks films, `crates/sound` brings sound to the loudspeakers, and `media.rs` of `crates/engine` gives both to Servo.
+- **Where:** `pipeline.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, and `htmlmediaelement.rs`, `dom/audio/audiocontext.rs` and `dom/svg/svgsvgelement.rs` in `third_party/servo-script`, marked "Hedgewren patch 34". The player is our own: `crates/media` reads and unpacks films, `crates/sound` brings sound to the loudspeakers, and `media.rs` of `crates/engine` gives both to Servo.
 - **Why:** Servo plays films only with GStreamer, which is a large program in C with a hole every few months. Our decoders are in Rust and run in the process of the page, which can't reach files or the network. That process can't reach the loudspeakers either.
 - **What changed:**
   - Every page process gets a connection for its sound, next to those for the network and the storage. The gate says to which tab it belongs, and the browser mixes it.
   - The ready states of a film are those of the standard. Servo said "enough data" before there was any, forgot to take it back after a jump, and stopped for a moment each time a film started over.
+  - A film that plays goes on when the website calls `play()` once more. Servo stopped it, so films on TikTok stood still.
+  - A `<source>` with an empty type is tried. Servo skipped it, so films in Shaka Player never started.
+  - Drawings know `pauseAnimations()`. Nothing moves in them here, but SoundCloud calls it before the music starts, and stopped with an error.
   - A page can make sound with 8,000 to 96,000 samples in a second, and gets 48,000 if it doesn't say.
 - **Tests:** in `crates/media` and `crates/sound`, and `crates/engine/tests/films.rs`.
 - **Delete it when:** Servo lets a program that embeds it bring its own way to the loudspeakers.
@@ -496,7 +499,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 - **Where:** `resources/media-controls.js`, `resources/media-controls.css` and `dom/event/event.rs` in `third_party/servo-script`, marked "Hedgewren patch 38".
 - **Why:** Servo has a bar below films without buttons of the website, but only half of it did something.
-- **What changed:** the bar can jump in the film and fill the screen, and goes away while a film plays and nobody moves the mouse over it. Sliders and text fields inside a component (shadow root) hear of the mouse. Before, only the component did.
+- **What changed:** the bar can jump in the film and fill the screen, and goes away while a film plays and nobody moves the mouse over it. A click on the film itself plays it or pauses it, and a double click fills the screen, unless the website does something else with them. Sliders and text fields inside a component (shadow root) hear of the mouse. Before, only the component did.
 - **Tests:** `crates/engine/tests/films.rs`.
 - **Delete it when:** the bar of Servo does the same.
 

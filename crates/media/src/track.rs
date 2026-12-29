@@ -142,6 +142,13 @@ impl Track {
         }
     }
 
+    /// Whether the same decoder can go on with it.
+    pub(crate) fn is_unpacked_like(&self, other: &Self) -> bool {
+        self.codec == other.codec
+            && self.setup == other.setup
+            && (self.rate, self.channels) == (other.rate, other.channels)
+    }
+
     /// Its size as people see it, once it is turned.
     pub fn upright(&self) -> (u32, u32) {
         if self.quarter_turns % 2 == 1 {

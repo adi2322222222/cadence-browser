@@ -69,6 +69,8 @@ const FILM: &str = "<script>run(async check => {
     film.addEventListener('timeupdate', () => seen.push([film.currentTime, colour(film)]));
     const start = performance.now();
     await film.play();
+    // Again, while it plays.
+    setTimeout(() => film.play(), 200);
     await once(film, 'ended');
     const took = (performance.now() - start) / 1000;
     check('took', took > 2.7 && took < 5, took);
