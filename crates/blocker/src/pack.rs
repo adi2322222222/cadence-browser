@@ -57,6 +57,30 @@ pub const PASSING: &str = "urlhaus/urlhaus-filter-online";
 /// The shelf for them.
 pub const RIGHT_NOW: &str = "harmful-now";
 
+/// What a policy from a list may hold. Each of these only forbids a page something. With others, such
+/// as `report-uri`, the browser would tell someone which page is open and what it does there.
+const FORBIDS: [&str; 19] = [
+    "base-uri",
+    "child-src",
+    "connect-src",
+    "default-src",
+    "font-src",
+    "form-action",
+    "frame-src",
+    "img-src",
+    "manifest-src",
+    "media-src",
+    "object-src",
+    "sandbox",
+    "script-src",
+    "script-src-attr",
+    "script-src-elem",
+    "style-src",
+    "style-src-attr",
+    "style-src-elem",
+    "worker-src",
+];
+
 /// The rules that forbid a page something with a policy of its own.
 pub const POLICIES: &str = "policies";
 /// The rules about links with another address inside. `skip.rs` reads them.
@@ -154,8 +178,8 @@ pub fn pack(
                     let rule = about_pages(&format!("{rule},csp={number}"));
                     shelves.entry(SKIPS.to_owned()).or_default().usual.push(rule);
                 }
-            } else if is_about_policy(&line) {
-                if !is_strict {
+            } else if let Some(mut policies) = policies(&line) {
+                if !is_strict && policies.all(only_forbids) {
                     let rules = shelves.entry(POLICIES.to_owned()).or_default();
                     rules.usual.push(about_pages(&line));
                 }
@@ -339,12 +363,22 @@ fn about_pages(line: &str) -> String {
     format!("{start}${}", options.join(","))
 }
 
-/// Whether this rule gives a page a policy that forbids it something.
-fn is_about_policy(line: &str) -> bool {
-    is_network_rule(line)
-        && line.rsplit_once('$').is_some_and(|(_, options)| {
-            options.split(',').any(|option| option == "csp" || option.starts_with("csp="))
-        })
+/// The policies that this rule gives a page, if it is about that. An exception can have an empty one.
+fn policies(line: &str) -> Option<impl Iterator<Item = &str>> {
+    let (_, options) = line.rsplit_once('$').filter(|_| is_network_rule(line))?;
+    let policies = options.split(',').filter_map(|option| {
+        // Our library takes a rule with this mark, too, and doesn't care about it.
+        let option = option.trim_start_matches('~');
+        let (name, policy) = option.split_once('=').unwrap_or((option, ""));
+        (name == "csp").then_some(policy)
+    });
+    policies.clone().next().is_some().then_some(policies)
+}
+
+/// Whether this policy does nothing but forbid a page something.
+fn only_forbids(policy: &str) -> bool {
+    let mut names = policy.split(';').filter_map(|part| part.split_ascii_whitespace().next());
+    names.all(|name| FORBIDS.iter().any(|known| name.eq_ignore_ascii_case(known)))
 }
 
 /// The websites that are an exception from a rule that hides something everywhere, and its selector.

@@ -54,6 +54,8 @@ pub struct Contents {
     pub asks_where: bool,
     /// Whether the tabs of the last time open again. This works only where the history stays.
     pub opens_tabs_again: bool,
+    /// Whether the pages of tabs end that nobody looks at. They load again once someone does.
+    pub tabs_sleep: bool,
     /// The version whose news the person saw last. Before the first time, it is empty.
     pub news: String,
     /// What was blocked until the last change of the file. [`Memory::tally`] knows all of it.
@@ -80,6 +82,7 @@ impl Default for Contents {
             look: Look::default(),
             asks_where: false,
             opens_tabs_again: false,
+            tabs_sleep: true,
             news: String::new(),
             tally: Tally::default(),
             key: None,
@@ -763,6 +766,10 @@ impl Memory {
 
     pub fn set_opens_tabs_again(&mut self, opens: bool) {
         self.change(|contents| contents.opens_tabs_again = opens);
+    }
+
+    pub fn set_tabs_sleep(&mut self, sleep: bool) {
+        self.change(|contents| contents.tabs_sleep = sleep);
     }
 
     /// Whether the tabs that are open now open again the next time.

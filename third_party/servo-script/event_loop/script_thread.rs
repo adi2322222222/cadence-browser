@@ -50,16 +50,19 @@ use embedder_traits::{
 use encoding_rs::Encoding;
 use fonts::{FontContext, SystemFontServiceProxy, WebFontLoadEvent};
 use headers::{HeaderMapExt, LastModified, ReferrerPolicy as ReferrerPolicyHeader};
+use hedgewren_sandbox::{Cleaning, Rest, own_memory, tidy_heap};
 use http::Method;
 use http::header::{self, REFRESH};
 use hyper_serde::Serde;
 use jiff::ZonedDateTime;
 use js::context::{JSContext, NoGC};
 use js::glue::GetWindowProxyClass;
-use js::jsapi::{GCReason, JSContext as UnsafeJSContext};
+use js::jsapi::{GCOptions, GCReason, JSContext as UnsafeJSContext};
 use js::jsval::UndefinedValue;
 use js::rust::ParentRuntime;
-use js::rust::wrappers2::{JS_AddInterruptCallback, JS_GC, SetWindowProxyClass};
+use js::rust::wrappers2::{
+    JS_AddInterruptCallback, JS_GC, NonIncrementalGC, PrepareForFullGC, SetWindowProxyClass,
+};
 use layout_api::{LayoutConfig, LayoutFactory, RestyleReason, ScriptThreadFactory};
 use media::WindowGLContext;
 use metrics::MAX_TASK_NS;
@@ -342,6 +345,10 @@ pub struct ScriptThread {
     /// in the [`ScriptThread`] event loop.
     #[no_trace]
     timer_scheduler: RefCell<TimerScheduler>,
+
+    /// Hedgewren patch 29: when this process gives back the memory that its pages don't need.
+    #[no_trace]
+    rest: RefCell<Rest>,
 
     /// A proxy to the `SystemFontService` to use for accessing system font lists.
     #[no_trace]
@@ -994,6 +1001,7 @@ impl ScriptThread {
                     background_hang_monitor,
                     closing,
                     timer_scheduler: Default::default(),
+                    rest: RefCell::new(Rest::new(Instant::now(), own_memory())),
                     js_runtime: Rc::new(runtime),
                     mutation_observers: Default::default(),
                     system_font_service: SystemFontServiceProxy::new(&state.system_font_service),
@@ -1400,6 +1408,7 @@ impl ScriptThread {
             &self.task_queue,
             &self.timer_scheduler.borrow(),
             &fully_active,
+            self.rest.borrow().next_look(),
         );
 
         loop {
@@ -1439,6 +1448,10 @@ impl ScriptThread {
         }
 
         debug!("Processing {} messages", sequential.len());
+        // Hedgewren patch 29: being woken only to look at the memory is no work.
+        if sequential.iter().any(|message| !matches!(message, MixedMessage::TimerFired)) {
+            self.rest.borrow_mut().note_work(Instant::now());
+        }
         for message in sequential.drain(..) {
             let result = match message
                 .pipeline_id()
@@ -1477,7 +1490,37 @@ impl ScriptThread {
             built_any_display_lists,
         );
 
+        self.clean_up_if_due(cx);
         ControlFlow::Continue(())
+    }
+
+    /// Hedgewren patch 29: a page is complete, or gone.
+    pub(crate) fn note_load(&self) {
+        self.rest.borrow_mut().note_load(Instant::now());
+    }
+
+    /// Hedgewren patch 29: collects garbage and gives the memory back to the system. Upstream leaves
+    /// that to the script engine, which waits for a lot of new garbage, and a page that rests makes none.
+    fn clean_up_if_due(&self, cx: &mut JSContext) {
+        let start = Instant::now();
+        if !self.rest.borrow().is_due(start) {
+            return;
+        }
+        let Some(cleaning) = self.rest.borrow_mut().look(start, own_memory()) else {
+            return;
+        };
+        let options = match cleaning {
+            Cleaning::Light => GCOptions::Normal,
+            Cleaning::Thorough => GCOptions::Shrink,
+        };
+        unsafe {
+            PrepareForFullGC(cx);
+            NonIncrementalGC(cx, options, GCReason::API);
+        }
+        tidy_heap();
+        self.rest
+            .borrow_mut()
+            .note_cleaned(start, Instant::now(), own_memory());
     }
 
     fn handle_message(&self, cx: &mut JSContext, message: MixedMessage) -> ControlFlow<()> {
@@ -1508,6 +1551,10 @@ impl ScriptThread {
         }
 
         let category = self.categorize_msg(&message);
+        // Hedgewren patch 29
+        if matches!(category, ScriptThreadEventCategory::InputEvent) {
+            self.rest.borrow_mut().note_input(Instant::now());
+        }
         let result = self.profile_event(category, message.pipeline_id(), || {
             match message {
                 MixedMessage::FromConstellation(ScriptThreadMessage::ExitScriptThread) => {
@@ -2895,6 +2942,13 @@ impl ScriptThread {
         match window {
             Some(window) => {
                 window.set_throttled(throttled);
+                // Hedgewren patch 29
+                let hidden = self
+                    .documents
+                    .borrow()
+                    .iter()
+                    .all(|(_, document)| document.window().throttled());
+                self.rest.borrow_mut().note_hidden(Instant::now(), hidden);
                 return;
             },
             None => {
@@ -3283,6 +3337,8 @@ impl ScriptThread {
         // Abort the parser, if any,
         // to prevent any further incoming networking messages from being handled.
         let document = self.documents.borrow_mut().remove(pipeline_id);
+        // Hedgewren patch 29
+        self.note_load();
         if let Some(document) = document {
             // We should never have a pipeline that's still an incomplete load, but also has a Document.
             debug_assert!(

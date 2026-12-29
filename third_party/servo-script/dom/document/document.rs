@@ -231,7 +231,7 @@ use crate::dom::xpathevaluator::XPathEvaluator;
 use crate::dom::xpathexpression::XPathExpression;
 use crate::dom::{FlatTreeParent, RootedPromise, WeakRangeVec};
 use crate::event_loop::document_loader::{DocumentLoader, LoadType};
-use crate::event_loop::script_thread::{ScriptThread, SharedRwLocks};
+use crate::event_loop::script_thread::{ScriptThread, SharedRwLocks, with_script_thread};
 use crate::event_loop::timers::{OneshotTimerCallback, OneshotTimers};
 use crate::fetch::fetch::DeferredFetchRecordInvokeState;
 use crate::fetch::network_listener::FetchResponseListener;
@@ -1587,6 +1587,8 @@ impl Document {
     }
 
     pub(crate) fn notify_embedder_of_load_completion(&self) {
+        // Hedgewren patch 29
+        with_script_thread(|script_thread| script_thread.note_load());
         if self.window().is_top_level() && !self.loader().aborted() {
             self.send_to_embedder(EmbedderMsg::NotifyLoadStatusChanged(
                 self.webview_id(),

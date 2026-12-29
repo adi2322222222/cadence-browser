@@ -13,7 +13,7 @@ Installed copies check GitHub Releases over HTTPS a second after every start and
 
 They load it in parts over eight connections at once ([`load.rs`](../crates/updater/src/load.rs)). On some routes to GitHub's file servers, a single connection falls to about 1 MB/s within seconds, however fast the line is. A connection that breaks goes on where it stopped.
 
-Then they run the setup program with `/AHEAD`, while the browser stays open. That unpacks the new version into the folder `next` beside the program, which takes some seconds. When the last window closes, the browser puts it in place with a few renames ([`place.rs`](../crates/updater/src/place.rs)). If the computer was turned off before that, the next start does it. Versions before this rule start the setup program when they close and wait for it.
+Then they run the setup program with `/AHEAD`, while the browser stays open. That unpacks the new version into the folder `next` beside the program, which takes some seconds. The browser then starts the new program once with `--version`, because Windows and its virus scanner check a new program as a whole before its first start. On the Windows computers of GitHub that took between 0.4 and 1.3 seconds. This way it is over before someone opens the new version. When the last window closes, the browser puts it in place with a few renames ([`place.rs`](../crates/updater/src/place.rs)). If the computer was turned off before that, the next start does it. Versions before this rule start the setup program when they close and wait for it.
 
 ## When a fix is urgent
 

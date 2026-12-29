@@ -44,6 +44,28 @@ impl Awake {
     }
 }
 
+/// How much memory this process has for itself, in bytes. This takes some microseconds.
+pub fn own_memory() -> u64 {
+    // In pages of memory: the whole size, what is in RAM, and which part of that belongs to files.
+    let sizes = read_to_string("/proc/self/statm").unwrap_or_default();
+    let mut sizes = sizes.split_whitespace().skip(1).filter_map(|size| size.parse::<u64>().ok());
+    let (Some(all), Some(shared)) = (sizes.next(), sizes.next()) else {
+        return 0;
+    };
+    // SAFETY: this only asks for a number that never changes.
+    let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096);
+    all.saturating_sub(shared) * page
+}
+
+/// Gives back to the system what the heap of this process has free. This takes a few milliseconds.
+pub fn tidy_heap() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: this may be called at any time.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 pub fn usage(process: u32) -> Option<Usage> {
     let folder = format!("/proc/{process}");
     let sizes = read_to_string(format!("{folder}/smaps_rollup")).ok()?;

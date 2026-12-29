@@ -635,7 +635,7 @@ impl Paint {
             Report {
                 path: path!["webrender", "images"],
                 kind: ReportKind::ExplicitJemallocHeapSize,
-                size: memory_report.images,
+                size: memory_report.images + self.shared.pictures.borrow().size(),
             },
             Report {
                 path: path!["webrender", "display-list"],
@@ -961,7 +961,11 @@ impl Paint {
                     |painter| painter.new_image_key(),
                 )
             })
-            .collect();
+            .collect::<Vec<_>>();
+        // Hedgewren patch 32
+        if let Some(painter) = &painter {
+            painter.note_names(pipeline_id, &image_keys);
+        }
 
         let _ = self.embedder_to_constellation_sender.send(
             EmbedderToConstellationMessage::SendImageKeysForPipeline(pipeline_id, image_keys),

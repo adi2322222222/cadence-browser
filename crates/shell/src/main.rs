@@ -4,6 +4,7 @@
 //! `hedgewren --check <address>...` opens each address without a window and reports whether it
 //! loaded, which is what the automatic tests use.
 //! `hedgewren --hidden [address]` opens a window that connects through the Tor network.
+//! `hedgewren --version` only says which version this is.
 //! `hedgewren --break-in-test` plays a hacked page and shows whether it gets out.
 //! `hedgewren --agent` connects an AI program to the open window. See `docs/AGENTS.md`.
 //! `hedgewren do read <address>` and others like it do one thing in the open window.
@@ -116,6 +117,10 @@ fn run(args: Vec<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
             return Err("--agent takes nothing else. What agents may do is in the settings.".into());
         }
         return Ok(bridge::run());
+    }
+    if args == ["--version"] {
+        println!("{NAME} {}", updates::VERSION);
+        return Ok(ExitCode::SUCCESS);
     }
     if args == ["--break-in-test"] {
         return Ok(break_in_page::run_in_terminal());

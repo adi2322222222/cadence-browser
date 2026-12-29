@@ -24,17 +24,21 @@ pub use break_in::{ATTACKS, Attempt, hacked_page_token, play_hacked_page};
 mod door;
 pub use door::{Connection, Door, knock};
 
+mod rest;
+pub use rest::{Cleaning, Rest};
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::{
-    Awake, MachineCode, PageProcess, PreciseTimer, enter_browser, enter_page_process,
+    Awake, MachineCode, PageProcess, PreciseTimer, enter_browser, enter_page_process, own_memory,
+    tidy_heap,
 };
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{Awake, PreciseTimer, enter_browser, enter_page_process};
+pub use linux::{Awake, PreciseTimer, enter_browser, enter_page_process, own_memory, tidy_heap};
 
 /// Ends the whole process after the work, also if that panics. Otherwise the other threads would
 /// keep it alive.
