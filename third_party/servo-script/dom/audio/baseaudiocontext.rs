@@ -132,6 +132,8 @@ pub(crate) struct BaseAudioContext {
     /// been "closed()".
     state: Cell<AudioContextState>,
     channel_count: u32,
+    /// Hedgewren patch 35
+    waits_for_person: Cell<bool>,
 }
 
 impl BaseAudioContext {
@@ -163,6 +165,7 @@ impl BaseAudioContext {
             sample_rate,
             state: Cell::new(AudioContextState::Suspended),
             channel_count: channel_count.into(),
+            waits_for_person: Cell::new(false),
         })
     }
 
@@ -185,7 +188,22 @@ impl BaseAudioContext {
 
     // https://webaudio.github.io/web-audio-api/#allowed-to-start
     pub(crate) fn is_allowed_to_start(&self) -> bool {
-        self.state.get() == AudioContextState::Suspended
+        // Hedgewren patch 35: nothing makes noise before the person did something in the page.
+        self.state.get() == AudioContextState::Suspended &&
+            self.global().as_window().has_sticky_activation()
+    }
+
+    /// Hedgewren patch 35: whether it starts as soon as the website plays something, and the
+    /// person has done something in the page.
+    pub(crate) fn wait_for_person(&self, wait: bool) {
+        self.waits_for_person.set(wait);
+    }
+
+    /// Hedgewren patch 35: the website plays something.
+    pub(crate) fn something_starts(&self) {
+        if self.waits_for_person.get() && self.is_allowed_to_start() {
+            self.resume();
+        }
     }
 
     fn push_pending_resume_promise(&self, promise: &RootedPromise) {
@@ -255,6 +273,7 @@ impl BaseAudioContext {
     }
 
     pub(crate) fn resume(&self) {
+        self.waits_for_person.set(false);
         let this = Trusted::new(self);
         // Set the rendering thread state to 'running' and start
         // rendering the audio graph.

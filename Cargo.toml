@@ -26,9 +26,11 @@ hedgewren-engine = { path = "crates/engine" }
 hedgewren-frontdesk = { path = "crates/frontdesk" }
 hedgewren-gate = { path = "crates/gate" }
 hedgewren-lists = { path = "crates/lists" }
+hedgewren-media = { path = "crates/media" }
 hedgewren-names = { path = "crates/names" }
 hedgewren-reader = { path = "crates/reader" }
 hedgewren-sandbox = { path = "crates/sandbox" }
+hedgewren-sound = { path = "crates/sound" }
 hedgewren-transparency = { path = "crates/transparency" }
 hedgewren-typeface = { path = "crates/typeface" }
 hedgewren-updater = { path = "crates/updater" }
@@ -102,7 +104,13 @@ overflow-checks = true
 [profile.release.package.hedgewren-lists]
 overflow-checks = true
 
+[profile.release.package.hedgewren-media]
+overflow-checks = true
+
 [profile.release.package.hedgewren-reader]
+overflow-checks = true
+
+[profile.release.package.hedgewren-sound]
 overflow-checks = true
 
 [profile.release.package.hedgewren-sandbox]
@@ -126,6 +134,36 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Without these, videos in debug builds are far slower than their sound.
+[profile.dev.package.hedgewren-media]
+opt-level = 2
+
+[profile.dev.package.heifer-av1-dec]
+opt-level = 3
+
+[profile.dev.package.opus-decoder]
+opt-level = 3
+# It shifts one bit too far in `extract_collapse_mask`, and what falls out there is what the format wants.
+overflow-checks = false
+
+[profile.dev.package.rusty_aac]
+opt-level = 3
+
+[profile.dev.package.rusty_h264-accel]
+opt-level = 3
+
+[profile.dev.package.rusty_h264-common]
+opt-level = 3
+
+[profile.dev.package.rusty_h264-decoder]
+opt-level = 3
+
+[profile.dev.package.rusty_vp9]
+opt-level = 3
+
+[profile.dev.package.vp8-decoder]
+opt-level = 3
+
 # Without this, debug builds of servo-script can exceed a 4 GB limit on Windows.
 [profile.dev.package.servo-script]
 codegen-units = 16
@@ -133,12 +171,14 @@ codegen-units = 16
 [patch.crates-io]
 ipc-channel = { path = "third_party/ipc-channel" }
 mozjs = { path = "third_party/mozjs" }
+opus-decoder = { path = "third_party/opus-decoder" }
 servo-canvas = { path = "third_party/servo-canvas" }
 servo-canvas-traits = { path = "third_party/servo-canvas-traits" }
 servo-constellation = { path = "third_party/servo-constellation" }
 servo-fonts = { path = "third_party/servo-fonts" }
 servo-fonts-traits = { path = "third_party/servo-fonts-traits" }
 servo-layout = { path = "third_party/servo-layout" }
+servo-media-audio = { path = "third_party/servo-media-audio" }
 servo-net = { path = "third_party/servo-net" }
 servo-paint = { path = "third_party/servo-paint" }
 servo-pixels = { path = "third_party/servo-pixels" }

@@ -127,7 +127,8 @@ impl EventLoop {
             servo_base::generic_channel::channel().expect("Constellation chan");
         let sender = constellation.script_sender.clone();
         let sender_gate = gate.clone();
-        let (resource_threads, storage_threads, memory_profiler_sender) =
+        // Hedgewren patch 34: `sound` too
+        let (resource_threads, storage_threads, memory_profiler_sender, sound) =
             gate.connect(resource_threads, storage_threads, orders, move |order| {
                 let order = FromPages::Order(event_loop_id, sender_gate.clone(), order);
                 let _ = sender.send(order);
@@ -175,13 +176,13 @@ impl EventLoop {
 
         #[cfg(feature = "multiprocess")]
         let event_loop = if opts::get().multiprocess {
-            Self::spawn_in_process(constellation, initial_script_state, gate, belongings, group)?
+            Self::spawn_in_process(constellation, initial_script_state, gate, belongings, group, sound)?
         } else {
-            Self::spawn_in_thread(constellation, initial_script_state, gate, belongings, group)
+            Self::spawn_in_thread(constellation, initial_script_state, gate, belongings, group, sound)
         };
         #[cfg(not(feature = "multiprocess"))]
         let event_loop =
-            Self::spawn_in_thread(constellation, initial_script_state, gate, belongings, group);
+            Self::spawn_in_thread(constellation, initial_script_state, gate, belongings, group, sound);
 
         let event_loop = Rc::new(event_loop);
         constellation.add_event_loop(&event_loop);
@@ -194,7 +195,10 @@ impl EventLoop {
         gate: Gate,
         belongings: Arc<Belongings>,
         group: Rc<RefCell<BrowsingContextGroup>>,
+        sound: hedgewren_sound::Connection,
     ) -> Self {
+        // Hedgewren patch 34
+        hedgewren_sound::page::install(sound);
         let script_chan = initial_script_state.constellation_to_script_sender.clone();
         let id = initial_script_state.id;
         let painter = initial_script_state.cross_process_paint_api.clone();
@@ -231,6 +235,7 @@ impl EventLoop {
         gate: Gate,
         belongings: Arc<Belongings>,
         group: Rc<RefCell<BrowsingContextGroup>>,
+        sound: hedgewren_sound::Connection,
     ) -> Result<Self, SendError> {
         let script_chan = initial_script_state.constellation_to_script_sender.clone();
         let id = initial_script_state.id;
@@ -252,6 +257,8 @@ impl EventLoop {
                 bhm_to_constellation_sender: constellation.background_hang_monitor_sender.clone(),
                 lifeline_sender,
                 stop: Mutex::new(Some(stop_receiver)),
+                // Hedgewren patch 34
+                sound: Mutex::new(Some(sound)),
                 opts: (*opts::get()).clone(),
                 // Hedgewren patch 9
                 prefs: Box::new(Preferences {
@@ -369,6 +376,8 @@ pub struct NewScriptEventLoopProcessInfo {
     pub lifeline_sender: GenericSender<()>,
     /// Hedgewren patch 16: tells the process to end the script that is running.
     pub stop: Mutex<Option<GenericReceiver<()>>>,
+    /// Hedgewren patch 34: the way of its sound to the loudspeakers.
+    pub sound: Mutex<Option<hedgewren_sound::Connection>>,
     pub opts: Opts,
     pub prefs: Box<Preferences>,
     /// The broken image icon data that is used to create an image to show in place of broken images.
@@ -376,6 +385,14 @@ pub struct NewScriptEventLoopProcessInfo {
 }
 
 impl NewScriptEventLoopProcessInfo {
+    /// Hedgewren patch 34
+    pub(crate) fn connect_sound(&self) {
+        let sound = self.sound.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(sound) = sound {
+            hedgewren_sound::page::install(sound);
+        }
+    }
+
     /// Hedgewren patch 16: ends the script that is running whenever the browser says so. The thread of
     /// the pages is busy with it then, so another one listens. It does that only once.
     pub(crate) fn listen_for_stop(&self) {

@@ -6,6 +6,8 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use crossbeam_channel::{Receiver, RecvError, never, select};
+use hedgewren_sound::Connection;
+use hedgewren_sound::mixer::Desk;
 use http::{Method, StatusCode};
 use log::warn;
 use net_traits::blob_url_store::BlobURLStoreError;
@@ -133,6 +135,8 @@ struct Pages {
     /// be copied.
     opened: HashMap<WebViewId, WebViewId>,
     loading: HashMap<PipelineId, Loading>,
+    /// The tab that each page is in.
+    places: HashMap<PipelineId, WebViewId>,
     /// The pages that came after a form, but whose address didn't get what the form sent.
     without_form: HashSet<PipelineId>,
     /// Ends the script that is running in the process.
@@ -226,6 +230,7 @@ impl Gate {
             tab_names: HashSet::new(),
             opened: HashMap::new(),
             loading: HashMap::new(),
+            places: HashMap::new(),
             without_form: HashSet::new(),
             stop: None,
             on_move: Arc::new(on_move),
@@ -272,6 +277,24 @@ impl Gate {
     /// Announces the number that the system gave the process.
     pub fn note_process(&self, process: u32) {
         running::note_process(self.number, process);
+    }
+
+    /// Announces in which tab a page is, so that its sound belongs to that one.
+    pub fn place(&self, page: PipelineId, tab: WebViewId) {
+        self.pages().places.insert(page, tab);
+    }
+
+    /// The tab that a page is in, by Servo's name for the page in two numbers. Clean pages have none,
+    /// because nobody should hear them.
+    fn place_of(&self, page: (u32, u32)) -> Option<WebViewId> {
+        let pages = self.pages();
+        let is_it = |id: &PipelineId| (id.namespace_id.0, id.index.0.get()) == page;
+        pages
+            .places
+            .iter()
+            .find(|(id, _)| is_it(id))
+            .map(|(_, tab)| *tab)
+            .filter(|_| pages.clean.is_none())
     }
 
     /// Announces that a page runs in this process.
@@ -362,7 +385,7 @@ impl Gate {
         storage: StorageThreads,
         orders: GenericReceiver<T>,
         pass_on: impl Fn(T) + Send + 'static,
-    ) -> (ResourceThreads, StorageThreads, ProfilerChan)
+    ) -> (ResourceThreads, StorageThreads, ProfilerChan, Connection)
     where
         T: Send + 'static + serde::Serialize + for<'de> serde::Deserialize<'de>,
     {
@@ -375,14 +398,17 @@ impl Gate {
         let (to_network, from_network) = new_channel();
         let (to_storage, from_storage) = new_channel();
         let (to_profiler, from_profiler) = new_channel();
+        let (sound, from_sound, to_line) = hedgewren_sound::connect();
+        let desk = Desk::new(self.number, to_line);
         running::begin(self);
         let gate = self.clone();
         let mut from_network = from_network.route_preserving_errors();
         let mut from_storage = from_storage.route_preserving_errors();
         let mut orders = orders.route_preserving_errors();
         let mut from_profiler = from_profiler.route_preserving_errors();
+        let mut from_sound = from_sound.route_preserving_errors();
         let watch = move || {
-            let mut open = 4;
+            let mut open = 5;
             while open > 0 {
                 select! {
                     recv(from_network) -> message => {
@@ -417,6 +443,11 @@ impl Gate {
                             running::hear(gate.number, message);
                         }
                     },
+                    recv(from_sound) -> order => {
+                        if let Some(order) = read(order, &mut from_sound, &mut open) {
+                            desk.take(order, |page| gate.place_of(page));
+                        }
+                    },
                 }
             }
             running::end(gate.number);
@@ -427,7 +458,7 @@ impl Gate {
         // A thread for every page process, so that a slow one can't hold up the others.
         thread::Builder::new().name("Gate".into()).spawn(watch).expect("can start a thread");
         let storage = StorageThreads::new(nowhere(), nowhere(), to_storage, nowhere());
-        (ResourceThreads::new(to_network), storage, ProfilerChan(to_profiler))
+        (ResourceThreads::new(to_network), storage, ProfilerChan(to_profiler), sound)
     }
 
     /// Returns what may go on to the network, or `None` if nothing may.

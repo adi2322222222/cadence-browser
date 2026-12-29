@@ -84,6 +84,7 @@ pub enum Action {
     /// Opens the page of this tab in another one.
     CopyTab(usize),
     ReloadTab(usize),
+    MuteTab(usize),
     CopyAddress(Url),
     GoToSpace(u32),
     NewSpace,

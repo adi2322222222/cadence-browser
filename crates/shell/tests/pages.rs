@@ -259,14 +259,14 @@ fn only_the_person_can_open_the_page_of_a_tracker() {
 
 #[test]
 fn a_page_with_a_film_finishes_loading() {
-    // The start of a film. A player would wait for the rest.
+    // The start of a film. The rest never comes.
     let film = "data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDE=";
     let site = Site::answering(move |request| match path(request) {
         "/" => page(&format!("<video src='/film' muted autoplay></video><video src='{film}'>")),
         _ => answer(&["Content-Type: video/mp4"], "\0\0\0 ftypisom\0\0\x02\0isomiso2avc1mp41"),
     });
     assert!(check(&site.address()).status.success());
-    assert_eq!(site.paths(), ["/"]);
+    assert_eq!(site.paths(), ["/", "/film"]);
 }
 
 /// Servo asks for the icon of every page that names none, even of the empty one in place of a
@@ -423,7 +423,8 @@ fn files_go_to_the_person_and_not_to_the_page() {
             ],
             "12345",
         ),
-        "/film.mp4" => answer(&["Content-Type: video/mp4"], &"x".repeat(3_000_000)),
+        "/film.zip" => answer(&["Content-Type: application/zip"], &"x".repeat(3_000_000)),
+        "/film.mp4" => answer(&["Content-Type: video/mp4"], "x"),
         "/unknown" => answer(&["Content-Type: application/x-something"], "123"),
         "/missing" => "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\
                        Content-Disposition: attachment\r\n\r\nno"
@@ -435,11 +436,11 @@ fn files_go_to_the_person_and_not_to_the_page() {
     });
     let files = |path: &str| files_from(&format!("{}{path}", site.address()));
     assert_eq!(files("report"), ["r\u{e9}port.pdf, 5 bytes, Complete"]);
-    assert_eq!(files("film.mp4"), ["film.mp4, 3000000 bytes, Complete"]);
+    assert_eq!(files("film.zip"), ["film.zip, 3000000 bytes, Complete"]);
     assert_eq!(files("unknown"), ["unknown, 3 bytes, Complete"]);
     assert_eq!(files("page"), ["page.html, 41 bytes, Complete"]);
     assert_eq!(files("cut"), ["cut.zip, 9 bytes, Broken"]);
-    for shown in ["text", "missing"] {
+    for shown in ["text", "missing", "film.mp4"] {
         assert_eq!(files(shown), Vec::<String>::new());
     }
     assert!(!site.paths().contains(&"/ran".to_owned()));

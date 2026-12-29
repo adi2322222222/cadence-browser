@@ -93,6 +93,9 @@ impl AudioScheduledSourceNodeMethods<crate::DomTypeHolder> for AudioScheduledSou
                 AudioScheduledSourceNodeMessage::RegisterOnEndedCallback(callback),
             ));
 
+        // Hedgewren patch 35
+        self.node.context().something_starts();
+
         self.has_start.set(true);
         self.node
             .message(AudioNodeMessage::AudioScheduledSourceNode(

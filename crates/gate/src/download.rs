@@ -361,8 +361,7 @@ fn text(headers: &HeaderMap, name: HeaderName) -> Option<String> {
 /// Whether a tab can show something of this type.
 fn can_show(kind: &Mime) -> bool {
     match MimeClassifier::get_media_type(kind) {
-        // Servo is built without a media player.
-        Some(MediaType::AudioVideo | MediaType::Font) => false,
+        Some(MediaType::Font) => false,
         Some(_) => true,
         // The website may not know the type either, and then Servo looks at the contents.
         None => {
@@ -564,11 +563,18 @@ mod tests {
         }
 
         let is_file = |kind, disposition| start(Destination::Document, kind, disposition);
-        for kind in ["text/html", "text/plain; charset=latin1", "text/x-rust", "image/png", "*/*"] {
+        for kind in [
+            "text/html",
+            "text/plain; charset=latin1",
+            "text/x-rust",
+            "image/png",
+            "video/mp4",
+            "*/*",
+        ] {
             assert!(!is_file(kind, "inline"), "{kind}");
             assert!(is_file(kind, "attachment"), "{kind}");
         }
-        for kind in ["application/zip", "video/mp4", "font/woff2", "text/csv", "text/calendar"] {
+        for kind in ["application/zip", "font/woff2", "text/csv", "text/calendar"] {
             assert!(is_file(kind, "inline"), "{kind}");
         }
         assert!(start(Destination::IFrame, "application/zip", ""));

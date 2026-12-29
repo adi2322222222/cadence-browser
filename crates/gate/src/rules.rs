@@ -47,13 +47,8 @@ pub enum Reply {
 }
 
 /// Decides about a request that `asker` sends.
-///
-/// Hedgewren can't play video or sound yet, so it never loads them. Servo would wait forever for a
-/// player to start, and the page would never finish loading.
 pub fn decide(rules: &Rules, request: &Request, asker: Asker) -> Decision {
-    let is_media = request.kind == RequestKind::Media;
     match request.url.scheme() {
-        "about" | "blob" | "data" if is_media => return Decision::Skip,
         "about" | "blob" | "data" => return Decision::Internal,
         "http" | "https" | "ws" | "wss" => {}
         // A website must never reach local files or anything else.
@@ -65,7 +60,6 @@ pub fn decide(rules: &Rules, request: &Request, asker: Asker) -> Decision {
         Asker::Person | Asker::Page | Asker::Neighbor => {}
     }
     match rules.judge(request) {
-        Verdict::Allow if is_media => Decision::Skip,
         Verdict::Allow => Decision::Send,
         Verdict::Block(why, stand_in) => Decision::Block(why, stand_in),
         Verdict::OpenInstead(address) => Decision::OpenInstead(address),
@@ -315,11 +309,12 @@ mod tests {
     }
 
     #[test]
-    fn films_stay_away() {
+    fn films_come_but_no_ads() {
         let rules = rules_for(NEWS);
-        for address in [NEWS, "data:video/mp4,"] {
+        for (address, decision) in [(NEWS, Decision::Send), ("data:video/mp4,", Decision::Internal)]
+        {
             let film = part(address, Destination::Video);
-            assert_eq!(decide_part(&rules, &film, at(NEWS)), Decision::Skip);
+            assert_eq!(decide_part(&rules, &film, at(NEWS)), decision);
         }
         let ad = part(ADS, Destination::Video);
         assert_eq!(decide_part(&rules, &ad, at(NEWS)), AD);

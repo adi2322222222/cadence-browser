@@ -62,6 +62,7 @@ These are goals. The list below is what works today, and each line has a test.
 - You choose what Hedgewren remembers. **Everyday** works like other browsers. **Short memory** deletes your history every time, and you stay signed in. **Clean slate** deletes everything every time, also bookmarks, sign-ins and settings. [A test](crates/shell/tests/modes.rs) opens and closes the browser in each of them, lets it crash, and looks at what is left on the disk.
 - Everything that stays is in encrypted files that only your Windows account can open: spaces, bookmarks, settings, history, and what websites stored. You can add a passphrase. If the file with your bookmarks is damaged, Hedgewren says so and doesn't use it.
 - Hedgewren never writes down your history or what websites store while your choice doesn't keep it. If you kept it before, it is deleted when you close the browser, or at the next start if the browser was killed.
+- Films and sound play in the locked process of their page, with [decoders written in Rust](crates/media/src/lib.rs), because a broken film is what attackers like best. Nothing makes noise before you click in a page. A tab that does has a loudspeaker in the sidebar, and a click on it makes the tab silent.
 - The browser sends nothing by itself, with one exception: an installed copy asks GitHub for a newer version and for newer block lists at every start and once a day, unless you use a proxy. The questions about [versions](crates/updater/src/lib.rs) and [lists](crates/lists/src/web.rs) have no ID and no version in them, and you can turn them off. There are no statistics. What the search bar suggests while you type comes from your own bookmarks and history.
 - It rests when there is nothing to do: a page in a minimized window or another tab stops drawing, the window draws only the parts that changed, and only the last three pages behind the Back button stay in memory. [A test](crates/shell/tests/light.rs) opens the window, measures the processor time and counts the processes on every change.
 - You can see where your RAM goes: F12 opens a list with the RAM and the processor time of every tab and of Hedgewren itself, the largest first. A click on one shows what it uses the RAM for and which websites are in it, and closes it if you want.
@@ -73,7 +74,7 @@ These are goals. The list below is what works today, and each line has a test.
 - An independent check. The sandbox and the rules around it have only our own tests.
 - Signed updates. Hedgewren takes new versions from its own GitHub page over HTTPS and checks their size and SHA-256. Someone who got into that GitHub account could send every installed copy a changed one.
 - Complete protection against websites that recognise your device. They still see details such as fonts, screen scaling and time zone.
-- Video and sound, printing, PDF files, and screen reader support for page content.
+- Printing, PDF files, and screen reader support for page content. Films with copy protection, as on Netflix, don't play.
 
 [What Hedgewren can't do](docs/LIMITS.md) has the full list, including what a hacked page could still do.
 

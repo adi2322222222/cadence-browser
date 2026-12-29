@@ -149,16 +149,16 @@ pub fn clean_side(tab: WebViewId) -> u64 {
 
 /// Whether a page has no use for something of this kind.
 pub(crate) fn does_without(tab: WebViewId, kind: Destination) -> bool {
-    matches!(
-        kind,
+    match kind {
+        // Nobody watches these pages, and nobody should hear them.
+        Destination::Audio | Destination::Video => lock().sides.contains_key(&tab),
         Destination::Image
-            | Destination::Font
-            | Destination::Audio
-            | Destination::Video
-            | Destination::Track
-            | Destination::Embed
-            | Destination::Object
-    ) && lock().light.contains(&tab)
+        | Destination::Font
+        | Destination::Track
+        | Destination::Embed
+        | Destination::Object => lock().light.contains(&tab),
+        _ => false,
+    }
 }
 
 /// Remembers how to reach what this side knows.

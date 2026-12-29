@@ -12,6 +12,9 @@ interface HTMLVideoElement : HTMLMediaElement {
   readonly attribute unsigned long videoWidth;
   readonly attribute unsigned long videoHeight;
   [CEReactions] attribute USVString poster;
+
+  // Hedgewren patch 36
+  VideoPlaybackQuality getVideoPlaybackQuality();
 };
 
 partial interface HTMLVideoElement {

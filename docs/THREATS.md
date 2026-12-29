@@ -42,7 +42,7 @@ In this order, if two of them get in each other's way:
 
 The most important one. A page process has no files, no network and no window. It can only send messages, and each one is checked in [`crates/gate`](../crates/gate/src/gate.rs) before the engine acts on it, with what the browser knows about the process and never with what the message says about itself.
 
-- **Holds:** [the sandbox](../crates/sandbox/src/windows.rs), one process for each website in a tab, handles that go over a counter, fonts that are cleaned again.
+- **Holds:** [the sandbox](../crates/sandbox/src/windows.rs), one process for each website in a tab, handles that go over a counter, fonts that are cleaned again. A page has no way to the loudspeakers: it hands over sound waves for one tab ([patch 34](ENGINE_PATCHES.md#34-films-and-sound)), and the browser limits how many of them wait.
 - **Tests:** [16 attacks from inside](../crates/sandbox/src/break_in.rs), [a hacked page next to a bank](../crates/engine/tests/hacked_page.rs), [the counter](../crates/sandbox/tests/cloakroom.rs).
 - **Missing:** drawing, fonts and network are on the browser's side of the border and have all rights of the person. They need processes of their own, drawing first.
 
@@ -56,7 +56,7 @@ The most important one. A page process has no files, no network and no window. I
 
 Everything that arrives is made by someone else: answers about names, headers, certificates, pictures, fonts, lists, updates.
 
-- **Holds:** only encrypted websites, certificates that Windows trusts and that are [in public logs](ENGINE_PATCHES.md#20-certificates-have-to-be-public), Rust for nearly all code that reads these things, numbers that stop the program if they get too big.
+- **Holds:** only encrypted websites, certificates that Windows trusts and that are [in public logs](ENGINE_PATCHES.md#20-certificates-have-to-be-public), Rust for nearly all code that reads these things, numbers that stop the program if they get too big. Films and sound are read and unpacked in the process of their page and never in the browser, which gets finished pictures and sound waves ([`crates/media`](../crates/media/src/lib.rs)). The programs `film`, `pieces` and `decoder` in [`fuzz`](../fuzz/README.md) send broken ones.
 - **Missing:** the name of the website at the start of a connection is hidden only if the website offers that, and only if the person chose a service for names (ECH).
 
 ### From the browser to the internet

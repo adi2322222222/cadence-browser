@@ -46,6 +46,7 @@ use crate::dom::html::htmlmediaelement::{HTMLMediaElement, NetworkState, ReadySt
 use crate::dom::node::virtualmethods::VirtualMethods;
 use crate::dom::node::{Node, NodeDamage, NodeTraits};
 use crate::dom::performance::performanceresourcetiming::InitiatorType;
+use crate::dom::videoplaybackquality::VideoPlaybackQuality;
 use crate::event_loop::document_loader::{LoadBlocker, LoadType};
 use crate::fetch::fetch::RequestWithGlobalScope;
 use crate::fetch::network_listener::{self, FetchResponseListener, ResourceTimingListener};
@@ -395,6 +396,13 @@ impl HTMLVideoElementMethods<crate::DomTypeHolder> for HTMLVideoElement {
 
     // <https://html.spec.whatwg.org/multipage/#dom-video-height>
     make_dimension_uint_setter!(SetHeight, "height");
+
+    /// Hedgewren patch 36
+    /// <https://w3c.github.io/media-playback-quality/#dom-htmlvideoelement-getvideoplaybackquality>
+    fn GetVideoPlaybackQuality(&self, cx: &mut JSContext) -> DomRoot<VideoPlaybackQuality> {
+        let (shown, dropped) = self.htmlmediaelement.count_pictures();
+        VideoPlaybackQuality::new(cx, &self.owner_window(), shown, dropped)
+    }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-video-videowidth>
     fn VideoWidth(&self) -> u32 {

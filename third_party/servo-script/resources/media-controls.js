@@ -49,7 +49,7 @@
           <progress id="buffer-bar" class="bufferBar" value="0" max="100"></progress>
           <progress id="progress-bar" class="progressBar" value="0" max="100"></progress>
         </div>
-        <input type="range" id="scrubber" class="scrubber" value="0" min="0" max="100" step="1">
+        <input type="range" id="scrubber" class="scrubber" value="0" min="0" max="100" step="0.1">
       </div>
       <span id="position-duration-box" class="positionDurationBox">
         <span id="position-text">#1</span>
@@ -159,6 +159,10 @@
         "mute-button",
         "volume-level"
       ];
+      // Hedgewren patch 38: it was forgotten, and did nothing.
+      if (!this.isAudioOnly) {
+        elementNames.push("fullscreen-switch");
+      }
 
       // Import elements.
       this.elements = {};
@@ -226,7 +230,12 @@
         "emptied",
         "loadedmetadata",
         "error",
-        "suspend"
+        "suspend",
+        // Hedgewren patch 38
+        "durationchange",
+        "fullscreenchange",
+        "mousemove",
+        "mouseleave"
       ];
       this.mediaEvents.forEach(event => {
         this.media.addEventListener(event, this);
@@ -236,8 +245,19 @@
         { el: this.elements.playPauseButton, type: "click" },
         { el: this.elements.muteButton, type: "click" },
         { el: this.elements.scrubber, type: "input" },
+        // Hedgewren patch 38
+        { el: this.elements.scrubber, type: "change" },
         { el: this.elements.volumeLevel, type: "input" }
       ];
+      if (this.elements.fullscreenSwitch) {
+        this.controlEvents.push({ el: this.elements.fullscreenSwitch, type: "click" });
+        // Hedgewren patch 38: a click on the film itself plays it or pauses it.
+        this.elements.film = this.controls.firstChild;
+        this.controlEvents.push(
+          { el: this.elements.film, type: "click" },
+          { el: this.elements.film, type: "dblclick" }
+        );
+      }
 
       this.controlEvents.forEach(({ el, type }) => {
         el.addEventListener(type, this);
@@ -291,6 +311,7 @@
       });
       this.root.remove();
       this.root = null;
+      clearTimeout(this.rest);
     }
 
     cleanupCompleteControls() {
@@ -303,6 +324,23 @@
     // State change handler
     onStateChange() {
       this.render();
+      this.wake();
+    }
+
+    // Hedgewren patch 38: the bar covers a part of the film, so it goes away while the film plays and
+    // nobody moves the mouse over it.
+    wake() {
+      clearTimeout(this.rest);
+      this.root.classList.remove("resting");
+      if (!this.isAudioOnly && this.state == PLAYING) {
+        this.rest = setTimeout(() => this.goToRest(), 2500);
+      }
+    }
+
+    goToRest() {
+      if (this.root && !this.isAudioOnly && this.state == PLAYING && !this.isDragging) {
+        this.root.classList.add("resting");
+      }
     }
 
     render() {
@@ -331,15 +369,20 @@
         ? positionPercent
         : 0;
 
-      // TODO: Don't update the scrubber if the user is dragging it.
-      this.elements.scrubber.value = Number.isFinite(positionPercent)
-        ? positionPercent
-        : 0;
+      // Hedgewren patch 38: not while someone drags it.
+      if (!this.isDragging) {
+        this.elements.scrubber.value = Number.isFinite(positionPercent)
+          ? positionPercent
+          : 0;
+      }
 
+      // Hedgewren patch 38: the part around the current place, and not the last one.
       let bufferedEnd = 0;
-      if (this.media.buffered && this.media.buffered.length > 0) {
-        // Only use the last buffered range.
-        bufferedEnd = this.media.buffered.end(this.media.buffered.length - 1);
+      const buffered = this.media.buffered;
+      for (let i = 0; i < buffered.length; i++) {
+        if (buffered.start(i) <= currentTime + 0.1) {
+          bufferedEnd = buffered.end(i);
+        }
       }
       const bufferedPercent = duration ? (bufferedEnd / duration) * 100 : 0;
       this.elements.bufferBar.value = Number.isFinite(bufferedPercent)
@@ -351,7 +394,8 @@
       let durationText = formatTime(0);
       if ( !isNaN(currentTime) && !isNaN(duration)) {
         currentTimeText = formatTime(currentTime * 1000);
-        durationText = formatTime(duration * 1000);
+        // Hedgewren patch 38: a live program has no end.
+        durationText = Number.isFinite(duration) ? formatTime(duration * 1000) : "";
       }
       this.elements.positionDurationBox.show(currentTimeText, durationText);
       const muted = this.media.muted || this.media.volume == 0;
@@ -359,6 +403,12 @@
         this.elements.muteButton.setAttribute("muted","");
       } else {
         this.elements.muteButton.removeAttribute("muted");
+      }
+
+      // Hedgewren patch 38: someone can leave the full screen with a key, too.
+      if (this.elements.fullscreenSwitch) {
+        const isFull = document.fullscreenElement === this.media;
+        this.elements.fullscreenSwitch.toggleAttribute("fullscreen-active", isFull);
       }
 
       // Volume slider.
@@ -384,6 +434,11 @@
     }
 
     onControlEvent(event) {
+      // Hedgewren patch 38
+      if (event.currentTarget === this.elements.film) {
+        this.onFilmClicked(event);
+        return;
+      }
       switch (event.type) {
         case "click":
           switch (event.currentTarget) {
@@ -403,11 +458,37 @@
             case this.elements.volumeLevel:
               this.changeVolume();
               break;
+            // Hedgewren patch 38: it did nothing.
+            case this.elements.scrubber:
+              this.isDragging = true;
+              this.changePosition();
+              break;
           }
+          break;
+        case "change":
+          this.isDragging = false;
+          this.wake();
           break;
         default:
           throw new Error(`Unknown event ${event.type}`);
       }
+    }
+
+    // Hedgewren patch 38: the page hears of the click after this, and can prevent what it does.
+    onFilmClicked(event) {
+      if (this.root.contains(event.target)) {
+        return;
+      }
+      setTimeout(() => {
+        if (event.defaultPrevented || !this.root) {
+          return;
+        }
+        if (event.type === "click") {
+          this.playOrPause();
+        } else {
+          this.toggleFullscreen();
+        }
+      });
     }
 
     // HTMLMediaElement event handler
@@ -421,6 +502,16 @@
           // Transition to PLAYING or PAUSED state.
           this[event.type]();
           break;
+        // Hedgewren patch 38
+        case "mousemove":
+          this.wake();
+          break;
+        case "mouseleave":
+          this.goToRest();
+          break;
+        case "durationchange":
+        case "fullscreenchange":
+        case "seeked":
         case "volumechange":
         case "timeupdate":
         case "resize":
@@ -444,7 +535,8 @@
         case BUFFERING:
         case ENDED:
         case PAUSED:
-          this.media.play();
+          // Hedgewren patch 38: the page hears of errors in another way.
+          this.media.play().catch(() => {});
           break;
         default:
           throw new Error(`Invalid state ${this.state}`);
@@ -460,14 +552,20 @@
 
       const isElementFullscreen = fullscreenElement && fullscreenElement === this.media;
 
+      // Hedgewren patch 38: `render` changes the button.
       if (fullscreenEnabled && isElementFullscreen) {
-        document.exitFullscreen().then(() => {
-          this.elements.fullscreenSwitch.removeAttribute("fullscreen-active");
-        });
+        document.exitFullscreen().catch(() => {});
       } else {
-        this.media.requestFullscreen().then(() => {
-          this.elements.fullscreenSwitch.setAttribute("fullscreen-active","");
-        });
+        this.media.requestFullscreen().catch(() => {});
+      }
+    }
+
+    // Hedgewren patch 38
+    changePosition() {
+      const place = parseFloat(this.elements.scrubber.value) / 100;
+      const duration = this.media.duration;
+      if (Number.isFinite(place) && Number.isFinite(duration)) {
+        this.media.currentTime = place * duration;
       }
     }
 

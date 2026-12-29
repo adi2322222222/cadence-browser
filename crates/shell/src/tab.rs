@@ -320,6 +320,14 @@ impl Tab {
         Some(*since + after)
     }
 
+    /// Whether the tab is muted, if it has a sign for its sound. It has one while it sounds, and for
+    /// as long as it is muted.
+    pub fn sound(&self) -> Option<bool> {
+        let page = self.page.as_ref()?;
+        let is_muted = page.is_muted();
+        (is_muted || page.is_sounding()).then_some(is_muted)
+    }
+
     pub fn fell_asleep(&mut self) {
         self.slept = true;
     }

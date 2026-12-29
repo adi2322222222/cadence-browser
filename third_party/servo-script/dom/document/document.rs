@@ -3251,6 +3251,10 @@ impl Document {
     }
 
     pub(crate) fn set_navigation_start(&self, navigation_start: CrossProcessInstant) {
+        // Hedgewren patch 33: nobody set this one, so `performance.timing.navigationStart` was 0.
+        self.navigation_timing
+            .navigation_start
+            .set(Some(navigation_start));
         self.interactive_time
             .borrow_mut()
             .set_navigation_start(navigation_start);

@@ -116,7 +116,18 @@ struct PageRow<'a> {
     is_front: bool,
     /// Whether an agent uses the page.
     has_agent: bool,
+    /// See [`Tab::sound`].
+    sound: Option<bool>,
     can_close: bool,
+    /// What it says while someone points at it.
+    tip: &'a str,
+}
+
+/// What someone pressed in a row, instead of the row itself.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Pressed {
+    Sound,
+    Close,
 }
 
 impl Sidebar {
@@ -432,6 +443,10 @@ impl Sidebar {
         let tab = index.and_then(|index| parts.tabs.get(index));
         let is_front = index == parts.front();
         let is_front = index.is_some() && is_front;
+        let tip = match tab.map(Tab::label) {
+            Some(label) if label != name => format!("{name}\n{label}"),
+            _ => format!("{name}\n{address}"),
+        };
         let page = PageRow {
             name,
             icon: tab.and_then(Tab::icon).or(bookmark.icon.as_ref()),
@@ -443,9 +458,11 @@ impl Sidebar {
             is_on_sheet: true,
             is_front,
             has_agent: tab.is_some_and(|tab| tab.agent.is_some()),
+            sound: tab.and_then(Tab::sound),
             can_close: tab.is_some(),
+            tip: &tip,
         };
-        let (response, closes) = page.show(ui);
+        let (response, pressed) = page.show(ui);
         response.widget_info(|| WidgetInfo::selected(WidgetType::Link, true, is_front, name));
         self.scroll_to_front(&response, is_front, parts.tabs);
         carry(&response, || {
@@ -472,8 +489,8 @@ impl Sidebar {
                 parts.actions.push(Action::CopyAddress(address.clone()));
             }
         });
-        if let Some(index) = index.filter(|_| closes) {
-            parts.actions.push(Action::CloseTab(index));
+        if let Some((index, pressed)) = index.zip(pressed) {
+            parts.actions.push(pressed.action(index));
         } else if response.clicked() {
             parts.actions.push(Action::OpenBookmark(address.clone()));
         } else if response.middle_clicked() {
@@ -482,10 +499,6 @@ impl Sidebar {
                 None => Action::OpenInNewTab(address.clone()),
             });
         }
-        response.on_hover_text(match tab.map(Tab::label) {
-            Some(label) if label != name => format!("{name}\n{label}"),
-            _ => format!("{name}\n{address}"),
-        });
     }
 
     /// Where someone can keep a page. `current` is the folder that it is in, if it is a bookmark.
@@ -591,9 +604,11 @@ impl Sidebar {
                 is_on_sheet: false,
                 is_front,
                 has_agent: tab.agent.is_some(),
+                sound: tab.sound(),
                 can_close: true,
+                tip: &label,
             };
-            let (response, closes) = page.show(ui);
+            let (response, pressed) = page.show(ui);
             response.widget_info(|| {
                 WidgetInfo::selected(WidgetType::SelectableLabel, true, is_front, &label)
             });
@@ -618,12 +633,13 @@ impl Sidebar {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 tab_choices(ui, index, tab.address().as_ref(), parts);
             });
-            if closes || response.middle_clicked() {
+            if let Some(pressed) = pressed {
+                parts.actions.push(pressed.action(index));
+            } else if response.middle_clicked() {
                 parts.actions.push(Action::CloseTab(index));
             } else if response.clicked() {
                 parts.actions.push(Action::SelectTab(index));
             }
-            response.on_hover_text(label);
         }
         clean_pages(ui, parts);
     }
@@ -748,19 +764,21 @@ fn clean_pages(ui: &mut Ui, parts: &mut Parts) {
             is_on_sheet: false,
             is_front,
             has_agent: page.print.is_at_work,
+            // Clean pages have none.
+            sound: None,
             can_close: true,
+            tip: &format!("{label}\nClick to see and use it."),
         };
-        let (response, closes) = row.show(ui);
+        let (response, pressed) = row.show(ui);
         let name = format!("Watch {label}");
         response.widget_info(|| {
             WidgetInfo::selected(WidgetType::SelectableLabel, true, is_front, &name)
         });
-        if closes || response.middle_clicked() {
+        if pressed.is_some() || response.middle_clicked() {
             parts.actions.push(Action::CloseCleanPage(page.id));
         } else if response.clicked() {
             parts.actions.push(Action::Watch(Some(page.id)));
         }
-        response.on_hover_text(format!("{label}\nClick to see and use it."));
     }
 }
 
@@ -770,6 +788,9 @@ fn tab_choices(ui: &mut Ui, index: usize, address: Option<&Url>, parts: &mut Par
     let has_others =
         others.into_iter().any(|other| parts.tabs.get(other).is_some_and(|tab| !tab.is_start()));
     let mut choices = vec![("Reload", "", true, Action::ReloadTab(index))];
+    if let Some(is_muted) = parts.tabs.get(index).and_then(Tab::sound) {
+        choices.push((if is_muted { "Unmute" } else { "Mute" }, "", true, Action::MuteTab(index)));
+    }
     if let Some(address) = address {
         choices.push(("Duplicate", "", true, Action::CopyTab(index)));
         choices.push(("Copy address", "", true, Action::CopyAddress(address.clone())));
@@ -873,9 +894,18 @@ fn wren(ui: &Ui, end: Pos2) {
     draw(ui.painter(), end - vec2(8.0, 8.0), faded(), dots::WREN);
 }
 
+impl Pressed {
+    fn action(self, tab: usize) -> Action {
+        match self {
+            Self::Sound => Action::MuteTab(tab),
+            Self::Close => Action::CloseTab(tab),
+        }
+    }
+}
+
 impl PageRow<'_> {
-    /// Returns the row, and whether someone closes it.
-    fn show(&self, ui: &mut Ui) -> (Response, bool) {
+    /// Returns the row, and what someone pressed in it.
+    fn show(&self, ui: &mut Ui) -> (Response, Option<Pressed>) {
         let size = vec2(ui.available_width(), ROW_HEIGHT);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let (rect, hovered) = if self.is_on_sheet {
@@ -886,7 +916,7 @@ impl PageRow<'_> {
         let fill = if self.is_front { Some(paper()) } else { touched(&response, hovered) };
         row_background(ui, &response, rect, fill);
         let mut right = rect.right() - 8.0;
-        let mut closes = false;
+        let mut pressed = None;
         if self.can_close {
             let center = pos2(rect.right() - 17.0, rect.center().y);
             let place = Rect::from_center_size(center, Vec2::splat(20.0));
@@ -901,7 +931,7 @@ impl PageRow<'_> {
                 draw(ui.painter(), center, ink(), dots::CROSS);
                 right = place.left() - 4.0;
             }
-            closes = close.clicked();
+            pressed = close.clicked().then_some(Pressed::Close);
         }
         if self.is_front {
             wren(ui, pos2(right, rect.bottom()));
@@ -911,11 +941,35 @@ impl PageRow<'_> {
             draw(ui.painter(), pos2(right - 8.0, rect.center().y), ink(), dots::ROBOT);
             right -= 22.0;
         }
+        // Two of them would lie on top of each other.
+        let mut has_tip = false;
+        if let Some(is_muted) = self.sound {
+            let place =
+                Rect::from_center_size(pos2(right - 9.0, rect.center().y), Vec2::splat(20.0));
+            let button = ui.interact(place, response.id.with("sound"), Sense::click());
+            let (name, icon) =
+                if is_muted { ("Unmute", dots::MUTED) } else { ("Mute", dots::LOUDSPEAKER) };
+            let label = format!("{name} {}", self.name);
+            button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+            if let Some(fill) = touched(&button, if self.is_front { shade() } else { paper() }) {
+                ui.painter().rect_filled(place, CONTROL, fill);
+            }
+            focus_ring(ui, &button, place);
+            draw(ui.painter(), place.center(), if is_muted { faded() } else { ink() }, icon);
+            right = place.left() - 4.0;
+            has_tip = button.hovered();
+            if button.on_hover_text(name).clicked() {
+                pressed = Some(Pressed::Sound);
+            }
+        }
         let center = pos2(rect.left() + 18.0, rect.center().y);
         icon(ui, center, self.icon, self.address.and_then(site));
         let place = rect.with_min_x(rect.left() + 34.0).with_max_x(right);
         text(ui, place, self.name, look::row(), self.color);
-        (response, closes)
+        if !has_tip {
+            response.clone().on_hover_text(self.tip);
+        }
+        (response, pressed)
     }
 }
 

@@ -22,6 +22,7 @@ use servo_base::id::PipelineId;
 use servo_media::audio::context::{LatencyCategory, ProcessingState, RealTimeAudioContextOptions};
 
 use crate::conversions::Convert;
+use crate::dom::audio::audiobuffer::{MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
 use crate::dom::audio::baseaudiocontext::{BaseAudioContext, BaseAudioContextOptions};
 use crate::dom::audio::mediaelementaudiosourcenode::MediaElementAudioSourceNode;
 use crate::dom::audio::mediastreamaudiodestinationnode::MediaStreamAudioDestinationNode;
@@ -99,6 +100,16 @@ impl AudioContext {
         proto: Option<HandleObject>,
         options: &AudioContextOptions,
     ) -> Fallible<DomRoot<AudioContext>> {
+        // Hedgewren patch 34: as the specification asks for.
+        if options
+            .sampleRate
+            .is_some_and(|rate| !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&*rate))
+        {
+            return Err(Error::NotSupported(Some(
+                "Sample rate is outside of the supported range".into(),
+            )));
+        }
+
         let pipeline_id = window.pipeline_id();
         let context = AudioContext::new_inherited(options, pipeline_id)?;
         let context = reflect_dom_object_with_proto(cx, Box::new(context), window, proto);
@@ -111,6 +122,9 @@ impl AudioContext {
         if self.context.is_allowed_to_start() {
             // Step 6.
             self.context.resume();
+        } else {
+            // Hedgewren patch 35
+            self.context.wait_for_person(true);
         }
     }
 
@@ -162,6 +176,9 @@ impl AudioContextMethods<crate::DomTypeHolder> for AudioContext {
             );
             return promise;
         }
+
+        // Hedgewren patch 35: the website doesn't want it to start any more.
+        self.context.wait_for_person(false);
 
         // Step 3.
         if self.context.State() == AudioContextState::Suspended {
@@ -339,7 +356,7 @@ impl Convert<LatencyCategory> for AudioContextLatencyCategory {
 impl Convert<RealTimeAudioContextOptions> for &AudioContextOptions {
     fn convert(self) -> RealTimeAudioContextOptions {
         RealTimeAudioContextOptions {
-            sample_rate: *self.sampleRate.unwrap_or(Finite::wrap(44100.)),
+            sample_rate: *self.sampleRate.unwrap_or(Finite::wrap(48000.)),
             latency_hint: match self.latencyHint {
                 AudioContextLatencyCategoryOrDouble::AudioContextLatencyCategory(category) => {
                     category.convert()

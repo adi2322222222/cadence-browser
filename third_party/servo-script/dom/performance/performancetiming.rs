@@ -17,6 +17,7 @@ use crate::dom::bindings::codegen::Bindings::PerformanceTimingBinding::Performan
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::document::document::NavigationTiming;
 use crate::dom::globalscope::GlobalScope;
+use crate::dom::performance::performance::since_1970;
 use crate::dom::window::Window;
 
 #[dom_struct]
@@ -71,15 +72,32 @@ impl PerformanceTiming {
     fn instant_to_millis(instant: Option<CrossProcessInstant>) -> u64 {
         // From <https://www.w3.org/TR/navigation-timing/#terminology>:
         // Throughout this work, time is measured in milliseconds since midnight of January 1, 1970 (UTC).
-        let instant = instant.unwrap_or(CrossProcessInstant::epoch());
-        let epoch = CrossProcessInstant::epoch();
-        (instant - epoch).whole_milliseconds() as u64
+        // Hedgewren patch 33
+        instant.map_or(0, |instant| since_1970(instant).whole_milliseconds() as u64)
     }
 
     fn navigation_timing(&self) -> Option<Rc<NavigationTiming>> {
         self.global()
             .downcast::<Window>()
             .map(|window| window.Document().navigation_timing())
+    }
+
+    /// Hedgewren patch 33: Servo never fills in these times, and websites subtract them from each other.
+    /// A step that a page didn't need happens when the page starts, as the specification says.
+    fn or_navigation_start(&self, time: &Cell<u64>) -> u64 {
+        match time.get() {
+            0 => self.NavigationStart(),
+            time => time,
+        }
+    }
+
+    /// Hedgewren patch 33: the answer has come when Servo starts to read the page.
+    fn or_dom_loading(&self, time: &Cell<u64>) -> u64 {
+        match (time.get(), self.DomLoading()) {
+            (0, 0) => self.NavigationStart(),
+            (0, loading) => loading,
+            (time, _) => time,
+        }
     }
 }
 
@@ -120,27 +138,27 @@ impl PerformanceTimingMethods<crate::DomTypeHolder> for PerformanceTiming {
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-fetchstart>
     fn FetchStart(&self) -> u64 {
-        self.fetch_start.get()
+        self.or_navigation_start(&self.fetch_start)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-domainlookupstart>
     fn DomainLookupStart(&self) -> u64 {
-        self.domain_lookup_start.get()
+        self.or_navigation_start(&self.domain_lookup_start)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-domainlookupend>
     fn DomainLookupEnd(&self) -> u64 {
-        self.domain_lookup_end.get()
+        self.or_navigation_start(&self.domain_lookup_end)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-connectstart>
     fn ConnectStart(&self) -> u64 {
-        self.connect_start.get()
+        self.or_navigation_start(&self.connect_start)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-connectend>
     fn ConnectEnd(&self) -> u64 {
-        self.connect_end.get()
+        self.or_navigation_start(&self.connect_end)
     }
 
     /// <https://w3c.github.io/navigation-timing#dom-performancetiming-secureconnectionstart>
@@ -150,17 +168,17 @@ impl PerformanceTimingMethods<crate::DomTypeHolder> for PerformanceTiming {
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-requeststart>
     fn RequestStart(&self) -> u64 {
-        self.request_start.get()
+        self.or_navigation_start(&self.request_start)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-responsestart>
     fn ResponseStart(&self) -> u64 {
-        self.response_start.get()
+        self.or_dom_loading(&self.response_start)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-responseend>
     fn ResponseEnd(&self) -> u64 {
-        self.response_end.get()
+        self.or_dom_loading(&self.response_end)
     }
 
     /// <https://w3c.github.io/navigation-timing/#dom-performancetiming-domloading>

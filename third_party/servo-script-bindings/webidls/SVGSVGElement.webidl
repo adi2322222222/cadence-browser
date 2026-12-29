@@ -32,6 +32,11 @@ interface SVGSVGElement : SVGGraphicsElement {
 
   //Element getElementById(DOMString elementId);
 
+  // Hedgewren patch 34, from https://svgwg.org/specs/animations/#InterfaceSVGSVGElement
+  undefined pauseAnimations();
+  undefined unpauseAnimations();
+  boolean animationsPaused();
+
   // Deprecated methods that have no effect when called,
   // but which are kept for compatibility reasons.
   //unsigned long suspendRedraw(unsigned long maxWaitMilliseconds);

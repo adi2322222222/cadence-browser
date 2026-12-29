@@ -5,6 +5,8 @@
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
+use std::sync::LazyLock;
+use std::time::SystemTime;
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
@@ -116,6 +118,20 @@ impl PerformanceEntryList {
 struct PerformanceObserver {
     observer: Dom<DOMPerformanceObserver>,
     entry_types: Vec<EntryType>,
+}
+
+/// Hedgewren patch 33: Servo counted from when the computer started. That told websites how long it is on,
+/// and pages of NPR counted from 1970 until today in tenths of a second.
+pub(crate) fn since_1970(instant: CrossProcessInstant) -> Duration {
+    /// When the clock of [`CrossProcessInstant`] was at 0.
+    static START: LazyLock<Duration> = LazyLock::new(|| {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default();
+        let ago = CrossProcessInstant::now() - CrossProcessInstant::epoch();
+        Duration::milliseconds(now.as_millis() as i64) - ago
+    });
+    *START + (instant - CrossProcessInstant::epoch())
 }
 
 #[dom_struct]
@@ -624,7 +640,8 @@ impl PerformanceMethods<crate::DomTypeHolder> for Performance {
 
     /// <https://www.w3.org/TR/hr-time-2/#dom-performance-timeorigin>
     fn TimeOrigin(&self) -> DOMHighResTimeStamp {
-        (self.time_origin - CrossProcessInstant::epoch()).to_dom_high_res_time_stamp()
+        // Hedgewren patch 33
+        since_1970(self.time_origin).to_dom_high_res_time_stamp()
     }
 
     /// <https://www.w3.org/TR/performance-timeline-2/#dom-performance-getentries>

@@ -789,6 +789,11 @@ impl Browser {
                     self.go_to(url);
                 }
             }
+            Action::MuteTab(index) => {
+                if let Some(page) = self.tabs.get(index).and_then(|tab| tab.page.as_ref()) {
+                    page.mute(!page.is_muted());
+                }
+            }
             Action::ReloadTab(index) if index == self.tabs.front_index() => {
                 self.act(Action::Reload);
             }

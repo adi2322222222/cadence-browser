@@ -40,6 +40,11 @@
             seen.onresize = () => seen.width == 150 && done(`${seen.width}x${seen.height}`);
             requestAnimationFrame(() => requestAnimationFrame(() => frame.style.width = '150px'));
         }));
+        // Times count from 1970.
+        const is_near = time => Math.abs(time - Date.now()) < 60000;
+        const { navigationStart, fetchStart, connectEnd, responseStart, responseEnd, domLoading } = performance.timing;
+        heard.push(is_near(performance.timeOrigin),
+            [navigationStart, fetchStart, connectEnd, responseStart, responseEnd, domLoading].every(is_near));
         return heard;
     };
 </script>

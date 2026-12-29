@@ -17,6 +17,7 @@ hedgewren-blocker = { path = "../crates/blocker" }
 hedgewren-core = { path = "../crates/core" }
 hedgewren-frontdesk = { path = "../crates/frontdesk" }
 hedgewren-gate = { path = "../crates/gate" }
+hedgewren-media = { path = "../crates/media" }
 hedgewren-reader = { path = "../crates/reader" }
 hedgewren-transparency = { path = "../crates/transparency" }
 libfuzzer-sys = "0.4.13"
@@ -29,6 +30,7 @@ overflow-checks = true
 
 [patch.crates-io]
 ipc-channel = { path = "../third_party/ipc-channel" }
+opus-decoder = { path = "../third_party/opus-decoder" }
 
 [[bin]]
 name = "address"
@@ -45,8 +47,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "decoder"
+path = "fuzz_targets/decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "file_name"
 path = "fuzz_targets/file_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "film"
+path = "fuzz_targets/film.rs"
 test = false
 doc = false
 bench = false
@@ -82,6 +98,13 @@ bench = false
 [[bin]]
 name = "page"
 path = "fuzz_targets/page.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pieces"
+path = "fuzz_targets/pieces.rs"
 test = false
 doc = false
 bench = false

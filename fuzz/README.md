@@ -7,6 +7,9 @@ Each program here takes some bytes, gives them to code that reads what strangers
 | `network` | what a hacked page process asks the network for | It gets only what its own website may have ([`fuzz.rs`](../crates/gate/src/fuzz.rs)) |
 | `storage` | what a hacked page process asks the storage for | the same |
 | `font` | a font from a website | What comes out is a good font |
+| `film` | a video or a sound from a website | Reading it ends, and gives no more than was in it |
+| `pieces` | the same, but handed over in pieces and at a place that the website chooses | the same |
+| `decoder` | the same as `film`, and unpacks it | It ends and doesn't fill the memory. A decoder may stop in the middle, because the player catches that |
 | `certificate` | the certificate of a website | It counts only with real receipts of public logs |
 | `names` | an answer about a name | It ends, and reads nothing beyond the answer |
 | `page` | a page that the browser reads without the engine | Links lead only to websites |

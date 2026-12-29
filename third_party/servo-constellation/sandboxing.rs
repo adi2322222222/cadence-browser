@@ -40,6 +40,9 @@ impl UnprivilegedContent {
                 // Hedgewren patch 16: this is asked once, when the page process starts, and nowhere else.
                 #[cfg(feature = "multiprocess")]
                 content.listen_for_stop();
+                // Hedgewren patch 34
+                #[cfg(feature = "multiprocess")]
+                content.connect_sound();
                 content.opts.clone()
             },
             UnprivilegedContent::ServiceWorker(content) => content.opts.clone(),

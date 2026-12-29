@@ -1,6 +1,6 @@
 # Changes we carry on top of Servo
 
-Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, number 18 is for icons that nobody could see, number 19 makes computers look alike, numbers 20 to 24 are for what a website and the network could still do, number 25 lets dials on websites fill, and number 26 makes downloads and uploads as fast as in other browsers. Delete an entry as soon as Servo ships the same fix.
+Every entry has to be re-applied and re-tested on each Servo release, so this list stays short. The [build plan](PLAN.md) allows ten before version 1.0. Number 11 was the first exception, numbers 12 to 14 are what the shield and the choice of a proxy can't do without, number 17 closes two holes, number 18 is for icons that nobody could see, number 19 makes computers look alike, numbers 20 to 24 are for what a website and the network could still do, number 25 lets dials on websites fill, number 26 makes downloads and uploads as fast as in other browsers, number 33 is for websites that looked wrong or got stuck, and numbers 34 to 38 let films and sound play. Delete an entry as soon as Servo ships the same fix.
 
 The numbers are the ones in the plan. Servo doesn't accept AI-written code, so never send any of these upstream.
 
@@ -448,6 +448,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - **A second address** opened while the first one still loads replaces it. Before, nothing happened.
   - **Scripts** can move things (`element.animate()`, `getAnimations()`), wait for a quiet moment (`requestIdleCallback`), bring fonts and wait for them (`FontFace`, `document.fonts.load()`), and hear when a picture in a drawing is there. `pointer-events` knows the words for drawings. They also hear how much of a page or a frame is in sight (`visualViewport`), which menus and dialogs go by. An element can have several animations from its style sheet.
   - The list of what a page loaded says why something failed, and so does the error when a page reaches for another website.
+  - **Times count from 1970** (`performance.timeOrigin`, `performance.timing`). Servo counted from when the computer started, which told every website how long it is on, and left out when the page started. A script on NPR counted from 1970 until today in tenths of a second, so the page hung.
 - **Tests:** `crates/engine/tests/websites.rs` measures the pages in `crates/engine/tests/websites`, and the answers are the ones that Chrome gave. `ways.rs` has the ways there and back, `windows.rs` the names, `frames.rs` the clicks over frames, and `web_rules.rs` the forms.
 - **Limits:**
   - Lines between columns (`column-rule`) aren't drawn. Tables, pictures and small boxes with a background aren't cut at the end of a column. A box that goes on in the next column tells scripts only its first part.
@@ -457,6 +458,63 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - Not there yet: `counter()`, vertical writing, `scroll-snap`, `content-visibility`, `@starting-style`.
 - **Delete it when:** Servo does these things itself. Many are small, so look at each one.
 
+## 34. Films and sound
+
+- **Where:** `pipeline.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, and `htmlmediaelement.rs`, `dom/audio/audiocontext.rs`, `dom/svg/svgsvgelement.rs`, `dom/console.rs` and `dom/bindings/error.rs` in `third_party/servo-script`, marked "Hedgewren patch 34". The player is our own: `crates/media` reads and unpacks films, `crates/sound` brings sound to the loudspeakers, and `media.rs` of `crates/engine` gives both to Servo.
+- **Why:** Servo plays films only with GStreamer, which is a large program in C with a hole every few months. Our decoders are in Rust and run in the process of the page, which can't reach files or the network. That process can't reach the loudspeakers either.
+- **What changed:**
+  - Every page process gets a connection for its sound, next to those for the network and the storage. The gate says to which tab it belongs, and the browser mixes it.
+  - The ready states of a film are those of the standard. Servo said "enough data" before there was any, forgot to take it back after a jump, and stopped for a moment each time a film started over. `seeked` comes once the picture of the new place can be drawn.
+  - A film that plays goes on when the website calls `play()` once more. Servo stopped it, so films on TikTok stood still.
+  - A `<source>` with an empty type is tried. Servo skipped it, so films in Shaka Player never started.
+  - A film with `preload="none"` waits until the page calls `load()` or `play()`. Servo either loaded it at once or, when the film had moved in the page, never: films on Streamable didn't start.
+  - Drawings know `pauseAnimations()`. Nothing moves in them here, but SoundCloud calls it before the music starts, and stopped with an error.
+  - A page may print or throw something that throws again when it is read. Servo left that error behind, and the next promise that failed ended the whole page: a click on a film on TikTok did it.
+  - A page can make sound with 8,000 to 96,000 samples in a second, and gets 48,000 if it doesn't say.
+- **Tests:** in `crates/media` and `crates/sound`, and `crates/engine/tests/films.rs`.
+- **Delete it when:** Servo lets a program that embeds it bring its own way to the loudspeakers.
+
+## 35. Nothing makes noise before the person did something
+
+- **Where:** `htmlmediaelement.rs` and `dom/audio` in `third_party/servo-script`, marked "Hedgewren patch 35".
+- **Why:** in Servo, every page could play loud films by itself.
+- **What changed:** until someone clicks or types in a page, only films without sound start by themselves. `play()` says `NotAllowedError`, as in Chrome, and sound that a page makes itself waits. A frame of another website needs a click of its own.
+- **Tests:** `crates/engine/tests/films.rs`.
+- **Delete it when:** Servo has a rule for this.
+
+## 36. Films in pieces
+
+- **Where:** `dom/media/mediasource.rs`, `mediacapabilities.rs`, `sourcebuffer.rs`, `sourcebufferlist.rs` and `videoplaybackquality.rs`, `url.rs`, `window.rs`, `htmlmediaelement.rs` and `htmlvideoelement.rs` in `third_party/servo-script`, and the files for the same names in `third_party/servo-script-bindings`, marked "Hedgewren patch 36". The pieces are put together in `mse.rs` of `crates/media`.
+- **Why:** nearly all large video websites load a film in small pieces and hand them over in a script ([Media Source Extensions](https://www.w3.org/TR/media-source-2/)). Servo has none of it.
+- **What changed:** `MediaSource` and `SourceBuffer` are there, for MP4 and WebM. A page may hold 80 MB of pictures and 12 MB of sound for each film. `navigator.mediaCapabilities` says beforehand how well a film would play, which Dailymotion waits for. It calls up to 1920 by 1080 at 60 pictures a second smooth, because the processor does the work.
+- **What is missing:** `MediaSource` in workers, and text tracks.
+- **Tests:** in `mse.rs` and `shows.rs` of `crates/media`, and `crates/engine/tests/films.rs`.
+- **Delete it when:** Servo has Media Source Extensions.
+
+## 37. Sound that was heard goes away
+
+- **Where:** `media_element_source_node.rs` in `third_party/servo-media-audio`, a copy of the published `servo-media-audio` 0.9.0, marked "Hedgewren patch 37".
+- **Why:** if a website sends the sound of a film through its own mixer, Servo kept all of it until the page was closed: 23 MB for each minute.
+- **What changed:** what was heard goes away, and at most a second waits.
+- **Tests:** `crates/engine/tests/films.rs`.
+- **Delete it when:** Servo does the same.
+
+## 38. The buttons below a film
+
+- **Where:** `resources/media-controls.js`, `resources/media-controls.css` and `dom/event/event.rs` in `third_party/servo-script`, marked "Hedgewren patch 38".
+- **Why:** Servo has a bar below films without buttons of the website, but only half of it did something.
+- **What changed:** the bar can jump in the film and fill the screen, and goes away while a film plays and nobody moves the mouse over it. A click on the film itself plays it or pauses it, and a double click fills the screen, unless the website does something else with them. Sliders and text fields inside a component (shadow root) hear of the mouse. Before, only the component did.
+- **Tests:** `crates/engine/tests/films.rs`.
+- **Delete it when:** the bar of Servo does the same.
+
+## 39. The Opus decoder writes no notes
+
+- **Where:** `third_party/opus-decoder`, a copy of the published `opus-decoder` 0.1.1. It isn't part of Servo.
+- **Why:** its author forgot the code for finding a mistake in it. For every packet, it tried to write a note into a file. The sandbox forbids that, but it has no place in a browser.
+- **What changed:** those lines are gone, and nothing else.
+- **Tests:** in `films.rs` of `crates/media`.
+- **Delete it when:** a newer version comes without them.
+
 ### How patches 2, 3 and 10 were tested
 
 - `crates/gate` has a test for each rule.
@@ -465,9 +523,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - `crates/engine/tests/files.rs` checks that the files of one website go and those of another one stay.
 - `tests/web-platform/run.sh` runs the [web platform tests](https://web-platform-tests.org) about cookies and stored data. `tests/web-platform/expected.txt` lists each one that doesn't pass, and why. With `--security` it runs the ones about what websites may do to each other, and compares the numbers with `tests/web-platform/security.txt`.
 
-### How to move patches 2, 3, 4 and 8 to 33 to a new Servo release
+### How to move patches 2, 3, 4 and 8 to 38 to a new Servo release
 
-1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11, 15, 32 and 33 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patches 18, 27, 31 and 33 change, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patches 21, 24 to 29, 31 and 33 change, it is "Copy servo-script 0.9.0 into the project". For `servo-canvas-traits` and `servo-script-bindings`, which patches 25, 27 and 33 change, it is "Copy servo-canvas-traits and servo-script-bindings 0.9.0 into the project". For `servo-pixels`, which patch 31 changes, it is "Copy servo-pixels 0.9.0 into the project". For `stylo`, which patches 27 and 33 change, it is "Copy stylo 0.25.0 into the project".
+1. Find the commit "Copy servo-net and servo-constellation 0.9.0 into the project". Everything changed after it in these two folders is ours: `git diff COMMIT -- third_party/servo-net third_party/servo-constellation > ours.patch`. For `servo-paint`, which patches 8, 11, 15, 32 and 33 change, the commit is "Copy servo-paint 0.9.0 into the project". For `servo-layout`, which patches 18, 27, 31 and 33 change, it is "Copy servo-layout 0.9.0 into the project". For `servo-canvas`, which patch 19 changes, it is "Copy servo-canvas 0.9.0 into the project". For `servo-script`, which patches 21, 24 to 29, 31, 33 to 36 and 38 change, it is "Copy servo-script 0.9.0 into the project". For `servo-canvas-traits` and `servo-script-bindings`, which patches 25, 27, 33 and 36 change, it is "Copy servo-canvas-traits and servo-script-bindings 0.9.0 into the project". For `servo-pixels`, which patch 31 changes, it is "Copy servo-pixels 0.9.0 into the project". For `servo-media-audio`, which patch 37 changes, it is "Copy servo-media-audio 0.9.0 into the project". For `stylo`, which patches 27 and 33 change, it is "Copy stylo 0.25.0 into the project".
 2. Replace the folders with the new published source, without the tests and dev-dependencies, and commit that alone.
 3. Run `git apply --3way ours.patch`, then the tests named here.
 
