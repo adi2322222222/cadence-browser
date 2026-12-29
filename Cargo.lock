@@ -8119,8 +8119,6 @@ dependencies = [
 [[package]]
 name = "servo-pixels"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4de373d5b338dfb3023d69f2355e80b0545e94fcc1a9ac53f5d3830a868276d5"
 dependencies = [
  "euclid",
  "image",
