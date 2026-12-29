@@ -341,7 +341,10 @@ mod tests {
         for (policy, left) in [
             ("worker-src 'none'; Frame-Src *;", "worker-src 'none'; frame-src *"),
             ("img-src *;\tReport-URI //ads.example/ a", "img-src *"),
-            ("report-to ads, img-src 'none';report-to ads,,font-src *", "img-src 'none',font-src *"),
+            (
+                "report-to ads, img-src 'none';report-to ads,,font-src *",
+                "img-src 'none',font-src *",
+            ),
             ("report-uri https://ads.example/", ""),
         ] {
             assert_eq!(without_reports(policy), left);
