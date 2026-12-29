@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use content_security_policy::{CspList, PolicyDisposition, PolicySource};
 use hedgewren_core::{Dressing, Judge, Request, RequestKind, StandIn, Unwanted, Url, Verdict};
 use http::header::{CONTENT_SECURITY_POLICY, HeaderValue};
 use net_traits::request::{self, Destination, RequestMode};
@@ -213,11 +214,23 @@ fn add_own_policy(request: &request::Request, response: &mut Response) {
     let method = request.method.as_str().to_owned();
     let asked = Request { url, page, kind, method, asked_by_person: false };
     let Some(policy) = rules.policy(&asked) else { return };
-    let Ok(policy) = HeaderValue::from_str(&policy) else { return };
+    let Ok(policy) = HeaderValue::from_str(&without_reports(&policy)) else { return };
     if let Some(inside) = &mut response.internal_response {
         inside.headers.append(CONTENT_SECURITY_POLICY, policy.clone());
     }
     response.headers.append(CONTENT_SECURITY_POLICY, policy);
+}
+
+/// The same policy without the parts that name someone who hears about it when a page breaks it. That
+/// would tell them which page is open. The rules come from lists that others write, and the website's
+/// own policy may still have such parts.
+fn without_reports(policy: &str) -> String {
+    let mut all = CspList::parse(policy, PolicySource::Header, PolicyDisposition::Enforce);
+    for policy in &mut all.0 {
+        policy.directive_set.retain(|part| !["report-uri", "report-to"].contains(&&*part.name));
+    }
+    all.0.retain(|policy| !policy.directive_set.is_empty());
+    all.to_string()
 }
 
 pub fn kind(destination: Destination) -> RequestKind {
@@ -321,6 +334,21 @@ mod tests {
         assert_eq!(decide_part(&rules, &icon, Some(empty)), Decision::Skip);
         // The tab is closed.
         assert_eq!(decide_part(&rules, &icon, None), Decision::Skip);
+    }
+
+    #[test]
+    fn a_policy_of_the_rules_tells_nobody() {
+        for (policy, left) in [
+            ("worker-src 'none'; Frame-Src *;", "worker-src 'none'; frame-src *"),
+            ("img-src *;\tReport-URI //ads.example/ a", "img-src *"),
+            (
+                "report-to ads, img-src 'none';report-to ads,,font-src *",
+                "img-src 'none',font-src *",
+            ),
+            ("report-uri https://ads.example/", ""),
+        ] {
+            assert_eq!(without_reports(policy), left);
+        }
     }
 
     #[test]

@@ -8,3 +8,5 @@ bank.example##+js(set-constant, a.b, true)
 ||cdn.example^$removeparam=b
 ||cdn.example^$redirect=noopjs
 /a\.js/$image,important
+||bank.example^$csp=worker-src 'none'; report-uri https://evil.example/
+||bank.example^$csp=script-src 'self'
