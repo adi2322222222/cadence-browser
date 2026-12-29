@@ -18,6 +18,7 @@ mod requests;
 mod running;
 mod script;
 mod settings;
+mod sleep;
 mod surface;
 mod tidy;
 

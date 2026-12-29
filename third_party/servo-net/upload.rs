@@ -11,11 +11,13 @@
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
+use hedgewren_gate::Sending;
 use hyper::body::{Body, Bytes, Frame, SizeHint};
 use ipc_channel::ipc::{self, IpcSender};
 use ipc_channel::router::ROUTER;
 use net_traits::request::{BodyChunkRequest, BodyChunkResponse};
 use parking_lot::Mutex;
+use servo_base::id::WebViewId;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 /// What a page sends, if its length is known.
@@ -31,11 +33,17 @@ pub struct Upload {
     /// How much the server still expects. The page process says how long everything is, but nobody
     /// believes it: what is too much would look like the next request to the server.
     left: u64,
+    /// Hedgewren patch 30: the tab doesn't fall asleep before everything is sent.
+    _sending: Sending,
 }
 
 impl Upload {
     /// Waits for the first part. Returns nothing if the page is gone.
-    pub async fn start(page: &Mutex<Option<IpcSender<BodyChunkRequest>>>, length: u64) -> Option<Self> {
+    pub async fn start(
+        page: &Mutex<Option<IpcSender<BodyChunkRequest>>>,
+        length: u64,
+        tab: Option<WebViewId>,
+    ) -> Option<Self> {
         let page = Mutex::new(page.lock().clone()?);
         let (to_us, from_page) = ipc::channel().ok()?;
         let (sender, parts) = unbounded_channel();
@@ -53,7 +61,7 @@ impl Upload {
                 Ok(BodyChunkResponse::Done | BodyChunkResponse::Error) | Err(_) => sender = None,
             }),
         );
-        let mut upload = Self { page, parts, first: None, left: length };
+        let mut upload = Self { page, parts, first: None, left: length, _sending: Sending::new(tab) };
         let is_there = upload.ask(BodyChunkRequest::Connect(to_us)) && upload.ask(BodyChunkRequest::Chunk);
         if !is_there {
             return None;

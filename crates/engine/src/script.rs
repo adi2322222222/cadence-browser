@@ -151,6 +151,7 @@ impl Page {
         let listener = self.listener().clone();
         listener.forget_input();
         listener.is_running.set(true);
+        listener.sleep.touched.set(true);
         listener.trial.replace(Trial::Starts);
         // Nobody can guess the name, and nobody can list the names of constants.
         let name = format!("hedgewren_{}", Uuid::new_v4().simple());

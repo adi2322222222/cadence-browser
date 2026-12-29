@@ -3,8 +3,8 @@
 use std::time::SystemTime;
 
 use egui::{
-    Align, CentralPanel, Frame, Key, Layout, Margin, Panel, ScrollArea, Sense, Ui, WidgetInfo,
-    WidgetType, pos2, vec2,
+    Align, CentralPanel, Frame, Key, Layout, Margin, Panel, RichText, ScrollArea, Sense, Ui,
+    WidgetInfo, WidgetType, pos2, vec2,
 };
 use hedgewren_core::{NAME, Search};
 use hedgewren_updater::Step;
@@ -21,7 +21,7 @@ use crate::developer_page;
 use crate::dots::{self, Icon, draw};
 use crate::downloads::size;
 use crate::keeper::Keeper;
-use crate::look::{self, ink};
+use crate::look::{self, faded, ink};
 use crate::memory::Memory;
 use crate::mode::Mode;
 use crate::parts::{self, check, deletes, forget_typing, icon_button, option, secret};
@@ -340,6 +340,15 @@ impl Settings {
                     memory.set_look(look);
                     ui.ctx().request_repaint();
                 }
+                ui.add_space(8.0);
+                parts::heading(ui, "Tabs");
+                let mut sleep = memory.contents().tabs_sleep;
+                if check(ui, &mut sleep, "Let tabs sleep after 5 minutes out of sight") {
+                    memory.set_tabs_sleep(sleep);
+                }
+                let what = "A sleeping tab takes almost no memory. Its page loads again when you \
+                            come back. Pages that you typed something into stay awake.";
+                ui.label(RichText::new(what).small().color(faded()));
             }
             Subject::Search => search(ui, memory),
             Subject::Files => wish = files(ui, memory),
