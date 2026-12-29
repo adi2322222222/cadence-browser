@@ -1537,6 +1537,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hedgewren-decoders"
+version = "0.0.8"
+dependencies = [
+ "windows",
+]
+
+[[package]]
 name = "hedgewren-frontdesk"
 version = "0.0.8"
 dependencies = [
@@ -1605,6 +1612,7 @@ dependencies = [
 name = "hedgewren-media"
 version = "0.0.8"
 dependencies = [
+ "hedgewren-decoders",
  "heifer-av1-dec",
  "log",
  "opus-decoder",
