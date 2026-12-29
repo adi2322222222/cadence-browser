@@ -317,7 +317,13 @@ impl Browser {
         if let Some(page) = &tab.page {
             page.load(url);
         } else {
-            let page = self.engine.open(url, &self.surface.pages(), scale);
+            // An agent opened this tab for itself, and works there also while another one is in front.
+            let page = if tab.agent.as_ref().is_some_and(|held| held.is_own) {
+                let surface = self.surface.aside(self.chrome.page_size(scale));
+                self.engine.open_away_from_home(url, &surface, scale)
+            } else {
+                self.engine.open(url, &self.surface.pages(), scale)
+            };
             page.set_night(self.is_night);
             // Otherwise the page would see the size of the whole window first.
             page.resize(self.chrome.page_size(scale));
@@ -418,6 +424,8 @@ impl Browser {
         if let Some(left) = left {
             self.keeper.add_closed(left);
         }
+        // The picture of a page can be in the memory of the graphics card.
+        self.surface.activate();
         self.select_tab(|tabs| drop(tabs.close(index)));
         self.tidy.page_ended(Instant::now());
         self.note_sites();
@@ -425,8 +433,11 @@ impl Browser {
 
     fn leave_front_tab(&mut self) {
         self.let_go_of_page();
-        if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref()) {
+        if let Some(tab) = self.tabs.front_mut()
+            && let Some(page) = &tab.page
+        {
             page.hide();
+            tab.goes_on_behind = false;
         }
     }
 
@@ -472,10 +483,13 @@ impl Browser {
     /// Shows the page that just came to the front, unless it rests.
     fn wake_front_page(&mut self) {
         self.is_awake = self.is_front_in_sight() || self.agent_needs_front();
-        if self.is_awake
-            && let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref())
-        {
-            page.show();
+        let is_awake = self.is_awake;
+        let Some(tab) = self.tabs.front_mut() else { return };
+        let was_awake = std::mem::take(&mut tab.goes_on_behind);
+        match &tab.page {
+            Some(page) if is_awake => page.show(),
+            Some(page) if was_awake => page.hide(),
+            _ => {}
         }
     }
 
@@ -487,6 +501,7 @@ impl Browser {
     /// Lets the page in front go on or rest. Nobody can see a minimized window, so its page rests like
     /// one in another tab, but an agent can still use it.
     pub fn rouse(&mut self) {
+        self.rouse_behind();
         let is_awake = self.is_front_in_sight() || self.agent_needs_front();
         if std::mem::replace(&mut self.is_awake, is_awake) == is_awake {
             return;
@@ -874,8 +889,7 @@ impl Browser {
                 self.chrome.wants_to_close = false;
                 self.starts_again = false;
             }
-            Action::AgentAllow => self.answer_agent(true),
-            Action::AgentRefuse => self.answer_agent(false),
+            Action::AnswerAgent(answer) => self.answer_agent(answer),
             Action::AgentStop => {
                 self.stop_watching();
                 self.stop_agent();
@@ -1217,6 +1231,7 @@ impl Browser {
         let mut has_new_address = false;
         let mut picker = None;
         let mut fills_screen = None;
+        let mut from_afar = Vec::new();
         let front_has_page = self.page().is_some();
         let is_in_sight = self.is_front_in_sight();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
@@ -1251,6 +1266,12 @@ impl Browser {
                             // Nothing else draws it now, and it goes on only after that.
                             page.paint();
                         }
+                        if index != front
+                            && tab.goes_on_behind
+                            && let Some(page) = &tab.page
+                        {
+                            page.paint();
+                        }
                     }
                     PageEvent::Changed => {
                         tab.page_changed();
@@ -1272,6 +1293,9 @@ impl Browser {
                     PageEvent::Leaving(address) => {
                         tab.leave(&address);
                         has_left |= index == front;
+                        if let Some(held) = &tab.agent {
+                            from_afar.push((held.seat.session, address));
+                        }
                     }
                     PageEvent::Failed { address, why } => tab.failed(address, why),
                     PageEvent::File { download, in_tab } => {
@@ -1356,6 +1380,9 @@ impl Browser {
                     has_new_visit = true;
                 }
             }
+        }
+        for (session, address) in from_afar {
+            self.agent_visits(session, &address);
         }
         let name = |address: Option<Url>| {
             let site = address.as_ref().and_then(site);

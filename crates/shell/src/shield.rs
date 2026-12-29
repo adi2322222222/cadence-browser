@@ -227,7 +227,7 @@ pub fn settings(ui: &mut Ui, memory: &mut Memory) -> bool {
 }
 
 /// A website, and what can be done about it. Returns whether someone did.
-fn site_row(ui: &mut Ui, site: &str, what: &str) -> bool {
+pub fn site_row(ui: &mut Ui, site: &str, what: &str) -> bool {
     let row = ui.horizontal(|ui| {
         ui.label(site);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

@@ -356,7 +356,7 @@ impl Settings {
             Subject::Passphrase => self.passphrase(ui, memory),
             Subject::Agent => {
                 let page = self.agent.get_or_insert_default();
-                if let Some(action) = page.show(ui, sources) {
+                if let Some(action) = page.show(ui, memory, sources) {
                     wish = Wish::Do(action);
                 }
             }

@@ -143,6 +143,12 @@ impl Engine {
         Page::build(builder, surface, scale, self.rules.clone())
     }
 
+    /// The same for an agent. Nothing on the person's own computer and in their home network opens
+    /// there, from the first request on.
+    pub fn open_away_from_home(&self, url: Url, surface: &Surface, scale: f32) -> Page {
+        page::away_from_home(|| self.open(url, surface, scale))
+    }
+
     /// Opens `url` as a new clean page. It is signed in nowhere, and nothing that it stores gets to
     /// the pages from [`Engine::open`], or the other way round. All clean pages share what they
     /// store, and once the last one is closed, it is gone.

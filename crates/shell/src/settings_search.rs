@@ -183,6 +183,17 @@ const THINGS: &[Thing] = &[
         "Remote agents",
         "ai claude sleep energy standby afar",
     ),
+    thing(
+        Subject::Agent,
+        "Where agents work",
+        "ai claude real tabs clean pages sandbox signed in window same browser",
+    ),
+    near(
+        Subject::Agent,
+        "Ask me for each website",
+        "Where agents work",
+        "ai claude afar permission allow always sites approved remove",
+    ),
     thing(Subject::Agent, "What agents may do", "ai rights permissions allow"),
     thing(Subject::Agent, "Read, click and type", "agents ai rights permissions forms"),
     thing(Subject::Agent, "Only read", "agents ai rights permissions"),

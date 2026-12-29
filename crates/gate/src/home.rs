@@ -128,6 +128,15 @@ pub fn close_home(tab: WebViewId, closes: bool) {
     }
 }
 
+/// Opens a tab in which nothing at home opens. `open` starts it and returns its name with it. The
+/// network has to wait for that, or the first request could be faster.
+pub fn open_away_from_home<T>(open: impl FnOnce() -> (WebViewId, T)) -> T {
+    let mut closed = CLOSED.lock().unwrap_or_else(PoisonError::into_inner);
+    let (tab, page) = open();
+    closed.insert(tab);
+    page
+}
+
 /// Whether nothing at home opens in this tab.
 pub fn is_home_closed(tab: WebViewId) -> bool {
     is_closed(Some(tab))

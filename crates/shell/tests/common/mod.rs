@@ -3,7 +3,9 @@
 // Every test file includes this and uses only some of it.
 #![allow(dead_code)]
 
+pub mod afar;
 pub mod agent;
+pub mod window;
 
 use std::collections::HashSet;
 use std::fs;
