@@ -7,6 +7,7 @@ use symphonia::core::codecs::audio::{
     AudioCodecParameters, AudioDecoder, AudioDecoderOptions, well_known as known,
 };
 
+use crate::lent::{self, Block};
 use crate::resample::{Frame, RATE, Resampler};
 use crate::track::{Broken, Codec, Micros, Packet, SECOND, Track};
 
@@ -17,13 +18,8 @@ const LONGEST_GAP: Micros = 10 * SECOND;
 const MOST_BROKEN: u32 = 200;
 
 enum Decoder {
-    #[cfg(h264_and_aac)]
-    Aac(Box<rusty_aac::AacDecoder>),
-    Opus {
-        decoder: Box<opus_decoder::OpusMultistreamDecoder>,
-        channels: usize,
-        louder: f32,
-    },
+    Aac(Box<lent::Aac>),
+    Opus { decoder: Box<opus_decoder::OpusMultistreamDecoder>, channels: usize, louder: f32 },
     Other(Box<dyn AudioDecoder>),
 }
 
@@ -136,14 +132,7 @@ fn opus(setup: &[u8], channels: u16) -> Option<Decoder> {
 
 fn decoder(track: &Track) -> Option<Decoder> {
     let codec = match track.codec {
-        #[cfg(h264_and_aac)]
-        Codec::Aac if track.setup.is_empty() => return Some(Decoder::Aac(Box::default())),
-        #[cfg(h264_and_aac)]
-        Codec::Aac => {
-            return Some(Decoder::Aac(Box::new(
-                rusty_aac::AacDecoder::with_config_bytes(&track.setup).ok()?,
-            )));
-        }
+        Codec::Aac => return Some(Decoder::Aac(Box::new(lent::Aac::new(&track.setup)?))),
         Codec::Opus => return opus(&track.setup, track.channels),
         Codec::Vorbis => known::CODEC_ID_VORBIS,
         Codec::Mp3 => known::CODEC_ID_MP3,
@@ -201,7 +190,8 @@ impl Sound {
         Ok(Self {
             decoder: decoder(track).ok_or(Broken::File("a broken head of the sound"))?,
             order: match track.codec {
-                Codec::Aac => Order::Aac,
+                // Windows sorts them like everyone else.
+                Codec::Aac if !cfg!(windows) => Order::Aac,
                 Codec::Opus | Codec::Vorbis => Order::Xiph,
                 _ => Order::Wave,
             },
@@ -248,7 +238,7 @@ impl Sound {
         let decoder = &mut self.decoder;
         // As with videos: a broken file must not end the page.
         let unpacked = catch_unwind(AssertUnwindSafe(|| unpack(decoder, packet)));
-        let (samples, channels, rate) = match unpacked {
+        let Block { at, samples, channels, rate } = match unpacked {
             Ok(Ok(unpacked)) => unpacked,
             result => {
                 if let Ok(Err(why)) = &result {
@@ -290,7 +280,7 @@ impl Sound {
         }
         let mut ready = Vec::new();
         self.resampler.push(&both, &mut ready);
-        Ok(self.line_up(packet.at, ready))
+        Ok(self.line_up(at.unwrap_or(packet.at), ready))
     }
 
     /// Fills gaps with silence and leaves out what comes twice.
@@ -317,14 +307,9 @@ impl Sound {
     }
 }
 
-fn unpack(decoder: &mut Decoder, packet: &Packet) -> Result<(Vec<f32>, usize, u32), String> {
+fn unpack(decoder: &mut Decoder, packet: &Packet) -> Result<Block, String> {
     match decoder {
-        #[cfg(h264_and_aac)]
-        Decoder::Aac(decoder) => match decoder.decode(&packet.data, None) {
-            Ok(audio) => Ok((audio.samples, audio.channels.into(), audio.sample_rate)),
-            Err(rusty_aac::Error::Again) => Ok((Vec::new(), 0, 0)),
-            Err(error) => Err(error.to_string()),
-        },
+        Decoder::Aac(decoder) => decoder.unpack(&packet.data, packet.at),
         Decoder::Opus { decoder, channels, louder } => {
             // 120 ms, the longest that a packet can be.
             let mut samples = vec![0.0; 5760 * *channels];
@@ -335,7 +320,7 @@ fn unpack(decoder: &mut Decoder, packet: &Packet) -> Result<(Vec<f32>, usize, u3
             if (*louder - 1.0).abs() > 1e-6 {
                 samples.iter_mut().for_each(|sample| *sample *= *louder);
             }
-            Ok((samples, *channels, RATE))
+            Ok(Block { at: None, samples, channels: *channels, rate: RATE })
         }
         Decoder::Other(decoder) => {
             let packet = symphonia::core::packet::Packet::new(
@@ -348,7 +333,7 @@ fn unpack(decoder: &mut Decoder, packet: &Packet) -> Result<(Vec<f32>, usize, u3
             let (channels, rate) = (audio.spec().channels().count(), audio.spec().rate());
             let mut samples = Vec::new();
             audio.copy_to_vec_interleaved(&mut samples);
-            Ok((samples, channels, rate))
+            Ok(Block { at: None, samples, channels, rate })
         }
     }
 }

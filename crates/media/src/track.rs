@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use symphonia::core::codecs::audio::{AudioCodecId, AudioCodecParameters};
 
+use crate::lent;
+
 /// Microseconds. Every time in this crate is one, whatever the file counts in.
 pub type Micros = i64;
 
@@ -39,14 +41,12 @@ pub enum Codec {
     Unknown([u8; 4]),
 }
 
-/// Whether this program unpacks H.264 and AAC. `build.rs` decides that.
-pub(crate) const H264_AND_AAC: bool = cfg!(h264_and_aac);
-
 impl Codec {
     pub fn is_known(self) -> bool {
         match self {
             Self::Unknown(_) => false,
-            Self::H264 | Self::Aac => H264_AND_AAC,
+            Self::H264 => lent::has_h264(),
+            Self::Aac => lent::has_aac(),
             _ => true,
         }
     }

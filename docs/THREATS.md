@@ -42,8 +42,8 @@ In this order, if two of them get in each other's way:
 
 The most important one. A page process has no files, no network and no window. It can only send messages, and each one is checked in [`crates/gate`](../crates/gate/src/gate.rs) before the engine acts on it, with what the browser knows about the process and never with what the message says about itself.
 
-- **Holds:** [the sandbox](../crates/sandbox/src/windows.rs), one process for each website in a tab, handles that go over a counter, fonts that are cleaned again. A page has no way to the loudspeakers: it hands over sound waves for one tab ([patch 34](ENGINE_PATCHES.md#34-films-and-sound)), and the browser limits how many of them wait.
-- **Tests:** [16 attacks from inside](../crates/sandbox/src/break_in.rs), [a hacked page next to a bank](../crates/engine/tests/hacked_page.rs), [the counter](../crates/sandbox/tests/cloakroom.rs).
+- **Holds:** [the sandbox](../crates/sandbox/src/windows.rs), one process for each website in a tab, handles that go over a counter, fonts that are cleaned again. A page has no way to the loudspeakers: it hands over sound waves for one tab ([patch 34](ENGINE_PATCHES.md#34-films-and-sound)), and the browser limits how many of them wait. While a page process starts, and before it has anything of a page, it reads the list of switches for new features of Windows with a borrowed right, because Windows' decoder for films is too slow without that list. Then it gives the right back.
+- **Tests:** [16 attacks from inside](../crates/sandbox/src/break_in.rs), [a hacked page next to a bank](../crates/engine/tests/hacked_page.rs), [the counter](../crates/sandbox/tests/cloakroom.rs), [the borrowed right](../crates/sandbox/tests/switches.rs).
 - **Missing:** drawing, fonts and network are on the browser's side of the border and have all rights of the person. They need processes of their own, drawing first.
 
 ### From one website to another
@@ -117,7 +117,7 @@ Most of these are in the engine. "Ours" means that a test in this repository fai
 | Certificates | Windows and its list of authorities check them, and they have to be in public logs (Certificate Transparency). There is no way to go on in spite of an error. | |
 | HTTPS only, HSTS | there, for every website | |
 | Names over HTTPS | there, off at first | |
-| Memory safety | Rust. `unsafe` is forbidden except in four crates of ours. | the script engine and the drawing library are C++ |
+| Memory safety | Rust. `unsafe` is forbidden except in five crates of ours. | the script engine and the drawing library are C++, and so are Windows' decoders for H.264 and AAC, which run in the locked process of the page |
 | ASLR, DEP, Control Flow Guard, shadow stack | there, and checked in the finished program | |
 | Fuzzing | ten programs send broken input to our own code, on every change ([`fuzz`](../fuzz/README.md)) | the parts of Servo, such as its scripts and layout |
 | Static analysis | clippy, on every change | |

@@ -9,6 +9,7 @@ mod feed;
 mod films;
 #[cfg(fuzzing)]
 pub mod fuzz;
+mod lent;
 mod mp4;
 mod mse;
 mod names;

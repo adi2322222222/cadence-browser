@@ -58,11 +58,10 @@ jobs:
         env:
           MOZJS_ATTESTATION: strict
           GH_TOKEN: ${{ github.token }}
-          # See crates/media/build.rs.
-          HEDGEWREN_WITHOUT_H264_AND_AAC: "1"
         run: cargo build --release --locked --workspace
-      # The names of the decoders are in their messages. The one for VP9 shows that this still finds them.
-      - name: Make sure that our own decoders for H.264 and AAC are not in it
+      # See crates/media/src/lent.rs. The names of decoders are in their messages, and the one for VP9 shows
+      # that this still finds them.
+      - name: Make sure that H.264 and AAC only come from Windows
         shell: bash
         run: |
           grep --quiet --text rusty_vp9 target/release/hedgewren.exe

@@ -22,6 +22,7 @@ cssparser = "0.38"
 hedgewren-agent = { path = "crates/agent" }
 hedgewren-blocker = { path = "crates/blocker" }
 hedgewren-core = { path = "crates/core" }
+hedgewren-decoders = { path = "crates/decoders" }
 hedgewren-engine = { path = "crates/engine" }
 hedgewren-frontdesk = { path = "crates/frontdesk" }
 hedgewren-gate = { path = "crates/gate" }
@@ -93,6 +94,9 @@ lto = "thin"
 overflow-checks = true
 
 [profile.release.package.hedgewren-core]
+overflow-checks = true
+
+[profile.release.package.hedgewren-decoders]
 overflow-checks = true
 
 [profile.release.package.hedgewren-frontdesk]

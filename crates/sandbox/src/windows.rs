@@ -21,7 +21,10 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile,
 };
-use windows_sys::Win32::Security::{FreeSid, PSID, SECURITY_CAPABILITIES};
+use windows_sys::Win32::Security::{
+    DuplicateTokenEx, FreeSid, PSID, RevertToSelf, SECURITY_CAPABILITIES, SecurityImpersonation,
+    TOKEN_IMPERSONATE, TokenImpersonation,
+};
 use windows_sys::Win32::System::JobObjects::{
     CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_LIMIT_INFORMATION,
@@ -29,7 +32,9 @@ use windows_sys::Win32::System::JobObjects::{
     JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, SetInformationJobObject,
     TerminateJobObject,
 };
-use windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW;
+use windows_sys::Win32::System::LibraryLoader::{
+    GetModuleHandleA, GetProcAddress, SetDllDirectoryW,
+};
 use windows_sys::Win32::System::Memory::{
     GetProcessHeap, HEAP_SUMMARY, HeapCompact, HeapOptimizeResources, HeapSetInformation,
     HeapSummary,
@@ -56,7 +61,7 @@ use windows_sys::Win32::System::Threading::{
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy,
     ProcessSystemCallDisablePolicy, QueryFullProcessImageNameW, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, SetProcessMitigationPolicy, SetWaitableTimer, TIMER_ALL_ACCESS,
+    STARTUPINFOEXW, SetProcessMitigationPolicy, SetThreadToken, SetWaitableTimer, TIMER_ALL_ACCESS,
     UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows_sys::Win32::System::WindowsProgramming::{
@@ -65,6 +70,9 @@ use windows_sys::Win32::System::WindowsProgramming::{
 
 /// Tells a page process which of its handles is the desk.
 pub const DESK: &str = "HEDGEWREN_DESK";
+
+/// Tells a page process which of its handles lets it read the switches of Windows. See [`read_switches`].
+const SWITCHES: &str = "HEDGEWREN_SWITCHES";
 
 /// The only variables that a page process gets to see. The others tell a lot about the person.
 ///
@@ -213,11 +221,76 @@ fn close_last_doors(first: &OwnedHandle) -> io::Result<()> {
     let desk: usize = desk.parse().map_err(io::Error::other)?;
     // SAFETY: the browser made this handle for us alone, and this runs only once.
     cloakroom::use_desk(unsafe { OwnedHandle::from_raw_handle(desk as _) });
+    read_switches()?;
     // SAFETY: `first` is open.
     if unsafe { WaitForSingleObject(first.as_raw_handle(), INFINITE) } != WAIT_OBJECT_0 {
         return Err(Error::last_os_error());
     }
     give_up_windows()
+}
+
+/// Reads the list of switches for new features, which the libraries of Windows ask for all the time.
+///
+/// Windows shows it to every container but the strictest kind, which is ours, and tells the others when
+/// it changes. Here, each question went to the kernel, which said no. The decoder for H.264 in Windows 11
+/// asks thousands of times for each picture, and took 0.2 seconds for a small one. Windows keeps the list
+/// once it has it, so a single look is enough: the browser lends the process a token of a normal container
+/// with the same name. This gives it back before anything of a page is there. If somebody changes a
+/// switch later, this process is slow again, but not the next one.
+fn read_switches() -> io::Result<()> {
+    let Ok(token) = env::var(SWITCHES) else { return Ok(()) };
+    let token: usize = token.parse().map_err(io::Error::other)?;
+    // SAFETY: the browser made this handle for us alone, and this runs only once.
+    let token = unsafe { OwnedHandle::from_raw_handle(token as _) };
+    // SAFETY: null stands for this thread, and `token` is open.
+    if unsafe { SetThreadToken(null(), raw(&token)) } == 0 {
+        // Everything works without the list, only slower.
+        return Ok(());
+    }
+    ask_for_a_switch();
+    // A page must never run with this token, so an error here ends the process.
+    // SAFETY: this has no conditions.
+    check(unsafe { RevertToSelf() })
+}
+
+/// Any question makes Windows read the whole list, and any subscription starts the only connection over
+/// which it hears of changes.
+fn ask_for_a_switch() {
+    /// `RtlQueryFeatureConfiguration`: the number of the switch, which of the lists, and places for the age
+    /// of the list and for the answer, which has twelve bytes.
+    type Ask = unsafe extern "system" fn(u32, i32, *mut u64, *mut [u32; 8]) -> i32;
+    /// `RtlRegisterFeatureConfigurationChangeNotification`: what to call after a change and with what, the
+    /// age of the list that we know, and a place for the subscription.
+    type Subscribe = unsafe extern "system" fn(
+        unsafe extern "system" fn(*mut c_void),
+        *mut c_void,
+        *const u64,
+        *mut *mut c_void,
+    ) -> i32;
+    unsafe extern "system" fn ignore(_: *mut c_void) {}
+
+    // SAFETY: all names end with a zero, and `ntdll.dll` is always there.
+    let (ask, subscribe) = unsafe {
+        let library = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+        let subscribe = c"RtlRegisterFeatureConfigurationChangeNotification";
+        (
+            GetProcAddress(library, c"RtlQueryFeatureConfiguration".as_ptr().cast()),
+            GetProcAddress(library, subscribe.as_ptr().cast()),
+        )
+    };
+    // Versions before 2019 have neither the functions nor the switches.
+    let (Some(ask), Some(subscribe)) = (ask, subscribe) else { return };
+    // SAFETY: this is the type of the function.
+    let ask: Ask = unsafe { std::mem::transmute(ask) };
+    // SAFETY: as above.
+    let subscribe: Subscribe = unsafe { std::mem::transmute(subscribe) };
+    let (mut age, mut answer, mut subscription) = (0, [0; 8], null_mut());
+    // SAFETY: all places are large enough. No switch has the number 1, and that is an answer too. `ignore`
+    // is there for as long as the program, and so is the subscription.
+    unsafe {
+        ask(1, 0, &mut age, &mut answer);
+        subscribe(ignore, null_mut(), &age, &mut subscription);
+    }
 }
 
 /// Closes off win32k, the part of the Windows kernel for windows and drawing. Attackers like it,
@@ -375,8 +448,13 @@ fn start(
     let output = inheritable(std::io::stdout().as_handle());
     let errors = inheritable(std::io::stderr().as_handle());
     let desk = inheritable(desk.as_handle()).ok_or_else(Error::last_os_error)?;
-    let inherited: Vec<HANDLE> =
-        [Some(&desk), output.as_ref(), errors.as_ref()].into_iter().flatten().map(raw).collect();
+    let switches = container.token_for_switches();
+    let switches = switches.as_ref().and_then(|token| inheritable(token.as_handle()));
+    let inherited: Vec<HANDLE> = [Some(&desk), switches.as_ref(), output.as_ref(), errors.as_ref()]
+        .into_iter()
+        .flatten()
+        .map(raw)
+        .collect();
 
     let capabilities =
         SECURITY_CAPABILITIES { AppContainerSid: container.sid, ..Default::default() };
@@ -405,7 +483,7 @@ fn start(
     startup.lpAttributeList = attributes.list();
 
     let mut command = wide(OsStr::new(&command));
-    let environment = environment(raw(&desk));
+    let environment = environment(raw(&desk), switches.as_ref().map(raw));
     // A folder that a page process is allowed to look into.
     let folder = env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     let mut started = PROCESS_INFORMATION::default();
@@ -451,9 +529,12 @@ fn inheritable(handle: BorrowedHandle) -> Option<OwnedHandle> {
     check(ok).ok().map(|()| copy)
 }
 
-fn environment(desk: HANDLE) -> Vec<u16> {
+fn environment(desk: HANDLE, switches: Option<HANDLE>) -> Vec<u16> {
     let known = VARIABLES.iter().filter_map(|name| Some((*name, env::var(name).ok()?)));
-    let mut variables: Vec<_> = known.chain([(DESK, (desk as usize).to_string())]).collect();
+    let handles = [Some((DESK, desk)), switches.map(|token| (SWITCHES, token))];
+    let handles = handles.into_iter().flatten();
+    let handles = handles.map(|(name, handle)| (name, (handle as usize).to_string()));
+    let mut variables: Vec<_> = known.chain(handles).collect();
     // Windows asks for this order.
     variables.sort_by_key(|(name, _)| name.to_ascii_uppercase());
     let mut block: Vec<u16> = variables
@@ -501,6 +582,46 @@ impl Container {
             return Err(io::Error::other(format!("a new app container: {result:#x}")));
         }
         Ok(Self { name, sid })
+    }
+
+    /// A token of this container that isn't of the strictest kind. See [`read_switches`]. `None` if this
+    /// Windows can't make one.
+    fn token_for_switches(&self) -> Option<OwnedHandle> {
+        /// `CreateAppContainerToken` from `securityappcontainer.h`.
+        type MakeToken =
+            unsafe extern "system" fn(HANDLE, *const SECURITY_CAPABILITIES, *mut HANDLE) -> i32;
+        // SAFETY: both names end with a zero, and `kernelbase.dll` is always there.
+        let make = unsafe {
+            GetProcAddress(
+                GetModuleHandleA(c"kernelbase.dll".as_ptr().cast()),
+                c"CreateAppContainerToken".as_ptr().cast(),
+            )
+        }?;
+        // SAFETY: this is the type of that function.
+        let make: MakeToken = unsafe { std::mem::transmute(make) };
+        let capabilities =
+            SECURITY_CAPABILITIES { AppContainerSid: self.sid, ..Default::default() };
+        let mut token = null_mut();
+        // SAFETY: null stands for the token of the browser, and the two others are good places.
+        check(unsafe { make(null_mut(), &capabilities, &mut token) }).ok()?;
+        // SAFETY: Windows just gave us this handle.
+        let token = unsafe { OwnedHandle::from_raw_handle(token) };
+        let mut copy = null_mut();
+        // The copy is only good for a thread, and can't be changed or copied again.
+        // SAFETY: `token` is open, and `copy` is a good place.
+        check(unsafe {
+            DuplicateTokenEx(
+                raw(&token),
+                TOKEN_IMPERSONATE,
+                null(),
+                SecurityImpersonation,
+                TokenImpersonation,
+                &mut copy,
+            )
+        })
+        .ok()?;
+        // SAFETY: as above.
+        Some(unsafe { OwnedHandle::from_raw_handle(copy) })
     }
 }
 

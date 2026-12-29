@@ -462,7 +462,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 ## 34. Films and sound
 
 - **Where:** `pipeline.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, and `htmlmediaelement.rs`, `dom/audio/audiocontext.rs`, `dom/svg/svgsvgelement.rs`, `dom/console.rs` and `dom/bindings/error.rs` in `third_party/servo-script`, marked "Hedgewren patch 34". The player is our own: `crates/media` reads and unpacks films, `crates/sound` brings sound to the loudspeakers, and `media.rs` of `crates/engine` gives both to Servo.
-- **Why:** Servo plays films only with GStreamer, which is a large program in C with a hole every few months. Our decoders are in Rust and run in the process of the page, which can't reach files or the network. That process can't reach the loudspeakers either.
+- **Why:** Servo plays films only with GStreamer, which is a large program in C with a hole every few months. Our decoders are in Rust and run in the process of the page, which can't reach files or the network. That process can't reach the loudspeakers either. H.264 and AAC are the exception: who gives a decoder for them to others can need a licence for patents, so `crates/decoders` uses the ones of Windows, in the same locked process. On other systems, for development, `crates/media/src/lent.rs` has some in Rust.
 - **What changed:**
   - Every page process gets a connection for its sound, next to those for the network and the storage. The gate says to which tab it belongs, and the browser mixes it.
   - The ready states of a film are those of the standard. Servo said "enough data" before there was any, forgot to take it back after a jump, and stopped for a moment each time a film started over. `seeked` comes once the picture of the new place can be drawn.
@@ -472,7 +472,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - Drawings know `pauseAnimations()`. Nothing moves in them here, but SoundCloud calls it before the music starts, and stopped with an error.
   - A page may print or throw something that throws again when it is read. Servo left that error behind, and the next promise that failed ended the whole page: a click on a film on TikTok did it.
   - A page can make sound with 8,000 to 96,000 samples in a second, and gets 48,000 if it doesn't say.
-- **Tests:** in `crates/media` and `crates/sound`, and `crates/engine/tests/films.rs`.
+- **Tests:** in `crates/media`, `crates/decoders` and `crates/sound`, and `crates/engine/tests/films.rs`.
 - **Delete it when:** Servo lets a program that embeds it bring its own way to the loudspeakers.
 
 ## 35. Nothing makes noise before the person did something

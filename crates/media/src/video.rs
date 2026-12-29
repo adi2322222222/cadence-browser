@@ -5,9 +5,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use heifer_av1_dec::{ObuType, SamplePlanes};
 
-use crate::bytes::Bits;
-#[cfg(h264_and_aac)]
-use crate::bytes::Bytes;
+use crate::bytes::{Bits, Bytes};
+use crate::lent;
 use crate::picture::{Picture, Samples};
 use crate::track::{Broken, Codec, Colour, Matrix, Micros, Packet, Track};
 
@@ -17,9 +16,10 @@ const MOST_POINTS: u64 = 7680 * 4320;
 const MOST_BROKEN: u32 = 60;
 /// More pictures than this are never held back, whatever a file claims.
 const MOST_HELD: usize = 17;
+/// More pictures than this are never inside of a decoder.
+const MOST_INSIDE: usize = 64;
 
 enum Decoder {
-    #[cfg(h264_and_aac)]
     H264(Box<H264>),
     Vp8(Box<vp8_decoder::Decoder>),
     Vp9(Box<rusty_vp9::Vp9Decoder>),
@@ -41,7 +41,6 @@ pub(crate) struct Video {
 
 fn decoder(track: &Track) -> Result<Decoder, Broken> {
     Ok(match track.codec {
-        #[cfg(h264_and_aac)]
         Codec::H264 => Decoder::H264(Box::new(H264::new(&track.setup)?)),
         Codec::Vp8 => {
             let mut decoder = vp8_decoder::Decoder::new();
@@ -107,6 +106,15 @@ impl Video {
 
     /// Nothing follows, so no picture has to wait any longer.
     pub fn finish(&mut self) {
+        if let Decoder::H264(decoder) = &mut self.decoder {
+            // An error here only means that nothing was left.
+            let frames = decoder.decoder.finish().unwrap_or_default();
+            let colour = self.track.colour.or(decoder.colour);
+            let pictures = decoder.pictures(frames).into_iter();
+            self.held.extend(
+                pictures.map(|picture| Picture { colour, ..picture }).filter(Picture::is_whole),
+            );
+        }
         self.release(Micros::MAX, 0);
     }
 
@@ -178,12 +186,16 @@ fn unpack(
     };
     let data = &packet.data[..];
     match decoder {
-        #[cfg(h264_and_aac)]
         Decoder::H264(decoder) => {
-            let frame = decoder.unpack(data, packet.key)?;
+            decoder.read(data, packet.key)?;
+            decoder.waiting.push_back((packet.at, packet.length));
+            let frames = decoder.decoder.unpack(&decoder.room, packet.at)?;
             *colour = decoder.colour;
-            let picture = |(width, height, planes)| picture(width, height, planes, (true, true), 8);
-            Ok(frame.map(picture).into_iter().collect())
+            if frames.is_empty() && decoder.waiting.len() > MOST_INSIDE {
+                decoder.waiting.pop_front();
+                return Err("nothing comes out".to_owned());
+            }
+            Ok(decoder.pictures(frames))
         }
         Decoder::Vp8(decoder) => {
             let Some(frame) = decoder.decode(data).map_err(|error| error.to_string())? else {
@@ -331,29 +343,29 @@ fn av1_head(data: &[u8]) -> Option<heifer_av1_dec::SequenceHeader> {
     heifer_av1_dec::SequenceHeader::parse(head.payload).ok()
 }
 
-#[cfg(h264_and_aac)]
 struct H264 {
-    decoder: rusty_h264_decoder::Decoder,
+    decoder: lent::H264,
     /// The heads of the video, in front of each picture that stands on its own.
     heads: Vec<u8>,
     /// How many bytes the size in front of each part takes. `None` if the parts have marks instead.
     size: Option<usize>,
     colour: Colour,
     room: Vec<u8>,
+    /// The time and the length of pictures that didn't come out yet.
+    waiting: VecDeque<(Micros, Micros)>,
 }
 
-#[cfg(h264_and_aac)]
 const MARK: &[u8] = &[0, 0, 0, 1];
 
-#[cfg(h264_and_aac)]
 impl H264 {
     fn new(setup: &[u8]) -> Result<Self, Broken> {
         let mut new = Self {
-            decoder: rusty_h264_decoder::Decoder::new(),
+            decoder: lent::H264::new().map_err(|_| Broken::Unknown)?,
             heads: Vec::new(),
             size: None,
             colour: Colour::default(),
             room: Vec::new(),
+            waiting: VecDeque::new(),
         };
         if !setup.is_empty() {
             new.read_setup(setup).ok_or(Broken::File("a broken H.264 head"))?;
@@ -380,11 +392,8 @@ impl H264 {
         Some(())
     }
 
-    fn unpack(
-        &mut self,
-        data: &[u8],
-        key: bool,
-    ) -> Result<Option<(usize, usize, Vec<Samples>)>, String> {
+    /// Puts a packet into `room`, in the form that decoders want.
+    fn read(&mut self, data: &[u8], key: bool) -> Result<(), String> {
         self.room.clear();
         if key {
             self.room.extend(&self.heads);
@@ -407,16 +416,35 @@ impl H264 {
         } else {
             self.room.extend(data);
         }
-        let frame = self.decoder.decode(&self.room).map_err(|error| error.to_string())?;
-        Ok(frame.map(|frame| {
-            (frame.width, frame.height, [frame.y, frame.u, frame.v].map(Samples::Bytes).to_vec())
-        }))
+        Ok(())
+    }
+
+    fn pictures(&mut self, frames: Vec<lent::Frame>) -> Vec<Picture> {
+        let picture = |frame: lent::Frame| {
+            let place = self.waiting.iter().position(|(at, _)| *at == frame.at);
+            let length = place.and_then(|place| self.waiting.remove(place));
+            Picture {
+                at: frame.at,
+                length: length.map_or(0, |(_, length)| length),
+                width: frame.width,
+                height: frame.height,
+                planes: frame.planes.map(Samples::Bytes).to_vec(),
+                halved: (true, true),
+                depth: 8,
+                colour: self.colour,
+            }
+        };
+        let pictures = frames.into_iter().map(picture).collect();
+        // Broken packets give no picture, and some films have two packets for one.
+        while self.waiting.len() > MOST_INSIDE {
+            self.waiting.pop_front();
+        }
+        pictures
     }
 }
 
 /// What the head of an H.264 video says about colours. That stands at its very end, so everything in
 /// front of it has to be read (ITU-T H.264, 7.3.2.1.1 and E.1.1).
-#[cfg(h264_and_aac)]
 fn sps_colour(head: &[u8]) -> Option<Colour> {
     // A 3 after two zeros is only there so that no mark appears inside.
     let mut plain = Vec::with_capacity(head.len());

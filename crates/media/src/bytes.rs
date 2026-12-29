@@ -88,7 +88,6 @@ impl<'a> Bits<'a> {
     }
 
     /// An Exp-Golomb number, the kind that H.264 uses most.
-    #[cfg(h264_and_aac)]
     pub fn golomb(&mut self) -> Option<u32> {
         let mut zeros = 0;
         while self.bit()? == 0 {
@@ -100,7 +99,6 @@ impl<'a> Bits<'a> {
         Some((1_u32 << zeros) - 1 + self.bits(zeros)?)
     }
 
-    #[cfg(h264_and_aac)]
     pub fn signed_golomb(&mut self) -> Option<i64> {
         let number = i64::from(self.golomb()?);
         Some(if number % 2 == 0 { -(number / 2) } else { (number + 1) / 2 })

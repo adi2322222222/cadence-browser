@@ -1,7 +1,7 @@
 //! Which names of files and codecs we can play. Websites ask before they load anything.
 
+use crate::lent;
 use crate::mse::Container;
-use crate::track::H264_AND_AAC;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Answer {
@@ -55,8 +55,7 @@ fn codec(name: &str, family: Family) -> Option<bool> {
                 .and_then(|part| u32::from_str_radix(part.get(..6)?, 16).ok())
                 .map(|all| all >> 16);
             // Baseline, Main, Extended and High. The others have more than eight bits, or more colours.
-            H264_AND_AAC
-                && mp4
+            mp4 && lent::has_h264()
                 && match profile {
                     Some(profile) => matches!(profile, 66 | 77 | 88 | 100),
                     // An old way to write it.
@@ -71,11 +70,11 @@ fn codec(name: &str, family: Family) -> Option<bool> {
         "mp4a" => {
             mp4 && match rest.first().map(|kind| kind.to_ascii_lowercase()).as_deref() {
                 Some("40") => {
-                    H264_AND_AAC
+                    lent::has_aac()
                         && (matches!(number(1), Some(2 | 5 | 29))
                             || rest.get(1).is_some_and(|kind| matches!(*kind, "02" | "05")))
                 }
-                Some("67") => H264_AND_AAC,
+                Some("67") => lent::has_aac(),
                 Some("69" | "6b") => true,
                 _ => false,
             }
@@ -107,7 +106,7 @@ fn answer(name: &str) -> (Answer, Option<Family>) {
     let Some(family) = family(kind.trim().to_ascii_lowercase().as_str()) else {
         return (Answer::No, None);
     };
-    if family == Family::Aac && !H264_AND_AAC {
+    if family == Family::Aac && !lent::has_aac() {
         return (Answer::No, None);
     }
     let mut said = None;
