@@ -539,6 +539,7 @@ fn search(ui: &mut Ui, memory: &mut Memory) {
             Search::Brave => "Finds pages with an index of its own.",
             Search::Mojeek => "A small British engine with an index of its own.",
             Search::Startpage => "Asks bigger engines for you, and doesn't tell them who you are.",
+            Search::Google => "Knows the most pages, but can use your searches to show you ads.",
         };
         if option(ui, search == memory.contents().search, search.name(), meaning) {
             memory.set_search(search);
