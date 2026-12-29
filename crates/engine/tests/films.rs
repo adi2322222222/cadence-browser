@@ -125,6 +125,12 @@ const BROKEN: &str = "<script>run(async check => {
     document.body.append(film);
     await once(film, 'loadeddata');
     check('the second one', film.currentSrc.endsWith('vp9.webm'), film.currentSrc);
+    // An empty type says nothing.
+    const nameless = document.createElement('source');
+    [nameless.src, nameless.type] = ['/ranges/start.mp4', ''];
+    const other = document.createElement('video');
+    other.append(nameless);
+    await once(other, 'loadeddata');
     check('types', film.canPlayType('video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"') === 'probably'
         && film.canPlayType('video/quicktime') === '');
 })</script>";
@@ -265,8 +271,11 @@ const BUTTONS: &str = "<!DOCTYPE html><title>wait</title><link rel=icon href=dat
     };
     film.onfullscreenchange = () => {
         if (document.fullscreenElement === film) document.exitFullscreen();
-        else document.title = 'click 150 220';
+        else document.title = 'click 200 80';
     };
+    // A click on the film itself.
+    film.onplay = () => document.title = 'click 200 81';
+    film.onpause = () => document.title = film.ended ? 'the film went on' : 'click 150 220';
     root.firstChild.oninput = event => {
         const value = event.target.value;
         document.title = value > 60 && value < 90 ? 'right' : `the slider is at ${value}`;

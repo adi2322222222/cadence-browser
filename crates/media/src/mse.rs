@@ -149,8 +149,9 @@ impl Lane {
     }
 
     fn buffered(&self) -> Vec<Range<Micros>> {
+        // Rounding can put the first one a microsecond before the start of the film.
         let mut shown: Vec<Range<Micros>> =
-            self.packets.values().map(|packet| packet.at..packet.end()).collect();
+            self.packets.values().map(|packet| packet.at.max(0)..packet.end().max(0)).collect();
         shown.sort_unstable_by_key(|range| range.start);
         let mut ranges: Vec<Range<Micros>> = Vec::new();
         for range in shown {
@@ -619,11 +620,12 @@ impl Feed for Pieces {
                         .map_or_else(|there| there, |end| end + GAP > to)
                 });
                 start.or_else(|| {
+                    // It can be unpacked a moment before `to` and still be shown after it.
                     let next = lane
                         .packets
-                        .range(to..)
+                        .range(to.saturating_sub(2 * SECOND)..)
                         .map(|(_, packet)| packet)
-                        .find(|packet| packet.key)?;
+                        .find(|packet| packet.key && packet.at >= to)?;
                     let late = if to == 0 { LATE_START } else { GAP };
                     (next.at <= to + late).then_some(next)
                 })
@@ -659,5 +661,41 @@ impl Feed for Pieces {
     fn seek(&mut self, to: Micros) -> Result<(), Broken> {
         self.places = [Place::Jump(to); 2];
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::track::Codec;
+
+    /// Films whose pictures need later ones start like this: the first is unpacked before the start of
+    /// the film and shown a moment after it.
+    #[test]
+    fn a_film_starts_with_a_picture_that_is_unpacked_before_it() {
+        let source = Arc::new(Source::default());
+        let id = source.add(Container::Mp4);
+        let track = Track::new(1, Kind::Picture, Codec::H264);
+        source.with(id, |buffer| {
+            buffer.head(&Head { tracks: vec![track], length: None }).unwrap();
+            for number in 0..100 {
+                buffer.packet(Packet {
+                    track: 1,
+                    at: 66_000 + number * 40_000,
+                    unpack_at: number * 40_000 - 1,
+                    length: 40_000,
+                    key: number % 50 == 0,
+                    rest_from: 0,
+                    most: None,
+                    data: Arc::new([0]),
+                    setup: None,
+                });
+            }
+        });
+        let mut feed = Pieces { source, places: [Place::Jump(0); 2] };
+        for number in 0..100 {
+            let Ok(Next::Packet(packet)) = feed.next(Kind::Picture) else { panic!("{number}") };
+            assert_eq!(packet.at, 66_000 + number * 40_000);
+        }
     }
 }

@@ -251,6 +251,12 @@
       ];
       if (this.elements.fullscreenSwitch) {
         this.controlEvents.push({ el: this.elements.fullscreenSwitch, type: "click" });
+        // Hedgewren patch 38: a click on the film itself plays it or pauses it.
+        this.elements.film = this.controls.firstChild;
+        this.controlEvents.push(
+          { el: this.elements.film, type: "click" },
+          { el: this.elements.film, type: "dblclick" }
+        );
       }
 
       this.controlEvents.forEach(({ el, type }) => {
@@ -428,6 +434,11 @@
     }
 
     onControlEvent(event) {
+      // Hedgewren patch 38
+      if (event.currentTarget === this.elements.film) {
+        this.onFilmClicked(event);
+        return;
+      }
       switch (event.type) {
         case "click":
           switch (event.currentTarget) {
@@ -461,6 +472,23 @@
         default:
           throw new Error(`Unknown event ${event.type}`);
       }
+    }
+
+    // Hedgewren patch 38: the page hears of the click after this, and can prevent what it does.
+    onFilmClicked(event) {
+      if (this.root.contains(event.target)) {
+        return;
+      }
+      setTimeout(() => {
+        if (event.defaultPrevented || !this.root) {
+          return;
+        }
+        if (event.type === "click") {
+          this.playOrPause();
+        } else {
+          this.toggleFullscreen();
+        }
+      });
     }
 
     // HTMLMediaElement event handler
