@@ -245,7 +245,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 18. Icons that everybody can see
 
-- **Where:** `third_party/servo-layout`, a copy of the published `servo-layout` 0.9.0, and `image_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 18". `drawing.rs` and `display_list/mask.rs` are new.
+- **Where:** `third_party/servo-layout`, a copy of the published `servo-layout` 0.9.0, and `image_cache.rs` in `third_party/servo-net`, marked "Hedgewren patch 18". `drawing.rs`, `display_list/mask.rs` and `display_list/empty_box.rs` are new.
 - **Why:** most websites draw their icons in one of two ways, and Servo can do neither. It draws an `<svg>` in a page like a file of its own, so nothing that the page says about colours arrives: icons are black, also on a black page. And it doesn't know `mask-image`, so an icon that is cut out of a coloured box stays a box.
 - **What changed:**
   - The layout writes the source of a drawing itself, with what the style sheets say about each part. It does that again when something in the drawing or its style changes, for example at night, under the mouse, or when a script draws a chart, and draws the new one at once, so that it isn't gone for a moment. Servo let the script write the source, missed what changed deep inside, and drew it one layout later.
@@ -253,6 +253,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - `<use>` also works with the older `xlink:href`, inside of what another `<use>` shows, and if the drawing with that part comes later.
   - `url(#name)`, and the `href` of a gradient or pattern, also reach a part of another drawing on the page. Many websites keep all of their gradients in one hidden drawing, and what used them wasn't drawn.
   - An `<image>` shows a picture of another file, as dials have their colours. `resvg` loads nothing by itself, so the layout loads it as it loads a background and puts it into the source. SVG files as such pictures, and pictures of more than a million points, stay empty.
+  - An empty box of the page in a drawing (`<foreignObject>`) shows its colour and its gradients. SVG has no colours that go around a point, so the logo of Google takes them from such a box, and only a blue scrap of it was left. The layout draws the box as a small picture and puts that into the source. A box with words, a picture, round corners or another box in it is left out, as before.
   - Words in a drawing have the font of the page. All drawings of a page share their fonts now. Before, only the first drawing with words showed them.
   - Equal drawings share one picture, and it stays until the last one is gone. Drawings that nobody shows any more go after a second.
   - `mask-image` and what belongs to it work with pictures and gradients. All layers of an element are put together into one grey picture, and the element is cut to that.

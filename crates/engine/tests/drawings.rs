@@ -85,6 +85,13 @@ const PAGE: &str = "<!DOCTYPE html><style>
     ><svg width=40 height=40><defs><clipPath id=side><path d='M0 0h20v40H0z'/></clipPath></defs
         ><svg><g><image href='green.png' width=40 height=40 preserveAspectRatio=none
         clip-path='url(#side)'/></g></svg></svg
+    ><svg viewBox='0 0 8 8'><g clip-path='url(#cut)'><foreignObject x=-4 width=12 height=8
+        transform='translate(2)'><div style='width: 100%; height: 100%;
+        background: conic-gradient(lime 50%, red 0)'></div></foreignObject></g></svg
+    ><svg viewBox='0 0 8 8'><foreignObject width=8 height=8><p style='height: 100%; margin: 0;
+        background: var(--brand)'></p></foreignObject></svg
+    ><svg viewBox='0 0 8 8'><path fill=lime d='M0 0h8v8H0z'/><foreignObject width=8 height=8>
+        <p style='height: 100%; margin: 0; background: red'>Words</p></foreignObject></svg
     ></div>
 <template><svg style='display: none'><symbol id=late viewBox='0 0 8 8'><path fill=lime
     d='M0 0h8v8H0z'/></symbol></svg></template>
@@ -187,9 +194,11 @@ fn main() {
         expect("masks", 1, &masked);
         expect("a hidden part", 2, &[all(ink), all(ink), all(RED)]);
         // A gradient, one that takes it over, and a clip, all from a drawing that nobody sees. Then
-        // a picture of another file, as dials have their colours, cut to its left half.
+        // a picture of another file, as dials have their colours, cut to its left half. Then boxes
+        // of the page: the logo of Google has such colours. One with words is left out.
         let shared = [all(LIME), all(LIME), all(LIME), (RED, paper), (LIME, paper)];
-        expect("parts of other drawings and files", 4, &shared);
+        let boxes = [(RED, paper), all(RED), all(LIME)];
+        expect("parts of other drawings, files, and the page", 4, &[&shared[..], &boxes].concat());
         // Nobody knows how a font looks here, but there is something.
         wait_until("words", 3, 2, &|seen| seen.iter().all(|seen| (seen - paper).abs() > 0.1));
         expect("colours around a point", 5, &[(BLACK, WHITE), (WHITE, BLACK), all(LIME)]);
@@ -206,6 +215,9 @@ fn main() {
     click();
     let colors = [WHITE, BLUE, BLUE, WHITE, LIME, BLUE, RED, WHITE, RED, BLACK];
     expect("a variable", 0, &colors.map(all));
+    let shared = [all(LIME), all(LIME), all(LIME), (RED, BLACK), (LIME, BLACK)];
+    let boxes = [(RED, BLACK), all(BLUE), all(LIME)];
+    expect("a variable in a box", 4, &[&shared[..], &boxes].concat());
     click();
     let mut colors = colors.map(all);
     colors[4] = (LIME, BLACK);

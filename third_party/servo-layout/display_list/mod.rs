@@ -75,6 +75,8 @@ use crate::style_ext::{BorderStyleColor, ComputedValuesExt};
 mod background;
 mod clip;
 mod conversions;
+// Hedgewren patch 18
+pub(crate) mod empty_box;
 mod gradient;
 mod hit_test;
 mod mask;
