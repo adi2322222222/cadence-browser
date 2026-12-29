@@ -212,6 +212,12 @@ pub fn settings(ui: &mut Ui, memory: &mut Memory) -> bool {
     if check(ui, &mut again, "Turn them on when I come back to a website") {
         memory.set_fast_scripts_again(again);
     }
+    if again {
+        ui.label(
+            "hCaptcha, which checks for websites whether you are a person, gets a part of them \
+             everywhere. Without it, signing in to some websites fails.",
+        );
+    }
     let sites = memory.fast_sites();
     ui.label(if sites.is_empty() {
         "They are off everywhere for now."
