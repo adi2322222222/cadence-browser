@@ -30,7 +30,7 @@ handle = None
 def each(h, _):
     global handle
     pid = wintypes.DWORD(); user.GetWindowThreadProcessId(h, ctypes.byref(pid))
-    if pid.value == window.pid and user.IsWindowVisible(h): handle = h
+    if pid.value == window.pid and user.IsWindowVisible(h) and user.GetWindowTextLengthW(h): handle = h
     return True
 user.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(each), 0)
 def title():
