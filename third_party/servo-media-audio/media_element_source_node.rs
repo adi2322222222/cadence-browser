@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
@@ -18,12 +17,16 @@ pub enum MediaElementSourceNodeMessage {
     GetAudioRenderer(Sender<Arc<Mutex<dyn AudioRenderer>>>),
 }
 
+/// Hedgewren patch 37: how many samples of each channel may wait. It is more than a player sends in
+/// advance, and they only become this many while the website lets the context rest.
+const MOST_WAITING: usize = 48_000;
+
 #[derive(AudioNodeCommon)]
 pub(crate) struct MediaElementSourceNode {
     channel_info: ChannelInfo,
     renderer: Arc<Mutex<dyn AudioRenderer>>,
+    /// Hedgewren patch 37: only what nobody has heard yet.
     buffers: Arc<Mutex<Vec<Vec<f32>>>>,
-    playback_offset: usize,
 }
 
 impl MediaElementSourceNode {
@@ -36,7 +39,6 @@ impl MediaElementSourceNode {
             channel_info,
             renderer,
             buffers,
-            playback_offset: 0,
         }
     }
 
@@ -57,45 +59,27 @@ impl AudioNodeEngine for MediaElementSourceNode {
     fn process(&mut self, mut inputs: Chunk, _info: &BlockInfo) -> Chunk {
         debug_assert!(inputs.is_empty());
 
-        let buffers = self.buffers.lock().unwrap();
+        let mut buffers = self.buffers.lock().unwrap();
         let chans = buffers.len() as u8;
 
-        if chans == 0 {
+        // Hedgewren patch 37: the player may be about to send the other channels.
+        let len = buffers.iter().map(Vec::len).min().unwrap_or(0);
+        if len == 0 {
             inputs.blocks.push(Default::default());
             return inputs;
         }
 
-        let len = buffers[0].len();
-
-        let frames_per_block = FRAMES_PER_BLOCK.0 as usize;
-        let samples_to_copy = if self.playback_offset + frames_per_block > len {
-            len - self.playback_offset
-        } else {
-            frames_per_block
-        };
-        let next_offset = self.playback_offset + samples_to_copy;
-        if samples_to_copy == FRAMES_PER_BLOCK.0 as usize {
-            // copy entire chan
-            let mut block = Block::empty();
-            for chan in 0..chans {
-                block.push_chan(&buffers[chan as usize][self.playback_offset..next_offset]);
-            }
-            inputs.blocks.push(block)
-        } else {
-            // silent fill and copy
-            let mut block = Block::default();
-            block.repeat(chans);
-            block.explicit_repeat();
-            for chan in 0..chans {
-                let data = block.data_chan_mut(chan);
-                let (_, data) = data.split_at_mut(0);
-                let (data, _) = data.split_at_mut(samples_to_copy);
-                data.copy_from_slice(&buffers[chan as usize][self.playback_offset..next_offset]);
-            }
-            inputs.blocks.push(block)
+        let samples_to_copy = len.min(FRAMES_PER_BLOCK.0 as usize);
+        let mut block = Block::default();
+        block.repeat(chans);
+        block.explicit_repeat();
+        for chan in 0..chans {
+            // Hedgewren patch 37: they were kept for as long as the page was open.
+            let heard = buffers[chan as usize].drain(..samples_to_copy);
+            let data = &mut block.data_chan_mut(chan)[..samples_to_copy];
+            data.copy_from_slice(heard.as_slice());
         }
-
-        self.playback_offset = next_offset;
+        inputs.blocks.push(block);
 
         inputs
     }
@@ -125,15 +109,19 @@ impl MediaElementSourceNodeRenderer {
 
 impl AudioRenderer for MediaElementSourceNodeRenderer {
     fn render(&mut self, sample: Box<dyn AsRef<[f32]>>, channel_pos: u32) {
-        let channel = match self.channels.entry(channel_pos) {
-            Entry::Occupied(entry) => *entry.get(),
-            Entry::Vacant(entry) => {
-                let mut buffers = self.buffers.lock().unwrap();
-                let len = buffers.len();
-                buffers.resize(len + 1, Vec::new());
-                *entry.insert(buffers.len())
-            },
-        };
-        self.buffers.lock().unwrap()[channel - 1].extend_from_slice((*sample).as_ref());
+        let mut buffers = self.buffers.lock().unwrap();
+        let channel = *self.channels.entry(channel_pos).or_insert_with(|| {
+            buffers.push(Vec::new());
+            buffers.len() - 1
+        });
+        // Hedgewren patch 37: only before the first channel, when all of them have the same length.
+        let len = buffers[channel].len();
+        if channel == 0 && len > MOST_WAITING {
+            for buffer in buffers.iter_mut() {
+                let unheard = buffer.len().min(len - MOST_WAITING / 2);
+                buffer.drain(..unheard);
+            }
+        }
+        buffers[channel].extend_from_slice((*sample).as_ref());
     }
 }

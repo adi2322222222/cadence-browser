@@ -7992,8 +7992,6 @@ dependencies = [
 [[package]]
 name = "servo-media-audio"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a9db36526fa827efbde739c583d482d50608a7d98545ffb317d82266752778a3"
 dependencies = [
  "byte-slice-cast",
  "euclid",
@@ -8429,6 +8427,7 @@ dependencies = [
  "glow",
  "hashlink",
  "headers",
+ "hedgewren-media",
  "hedgewren-sandbox",
  "html5ever",
  "http",

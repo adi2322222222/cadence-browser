@@ -67,6 +67,11 @@ impl AudioNode {
         }
     }
 
+    /// Hedgewren patch 35
+    pub(crate) fn context(&self) -> &BaseAudioContext {
+        &self.context
+    }
+
     /// <https://webaudio.github.io/web-audio-api/#dom-audionode-channelcount>
     /// > If this value is set to zero or to a value greater than the implementation’s
     /// > maximum number of channels the implementation MUST throw a NotSupportedError exception.

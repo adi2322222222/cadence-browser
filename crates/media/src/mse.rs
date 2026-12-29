@@ -172,6 +172,8 @@ pub struct Buffer {
     /// "Generate timestamps flag". Files without times of their own need it.
     pub offset: Micros,
     pub window: Range<Micros>,
+    /// What the first head says about the length of the film.
+    length: Option<Micros>,
     group_start: Option<Micros>,
     group_end: Micros,
 }
@@ -193,6 +195,7 @@ impl Buffer {
             sequence: false,
             offset: 0,
             window: 0..Micros::MAX,
+            length: None,
             group_start: None,
             group_end: 0,
         }
@@ -217,6 +220,7 @@ impl Buffer {
             }
         } else {
             self.lanes = tracks.into_iter().flatten().map(Lane::new).collect();
+            self.length = head.length.filter(|length| *length > 0);
             self.started = true;
         }
         Ok(())
@@ -320,7 +324,16 @@ impl Buffer {
         if pictures || self.lanes.is_empty() { MOST_PICTURES } else { MOST_SOUND }
     }
 
-    /// Whether the next bytes belong to something that isn't whole yet.
+    /// Whether it knows its tracks.
+    pub fn is_started(&self) -> bool {
+        self.started
+    }
+
+    pub fn length(&self) -> Option<Micros> {
+        self.length
+    }
+
+    /// Whether everything that came so far is whole.
     pub fn is_between(&self) -> bool {
         self.parser.is_between()
     }
@@ -478,6 +491,14 @@ impl Source {
     /// The end of the last packet, which `endOfStream` turns into the length of the film.
     pub fn end(&self) -> Micros {
         self.lock().buffers.values().flat_map(|buffer| &buffer.lanes).map(Lane::end).max().unwrap_or(0)
+    }
+
+    /// When the last picture or sound starts.
+    pub fn last_start(&self) -> Micros {
+        let inner = self.lock();
+        let lanes = inner.buffers.values().flat_map(|buffer| &buffer.lanes);
+        let last = lanes.flat_map(|lane| lane.packets.values().rev().take(20)).map(|packet| packet.at);
+        last.max().unwrap_or(0)
     }
 
     /// The tracks, once every buffer has a head.

@@ -6,6 +6,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use crate::feed::{Cover, Feed, Next, open};
 use crate::mse;
 use crate::picture::Picture;
 use crate::resample::{Frame, RATE};
+use crate::slip::{Counts, Slip};
 use crate::sound::{self, Sound};
 use crate::store::Store;
 use crate::stretch::Stretch;
@@ -179,6 +181,7 @@ struct Shared {
     stage: Box<dyn Stage>,
     store: Option<Arc<Store>>,
     source: Option<Arc<mse::Source>>,
+    counts: Arc<Counts>,
 }
 
 impl Shared {
@@ -212,8 +215,9 @@ pub struct Player {
 }
 
 impl Player {
-    /// One that plays a file from the network, or what a website puts into `source`.
-    pub fn new(stage: Box<dyn Stage>, store: Option<Arc<Store>>, source: Option<Arc<mse::Source>>) -> Self {
+    /// One that plays a file from the network, or what a website puts together.
+    pub fn new(stage: Box<dyn Stage>, store: Option<Arc<Store>>, slip: Slip) -> Self {
+        let Slip { source, counts } = slip;
         let state = State {
             closed: false,
             play: false,
@@ -238,7 +242,7 @@ impl Player {
             cover: Cover::Even(None),
             broken: false,
         };
-        let shared = Arc::new(Shared { state: Mutex::new(state), news: Condvar::new(), stage, store, source });
+        let shared = Arc::new(Shared { state: Mutex::new(state), news: Condvar::new(), stage, store, source, counts });
         spawn(&shared, "file", read);
         Self { shared }
     }
@@ -309,7 +313,13 @@ impl Player {
             return source.buffered();
         }
         let Some(store) = &self.shared.store else { return Vec::new() };
-        let cover = self.shared.lock().cover.clone();
+        let state = self.shared.lock();
+        if matches!(state.cover, Cover::Even(None)) {
+            // Nobody knows how long it is, so this is all that is certain.
+            return if state.end > 0 { vec![0..state.end] } else { Vec::new() };
+        }
+        let cover = state.cover.clone();
+        drop(state);
         cover.times(&store.parts(), store.size())
     }
 
@@ -841,6 +851,7 @@ fn show(shared: &Shared) {
         // Those that are late already don't get shown.
         while state.pictures.len() > 1 && state.pictures[1].at <= now {
             state.pictures.pop_front();
+            shared.counts.dropped.fetch_add(1, Ordering::Relaxed);
         }
         if state.runs() && state.pictures.front().is_some_and(|picture| picture.at <= now) {
             let Some(picture) = state.pictures.pop_front() else { continue };
@@ -856,7 +867,11 @@ fn show(shared: &Shared) {
         let over = state.pictures_ended && state.pictures.is_empty() && state.sound_ended;
         if state.runs() && over && now >= last_end.max(state.sound_until.min(state.end)) {
             state.ended = true;
-            let end = state.end.max(now.min(state.end + SECOND));
+            let end = match &shared.source {
+                // The website knows this end already.
+                Some(source) => source.end(),
+                None => state.end.max(now.min(state.end + SECOND)),
+            };
             state.settle();
             state.clock.set(end);
             let known = state.end_known();
@@ -895,6 +910,7 @@ fn show(shared: &Shared) {
 fn put(shared: &Shared, picture: &Picture, quarter_turns: u8) {
     let (points, width, height) = picture.to_screen(quarter_turns);
     if let (Ok(width), Ok(height), false) = (width.try_into(), height.try_into(), points.is_empty()) {
+        shared.counts.shown.fetch_add(1, Ordering::Relaxed);
         shared.stage.show(points, width, height);
     }
 }

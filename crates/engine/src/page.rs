@@ -9,6 +9,7 @@ use hedgewren_gate::fence;
 use hedgewren_gate::{
     Asker, Decision, Download, Errand, Failure, Mailbox, News, Purpose, Rules, Traffic, is_errand,
 };
+use hedgewren_sound::mixer;
 use image::RgbaImage;
 use servo::{
     CompositionEvent, CompositionState, ConsoleLogLevel, ContextMenuAction,
@@ -146,6 +147,7 @@ impl Page {
             trial: RefCell::default(),
             is_running: Cell::default(),
             sleep: Sleep::default(),
+            was_sounding: Cell::default(),
         });
         let view = builder
             .hidpi_scale_factor(euclid::Scale::new(scale))
@@ -163,6 +165,20 @@ impl Page {
         }
     }
 
+    /// Whether sound comes from the page, also if nobody hears it because of [`Page::mute`].
+    pub fn is_sounding(&self) -> bool {
+        mixer::is_sounding(self.view.id())
+    }
+
+    pub fn is_muted(&self) -> bool {
+        mixer::is_muted(self.view.id())
+    }
+
+    /// Keeps the page quiet, whatever it opens next.
+    pub fn mute(&self, mute: bool) {
+        mixer::mute(self.view.id(), mute);
+    }
+
     /// Takes everything that happened since the last call.
     pub fn take_events(&self) -> Vec<PageEvent> {
         if let Some(point) = self.listener.press_again.take() {
@@ -178,7 +194,8 @@ impl Page {
         } else if events.iter().any(|event| matches!(event, PageEvent::Loaded)) {
             self.finder.complete(&self.view);
         }
-        if self.finder.work(&self.view) {
+        let is_sounding = self.is_sounding();
+        if self.finder.work(&self.view) || self.listener.was_sounding.replace(is_sounding) != is_sounding {
             events.push(PageEvent::Changed);
         }
         events
@@ -550,6 +567,7 @@ impl Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
+        self.mute(false);
         hedgewren_gate::close_clean(self.view.id());
     }
 }
@@ -592,6 +610,8 @@ pub(crate) struct Listener {
     /// What the network says about this tab.
     pub(crate) news: OnceCell<Mailbox>,
     pub(crate) sleep: Sleep,
+    /// What [`Page::is_sounding`] was when someone asked for news.
+    was_sounding: Cell<bool>,
     /// The address of the page in the tab.
     shown: RefCell<Option<Url>>,
     /// The page that opens next, and who asked for it. If that was the person, it opens even if the

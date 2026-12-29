@@ -172,6 +172,7 @@ use crate::dom::location::Location;
 use crate::dom::medialist::MediaList;
 use crate::dom::mediaquerylist::{MediaQueryList, MediaQueryListMatchState};
 use crate::dom::mediaquerylistevent::MediaQueryListEvent;
+use crate::dom::mediasource::MediaSource;
 use crate::dom::messageevent::MessageEvent;
 use crate::dom::navigator::Navigator;
 use crate::dom::node::focus::FocusTrigger;
@@ -421,6 +422,9 @@ pub(crate) struct Window {
     pending_layout_images: DomRefCell<
         HashMapTracedValues<PendingImageId, Vec<PendingLayoutImageAncillaryData>, FxBuildHasher>,
     >,
+
+    /// Hedgewren patch 36: each MediaSource that has an address, by this address.
+    media_sources: DomRefCell<HashMapTracedValues<String, Dom<MediaSource>, FxBuildHasher>>,
 
     /// Vector images for which layout has intiated rasterization at a specific size
     /// and whose results are not yet available. They are stored in the [`ScriptThread`]
@@ -4100,6 +4104,26 @@ impl Window {
         }
     }
 
+    /// Hedgewren patch 36
+    pub(crate) fn add_media_source(&self, url: String, source: &MediaSource) {
+        self.media_sources
+            .borrow_mut()
+            .insert(url, Dom::from_ref(source));
+    }
+
+    /// Hedgewren patch 36
+    pub(crate) fn remove_media_source(&self, url: &str) -> bool {
+        self.media_sources.borrow_mut().remove(url).is_some()
+    }
+
+    /// Hedgewren patch 36
+    pub(crate) fn media_source(&self, url: &str) -> Option<DomRoot<MediaSource>> {
+        self.media_sources
+            .borrow()
+            .get(url)
+            .map(|source| source.as_rooted())
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#sticky-activation>
     pub(crate) fn has_sticky_activation(&self) -> bool {
         // > When the current high resolution time given W is greater than or equal to the last activation timestamp in W, W is said to have sticky activation.
@@ -4301,6 +4325,7 @@ impl Window {
             webxr_registry,
             pending_image_callbacks: Default::default(),
             pending_layout_images: Default::default(),
+            media_sources: Default::default(),
             pending_images_for_rasterization: Default::default(),
             unminified_css_dir: DomRefCell::new(if unminify_css {
                 Some(unminified_path("unminified-css"))

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use crate::mse::{Container, Refused, Source};
 use crate::player::{Line, News, Player, Stage};
 use crate::resample::{Frame, RATE};
+use crate::slip::Slip;
 use crate::store::tests::Website;
 use crate::track::{Broken, Micros, SECOND};
 
@@ -97,7 +98,7 @@ struct Cinema {
 
 impl Cinema {
     fn new(name: &str) -> Self {
-        Self::with(|stage| Player::new(stage, Some(Website::store(file(name), true).0), None))
+        Self::with(|stage| Player::new(stage, Some(Website::store(file(name), true).0), Slip::default()))
     }
 
     fn with(player: impl FnOnce(Box<dyn Stage>) -> Player) -> Self {
@@ -222,7 +223,7 @@ fn says_when_it_cannot_play() {
     for data in [vec![], b"<html>not a film</html>".to_vec(), file("start.mp4")[..200].to_vec()] {
         let (sender, seen) = channel();
         let stage = Room { seen: Mutex::new(sender), speaker: Arc::default() };
-        let _player = Player::new(Box::new(stage), Some(Website::store(data, true).0), None);
+        let _player = Player::new(Box::new(stage), Some(Website::store(data, true).0), Slip::default());
         let news = seen.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(matches!(news, Seen::News(News::Broken(_))));
     }
@@ -244,7 +245,7 @@ fn cut(data: &[u8], sizes: &[usize]) -> Vec<Vec<u8>> {
 fn a_website_can_build_a_film_from_pieces() {
     for (name, kind) in [("pieces.mp4", Container::Mp4), ("vp9.webm", Container::WebM)] {
         let source = Arc::new(Source::default());
-        let mut cinema = Cinema::with(|stage| Player::new(stage, None, Some(source.clone())));
+        let mut cinema = Cinema::with(|stage| Player::new(stage, None, Slip { source: Some(source.clone()), ..Slip::default() }));
         let buffer = source.add(kind);
         let parts = cut(&file(name), &[1, 700, 13, 2_000]);
         let half = parts.len() / 2;
@@ -286,6 +287,31 @@ fn a_website_can_build_a_film_from_pieces() {
         cinema.until("the jump", |news| matches!(news, News::Jumped(1_400_000)));
         assert_eq!(cinema.pictures.last(), Some(&(1_400_000, 1)), "{name}");
         cinema.end();
+    }
+}
+
+#[test]
+fn pieces_end_where_they_end() {
+    let data = file("only-pictures.mp4");
+    let source = Arc::new(Source::default());
+    let buffer = source.add(Container::Mp4);
+    let mut at = 0;
+    while at < data.len() {
+        let size = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+        let name = String::from_utf8_lossy(&data[at + 4..at + 8]);
+        source.append(buffer, &data[at..at + 7]).unwrap();
+        assert!(!source.with(buffer, |buffer| buffer.is_between()).unwrap(), "{name}");
+        source.append(buffer, &data[at + 7..at + size]).unwrap();
+        // The data belongs to what comes before it.
+        assert!(source.with(buffer, |buffer| buffer.is_between()).unwrap(), "{name}");
+        at += size;
+    }
+    let source = Arc::new(Source::default());
+    let buffer = source.add(Container::Mp4);
+    source.append(buffer, &data[..1000]).unwrap();
+    for part in [&data[1000..2631], &data[2631..], &data[..2631]] {
+        source.append(buffer, part).unwrap();
+        assert!(source.with(buffer, |buffer| buffer.is_between()).unwrap());
     }
 }
 

@@ -25,11 +25,12 @@ mod tidy;
 use std::collections::HashSet;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub use clipboard::{CopiedPicture, copied_text};
 pub use find::Found;
 use hedgewren_core::{Route, Url};
+use hedgewren_sound::mixer;
 pub use hedgewren_gate::{
     Contents, Download, Errand, Failure, File, FileAnswer, Log, PageFile, Parts, Progress, Purpose,
     Rules, Running, SiteName, SiteStore, Stay, ask_for_parts, forget_site, gather, leads_home,
@@ -79,6 +80,8 @@ impl Engine {
     pub fn start(waker: Box<dyn EventLoopWaker>, temporary_folder: &Path, rules: Rules) -> Self {
         let wake = waker.clone_box();
         hedgewren_gate::listen(temporary_folder, rules.clone(), move || wake.wake());
+        let wake = Mutex::new(waker.clone_box());
+        mixer::on_change(move || wake.lock().unwrap_or_else(PoisonError::into_inner).wake());
         // This fails only if a provider is already set, and we never set another one.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         page_process::report_panics();

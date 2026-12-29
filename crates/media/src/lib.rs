@@ -15,6 +15,7 @@ mod player;
 mod resample;
 #[cfg(test)]
 mod shows;
+mod slip;
 mod sound;
 mod store;
 mod stretch;
@@ -27,5 +28,6 @@ pub use mse::{Buffer, Container, Refused, Source};
 pub use names::{Answer, can_play, can_play_in_pieces};
 pub use player::{Line, News, Player, Stage, THREAD};
 pub use resample::{Frame, RATE, Resampler};
+pub use slip::{Counts, Slip};
 pub use store::{Network, Store};
-pub use track::{Broken, Codec, Colour, Head, Kind, Matrix, Micros, Packet, SECOND, Track};
+pub use track::{Broken, Codec, Colour, Head, Kind, Matrix, Micros, Packet, SECOND, Track, seconds};

@@ -95,6 +95,10 @@ pub const SCREEN: Icon =
 pub const DISSOLVE: Icon = &[
     "####.#.#", "###.#.#.", "####.#..", "###.#...", "##.#.#..", "###.#...", "##.#....", "###.#.#.",
 ];
+pub const LOUDSPEAKER: Icon =
+    &["...#..#.", "..##...#", "####.#.#", "####.#.#", "####.#.#", "..##...#", "...#..#."];
+pub const MUTED: Icon =
+    &["...#....", "..##....", "####.#.#", "####..#.", "####.#.#", "..##....", "...#...."];
 pub const ROBOT: Icon =
     &["...##...", ".######.", "########", "#..##..#", "########", ".##..##.", ".######."];
 /// Where an agent points, and the line around it.
@@ -493,6 +497,8 @@ mod tests {
             KEYBOARD,
             ARRIVE,
             DISSOLVE,
+            LOUDSPEAKER,
+            MUTED,
             ROBOT,
             WREN,
             NOTE,

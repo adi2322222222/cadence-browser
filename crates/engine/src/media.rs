@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hedgewren_media::{self as media, Answer, Frame, Kind, Micros, Network, News, RATE, Resampler, SECOND, Stage, Store, THREAD};
+use hedgewren_media::{self as media, Answer, Frame, Kind, Micros, Network, News, RATE, Resampler, SECOND, Slip, Stage, Store, THREAD, seconds};
 use hedgewren_sound::page::Line;
 use log::warn;
 use servo_malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
@@ -107,10 +107,19 @@ impl Backend for Films {
             // From a camera or from another computer. We have neither.
             return Arc::new(Mutex::new(DummyPlayer));
         }
-        let store = Loader::start(events.clone());
-        let screen = Screen { events: events.clone(), pictures, sound, page: page(id), is_playing: Arc::default(), store: store.clone() };
-        let is_playing = screen.is_playing.clone();
-        let player = media::Player::new(Box::new(screen), Some(store.clone()), None);
+        let slip = Slip::take();
+        let store = slip.source.is_none().then(|| Loader::start(events.clone()));
+        let is_playing = Arc::default();
+        let page = page(id);
+        let screen = Screen {
+            events: events.clone(),
+            pictures,
+            sound,
+            page,
+            is_playing: Arc::clone(&is_playing),
+            store: store.clone(),
+        };
+        let player = media::Player::new(Box::new(screen), store.clone(), slip);
         let film = Film { id: next_id(), player, store, events, is_playing, wishes: Mutex::default() };
         let film = Arc::new(Mutex::new(film));
         let instance: Weak<Mutex<Film>> = Arc::downgrade(&film);
@@ -273,12 +282,8 @@ struct Screen {
     pictures: Option<Arc<Mutex<dyn VideoFrameRenderer>>>,
     sound: Option<Arc<Mutex<dyn AudioRenderer>>>,
     page: Page,
-    store: Arc<Store>,
+    store: Option<Arc<Store>>,
     is_playing: Arc<AtomicBool>,
-}
-
-fn seconds(time: Micros) -> f64 {
-    time as f64 / SECOND as f64
 }
 
 fn duration(time: Micros) -> Duration {
@@ -311,7 +316,7 @@ impl Stage for Screen {
                     0 => (track.width, track.height),
                     _ => (track.height, track.width),
                 });
-                let is_seekable = self.store.is_seekable();
+                let is_seekable = self.store.as_ref().is_none_or(|store| store.is_seekable());
                 PlayerEvent::MetadataUpdated(Metadata {
                     duration: head.length.map(duration),
                     width,
@@ -419,7 +424,8 @@ impl Default for Wishes {
 struct Film {
     id: usize,
     player: media::Player,
-    store: Arc<Store>,
+    /// `None` if a website puts the film together.
+    store: Option<Arc<Store>>,
     events: GenericCallback<PlayerEvent>,
     is_playing: Arc<AtomicBool>,
     wishes: Mutex<Wishes>,
@@ -441,7 +447,8 @@ impl Film {
 
 impl MallocSizeOf for Film {
     fn size_of(&self, _: &mut MallocSizeOfOps) -> usize {
-        self.store.parts().iter().map(|part| usize::try_from(part.end - part.start).unwrap_or(0)).sum()
+        let parts = self.store.as_ref().map(|store| store.parts()).unwrap_or_default();
+        parts.iter().map(|part| usize::try_from(part.end - part.start).unwrap_or(0)).sum()
     }
 }
 
@@ -525,12 +532,16 @@ impl Player for Film {
     }
 
     fn set_input_size(&self, size: u64) -> Result<(), PlayerError> {
-        self.store.set_size(size);
+        if let Some(store) = &self.store {
+            store.set_size(size);
+        }
         Ok(())
     }
 
     fn set_seekable(&self, is_seekable: bool) -> Result<(), PlayerError> {
-        self.store.starts(is_seekable);
+        if let Some(store) = &self.store {
+            store.starts(is_seekable);
+        }
         Ok(())
     }
 
@@ -548,12 +559,16 @@ impl Player for Film {
     }
 
     fn push_data(&self, data: Vec<u8>) -> Result<(), PlayerError> {
-        self.store.put(&data);
+        if let Some(store) = &self.store {
+            store.put(&data);
+        }
         Ok(())
     }
 
     fn end_of_stream(&self) -> Result<(), PlayerError> {
-        self.store.end();
+        if let Some(store) = &self.store {
+            store.end();
+        }
         Ok(())
     }
 

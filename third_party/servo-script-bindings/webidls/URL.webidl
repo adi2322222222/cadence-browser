@@ -26,7 +26,8 @@ interface URL {
            attribute USVString hash;
 
   // https://w3c.github.io/FileAPI/#creating-revoking
-  static DOMString createObjectURL(Blob blob);
+  // Hedgewren patch 36: a MediaSource too
+  static DOMString createObjectURL((Blob or MediaSource) source);
   static undefined revokeObjectURL(DOMString url);
 
   USVString toJSON();

@@ -1,6 +1,7 @@
 //! What a file says about the pictures and the sound inside of it.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use symphonia::core::codecs::audio::{AudioCodecId, AudioCodecParameters};
 
@@ -8,6 +9,12 @@ use symphonia::core::codecs::audio::{AudioCodecId, AudioCodecParameters};
 pub type Micros = i64;
 
 pub const SECOND: Micros = 1_000_000;
+
+/// The same time always becomes the same number, so that a film ends exactly at its length.
+pub fn seconds(time: Micros) -> f64 {
+    let gone = Duration::from_micros(time.unsigned_abs()).as_secs_f64();
+    if time < 0 { -gone } else { gone }
+}
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Kind {

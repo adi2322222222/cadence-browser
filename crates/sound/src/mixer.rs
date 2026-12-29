@@ -263,9 +263,13 @@ pub fn on_change(on_change: impl Fn() + Send + Sync + 'static) {
     lock(&MIXER.mix).on_change = Some(Arc::new(on_change));
 }
 
-/// The tabs from which sound comes, also if they are muted.
-pub fn sounding() -> HashSet<WebViewId> {
-    lock(&MIXER.mix).sounding.clone()
+/// Whether sound comes from a tab, also if it is muted.
+pub fn is_sounding(tab: WebViewId) -> bool {
+    lock(&MIXER.mix).sounding.contains(&tab)
+}
+
+pub fn is_muted(tab: WebViewId) -> bool {
+    lock(&MIXER.mix).muted.contains(&tab)
 }
 
 pub fn mute(tab: WebViewId, mute: bool) {

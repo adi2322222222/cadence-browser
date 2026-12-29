@@ -37,3 +37,6 @@ sound 48000 sound.opus -c:a libopus -b:a 32k
 sound 16000 sound.wav -ac 1 -c:a pcm_s16le
 sound 44100 sound.aac -c:a aac -b:a 48k -f adts
 ffmpeg -v error -y -display_rotation 90 -i start.mp4 -c copy -map 0:v -fflags +bitexact turned.mp4
+# Pictures and sound apart from each other, as large video websites send them.
+ffmpeg -v error -y -i start.mp4 -c copy -map 0:v -fflags +bitexact -movflags +frag_keyframe+delay_moov+default_base_moof only-pictures.mp4
+ffmpeg -v error -y -i vp9.webm -c copy -map 0:a -fflags +bitexact only-sound.webm

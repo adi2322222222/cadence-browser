@@ -13,6 +13,7 @@ use bytes::Bytes;
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use dom_struct::dom_struct;
 use embedder_traits::{MediaPositionState, MediaSessionEvent, MediaSessionPlaybackState};
+use hedgewren_media::{Counts, Slip};
 use headers::{ContentLength, ContentRange, HeaderMapExt, Range as RangeHeader};
 use html5ever::{LocalName, Prefix, local_name};
 use http::StatusCode;
@@ -57,6 +58,8 @@ use crate::dom::bindings::codegen::Bindings::TextTrackBinding::{
 use crate::dom::bindings::codegen::Bindings::TextTrackCueBinding::TextTrackCueMethods;
 use crate::dom::bindings::codegen::Bindings::URLBinding::URLMethods;
 use crate::dom::bindings::codegen::Bindings::WindowBinding::Window_Binding::WindowMethods;
+use crate::dom::bindings::codegen::Bindings::MediaSourceBinding::MediaSourceMethods;
+use crate::dom::bindings::codegen::UnionTypes::BlobOrMediaSource;
 use crate::dom::bindings::codegen::UnionTypes::{
     MediaStreamOrBlob, VideoTrackOrAudioTrackOrTextTrack,
 };
@@ -86,6 +89,7 @@ use crate::dom::html::htmlvideoelement::HTMLVideoElement;
 use crate::dom::mediaerror::MediaError;
 use crate::dom::mediafragmentparser::MediaFragmentParser;
 use crate::dom::medialist::MediaList;
+use crate::dom::mediasource::MediaSource;
 use crate::dom::mediastream::MediaStream;
 use crate::dom::node::virtualmethods::VirtualMethods;
 use crate::dom::node::{Node, NodeDamage, NodeTraits, UnbindContext};
@@ -261,6 +265,12 @@ pub(crate) struct HTMLMediaElement {
     blob_url: DomRefCell<Option<ServoUrl>>,
     /// <https://html.spec.whatwg.org/multipage/#dom-media-played>
     played: DomRefCell<TimeRangesContainer>,
+    /// Hedgewren patch 36: the film that the website puts together, if it is shown here.
+    media_source: MutNullableDom<MediaSource>,
+    /// Hedgewren patch 36: how many pictures the player has shown.
+    #[no_trace]
+    #[ignore_malloc_size_of = "Arc"]
+    counts: DomRefCell<Arc<Counts>>,
     // https://html.spec.whatwg.org/multipage/#dom-media-audiotracks
     audio_tracks_list: MutNullableDom<AudioTrackList>,
     // https://html.spec.whatwg.org/multipage/#dom-media-videotracks
@@ -446,6 +456,8 @@ impl HTMLMediaElement {
             resource_url: DomRefCell::new(None),
             blob_url: DomRefCell::new(None),
             played: DomRefCell::new(TimeRangesContainer::default()),
+            media_source: Default::default(),
+            counts: Default::default(),
             audio_tracks_list: Default::default(),
             video_tracks_list: Default::default(),
             text_tracks_list: Default::default(),
@@ -970,7 +982,19 @@ impl HTMLMediaElement {
 
     /// <https://html.spec.whatwg.org/multipage/#allowed-to-play>
     fn is_allowed_to_play(&self) -> bool {
-        true
+        // Hedgewren patch 35: nothing makes noise before the person did something in the page.
+        self.is_muted() ||
+            self.volume.get() == 0. ||
+            self.is_silent() ||
+            self.owner_window().has_sticky_activation()
+    }
+
+    /// Hedgewren patch 35: whether it is known to have no sound.
+    fn is_silent(&self) -> bool {
+        self.ready_state.get() != ReadyState::HaveNothing &&
+            self.audio_tracks_list
+                .get()
+                .is_none_or(|tracks| tracks.len() == 0)
     }
 
     /// <https://html.spec.whatwg.org/multipage/#notify-about-playing>
@@ -1078,9 +1102,10 @@ impl HTMLMediaElement {
                 // > to fire an event named timeupdate at the element,
                 // > and queue a media element task given the media element
                 // > to fire an event named waiting at the element.
+                // Hedgewren patch 34: it asked for an error instead of none.
                 if was_potentially_playing &&
                     !self.ended_playback(LoopCondition::Included) &&
-                    !self.error.get().is_none() &&
+                    self.error.get().is_none() &&
                     !self.is_paused_for_user_interaction() &&
                     !self.is_paused_for_in_band_content()
                 {
@@ -1161,6 +1186,40 @@ impl HTMLMediaElement {
         }
 
         self.update_media_state();
+    }
+
+    /// Hedgewren patch 34: what belongs to the new place of a jump isn't there yet. As in Chrome,
+    /// the element knows only its metadata until the player has it.
+    fn forget_data_for_jump(&self) {
+        if self.ready_state.get() <= ReadyState::HaveMetadata {
+            return;
+        }
+        let was_potentially_playing = self.is_potentially_playing();
+        self.ready_state.set(ReadyState::HaveMetadata);
+        if was_potentially_playing {
+            self.queue_media_element_task_to_fire_event(atom!("waiting"));
+        }
+        self.update_media_state();
+    }
+
+    /// Hedgewren patch 34: the player has enough to go on.
+    fn has_enough_data(&self, cx: &mut JSContext) {
+        // Said before the jump, so it isn't about the new place.
+        if self.seeking.get() {
+            return;
+        }
+        // At the end there is nothing more to play.
+        if self.ready_state.get() == ReadyState::HaveCurrentData &&
+            self.ended_playback(LoopCondition::Ignored)
+        {
+            return;
+        }
+        if matches!(
+            self.ready_state.get(),
+            ReadyState::HaveMetadata | ReadyState::HaveCurrentData | ReadyState::HaveFutureData
+        ) {
+            self.change_ready_state(cx, ReadyState::HaveEnoughData);
+        }
     }
 
     /// <https://html.spec.whatwg.org/multipage/#concept-media-load-algorithm>
@@ -1615,7 +1674,10 @@ impl HTMLMediaElement {
             !document.has_active_sandboxing_flag(
                 SandboxingFlagSet::SANDBOXED_AUTOMATIC_FEATURES_BROWSING_CONTEXT_FLAG,
             )
-        }
+        } &&
+
+        // Hedgewren patch 35
+        self.is_allowed_to_play()
 
         // its node document is allowed to use the "autoplay" feature.
         // TODO: Feature policy: https://html.spec.whatwg.org/iframe-embed-object.html#allowed-to-use
@@ -1623,6 +1685,23 @@ impl HTMLMediaElement {
 
     /// <https://html.spec.whatwg.org/multipage/#concept-media-load-resource>
     fn resource_fetch_algorithm(&self, cx: &JSContext, resource: Resource) {
+        // Hedgewren patch 36: a film that the website puts together.
+        // <https://w3c.github.io/media-source/#mediasource-attach>
+        if let Resource::Url(url) = &resource &&
+            url.scheme() == "blob" &&
+            let Some(source) = self.owner_window().media_source(url.as_str())
+        {
+            if source.attach(self) {
+                self.media_source.set(Some(&source));
+                self.delay_load_event_no_longer();
+                if self.create_media_player(&resource).is_ok() {
+                    return;
+                }
+            }
+            self.resource_selection_algorithm_failure_steps(cx);
+            return;
+        }
+
         if let Err(e) = self.create_media_player(&resource) {
             error!("Create media player error {:?}", e);
             self.resource_selection_algorithm_failure_steps(cx);
@@ -1689,7 +1768,10 @@ impl HTMLMediaElement {
                 if let Some(ref src_object) = *self.src_object.borrow() {
                     match src_object {
                         SrcObject::Blob(blob) => {
-                            let blob_url = URL::CreateObjectURL(&self.global(), blob);
+                            let blob_url = URL::CreateObjectURL(
+                                &self.global(),
+                                BlobOrMediaSource::Blob(blob.as_rooted()),
+                            );
                             *self.blob_url.borrow_mut() =
                                 Some(ServoUrl::parse(&blob_url.str()).expect("infallible"));
                             self.fetch_request(cx, None, None);
@@ -1715,6 +1797,49 @@ impl HTMLMediaElement {
                 }
             },
         }
+    }
+
+    /// Hedgewren patch 36: the page may be complete without the rest of the film.
+    fn delay_load_event_no_longer(&self) {
+        let this = Trusted::new(self);
+        let generation_id = self.generation_id.get();
+        self.owner_global()
+            .task_manager()
+            .media_element_task_source()
+            .queue(task!(delay_load_event_no_longer: move |cx| {
+                let this = this.root();
+                if generation_id == this.generation_id.get() {
+                    this.delay_load_event(cx, false);
+                }
+            }));
+    }
+
+    /// Hedgewren patch 36: "the duration change algorithm", from the website's side.
+    pub(crate) fn media_source_duration_changed(&self, duration: f64) {
+        // Before that, the first metadata brings it.
+        if self.ready_state.get() != ReadyState::HaveNothing {
+            self.duration_changed(duration);
+        }
+    }
+
+    /// Hedgewren patch 36: "the end of stream algorithm" with an error.
+    pub(crate) fn media_source_failed(&self, cx: &mut JSContext, by_network: bool) {
+        if self.in_error_state() {
+            return;
+        }
+        if self.ready_state.get() == ReadyState::HaveNothing {
+            self.media_data_processing_failure_steps(cx);
+        } else if by_network {
+            self.media_data_processing_fatal_steps(cx, MEDIA_ERR_NETWORK);
+        } else {
+            self.media_data_processing_fatal_steps(cx, MEDIA_ERR_DECODE);
+        }
+    }
+
+    /// Hedgewren patch 36: how many pictures were shown, and how many came too late for it.
+    pub(crate) fn count_pictures(&self) -> (u32, u32) {
+        let counts = self.counts.borrow();
+        (counts.shown(), counts.dropped())
     }
 
     /// Queues a task to run the [dedicated media source failure steps][steps].
@@ -2110,6 +2235,9 @@ impl HTMLMediaElement {
         // for the step that it is running to complete.
         self.current_seek_position.set(f64::NAN);
 
+        // Hedgewren patch 34: a film that starts over by itself doesn't stop.
+        let starts_over = self.Loop() && self.ended_playback(LoopCondition::Ignored);
+
         // Step 4. Set the seeking IDL attribute to true.
         self.seeking.set(true);
 
@@ -2188,6 +2316,11 @@ impl HTMLMediaElement {
         }
 
         self.current_seek_position.set(time);
+
+        // Hedgewren patch 34
+        if !starts_over {
+            self.forget_data_for_jump();
+        }
 
         // Step 12. Wait until the user agent has established whether or not the media data for the
         // new playback position is available, and, if it is, until it has decoded enough data to
@@ -2302,6 +2435,14 @@ impl HTMLMediaElement {
             }));
         })
         .unwrap();
+        // Hedgewren patch 36
+        let slip = Slip {
+            source: self.media_source.get().map(|source| source.source()),
+            counts: Default::default(),
+        };
+        *self.counts.borrow_mut() = slip.counts.clone();
+        slip.leave();
+
         let player = ServoMedia::get().create_player(
             &client_context_id,
             stream_type,
@@ -2360,6 +2501,11 @@ impl HTMLMediaElement {
     }
 
     fn reset_media_player(&self, no_gc: &NoGC) {
+        // Hedgewren patch 36
+        if let Some(source) = self.media_source.take() {
+            source.detach();
+        }
+
         if self.player.borrow().is_none() {
             return;
         }
@@ -2707,11 +2853,13 @@ impl HTMLMediaElement {
         // in principle infinite), update the duration attribute to the value positive Infinity.
         // Note: The user agent will queue a media element task given the media element to fire an
         // event named durationchange at the element at this point.
-        self.duration.set(
-            metadata
+        self.duration.set(match self.media_source.get() {
+            // Hedgewren patch 36
+            Some(source) => source.Duration(),
+            None => metadata
                 .duration
                 .map_or(f64::INFINITY, |duration| duration.as_secs_f64()),
-        );
+        });
         self.queue_media_element_task_to_fire_event(atom!("durationchange"));
 
         // Step 5. For video elements, set the videoWidth and videoHeight attributes, and queue a
@@ -2782,8 +2930,10 @@ impl HTMLMediaElement {
     }
 
     fn playback_duration_changed(&self, duration: Option<Duration>) {
-        let duration = duration.map_or(f64::INFINITY, |duration| duration.as_secs_f64());
+        self.duration_changed(duration.map_or(f64::INFINITY, |duration| duration.as_secs_f64()));
+    }
 
+    fn duration_changed(&self, duration: f64) {
         if self.duration.get() == duration {
             return;
         }
@@ -2946,17 +3096,19 @@ impl HTMLMediaElement {
         match *state {
             PlaybackState::Paused => {
                 media_session_playback_state = MediaSessionPlaybackState::Paused;
-                if self.ready_state.get() == ReadyState::HaveMetadata {
-                    self.change_ready_state(cx, ReadyState::HaveEnoughData);
-                }
+                // Hedgewren patch 34
+                self.has_enough_data(cx);
             },
             PlaybackState::Playing => {
                 media_session_playback_state = MediaSessionPlaybackState::Playing;
-                if self.ready_state.get() == ReadyState::HaveMetadata {
-                    self.change_ready_state(cx, ReadyState::HaveEnoughData);
-                }
+                // Hedgewren patch 34
+                self.has_enough_data(cx);
             },
             PlaybackState::Buffering => {
+                // Hedgewren patch 34
+                if !self.seeking.get() && self.ready_state.get() > ReadyState::HaveCurrentData {
+                    self.change_ready_state(cx, ReadyState::HaveCurrentData);
+                }
                 // Do not send the media session playback state change event
                 // in this case as a None_ state is expected to clean up the
                 // session.
@@ -2976,6 +3128,13 @@ impl HTMLMediaElement {
 
     fn seekable(&self) -> TimeRangesContainer {
         let mut seekable = TimeRangesContainer::default();
+        // Hedgewren patch 36
+        if let Some(source) = self.media_source.get() {
+            if let Some((start, end)) = source.seekable() {
+                let _ = seekable.add(start, end);
+            }
+            return seekable;
+        }
         if let Some(ref player) = *self.player.borrow() {
             let ranges = player.lock().unwrap().seekable();
             for range in ranges {
@@ -3083,6 +3242,24 @@ impl HTMLMediaElement {
     ) {
         *self.audio_renderer.borrow_mut() = audio_renderer;
 
+        // Hedgewren patch 36: loading it again would tear apart what the website has put together,
+        // so another player goes on with it.
+        if self.media_source.get().is_some() &&
+            let Some(url) = self.current_src_url()
+        {
+            if let Some(ref player) = *self.player.borrow() &&
+                let Err(error) = player.lock().unwrap().stop()
+            {
+                error!("Could not stop player: {error:?}");
+            }
+            if self.create_media_player(&Resource::Url(url)).is_ok() &&
+                self.ready_state.get() != ReadyState::HaveNothing
+            {
+                self.seek(self.current_playback_position.get(), false);
+            }
+            return;
+        }
+
         let had_player = {
             if let Some(ref player) = *self.player.borrow() {
                 if let Err(error) = player.lock().unwrap().stop() {
@@ -3114,6 +3291,11 @@ impl HTMLMediaElement {
         if self.src_object.borrow().is_some() {
             // The resource described by the current media resource, if any,
             // contains the media data. It is CORS-same-origin.
+            return true;
+        }
+
+        // Hedgewren patch 36: the website had the data in its hands already.
+        if self.media_source.get().is_some() {
             return true;
         }
 
@@ -3419,8 +3601,18 @@ impl HTMLMediaElementMethods<crate::DomTypeHolder> for HTMLMediaElement {
     fn Play(&self, cx: &mut CurrentRealm) -> RootedPromise {
         let promise = Promise::new_in_realm(cx);
 
-        // TODO Step 1. If the media element is not allowed to play, then return a promise rejected
+        // Step 1. If the media element is not allowed to play, then return a promise rejected
         // with a "NotAllowedError" DOMException.
+        // Hedgewren patch 35
+        if !self.is_allowed_to_play() {
+            promise.reject_error(
+                cx,
+                Error::NotAllowed(Some(
+                    "Sound may only start after the person did something in the page".into(),
+                )),
+            );
+            return promise;
+        }
 
         // Step 2. If the media element's error attribute is not null and its code is
         // MEDIA_ERR_SRC_NOT_SUPPORTED, then return a promise rejected with a "NotSupportedError"

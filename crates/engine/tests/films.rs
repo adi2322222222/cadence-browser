@@ -10,8 +10,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hedgewren_core::{Request, Url, Verdict};
-use hedgewren_engine::{Engine, EventLoopWaker, Page, Surface};
+use hedgewren_engine::{Engine, EventLoopWaker, Page, PageEvent, Surface};
 use winit::dpi::PhysicalSize;
+use winit::event::{ElementState, MouseButton};
 
 const TIME_LIMIT: Duration = Duration::from_secs(40);
 const SIZE: PhysicalSize<u32> = PhysicalSize::new(400, 300);
@@ -41,6 +42,11 @@ const TOOLS: &str = "<!DOCTYPE html><style>body { margin: 0 } video { width: 400
         if (address) film.src = address;
         document.body.append(film);
         return film;
+    };
+    // A person clicks into the page.
+    const person = async () => {
+        document.title = 'click';
+        await once(window, 'click');
     };
     const run = async test => {
         const wrong = [];
@@ -86,6 +92,9 @@ const SOUND: &str = "<script>run(async check => {
     const sound = add('audio', ADDRESS);
     await once(sound, 'canplaythrough');
     check('length', near(sound.duration, 3), sound.duration);
+    const why = await sound.play().then(() => 'it played', error => error.name);
+    check('silent at first', why === 'NotAllowedError' && sound.paused, why);
+    await person();
     const start = performance.now();
     await sound.play();
     await once(sound, 'ended');
@@ -123,6 +132,8 @@ const BROKEN: &str = "<script>run(async check => {
 /// A website that makes and changes sound itself.
 const MUSIC: &str = "<script>run(async check => {
     const context = new AudioContext();
+    let has_started = false;
+    context.resume().then(() => has_started = true);
     check('rate', context.sampleRate === 48000, context.sampleRate);
     const file = await (await fetch('/ranges/sound.mp3')).arrayBuffer();
     const music = await context.decodeAudioData(file);
@@ -136,8 +147,11 @@ const MUSIC: &str = "<script>run(async check => {
     const ear = context.createAnalyser();
     player.connect(ear);
     ear.connect(context.destination);
-    await context.resume();
+    check('silent at first', context.state === 'suspended' && !has_started, context.state);
+    await person();
     player.start();
+    await new Promise(done => setTimeout(done, 100));
+    check('starts by itself', context.state === 'running' && has_started, context.state);
     const start = [performance.now(), context.currentTime];
     await new Promise(done => setTimeout(done, 1000));
     const gone = (performance.now() - start[0]) / 1000, heard = context.currentTime - start[1];
@@ -147,6 +161,94 @@ const MUSIC: &str = "<script>run(async check => {
     check('loud', wave.some(sample => Math.abs(sample) > 0.1));
     await context.suspend();
 })</script>";
+
+/// A website that puts a film together itself, from pictures and sound that come apart.
+const PIECES: &str = r#"<script>run(async check => {
+    const PICTURES = 'video/mp4; codecs="avc1.64000c"', SOUND = 'audio/webm; codecs="opus"';
+    check('types', MediaSource.isTypeSupported(PICTURES) && MediaSource.isTypeSupported(SOUND)
+        && !MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"') && !MediaSource.isTypeSupported(''));
+    const load = async name => new Uint8Array(await (await fetch('/ranges/' + name)).arrayBuffer());
+    const [pictures, sound] = [await load('only-pictures.mp4'), await load('only-sound.webm')];
+    const source = new MediaSource();
+    check('closed', source.readyState === 'closed' && Number.isNaN(source.duration));
+    const film = add('video');
+    film.muted = true;
+    const address = URL.createObjectURL(source);
+    film.src = address;
+    await once(source, 'sourceopen');
+    URL.revokeObjectURL(address);
+    const [first, second] = [source.addSourceBuffer(PICTURES), source.addSourceBuffer(SOUND)];
+    check('buffers', source.sourceBuffers.length === 2 && source.sourceBuffers[1] === second && first.mode === 'segments');
+    const heard = [];
+    for (const name of ['updatestart', 'update', 'updateend', 'error', 'abort']) first.addEventListener(name, () => heard.push(name));
+    const put = async (buffer, data) => {
+        buffer.appendBuffer(data);
+        check('updating', buffer.updating);
+        await once(buffer, 'updateend');
+    };
+    // Where the second half of the pictures starts.
+    const text = new TextDecoder('latin1').decode(pictures);
+    const half = text.indexOf('moof', text.indexOf('moof') + 4) - 4;
+    await put(first, pictures.subarray(0, 1000));
+    check('one piece', heard.join() === 'updatestart,update,updateend', heard);
+    let refused = '';
+    try { first.timestampOffset = 1; } catch (error) { refused = error.name; }
+    check('not between', refused === 'InvalidStateError', refused);
+    source.duration = 3;
+    await put(first, pictures.subarray(1000, half).slice().buffer);
+    check('not yet', film.readyState === 0, film.readyState);
+    for (let at = 0; at < sound.length; at += 3000) await put(second, sound.subarray(at, at + 3000));
+    if (film.readyState < 2) await once(film, 'loadeddata');
+    check('size', film.videoWidth === 160 && near(film.duration, 3) && film.duration === source.duration, film.videoWidth, film.duration);
+    check('active', source.activeSourceBuffers.length === 2);
+    check('first picture', colour(film) === 'red', colour(film));
+    check('there', film.buffered.length === 1 && near(film.buffered.end(0), 1.6, 0.2), film.buffered.length && film.buffered.end(0));
+    check('sound is there', near(second.buffered.end(0), 3), second.buffered.end(0));
+
+    // It plays until something is missing, and goes on by itself.
+    await film.play();
+    await once(film, 'waiting');
+    check('stands still', near(film.currentTime, film.buffered.end(0), 0.2) && !film.paused && film.readyState === 2,
+        film.currentTime, film.readyState);
+    const on = once(film, 'playing');
+    await put(first, pictures.subarray(half));
+    await on;
+    source.endOfStream();
+    check('ended', source.readyState === 'ended' && near(source.duration, 3) && film.duration === source.duration, film.duration);
+    if (!film.ended) await once(film, 'ended');
+    check('at the end', film.currentTime === film.duration && colour(film) === 'blue', film.currentTime, colour(film));
+    const { totalVideoFrames, droppedVideoFrames } = film.getVideoPlaybackQuality();
+    check('pictures', totalVideoFrames >= 74 && totalVideoFrames < 80 && droppedVideoFrames < 40, totalVideoFrames, droppedVideoFrames);
+
+    // Takes something out, jumps there, and puts it in again.
+    first.remove(0, 1);
+    await once(first, 'updateend');
+    check('open again', source.readyState === 'open');
+    check('taken out', film.buffered.start(0) > 0.9, film.buffered.start(0));
+    film.currentTime = 0.5;
+    await new Promise(done => setTimeout(done, 300));
+    check('waits', film.seeking && film.readyState === 1, film.seeking, film.readyState);
+    first.appendBuffer(pictures.subarray(0, half));
+    await once(film, 'seeked');
+    check('jump', colour(film) === 'red' && film.currentTime === 0.5, colour(film), film.currentTime);
+
+    // Moves the same film to later, and loses its patience.
+    if (first.updating) await once(first, 'updateend');
+    first.timestampOffset = 5;
+    first.appendBuffer(pictures.subarray(0, half));
+    first.abort();
+    check('abort', heard.slice(-1)[0] !== 'abort' && !first.updating);
+    await once(first, 'updateend');
+    await put(first, pictures.subarray(0, half));
+    check('moved', near(first.buffered.end(first.buffered.length - 1), 6.6, 0.2) && source.duration > 6, source.duration);
+    try { first.appendBuffer(new Uint8Array(100 << 20)); } catch (error) { refused = error.name; }
+    check('full', refused === 'QuotaExceededError', refused);
+    const closed = once(source, 'sourceclose');
+    film.removeAttribute('src');
+    film.load();
+    await closed;
+    check('closed again', source.readyState === 'closed' && source.sourceBuffers.length === 0);
+})</script>"#;
 
 fn answer(mut stream: &TcpStream, status: &str, kind: &str, body: &[u8]) {
     let length = body.len();
@@ -210,6 +312,7 @@ fn serve(stream: &TcpStream) {
         match &*path {
             "/broken-page" => page(BROKEN, ""),
             "/music" => page(MUSIC, ""),
+            "/pieces" => page(PIECES, ""),
             "/broken" => answer(stream, "200 OK", "video/mp4", &[7; 5000]),
             "/not-a-film" => answer(stream, "200 OK", "text/html", b"<p>an owl</p>"),
             _ => answer(stream, "404 Not found", "text/html", b""),
@@ -243,13 +346,35 @@ fn main() {
         page.show();
         page
     };
+    let click = |page: &Page| {
+        let at = (200.0, 280.0);
+        page.pointer_moved(at);
+        page.mouse_button(MouseButton::Left, ElementState::Pressed, at);
+        page.mouse_button(MouseButton::Left, ElementState::Released, at);
+    };
     // Waits until all pages have said what they saw.
     let all_right = |paths: &[String]| {
         let pages: Vec<(&String, Page)> = paths.iter().map(|path| (path, open(path))).collect();
         let end = Instant::now() + TIME_LIMIT;
         let title = |page: &Page| page.title().filter(|title| !title.contains("127.0.0.1"));
-        while pages.iter().any(|(_, page)| title(page).is_none()) && Instant::now() < end {
+        let is_done = |page: &Page| title(page).is_some_and(|title| title != "click");
+        let mut clicking = None;
+        while !pages.iter().all(|(_, page)| is_done(page)) && Instant::now() < end {
             engine.work();
+            for (path, page) in &pages {
+                if title(page).as_deref() != Some("click") {
+                    continue;
+                }
+                // Only the page in front can be clicked, and it may take a moment to get there.
+                let front = *clicking.get_or_insert_with(|| {
+                    page.show();
+                    (*path, Instant::now())
+                });
+                if front.0 == *path && front.1.elapsed() > Duration::from_millis(300) {
+                    clicking = None;
+                    click(page);
+                }
+            }
             for (_, page) in &pages {
                 page.take_events();
                 page.paint();
@@ -275,8 +400,38 @@ fn main() {
     test("films_in_pieces_play", &with("/film/ranges", &["pieces.mp4", "pieces-with-list.mp4", "live.webm"]));
     test("newer_and_older_films_play", &with("/film/ranges", &["av1.mp4", "av1.webm", "vp8.webm"]));
     test("films_play_from_simple_servers", &with("/film/whole", &["start.mp4", "end.mp4", "vp9.webm"]));
-    test("sound_plays", &with("/sound/ranges", &["sound.mp3", "sound.flac", "sound.ogg", "sound.opus", "sound.wav"]));
+    // These want a click, so they have to be in front.
+    for path in with("/sound/ranges", &["sound.mp3", "sound.flac", "sound.ogg", "sound.opus", "sound.wav"]) {
+        test("sound_plays", &[path]);
+    }
+    if only.as_ref().is_none_or(|only| "tabs_tell_of_their_sound".contains(only)) {
+        let page = open("/sound/ranges/sound.mp3");
+        let wait_until = |what: &str, done: &dyn Fn() -> bool| {
+            let end = Instant::now() + TIME_LIMIT;
+            while !done() {
+                assert!(Instant::now() < end, "{what}: {:?}", page.title());
+                engine.work();
+                page.paint();
+                let _ = wakeups.recv_timeout(Duration::from_millis(16));
+            }
+        };
+        let has_news = || page.take_events().iter().any(|event| matches!(event, PageEvent::Changed));
+        wait_until("it wants a click", &|| page.title().as_deref() == Some("click"));
+        page.take_events();
+        assert!(!page.is_sounding(), "it sounds before the click");
+        click(&page);
+        wait_until("it sounds", &|| has_news() && page.is_sounding());
+        assert!(!page.is_muted());
+        page.mute(true);
+        page.fall_asleep();
+        wait_until("it plays to its end", &|| page.title().as_deref() == Some("right"));
+        assert!(page.is_muted() && !page.sleeps(), "muted: {}, asleep: {}", page.is_muted(), page.sleeps());
+        page.take_events();
+        wait_until("it is quiet again", &|| has_news() && !page.is_sounding());
+        println!("test tabs_tell_of_their_sound ... ok");
+    }
     test("broken_films_say_so", &["/broken-page".to_owned()]);
+    test("websites_put_films_together", &["/pieces".to_owned()]);
     test("websites_make_music", &["/music".to_owned()]);
 }
 
