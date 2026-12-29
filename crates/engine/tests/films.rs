@@ -135,6 +135,37 @@ const BROKEN: &str = "<script>run(async check => {
     await once(other, 'loadeddata');
     check('types', film.canPlayType('video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"') === 'probably'
         && film.canPlayType('video/quicktime') === '');
+    // Players ask beforehand how well a film would play.
+    const ask = async (width, codec, more) => {
+        const video = { contentType: `video/mp4; codecs=\"${codec}\"`, width, height: width * 9 / 16, bitrate: 1e6, framerate: 30 };
+        const said = await navigator.mediaCapabilities.decodingInfo({ type: 'media-source', video, ...more });
+        return `${said.supported} ${said.smooth} ${said.powerEfficient} ${said.keySystemAccess}`;
+    };
+    const audio = { contentType: 'audio/mp4; codecs=\"mp4a.40.2\"', channels: '2' };
+    const answers = [await ask(1280, 'avc1.64001F', { audio }), await ask(3840, 'av01.0.12M.08'),
+        await ask(1280, 'hvc1.1.6.L93.B0'), await ask(1280, 'avc1.64001F', { keySystemConfiguration: { keySystem: 'a' } }),
+        await ask(0, '', { video: undefined }).catch(error => error.name)];
+    check('beforehand', answers.join() === 'true true true null,true false false null,false false false null,'
+        + 'false false false null,TypeError', answers);
+    // Pages print things that can't be printed. The next promise that failed ended the whole page then.
+    const no = () => { throw new Error('no'); };
+    const shy = [
+        Object.defineProperty(new Error('a'), 'name', { get: no }),
+        { toString: no, get inside() { return no(); } },
+        new Proxy({}, { get: no, ownKeys: no }),
+    ];
+    const lost = document.createElement('video');
+    [lost.muted, lost.src] = [true, '/broken'];
+    for (const thing of shy) {
+        console.log(thing);
+        console.log('%s', thing);
+        await lost.play().catch(error => check('a failed film', error.name === 'NotSupportedError', error));
+        let said = '';
+        onerror = message => said = message;
+        reportError(thing);
+        onerror = null;
+        check('an odd error', said !== '');
+    }
 })</script>";
 
 /// A website that makes and changes sound itself.

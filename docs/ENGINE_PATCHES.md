@@ -458,7 +458,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 34. Films and sound
 
-- **Where:** `pipeline.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, and `htmlmediaelement.rs`, `dom/audio/audiocontext.rs` and `dom/svg/svgsvgelement.rs` in `third_party/servo-script`, marked "Hedgewren patch 34". The player is our own: `crates/media` reads and unpacks films, `crates/sound` brings sound to the loudspeakers, and `media.rs` of `crates/engine` gives both to Servo.
+- **Where:** `pipeline.rs`, `event_loop.rs` and `sandboxing.rs` in `third_party/servo-constellation`, and `htmlmediaelement.rs`, `dom/audio/audiocontext.rs`, `dom/svg/svgsvgelement.rs`, `dom/console.rs` and `dom/bindings/error.rs` in `third_party/servo-script`, marked "Hedgewren patch 34". The player is our own: `crates/media` reads and unpacks films, `crates/sound` brings sound to the loudspeakers, and `media.rs` of `crates/engine` gives both to Servo.
 - **Why:** Servo plays films only with GStreamer, which is a large program in C with a hole every few months. Our decoders are in Rust and run in the process of the page, which can't reach files or the network. That process can't reach the loudspeakers either.
 - **What changed:**
   - Every page process gets a connection for its sound, next to those for the network and the storage. The gate says to which tab it belongs, and the browser mixes it.
@@ -466,6 +466,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - A film that plays goes on when the website calls `play()` once more. Servo stopped it, so films on TikTok stood still.
   - A `<source>` with an empty type is tried. Servo skipped it, so films in Shaka Player never started.
   - Drawings know `pauseAnimations()`. Nothing moves in them here, but SoundCloud calls it before the music starts, and stopped with an error.
+  - A page may print or throw something that throws again when it is read. Servo left that error behind, and the next promise that failed ended the whole page: a click on a film on TikTok did it.
   - A page can make sound with 8,000 to 96,000 samples in a second, and gets 48,000 if it doesn't say.
 - **Tests:** in `crates/media` and `crates/sound`, and `crates/engine/tests/films.rs`.
 - **Delete it when:** Servo lets a program that embeds it bring its own way to the loudspeakers.
@@ -480,9 +481,9 @@ If Servo no longer compiles against the new source, the engine's interface chang
 
 ## 36. Films in pieces
 
-- **Where:** `dom/media/mediasource.rs`, `sourcebuffer.rs`, `sourcebufferlist.rs` and `videoplaybackquality.rs`, `url.rs`, `window.rs`, `htmlmediaelement.rs` and `htmlvideoelement.rs` in `third_party/servo-script`, and the files for the same names in `third_party/servo-script-bindings`, marked "Hedgewren patch 36". The pieces are put together in `mse.rs` of `crates/media`.
+- **Where:** `dom/media/mediasource.rs`, `mediacapabilities.rs`, `sourcebuffer.rs`, `sourcebufferlist.rs` and `videoplaybackquality.rs`, `url.rs`, `window.rs`, `htmlmediaelement.rs` and `htmlvideoelement.rs` in `third_party/servo-script`, and the files for the same names in `third_party/servo-script-bindings`, marked "Hedgewren patch 36". The pieces are put together in `mse.rs` of `crates/media`.
 - **Why:** nearly all large video websites load a film in small pieces and hand them over in a script ([Media Source Extensions](https://www.w3.org/TR/media-source-2/)). Servo has none of it.
-- **What changed:** `MediaSource` and `SourceBuffer` are there, for MP4 and WebM. A page may hold 80 MB of pictures and 12 MB of sound for each film.
+- **What changed:** `MediaSource` and `SourceBuffer` are there, for MP4 and WebM. A page may hold 80 MB of pictures and 12 MB of sound for each film. `navigator.mediaCapabilities` says beforehand how well a film would play, which Dailymotion waits for. It calls up to 1920 by 1080 at 60 pictures a second smooth, because the processor does the work.
 - **What is missing:** `MediaSource` in workers, and text tracks.
 - **Tests:** in `mse.rs` and `shows.rs` of `crates/media`, and `crates/engine/tests/films.rs`.
 - **Delete it when:** Servo has Media Source Extensions.

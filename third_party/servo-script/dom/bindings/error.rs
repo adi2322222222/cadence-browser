@@ -335,8 +335,16 @@ impl ErrorInfo {
                     column: scripted_caller.col + 1,
                 }
             },
+            // Hedgewren patch 34: `toString()` of what was thrown can throw as well. That ended the page.
             _ => {
-                panic!("uncaught exception: failed to stringify primitive");
+                unsafe { JS_ClearPendingException(cx) };
+                let scripted_caller = describe_scripted_caller(cx).unwrap_or_default();
+                ErrorInfo {
+                    message: "uncaught exception: unknown (can't convert to string)".into(),
+                    filename: scripted_caller.filename,
+                    lineno: scripted_caller.line,
+                    column: scripted_caller.col + 1,
+                }
             },
         }
     }
@@ -381,6 +389,8 @@ pub(crate) fn javascript_error_info_from_error_info(
         rooted!(&in(cx) let object = value.to_object());
         rooted!(&in(cx) let mut stack_value = UndefinedValue());
         if !JS_GetProperty(cx, object.handle(), c"stack", stack_value.handle_mut()) {
+            // Hedgewren patch 34
+            unsafe { JS_ClearPendingException(cx) };
             return None;
         }
         if !stack_value.is_string() {
