@@ -1364,13 +1364,19 @@ impl Session {
                 self.settle(QUIET)?;
             }
         };
+        // If the next page came just now, this is the text of the one before.
+        let state = self.state()?;
+        if before.is_none_or(|(visit, _)| visit != state.visits) {
+            self.settle(QUIET)?;
+            return self.whole_page();
+        }
         self.note(if text.is_empty() && note.is_none() {
             "The text of the page is the same as before."
         } else {
             "Only the new lines are shown."
         })?;
         note.map(|note| self.note(note)).transpose()?;
-        if self.state()?.asked_after(self.began) {
+        if state.asked_after(self.began) {
             self.note(WAITS)?;
         }
         self.describe(Some(&text))
