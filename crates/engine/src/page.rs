@@ -31,6 +31,7 @@ use crate::icon::shrink;
 use crate::keys::{keyboard_event_from_winit, keyboard_modifiers_from_winit_modifiers};
 use crate::requests::{carry_out, judge};
 use crate::script::{Console, Trial, error_in_script};
+use crate::sleep::Sleep;
 use crate::surface::{self, CopyPage};
 
 /// How long after a click or key press a page may open another tab. Without a limit, any page
@@ -58,6 +59,8 @@ pub enum PageEvent {
         icon: Option<Vec<u8>>,
     },
     Loaded,
+    /// The page takes almost no memory any more, until someone looks at it. See [`Page::fall_asleep`].
+    FellAsleep,
     Crashed(String),
     /// The page starts to load another address.
     Leaving(Url),
@@ -140,6 +143,7 @@ impl Page {
             console: RefCell::default(),
             trial: RefCell::default(),
             is_running: Cell::default(),
+            sleep: Sleep::default(),
         });
         let view = builder
             .hidpi_scale_factor(euclid::Scale::new(scale))
@@ -417,6 +421,13 @@ impl Page {
 
     /// Passes on what the person or an agent did.
     pub(crate) fn send(&self, event: InputEvent) {
+        let only_looks = matches!(
+            event,
+            InputEvent::MouseMove(_) | InputEvent::MouseLeftViewport(_) | InputEvent::Wheel(_)
+        );
+        if !only_looks {
+            self.listener.sleep.touched.set(true);
+        }
         let event = self.view.notify_input_event(event);
         self.listener.sent.set(Some((event, Instant::now())));
     }
@@ -492,6 +503,11 @@ impl Page {
     pub fn key(&self, event: &KeyEvent, modifiers: ModifiersState) {
         if event.state == ElementState::Pressed {
             self.person_acted();
+            // People also scroll with the space bar.
+            let writes = event.text.as_ref().is_some_and(|text| !text.trim().is_empty());
+            if writes && !modifiers.control_key() || is_paste(event, modifiers) {
+                self.listener.sleep.typed.set(true);
+            }
             if is_paste(event, modifiers) {
                 self.listener.clipboard.person_pasted();
             }
@@ -502,6 +518,7 @@ impl Page {
     /// Passes on text from an input method, which people use to type Chinese, for example.
     pub fn input_method(&self, event: &Ime) {
         let send = |state, data: &str| {
+            self.listener.sleep.typed.set(true);
             let event = CompositionEvent { state, data: data.to_owned() };
             self.send(InputEvent::Ime(ImeEvent::Composition(event)));
         };
@@ -552,6 +569,7 @@ pub(crate) struct Listener {
     sent: Cell<Option<(InputEventId, Instant)>>,
     /// What the network says about this tab.
     pub(crate) news: OnceCell<Mailbox>,
+    pub(crate) sleep: Sleep,
     /// The address of the page in the tab.
     shown: RefCell<Option<Url>>,
     /// The page that opens next, and who asked for it. If that was the person, it opens even if the
@@ -582,7 +600,7 @@ pub(crate) struct Listener {
 }
 
 impl Listener {
-    fn push(&self, event: PageEvent) {
+    pub(crate) fn push(&self, event: PageEvent) {
         // The network was first, because Servo waits for it before it tells us anything.
         self.read_news();
         self.events.borrow_mut().push(event);
@@ -678,10 +696,16 @@ impl WebViewDelegate for Listener {
         self.push(PageEvent::CursorChanged);
     }
 
-    fn notify_load_status_changed(&self, _: WebView, status: LoadStatus) {
+    fn notify_load_status_changed(&self, view: WebView, status: LoadStatus) {
         self.push(PageEvent::Changed);
-        if status == LoadStatus::Complete && !self.moving_on.get() {
-            self.push(PageEvent::Loaded);
+        match status {
+            LoadStatus::Started => self.sleep.starts(),
+            LoadStatus::HeadParsed | LoadStatus::Stopped => {}
+            LoadStatus::Complete if self.moving_on.get() => {}
+            LoadStatus::Complete => {
+                self.sleep.is_complete(&view);
+                self.push(PageEvent::Loaded);
+            }
         }
     }
 

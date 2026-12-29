@@ -152,5 +152,13 @@ harness = false
 name = "background_load"
 harness = false
 
+[[test]]
+name = "sleep"
+harness = false
+
+[[test]]
+name = "pictures"
+harness = false
+
 [lints]
 workspace = true

@@ -30,12 +30,19 @@ use windows_sys::Win32::System::JobObjects::{
     TerminateJobObject,
 };
 use windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW;
-use windows_sys::Win32::System::Memory::{GetProcessHeap, HEAP_SUMMARY, HeapSummary};
+use windows_sys::Win32::System::Memory::{
+    GetProcessHeap, HEAP_SUMMARY, HeapCompact, HeapOptimizeResources, HeapSetInformation,
+    HeapSummary,
+};
 use windows_sys::Win32::System::Power::{
     ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
 };
 use windows_sys::Win32::System::ProcessStatus::{
-    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
+    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    PROCESS_MEMORY_COUNTERS_EX2,
+};
+use windows_sys::Win32::System::SystemServices::{
+    HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateProcessW,
@@ -626,6 +633,36 @@ impl Drop for Awake {
     fn drop(&mut self) {
         // SAFETY: as above. The thread needs nothing any more.
         unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+    }
+}
+
+/// How much memory this process has for itself, in bytes. This takes some microseconds.
+pub fn own_memory() -> u64 {
+    let mut sizes = PROCESS_MEMORY_COUNTERS_EX::default();
+    let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    let place = (&raw mut sizes).cast::<PROCESS_MEMORY_COUNTERS>();
+    // SAFETY: `sizes` is as large as this says, and Windows writes no more than that.
+    let known = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), place, size) } != 0;
+    if known { sizes.PrivateUsage as u64 } else { 0 }
+}
+
+/// Gives back to Windows what the heap of this process has free. This takes a few milliseconds.
+pub fn tidy_heap() {
+    let how = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+        Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
+        Flags: 0,
+    };
+    // SAFETY: `how` is what Windows wants to know for this order, and it reads it at once. The heap
+    // of the process is there as long as the process is.
+    unsafe {
+        // Only Windows 8.1 and newer know this. Without it, the memory just stays.
+        HeapSetInformation(
+            null_mut(),
+            HeapOptimizeResources,
+            (&raw const how).cast(),
+            size_of_val(&how),
+        );
+        HeapCompact(GetProcessHeap(), 0);
     }
 }
 

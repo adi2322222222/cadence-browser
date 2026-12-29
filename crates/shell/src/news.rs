@@ -99,6 +99,14 @@ pub const VERSIONS: &[Version] = &[
                 offers_look: false,
             },
             Change {
+                icon: dots::HOURGLASS,
+                what: "Tabs that sleep",
+                how: "A tab that you haven't looked at for 5 minutes gives its memory back. Once you \
+                      come back, its page is where it was. You can turn that off in the settings, \
+                      under Look.",
+                offers_look: false,
+            },
+            Change {
                 icon: dots::SEARCH,
                 what: "Search with Google",
                 how: "Choose it in the settings, under Search. DuckDuckGo stays the one you start \

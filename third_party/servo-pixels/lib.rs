@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 mod decoding;
+/// Hedgewren patch 30
+mod kept;
 mod snapshot;
 
 use std::borrow::Cow;
@@ -16,6 +18,7 @@ use euclid::default::{Point2D, Rect, Size2D};
 use image::imageops::{self, FilterType};
 use image::{ImageBuffer, ImageFormat, Rgba};
 use log::{debug, error};
+pub use kept::Pixels;
 use malloc_size_of_derive::MallocSizeOf;
 use serde::{Deserialize, Serialize};
 use servo_base::cross_process_instant::CrossProcessInstant;
@@ -348,8 +351,8 @@ pub struct RasterImage {
     pub id: Option<ImageKey>,
     pub cors_status: CorsStatus,
     pub load_time: Option<CrossProcessInstant>,
-    #[conditional_malloc_size_of]
-    pub bytes: Arc<Vec<u8>>,
+    /// Hedgewren patch 30: these may have to be read again.
+    pub bytes: Pixels,
     pub frames: Vec<ImageFrame>,
     /// Whether or not all of the frames of this image are opaque.
     pub is_opaque: bool,
@@ -388,15 +391,14 @@ impl ImageFrame {
     }
 }
 
-/// A non-owning reference to the data of an [ImageFrame]
-pub struct ImageFrameView<'a> {
+/// Hedgewren patch 30: what an [ImageFrame] is like, without its pixels. Nobody needs them here.
+pub struct ImageFrameView {
     pub delay: Option<Duration>,
-    pub bytes: &'a [u8],
     pub width: u32,
     pub height: u32,
 }
 
-impl ImageFrameView<'_> {
+impl ImageFrameView {
     pub fn delay(&self) -> Option<Duration> {
         self.delay.map(sensible_delay)
     }
@@ -407,20 +409,19 @@ impl RasterImage {
         self.frames.len() > 1
     }
 
-    fn frame_view<'image>(&'image self, frame: &ImageFrame) -> ImageFrameView<'image> {
+    fn frame_view(&self, frame: &ImageFrame) -> ImageFrameView {
         ImageFrameView {
             delay: frame.delay,
-            bytes: self.bytes.get(frame.byte_range.clone()).unwrap(),
             width: frame.width,
             height: frame.height,
         }
     }
 
-    pub fn frame(&self, index: usize) -> Option<ImageFrameView<'_>> {
+    pub fn frame(&self, index: usize) -> Option<ImageFrameView> {
         self.frames.get(index).map(|frame| self.frame_view(frame))
     }
 
-    pub fn first_frame(&self) -> ImageFrameView<'_> {
+    pub fn first_frame(&self) -> ImageFrameView {
         self.frame(0)
             .expect("All images should have at least one frame")
     }
@@ -443,7 +444,7 @@ impl RasterImage {
             size.cast(),
             format,
             alpha_mode,
-            self.bytes.clone(),
+            self.bytes.get(),
             self.frames[0].byte_range.clone(),
         )
     }
@@ -468,16 +469,17 @@ impl RasterImage {
         let (format, data, should_animate) = match self.format {
             PixelFormat::BGRA8 => (
                 WebRenderImageFormat::BGRA8,
-                GenericSharedMemory::from_arc_vec(self.bytes.clone()),
+                GenericSharedMemory::from_arc_vec(self.bytes.get()),
                 self.should_animate(),
             ),
             PixelFormat::RGBA8 => (
                 WebRenderImageFormat::RGBA8,
-                GenericSharedMemory::from_arc_vec(self.bytes.clone()),
+                GenericSharedMemory::from_arc_vec(self.bytes.get()),
                 self.should_animate(),
             ),
             PixelFormat::RGB8 => {
-                let frame_bytes = &self.bytes[frame.byte_range.clone()];
+                let bytes = self.bytes.get();
+                let frame_bytes = &bytes[frame.byte_range.clone()];
                 let mut bytes = Vec::with_capacity(frame_bytes.len() / 3 * 4);
                 for rgb in frame_bytes.chunks(3) {
                     bytes.extend_from_slice(&[rgb[2], rgb[1], rgb[0], 0xff]);
@@ -547,7 +549,7 @@ impl RasterImage {
             format: self.format,
             id: self.id,
             cors_status: self.cors_status,
-            bytes: Arc::new(GenericSharedMemory::from_arc_vec(self.bytes.clone())),
+            bytes: Arc::new(GenericSharedMemory::from_arc_vec(self.bytes.get())),
             frames: self.frames.clone(),
             is_opaque: self.is_opaque,
         })

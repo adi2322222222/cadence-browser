@@ -24,6 +24,7 @@ mod tracing;
 
 mod paint;
 mod painter;
+mod pictures;
 mod pinch_zoom;
 mod pipeline_details;
 mod refresh_driver;

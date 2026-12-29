@@ -1,6 +1,7 @@
 //! The browser window: it passes events to the page or to the browser's own parts.
 
 use std::cell::Cell;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -64,6 +65,11 @@ const TICK_REDRAW_DELAY: Duration = Duration::from_millis(100);
 
 /// If this is set, the window writes a line for each layout and each picture. Tests count them.
 const REPORT_DRAWINGS: &str = "HEDGEWREN_REPORT_DRAWINGS";
+
+/// How long nobody has to look at a tab until its page ends.
+const UNSEEN_UNTIL_SLEEP: Duration = Duration::from_secs(5 * 60);
+/// Another number of seconds for that. Tests use it.
+const SLEEP_AFTER: &str = "HEDGEWREN_SLEEP_AFTER";
 
 /// Shows the window until the person closes it. Without a `url` it opens the start page.
 pub fn run(
@@ -164,6 +170,8 @@ pub struct Browser {
     /// Whether the page or something that moves has its next picture.
     has_picture: Cell<bool>,
     reports: bool,
+    /// How long nobody has to look at a tab until it sleeps.
+    sleep_after: Duration,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -179,6 +187,8 @@ impl Browser {
         folder: &Path,
         memory: Memory,
     ) -> Result<Self, SurfaceError> {
+        // Reading the lists of what to block takes a while, and nothing else needs them until then.
+        let shield = thread::spawn(|| Arc::new(Shield::default()));
         // Screen readers have to be connected before the window appears.
         let attributes = Window::default_attributes()
             .with_title(hedgewren_core::NAME)
@@ -212,7 +222,7 @@ impl Browser {
         });
 
         let is_hidden = memory.is_hidden();
-        let shield = Arc::new(Shield::default());
+        let shield = shield.join().unwrap_or_else(|panic| resume_unwind(panic));
         let engine = Engine::start(Box::new(Waker(proxy.clone())), folder, shield.clone());
         window.set_visible(true);
         let mut browser = Self {
@@ -263,6 +273,7 @@ impl Browser {
             has_news: Cell::new(true),
             has_picture: Cell::new(false),
             reports: reports.is_some(),
+            sleep_after: sleep_after(),
         };
         browser.engine.keep_sites(Some(browser.keeper.store()));
         // The first page opens before the window is drawn.
@@ -363,6 +374,15 @@ impl Browser {
         if self.reports {
             eprintln!("hedgewren: tidied up in {:.1} ms", now.elapsed().as_secs_f64() * 1000.0);
         }
+    }
+
+    /// Lets the pages sleep that nobody has looked at for a while. Returns when to look again.
+    fn let_tabs_sleep(&mut self) -> Option<Instant> {
+        let after = self.memory.contents().tabs_sleep.then_some(self.sleep_after)?;
+        let now = Instant::now();
+        let front = self.tabs.front_index();
+        let tabs = self.tabs.iter_mut().enumerate();
+        tabs.filter_map(|(index, tab)| tab.rest(index == front, after, now)).min()
     }
 
     /// Gives the keyboard to the page that was just opened in front.
@@ -1268,7 +1288,15 @@ impl Browser {
                             self.keeper.add_icon(&address, icon);
                         }
                     }
-                    PageEvent::Loaded => tab.arrived(),
+                    PageEvent::Loaded => {
+                        tab.arrived();
+                        self.tidy.page_loaded(Instant::now());
+                    }
+                    PageEvent::FellAsleep => {
+                        tab.fell_asleep();
+                        self.tidy.page_ended(Instant::now());
+                        redraw = true;
+                    }
                     PageEvent::Leaving(address) => {
                         tab.leave(&address);
                         has_left |= index == front;
@@ -1999,7 +2027,9 @@ impl ApplicationHandler<Signal> for App {
             return;
         }
         let aside = browser.look_after_aside();
-        let next = browser.next().into_iter().chain(browser.next_tidying()).chain(aside).min();
+        let sleep = browser.let_tabs_sleep();
+        let next = browser.next().into_iter().chain(browser.next_tidying());
+        let next = next.chain(aside).chain(sleep).min();
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -2022,6 +2052,12 @@ impl ApplicationHandler<Signal> for App {
         // Close every page before the program goes on to delete the temporary files.
         self.browser = None;
     }
+}
+
+/// How long nobody has to look at a tab until it sleeps. The tests don't want to wait that long.
+fn sleep_after() -> Duration {
+    let seconds = std::env::var(SLEEP_AFTER).ok().and_then(|seconds| seconds.parse().ok());
+    seconds.map_or(UNSEEN_UNTIL_SLEEP, Duration::from_secs)
 }
 
 /// Ends the program even if a page never does. The engine waits for every page, however long one

@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::io::Cursor;
-use std::sync::Arc;
 use std::time::Duration;
 use std::{cmp, fmt, vec};
 
@@ -16,7 +15,7 @@ use image::{
 use log::debug;
 
 use crate::{
-    CorsStatus, ImageFrame, ImageMetadata, PixelFormat, RasterImage, Repeat,
+    CorsStatus, ImageFrame, ImageMetadata, PixelFormat, Pixels, RasterImage, Repeat,
     rgba8_premultiply_inplace,
 };
 
@@ -290,7 +289,7 @@ pub(crate) fn decode_static_image(
         },
         format: PixelFormat::RGBA8,
         frames: vec![frame],
-        bytes: Arc::new(rgba.into_vec()),
+        bytes: Pixels::new(rgba.into_vec()),
         id: None,
         cors_status,
         load_time: None,
@@ -375,7 +374,7 @@ where
         frames,
         id: None,
         format: PixelFormat::RGBA8,
-        bytes: Arc::new(bytes),
+        bytes: Pixels::new(bytes),
         is_opaque,
         loop_count: Some(loop_count),
     })

@@ -268,6 +268,10 @@ pub struct Tab {
     asked_for: Option<(Url, Option<Url>)>,
     /// The page that the history knows about, its title, and since when it is there.
     visited: Option<(Url, String, Instant)>,
+    /// Since when nobody looks at the tab, or since when it had something to do.
+    unseen: Option<Instant>,
+    /// Whether the page slept, so that it comes back without being a new visit.
+    slept: bool,
 }
 
 impl Tab {
@@ -286,7 +290,33 @@ impl Tab {
     }
 
     pub fn is_asleep(&self) -> bool {
-        self.asleep.is_some()
+        self.asleep.is_some() || self.page.as_ref().is_some_and(Page::sleeps)
+    }
+
+    /// Lets the page sleep if nobody has looked at it for a while. Returns when to look again.
+    pub fn rest(&mut self, is_front: bool, after: Duration, now: Instant) -> Option<Instant> {
+        let is_busy = self.agent.is_some()
+            || !self.shows_page()
+            || !self.controls.is_empty()
+            || !self.offers.is_empty();
+        let page = self.page.as_ref().filter(|page| !is_front && !page.sleeps());
+        let Some(page) = page else {
+            self.unseen = None;
+            return None;
+        };
+        let since = self.unseen.get_or_insert(now);
+        if now >= *since + after {
+            // If something in the page is against it, this is the next time to try.
+            *since = now;
+            if !is_busy {
+                page.fall_asleep();
+            }
+        }
+        Some(*since + after)
+    }
+
+    pub fn fell_asleep(&mut self) {
+        self.slept = true;
     }
 
     /// Whether there is nothing in the tab, so that it shows the start page.
@@ -335,7 +365,8 @@ impl Tab {
     /// Loads the page again, or starts again if it is still on its way.
     pub fn load_again(&mut self) {
         self.crashed = false;
-        let Some(page) = &self.page else { return };
+        // A page that sleeps loads again anyway.
+        let Some(page) = self.page.as_ref().filter(|page| !page.sleeps()) else { return };
         match &self.asked_for {
             Some((url, _)) => page.load(url.clone()),
             None => page.reload(),
@@ -345,8 +376,10 @@ impl Tab {
     pub fn arrived(&mut self) {
         self.asked_for = None;
         self.logs.is_new = false;
-        // Loading a page again is another visit.
-        self.visited = None;
+        // Loading a page again is another visit, but not if it only slept.
+        if !std::mem::take(&mut self.slept) {
+            self.visited = None;
+        }
     }
 
     /// Returns the page in the tab, if there is something about it that the history doesn't know.

@@ -51,6 +51,11 @@ impl Place {
         self.ready().map(|ready| ready.version)
     }
 
+    /// The program of the version that waits.
+    pub(crate) fn next_program(&self) -> PathBuf {
+        self.folder.join(NEXT).join(format!("{PROGRAM}{}", std::env::consts::EXE_SUFFIX))
+    }
+
     fn ready(&self) -> Option<Ready> {
         let next = self.folder.join(NEXT);
         let ready: Ready = serde_json::from_slice(&fs::read(next.join(READY)).ok()?).ok()?;

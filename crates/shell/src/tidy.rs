@@ -12,6 +12,9 @@ const PAUSE: Duration = Duration::from_secs(3);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 /// How long the page in front has to draw itself again, before what it no longer needs can go.
 const DRAWING: Duration = Duration::from_millis(500);
+/// How long after a page has loaded. The browser is done with the files that the page consists of,
+/// and with what it needed to read them.
+const LOADED: Duration = Duration::from_secs(5);
 /// How long the files of a website stay after its last tab. A tab that someone opens again in this
 /// time is as fast as before.
 const FILES_STAY: Duration = Duration::from_secs(10 * 60);
@@ -42,6 +45,11 @@ impl Tidy {
     pub fn page_ended(&mut self, now: Instant) {
         let first = self.closed.map_or(now, |(first, _)| first);
         self.closed = Some((first, now));
+    }
+
+    /// Notes that a page has loaded.
+    pub fn page_loaded(&mut self, now: Instant) {
+        self.free.get_or_insert(now + LOADED);
     }
 
     /// Notes which websites are in a tab now.
@@ -112,6 +120,17 @@ mod tests {
         // First the page in front draws itself again.
         assert_eq!(tidy.next(), Some(after(10) + DRAWING));
         assert_eq!(tidy.begin(after(11)), Due { memory: true, ..Due::default() });
+        assert_eq!(tidy.next(), None);
+    }
+
+    #[test]
+    fn many_loaded_pages_are_tidied_up_once() {
+        let start = Instant::now();
+        let mut tidy = Tidy::default();
+        tidy.page_loaded(start);
+        tidy.page_loaded(start + Duration::from_secs(4));
+        assert_eq!(tidy.next(), Some(start + LOADED));
+        assert_eq!(tidy.begin(start + LOADED), Due { memory: true, ..Due::default() });
         assert_eq!(tidy.next(), None);
     }
 

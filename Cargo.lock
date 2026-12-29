@@ -8192,6 +8192,7 @@ dependencies = [
  "glow",
  "hashlink",
  "headers",
+ "hedgewren-sandbox",
  "html5ever",
  "http",
  "httparse",

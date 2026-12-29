@@ -11,8 +11,9 @@ mod place;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Duration, SystemTime};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use aws_lc_rs::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,8 @@ const LONGEST_TEXT: u64 = 32 * 1024;
 const LARGEST_SETUP: u64 = 500_000_000;
 const TIME_TO_CONNECT: Duration = Duration::from_secs(30);
 const TIME_TO_LOAD: Duration = Duration::from_secs(60 * 60);
+/// How long the new version may take to say its name.
+const TIME_TO_TRY: Duration = Duration::from_secs(30);
 /// How long a server may say nothing in the middle of a file.
 const TIME_TO_READ: Duration = Duration::from_secs(15);
 
@@ -69,6 +72,8 @@ pub struct Updates {
     place: Place,
     /// Starts a setup program that unpacks its version into this folder.
     unpack: fn(&Path, &Path) -> io::Result<()>,
+    /// Starts the new version for a moment, before anyone needs it.
+    try_out: fn(&Path),
 }
 
 /// How far a new version is.
@@ -101,6 +106,7 @@ impl Updates {
             folder,
             place,
             unpack,
+            try_out,
         })
     }
 
@@ -166,6 +172,9 @@ impl Updates {
         }
         let unpacked =
             self.start(&setup, &note.sha256).and_then(|()| self.place.set_ready(&version));
+        if unpacked.is_ok() {
+            (self.try_out)(&self.place.next_program());
+        }
         // Windows can still be closing it. The next check deletes it too.
         let _ = fs::remove_file(&setup);
         if let Err(error) = unpacked {
@@ -241,19 +250,45 @@ pub struct Update {
 fn unpack(setup: &Path, _: &Path) -> io::Result<()> {
     let mut command = Command::new(setup);
     command.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/AHEAD"]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // Someone is using the browser meanwhile.
-        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
-        command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS);
-    }
+    be_quiet(&mut command);
     let status = command.status()?;
     if status.success() {
         Ok(())
     } else {
         Err(io::Error::other(format!("the setup program ended with {status}")))
     }
+}
+
+/// Lets the new version say its name. Windows and the virus scanner check a program as a whole before it
+/// starts for the first time, and that takes longer than the start itself. This way it's over
+/// before someone opens the new version.
+fn try_out(program: &Path) {
+    let mut command = Command::new(program);
+    command.arg("--version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    be_quiet(&mut command);
+    // A version that doesn't do this isn't broken because of it.
+    let Ok(mut child) = command.spawn() else { return };
+    let end = Instant::now() + TIME_TO_TRY;
+    while matches!(child.try_wait(), Ok(None)) {
+        if Instant::now() > end {
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Someone is using the browser meanwhile.
+fn be_quiet(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
+        command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
 }
 
 /// Opens a file for reading. On Windows, nobody can write to it or put another one in its place
@@ -378,7 +413,9 @@ mod tests {
 
         fn updates(&self, address: &str) -> Updates {
             let updates = Updates::new(address, false, "0.2.0", self.saved(), self.place());
-            Updates { unpack, ..updates.unwrap() }
+            // Trying it out leaves a trace.
+            let try_out = |program: &Path| fs::write(program.with_extension("tried"), "").unwrap();
+            Updates { unpack, try_out, ..updates.unwrap() }
         }
 
         fn place(&self) -> Place {
@@ -425,6 +462,7 @@ mod tests {
         assert_eq!(update.version, version("0.10.0"));
         assert_eq!(release.next().unwrap(), PROGRAM);
         assert!(!release.saved().join(SETUP).exists(), "nobody needs it any more");
+        assert!(release.place().folder().join("next/hedgewren.tried").exists());
         // Another browser leaves it alone.
         assert!(release.check().0.unwrap().is_none());
         assert_eq!(release.next().unwrap(), PROGRAM);

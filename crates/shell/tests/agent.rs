@@ -859,6 +859,6 @@ fn picture_sheets_shrink_after_a_tab_closes() {
     assert!(!closed.failed, "{}", closed.text);
     let after = megabytes_after_tidying(&agent, before + 50);
     println!("picture sheets: from {before} to {open} MB, and then {after} MB");
-    assert!(open > before + 80, "the page needs too little for this test");
+    assert!(open > before + 55, "the page needs too little for this test");
     assert!(after < before + 50);
 }

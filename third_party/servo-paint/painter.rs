@@ -6,11 +6,13 @@ use std::cell::{Cell, LazyCell};
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use crossbeam_channel::Sender;
 use dpi::PhysicalSize;
 use embedder_traits::{
-    InputEvent, InputEventAndId, InputEventId, InputEventResult, PaintHitTestResult,
+    EventLoopWaker, InputEvent, InputEventAndId, InputEventId, InputEventResult, PaintHitTestResult,
     ScreenshotCaptureError, Scroll, ViewportDetails, WebViewPoint, WebViewRect,
 };
 use euclid::{Point2D, Rect, Scale, Size2D};
@@ -52,7 +54,7 @@ use webrender_api::{
     self, BuiltDisplayList, BuiltDisplayListDescriptor, ColorF, DirtyRect, DisplayListPayload,
     DocumentId, DynamicProperties, Epoch as WebRenderEpoch, ExternalScrollId, FontInstanceFlags,
     FontInstanceKey, FontInstanceOptions, FontInstancePlatformOptions, FontKey, FontVariation,
-    IdNamespace, ImageData, ImageKey, NativeFontHandle, PipelineId as WebRenderPipelineId, PropertyBinding,
+    IdNamespace, ImageData, ImageDescriptor, ImageKey, NativeFontHandle, PipelineId as WebRenderPipelineId, PropertyBinding,
     PropertyBindingKey, PropertyValue, ReferenceFrameKind, RenderReasons, SampledScrollOffset,
     SpaceAndClipInfo, SpatialId, TransformStyle,
 };
@@ -60,7 +62,10 @@ use wr_malloc_size_of::MallocSizeOfOps;
 
 use crate::Paint;
 use crate::paint::{RepaintReason, WebRenderDebugOption};
-use crate::refresh_driver::{AnimationRefreshDriverObserver, BaseRefreshDriver};
+use crate::pictures::{self, SharedPictures};
+use crate::refresh_driver::{
+    AnimationRefreshDriverObserver, BaseRefreshDriver, TimerRefreshDriver,
+};
 use crate::render_notifier::RenderNotifier;
 use crate::screenshot::ScreenshotTaker;
 use crate::web_content_animation::WebContentAnimator;
@@ -145,6 +150,15 @@ pub(crate) struct Painter {
 
     /// A counter used to generate new property binding keys for [`WebView`]s.
     property_binding_key_counter: Cell<u64>,
+
+    /// Hedgewren patch 31: the pixels of large pictures.
+    pictures: SharedPictures,
+
+    /// Hedgewren patch 31: whether this waits until some of the pictures may go.
+    makes_room_later: Arc<AtomicBool>,
+
+    timer_refresh_driver: Rc<TimerRefreshDriver>,
+    event_loop_waker: Box<dyn EventLoopWaker>,
 }
 
 impl Drop for Painter {
@@ -158,7 +172,15 @@ impl Drop for Painter {
 
         if let Some(renderer) = self.webrender_renderer.take() {
             renderer.deinit();
+            // Hedgewren patch 11: the driver deletes the pictures only when it gets to that order,
+            // and after the last page nothing else would come.
+            self.webrender_gl.finish();
         }
+        // Hedgewren patch 31
+        let painter = self.webrender_api.get_namespace_id().0;
+        self.pictures
+            .borrow_mut()
+            .forget_all(|name| pictures::painter(name) == painter);
     }
 }
 
@@ -169,6 +191,8 @@ pub(crate) struct Shared {
     programs: Rc<webrender::ProgramCache>,
     /// The threads that draw letters.
     workers: Arc<rayon::ThreadPool>,
+    /// Hedgewren patch 31
+    pub(crate) pictures: SharedPictures,
 }
 
 impl Shared {
@@ -191,6 +215,7 @@ impl Shared {
         Self {
             programs: webrender::ProgramCache::new(None),
             workers: Arc::new(workers),
+            pictures: Rc::default(),
         }
     }
 }
@@ -206,7 +231,7 @@ impl Painter {
         debug_assert_eq!(webrender_gl.get_error(), gleam::gl::NO_ERROR,);
 
         let id_manager = paint.webrender_external_image_id_manager();
-        let mut external_image_handlers = Box::new(WebRenderExternalImageHandlers::new(id_manager));
+        let mut external_image_handlers = WebRenderExternalImageHandlers::new(id_manager);
 
         // Set WebRender external image handler for WebGL textures.
         #[cfg(feature = "webgl")]
@@ -255,19 +280,14 @@ impl Painter {
         } else {
             UploadMethod::PixelBuffer(ONE_TIME_USAGE_HINT)
         };
-        // Hedgewren patch 15: a clean page of an agent has a painter for itself, and there can be
-        // eight of them. Smaller sheets are enough for one page, and most clean pages show text.
-        // Whatever doesn't fit gets a sheet of its own.
+        // Hedgewren patch 15: smaller sheets are enough for most pages, and each one that is only
+        // half full costs memory all the same. Whatever doesn't fit gets another sheet.
         let is_clean = hedgewren_gate::is_opening_clean();
-        let texture_cache_config = if is_clean {
-            webrender::TextureCacheConfig {
-                color8_linear_texture_size: 1024,
-                color8_glyph_texture_size: 1024,
-                alpha8_glyph_texture_size: 1024,
-                ..webrender::TextureCacheConfig::DEFAULT
-            }
-        } else {
-            webrender::TextureCacheConfig::DEFAULT
+        let texture_cache_config = webrender::TextureCacheConfig {
+            color8_linear_texture_size: 1024,
+            color8_glyph_texture_size: 1024,
+            alpha8_glyph_texture_size: 1024,
+            ..webrender::TextureCacheConfig::DEFAULT
         };
 
         let painter_id = PainterId::next();
@@ -291,7 +311,7 @@ impl Painter {
                 enable_subpixel_aa: !is_clean &&
                     pref!(gfx_subpixel_text_antialiasing_enabled),
                 texture_cache_config,
-                max_shared_surface_size: if is_clean { 1024 } else { 2048 },
+                max_shared_surface_size: 1024,
                 cached_programs: Some(paint.shared.programs.clone()),
                 allow_texture_swizzling: pref!(gfx_texture_swizzling_enabled),
                 enable_dithering: true,
@@ -311,7 +331,12 @@ impl Painter {
         )
         .expect("Unable to initialize WebRender.");
 
-        webrender_renderer.set_external_image_handler(external_image_handlers);
+        // Hedgewren patch 31
+        webrender_renderer.set_external_image_handler(Box::new(pictures::Handler {
+            pictures: paint.shared.pictures.clone(),
+            others: external_image_handlers,
+            read: Arc::default(),
+        }));
 
         let webrender_api = webrender_api_sender.create_api_by_client(painter_id.into());
         let webrender_document = webrender_api.add_document(rendering_context.size2d().to_i32());
@@ -342,6 +367,10 @@ impl Painter {
                 (*timer_refresh_driver).clone(),
             ),
             property_binding_key_counter: Default::default(),
+            pictures: paint.shared.pictures.clone(),
+            makes_room_later: Arc::default(),
+            timer_refresh_driver: (*timer_refresh_driver).clone(),
+            event_loop_waker: paint.event_loop_waker.clone_box(),
         };
         painter.assert_gl_framebuffer_complete();
         painter.clear_background();
@@ -411,6 +440,7 @@ impl Painter {
             dynamic_properties_updated,
             scroll_offset_updates,
         );
+        self.make_room_for_pictures();
     }
 
     #[track_caller]
@@ -528,8 +558,61 @@ impl Painter {
             self.set_needs_repaint(RepaintReason::FrameStart);
         }
 
-        self.screenshot_taker.maybe_take_screenshots(self);
+        // Hedgewren patch 31: a screenshot shall not show blurred pictures.
+        self.ask_for_pictures();
+        if !self.waits_for_pictures() {
+            self.screenshot_taker.maybe_take_screenshots(self);
+        }
         self.send_pending_paint_metrics_messages_after_composite();
+    }
+
+    /// Hedgewren patch 31: notes which page the names of these pictures are for.
+    pub(crate) fn note_names(&self, pipeline_id: PipelineId, keys: &[ImageKey]) {
+        let mut pictures = self.pictures.borrow_mut();
+        for key in keys {
+            pictures.note_name(pictures::name(*key), pipeline_id);
+        }
+    }
+
+    /// Hedgewren patch 31: asks the pages for the pictures that were just drawn, but aren't here
+    /// any more. Such a message starts with a name that no picture has.
+    fn ask_for_pictures(&self) {
+        let wanted = self.pictures.borrow_mut().take_wanted();
+        for (pipeline_id, names) in wanted {
+            let nobody = ImageKey(self.webrender_api.get_namespace_id(), 0);
+            let keys = names.into_iter().map(pictures::key);
+            self.send_to_constellation(EmbedderToConstellationMessage::SendImageKeysForPipeline(
+                pipeline_id,
+                std::iter::once(nobody).chain(keys).collect(),
+            ));
+        }
+    }
+
+    fn waits_for_pictures(&self) -> bool {
+        let painter = self.webrender_api.get_namespace_id().0;
+        self.pictures
+            .borrow()
+            .waits_for(|name| pictures::painter(name) == painter)
+    }
+
+    /// Hedgewren patch 31: lets go of the pictures that weren't needed for longest.
+    fn make_room_for_pictures(&self) {
+        if self.makes_room_later.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(wait) = self.pictures.borrow_mut().make_room(Instant::now()) else {
+            return;
+        };
+        self.makes_room_later.store(true, Ordering::Relaxed);
+        let makes_room_later = self.makes_room_later.clone();
+        let waker = self.event_loop_waker.clone_box();
+        self.timer_refresh_driver.queue_timer(
+            wait,
+            Box::new(move || {
+                makes_room_later.store(false, Ordering::Relaxed);
+                waker.wake();
+            }),
+        );
     }
 
     fn clear_background(&self) {
@@ -1006,6 +1089,7 @@ impl Painter {
         // WebRender as well. Without this, `Scene.pipelines` accumulates one
         // entry per navigation for the lifetime of the process.
         if fully_exited {
+            self.pictures.borrow_mut().forget_page(pipeline_id);
             let mut transaction = Transaction::new();
             transaction.remove_pipeline(pipeline_id.into());
             self.send_transaction(transaction);
@@ -1224,12 +1308,21 @@ impl Painter {
     fn serializable_image_data_to_image_data_maybe_caching(
         &mut self,
         key: ImageKey,
+        descriptor: &ImageDescriptor,
         data: SerializableImageData,
         is_animated_image: bool,
     ) -> ImageData {
         match data {
             SerializableImageData::Raw(shared_memory) => {
-                let data = shared_memory.into_arc_vec();
+                let mut data = shared_memory.into_arc_vec();
+                // Hedgewren patch 31
+                if !is_animated_image && let Some(size) = pictures::size(descriptor) {
+                    let mut pictures = self.pictures.borrow_mut();
+                    match pictures.keep(pictures::name(key), size, data, Instant::now()) {
+                        Ok(()) => return pictures::data(key),
+                        Err(back) => data = back,
+                    }
+                }
                 if is_animated_image {
                     self.animation_image_cache.insert(key, Arc::clone(&data));
                 }
@@ -1241,6 +1334,7 @@ impl Painter {
 
     pub(crate) fn update_images(&mut self, updates: SmallVec<[ImageUpdate; 1]>) {
         let mut txn = Transaction::new();
+        let mut is_picture_back = false;
         for update in updates {
             match update {
                 ImageUpdate::AddImage(key, description, data, is_animated_image) => {
@@ -1249,6 +1343,7 @@ impl Painter {
                         description,
                         self.serializable_image_data_to_image_data_maybe_caching(
                             key,
+                            &description,
                             data,
                             is_animated_image,
                         ),
@@ -1259,12 +1354,23 @@ impl Painter {
                     txn.delete_image(key);
                     self.frame_delayer.delete_image(key);
                     self.animation_image_cache.remove(&key);
+                    self.pictures.borrow_mut().forget(pictures::name(key));
                 },
                 ImageUpdate::UpdateImage(key, desc, data, epoch) => {
                     if let Some(epoch) = epoch {
                         self.frame_delayer.update_image(key, epoch);
                     }
-                    txn.update_image(key, desc, data.into(), &DirtyRect::All)
+                    // Hedgewren patch 31: a page has sent a picture again.
+                    let is_back = self.pictures.borrow().holds(pictures::name(key));
+                    is_picture_back |= is_back;
+                    let data = if is_back {
+                        self.serializable_image_data_to_image_data_maybe_caching(
+                            key, &desc, data, false,
+                        )
+                    } else {
+                        data.into()
+                    };
+                    txn.update_image(key, desc, data, &DirtyRect::All)
                 },
                 ImageUpdate::UpdateImageForAnimation(image_key, desc) => {
                     let Some(image) = self.animation_image_cache.get(&image_key) else {
@@ -1294,6 +1400,10 @@ impl Painter {
 
             self.screenshot_taker
                 .prepare_screenshot_requests_for_render(&*self);
+        }
+
+        if is_picture_back {
+            self.generate_frame(&mut txn, RenderReasons::SCENE);
         }
 
         self.send_transaction(txn);

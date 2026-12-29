@@ -28,9 +28,11 @@ mod kept;
 mod news;
 pub mod opaque;
 mod page_file;
+pub mod pictures;
 mod route;
 mod rules;
 mod running;
+mod sleep;
 #[cfg(any(test, fuzzing))]
 mod test_requests;
 
@@ -67,6 +69,7 @@ pub use rules::{
     shorten_referrer,
 };
 pub use running::{Parts, Running, ask as ask_for_parts, running};
+pub use sleep::{Sending, has_to_sleep, is_sending, note_sleep, send_to_sleep, sleeps};
 
 /// The part of an origin that belongs to one owner: `example.co.uk` for
 /// `https://shop.example.co.uk`. Pages without an address, such as `data:` pages, have none.

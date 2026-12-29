@@ -172,6 +172,10 @@ version = "0.11"
 [dependencies.headers]
 version = "0.4"
 
+# Hedgewren patch 28
+[dependencies.hedgewren-sandbox]
+path = "../../crates/sandbox"
+
 [dependencies.html5ever]
 version = "0.40.1"
 
