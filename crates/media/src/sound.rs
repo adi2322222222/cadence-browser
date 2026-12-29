@@ -17,8 +17,13 @@ const LONGEST_GAP: Micros = 10 * SECOND;
 const MOST_BROKEN: u32 = 200;
 
 enum Decoder {
+    #[cfg(h264_and_aac)]
     Aac(Box<rusty_aac::AacDecoder>),
-    Opus { decoder: Box<opus_decoder::OpusMultistreamDecoder>, channels: usize, louder: f32 },
+    Opus {
+        decoder: Box<opus_decoder::OpusMultistreamDecoder>,
+        channels: usize,
+        louder: f32,
+    },
     Other(Box<dyn AudioDecoder>),
 }
 
@@ -131,7 +136,9 @@ fn opus(setup: &[u8], channels: u16) -> Option<Decoder> {
 
 fn decoder(track: &Track) -> Option<Decoder> {
     let codec = match track.codec {
+        #[cfg(h264_and_aac)]
         Codec::Aac if track.setup.is_empty() => return Some(Decoder::Aac(Box::default())),
+        #[cfg(h264_and_aac)]
         Codec::Aac => {
             return Some(Decoder::Aac(Box::new(
                 rusty_aac::AacDecoder::with_config_bytes(&track.setup).ok()?,
@@ -312,6 +319,7 @@ impl Sound {
 
 fn unpack(decoder: &mut Decoder, packet: &Packet) -> Result<(Vec<f32>, usize, u32), String> {
     match decoder {
+        #[cfg(h264_and_aac)]
         Decoder::Aac(decoder) => match decoder.decode(&packet.data, None) {
             Ok(audio) => Ok((audio.samples, audio.channels.into(), audio.sample_rate)),
             Err(rusty_aac::Error::Again) => Ok((Vec::new(), 0, 0)),

@@ -39,9 +39,16 @@ pub enum Codec {
     Unknown([u8; 4]),
 }
 
+/// Whether this program unpacks H.264 and AAC. `build.rs` decides that.
+pub(crate) const H264_AND_AAC: bool = cfg!(h264_and_aac);
+
 impl Codec {
     pub fn is_known(self) -> bool {
-        !matches!(self, Self::Unknown(_))
+        match self {
+            Self::Unknown(_) => false,
+            Self::H264 | Self::Aac => H264_AND_AAC,
+            _ => true,
+        }
     }
 
     /// Its name for people who read the log.

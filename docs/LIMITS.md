@@ -118,7 +118,7 @@ After 5 minutes out of sight, a tab gives back its memory. When you come back, i
 - **AVIF pictures** stay empty. Styles that ask how the box around them looks (`@container style(...)`) have no effect. Those that ask for its size work.
 - **Screen readers** can read the buttons and menus of Hedgewren, but not the pages. If you need one, you can't use Hedgewren yet.
 - **Films with copy protection**, as on Netflix or Spotify. They need a closed program from Google, Microsoft or Apple.
-- **Some films**: those in HEVC (H.265), as many phones record them, and very old formats such as AVI and FLV. MP4 and WebM files with H.264, VP8, VP9 or AV1 play, and so do MP3, AAC, Opus, Vorbis, FLAC and WAV. Live programs (HLS) play only where the website brings its own player.
+- **Some films**: those in HEVC (H.265), as many phones record them, and very old formats such as AVI and FLV. MP4 and WebM files with H.264, VP8, VP9 or AV1 play, and so do MP3, AAC, Opus, Vorbis, FLAC and WAV. For now, H.264 and AAC only play if you build Hedgewren yourself. The versions that you can download leave them out because of patents, until they use the decoders of Windows. Many websites have their films in no other form. Live programs (HLS) play only where the website brings its own player.
 - **Large films need a fast processor**, because the graphics card doesn't help yet. If it can't keep up, pictures are left out and the sound goes on. Colours in HDR look flat, and there is only stereo.
 - **3D graphics (WebGL)**, video calls, and web apps that work offline.
 - **Printing**, showing PDF files, dragging files into a page, and the sign-in window that some company websites and routers use.
