@@ -463,6 +463,13 @@ impl BackgroundHangMonitorExitSignal for BHMExitSignal {
 
 #[expect(unsafe_code)]
 unsafe extern "C" fn interrupt_callback(_cx: *mut UnsafeJSContext) -> bool {
+    if std::env::var_os("ZZ_STUCK").is_some() {
+        let mut cx = unsafe { js::context::JSContext::from_ptr(std::ptr::NonNull::new(_cx).unwrap()) };
+        let cx = &mut cx;
+        js::capture_stack!(&in(cx) let stack);
+        let text = stack.and_then(|mut stack| stack.as_string(None, js::jsapi::StackFormat::Default));
+        eprintln!("ZZSTACK {}", text.unwrap_or_default().replace('\n', "\nZZSTACK "));
+    }
     let res = ScriptThread::can_continue_running();
     if !res {
         ScriptThread::prepare_for_shutdown();
@@ -881,6 +888,15 @@ impl ScriptThread {
         unsafe {
             SetWindowProxyClass(&cx, GetWindowProxyClass());
             JS_AddInterruptCallback(&cx, Some(interrupt_callback));
+        }
+        if std::env::var_os("ZZ_STUCK").is_some() {
+            let zz = runtime.thread_safe_js_context();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(7));
+                    zz.request_interrupt_callback();
+                }
+            });
         }
 
         let constellation_receiver = state

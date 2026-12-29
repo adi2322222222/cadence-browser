@@ -1,19 +1,20 @@
 #!/bin/bash
-# Finds out why a page hangs, and saves pages.
-mkdir -p out; echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
-save() { # name address
-    mkdir -p "save/$1"; curl -sL --compressed -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0" "$2" -o "save/$1/index.html"
-    grep -oE '(src|href)="[^"]+\.js[^"]*"' "save/$1/index.html" | sed -E 's/^(src|href)="//;s/"$//;s/&amp;/\&/g' | sort -u | head -60 > "save/$1/list"
-    n=0; while read -r a; do n=$((n+1)); case "$a" in //*) a="https:$a";; /*) a="$(echo "$2" | cut -d/ -f1-3)$a";; esac
-        echo "$n $a" >> "save/$1/names"; curl -sL --compressed --max-time 20 "$a" -o "save/$1/$n.js"; done < "save/$1/list"
-}
-save streamable https://streamable.com/moo; save npr https://www.npr.org/podcasts/510289/planet-money
-tar cJf save.tar.xz save; ls -l save.tar.xz; base64 -w 8000 save.tar.xz | sed 's/^/DATA save /'
-export RUST_LOG=error,hedgewren_media=trace
-echo https://www.npr.org/podcasts/510289/planet-money > one.txt; echo https://streamable.com/moo > two.txt
-xvfb-run -n 91 target/debug/examples/zz_sites out two.txt 0 1 > two.log 2>&1 &
-xvfb-run -n 92 target/debug/examples/zz_sites out one.txt 0 1 > one.log 2>&1 &
-sleep 60
-for turn in 1 2; do for pid in $(pgrep -x zz_sites); do echo "#### $turn $pid $(tr '\0' ' ' < /proc/$pid/cmdline)"; sudo timeout 100 gdb -p "$pid" -batch -ex "set print frame-arguments none" -ex "thread apply all -s bt 40" 2>/dev/null > bt.txt; grep -A44 '^Thread.*[Ss]cript' bt.txt; done; sleep 5; done
-wait; grep -v EGL two.log; echo ONE; grep -v EGL one.log
+# Finds out why a page hangs, and saves a page.
+mkdir -p out save; cd save
+A="Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+curl -sL --compressed -A "$A" https://streamable.com/moo -o index.html
+B=https://ui-statics-cf.streamable.com/player/_next/static
+for c in 3885.bb4ba49a04d9c4bd 3969.a3204fc5ec300bda 8812b6d6.00d866b798bbd8c6; do curl -sL --compressed "$B/chunks/$c.js" -o "$c.js"; done
+grep -oE 'static/css/[a-z0-9]+\.css' index.html | sort -u | while read -r c; do curl -sL --compressed "${B%/static}/$c" -o "$(basename "$c")"; done
+curl -sIL "$(grep -oE 'og:video" content="[^"]+' index.html | head -1 | cut -d'"' -f3 | sed 's/&amp;/\&/g')" > film.txt
+curl -sL "$(grep -oE 'og:video" content="[^"]+' index.html | head -1 | cut -d'"' -f3 | sed 's/&amp;/\&/g')" -r 0-1500000 -o film.mp4
+cd ..; ls -l save; tar cJf save.tar.xz save; base64 -w 8000 save.tar.xz | sed 's/^/DATA save /'
+export RUST_LOG=error,hedgewren_media=trace ZZ_STUCK=1
+echo https://www.npr.org/podcasts/510289/planet-money > one.txt
+timeout 100 xvfb-run -n 92 target/debug/examples/zz_sites out one.txt 0 1 > one.log 2>&1
+grep ZZSTACK one.log | cut -c1-400 | tail -60
+grep ZZSTACK one.log | grep -oE 'https?://[^ ]+:[0-9]+:[0-9]+' | tail -25 | sort -u | while read -r place; do
+    row=$(echo "$place" | rev | cut -d: -f2 | rev); column=$(echo "$place" | rev | cut -d: -f1 | rev); address=$(echo "$place" | rev | cut -d: -f3- | rev)
+    curl -sL --compressed -A "$A" "$address" -o script.js; echo "@@@@ $place $(wc -c < script.js)"
+    sed -n "${row}p" script.js | cut -c"$((column > 700 ? column - 700 : 1))-$((column + 500))"; done
 exit 0
