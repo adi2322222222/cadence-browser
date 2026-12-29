@@ -86,6 +86,9 @@ impl ChannelOwners {
 impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<STF, SWF> {
     pub(super) fn handle_from_pages(&mut self, message: FromPages) {
         match message {
+            // Hedgewren patch 33
+            FromPages::Order(event_loop, _, (_, page, ScriptToConstellationMessage::PipelineExited))
+                if self.has_moved_away(page, event_loop) => {},
             FromPages::Order(event_loop, gate, mut order) => {
                 if self.may_order(event_loop, &gate, &mut order) &&
                     self.may_use_channels(event_loop, &mut order)
@@ -284,10 +287,21 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
         }
     }
 
+    /// Hedgewren patch 33: whether a process says that a page is gone because it moved to another
+    /// process. The page can be back by now, and then this isn't about the one that is there.
+    fn has_moved_away(&mut self, page: PipelineId, from: ScriptEventLoopId) -> bool {
+        let place = self.moved.iter().position(|moved| *moved == (page, from));
+        place.map(|place| self.moved.swap_remove(place)).is_some()
+    }
+
     /// Goes on loading a page in a process of the website that it belongs to.
     ///
     /// The page keeps its name, so nothing changes for the page around it or for the tab.
     fn move_page(&mut self, to: Move) {
+        // Hedgewren patch 33: another address came first, and this page is about to go.
+        if self.closing.contains_key(&to.page) {
+            return;
+        }
         let Some(old) = self.pipelines.get(&to.page) else {
             return;
         };
@@ -295,7 +309,9 @@ impl<STF: ScriptThreadFactory, SWF: ServiceWorkerManagerFactory> Constellation<S
             return;
         };
         old.send_exit_message_to_script(DiscardBrowsingContext::No);
+        let from = old.event_loop.id();
         self.pipelines.remove(&to.page);
+        self.moved.push((to.page, from));
         if let Some(webview) = self.webviews.get(&page.webview_state.id) {
             page.webview_state = webview.state();
         }

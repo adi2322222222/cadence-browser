@@ -405,7 +405,7 @@ fieldset {
   margin-left: 2px; margin-right: 2px;
   border: groove 2px;
   border-color: ThreeDFace; /* FIXME: system color */
-  padding: 0.35em 0.625em 0.75em;
+  padding: 0.35em 0.75em 0.625em;
   min-width: min-content;
 }
 

@@ -75,9 +75,10 @@ const FORMS: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:
         frame().contentDocument.body.innerHTML = picture('empty');
         setTimeout(() => { document.title = `refused ${refused}`; }, 1000);
     </script>";
-/// The odd letter used to make the whole of it go away.
+/// The odd letter used to make the whole of it go away. `connect-src` says nothing about forms, and it
+/// used to stop all of them.
 const FORM_POLICY: &str = "default-src * data: blob: 'unsafe-inline'; img-src 'none'; \
-                           form-action 'self'; font-src http://caf\u{e9}.example";
+                           connect-src 'none'; form-action 'self'; font-src http://caf\u{e9}.example";
 
 /// The page around a frame of another website doesn't learn more of its address than the start.
 const AROUND: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data:,><body><script>

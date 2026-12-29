@@ -1,0 +1,36 @@
+<div id=place></div>
+<script>
+    // Parts of a page with their own style sheets, which come or change once the page has been painted.
+    const css = '.a { height: 7px }';
+    const part = () => {
+        const host = place.appendChild(document.createElement('div'));
+        const root = host.attachShadow({ mode: 'closed' });
+        const box = root.appendChild(document.createElement('div'));
+        box.className = 'a';
+        const add = (name, change) => Object.assign(root.appendChild(document.createElement(name)), change);
+        return { box, add };
+    };
+    const link = media => ({ rel: 'stylesheet', media, href: `data:text/css,${css}` });
+    const painted = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    test = async () => {
+        const parts = Array.from({ length: 8 }, part);
+        const [, empty, off, on, linked, there, moved] = parts;
+        const text = empty.add('style');
+        const media = off.add('style', { textContent: css, media: 'print' });
+        const all = on.add('style', { textContent: css });
+        const loaded = new Promise(done => linked.add('link', link('print')).onload = done);
+        const gone = there.add('style', { textContent: css });
+        const sheet = moved.add('style', { textContent: css });
+        await loaded;
+        await painted();
+        parts[0].add('style', { textContent: css });
+        text.textContent = css;
+        media.media = 'all';
+        all.media = 'print';
+        linked.box.nextSibling.media = 'all';
+        gone.remove();
+        moved.box.before(sheet);
+        await painted();
+        return parts.map(part => part.box.offsetHeight);
+    };
+</script>

@@ -1,0 +1,22 @@
+<style>
+    .room { position: relative; width: 200px; height: 100px }
+    .free { position: absolute; left: 50%; height: 50%; aspect-ratio: 2 }
+    .least { position: absolute; bottom: 0; height: 40px; width: auto; aspect-ratio: 3; max-width: 90px }
+    .small { zoom: .5; width: 100px; height: 40px; padding: 10px }
+</style>
+<div class=room><div class=free id=free></div><div class=least id=least></div></div>
+<div class=small id=small><div id=inside style='width: 50%; height: 10px'></div></div>
+<a href='#' id=link>AA<div style='height: 30px'></div></a>
+<h1 style='width: 100px; font-size: 20px; margin: 0; text-wrap: balance'><span id=title
+    >A<wbr>A<wbr>A<wbr>A<wbr>A<wbr>A<wbr>A<wbr>A<wbr>A<wbr>A<wbr>A<wbr>A</span></h1>
+<div style='line-height: 30px'><i id=lines style='height: 2lh'></i><i id=root style='height: 1rlh'></i></div>
+<div id=trimmed style='line-height: 40px; text-box: trim-both text text'>A</div>
+<div id=pixels style='font: 13.7px weights; line-height: normal'>A</div>
+<script>
+    test = () => {
+        const whole = pixels.getBoundingClientRect().height;
+        const link = document.querySelector('a').getClientRects();
+        return boxes('free', 'least', 'small', 'inside') + ' ' + link.length + ' ' + boxes('title') + ' ' +
+            sizes('lines', 'root', 'trimmed') + (whole == Math.round(whole));
+    };
+</script>

@@ -19,6 +19,7 @@ use crate::containing_block::{
     ConstraintSpace, ContainingBlock, ContainingBlockSize, IndefiniteContainingBlock,
 };
 use crate::context::LayoutContext;
+use crate::cut;
 use crate::dom::{LayoutBox, NodeExt, WeakLayoutBox};
 use crate::dom_traversal::{Contents, NodeAndStyleInfo, NonReplacedContents};
 use crate::drawing::Drawing;
@@ -223,6 +224,13 @@ impl IndependentFormattingContext {
             Contents::NonReplaced(non_replaced_contents) => non_replaced_contents,
         };
 
+        // Hedgewren patch 33: a text field is a block inside, whatever `display` says.
+        let display_inside = match node_and_style_info.node.textarea_size() {
+            Some(..) if base_fragment_info.flags.contains(FragmentFlags::IS_WIDGET) => {
+                DisplayInside::FlowRoot { is_list_item: false }
+            },
+            _ => display_inside,
+        };
         match display_inside {
             DisplayInside::Flow { is_list_item } | DisplayInside::FlowRoot { is_list_item } => {
                 IndependentFormattingContextContents::Flow(BlockFormattingContext::construct(
@@ -425,6 +433,14 @@ impl IndependentFormattingContext {
         )
     }
 
+    /// Hedgewren patch 33.
+    pub(crate) fn grid(&self) -> Option<&TaffyContainer> {
+        match &self.contents {
+            IndependentFormattingContextContents::Grid(grid) => Some(grid),
+            _ => None,
+        }
+    }
+
     pub(crate) fn repair_style(
         &mut self,
         context: &SharedStyleContext,
@@ -594,6 +610,10 @@ impl IndependentFormattingContext {
         );
         if ignores_height {
             result.content_block_size = Au::zero();
+        }
+        // Hedgewren patch 33: `-webkit-line-clamp`.
+        if let Some(lines) = cut::shown_lines(self.style()) {
+            cut::show_first_lines(&mut result, lines);
         }
         self.base.cache_independent_formatting_context_layout(
             containing_block_for_children,

@@ -326,6 +326,11 @@ impl HTMLOptionElement {
                 .perform_validation_and_update(cx, ValidationFlags::all());
             select.update_shadow_tree(cx);
 
+            // Hedgewren patch 33.
+            if self.cached_nearest_ancestor_select.get().as_ref() == Some(&select) {
+                select.note_width_of_option(cx, self);
+            }
+
             // Step 6.3. If option's selectedness is true or hasChanged is true, then append select
             // to result.
             if self.Selected() || has_changed {
@@ -592,6 +597,7 @@ impl VirtualMethods for HTMLOptionElement {
                 // when it changes
                 if let Some(select_element) = self.cached_nearest_ancestor_select() {
                     select_element.update_shadow_tree(cx);
+                    select_element.note_width_of_option(cx, self);
                 }
             },
             _ => {},
@@ -637,6 +643,11 @@ impl VirtualMethods for HTMLOptionElement {
     fn children_changed(&self, cx: &mut JSContext, mutation: &ChildrenMutation) {
         if let Some(super_type) = self.super_type() {
             super_type.children_changed(cx, mutation);
+        }
+
+        // Hedgewren patch 33.
+        if let Some(select) = self.cached_nearest_ancestor_select() {
+            select.note_width_of_option(cx, self);
         }
 
         // Changing the descendants of a selected option can change it's displayed label

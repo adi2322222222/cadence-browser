@@ -1,0 +1,45 @@
+<style>
+    #clicked { width: 50px; height: 50px }
+    ::-webkit-made-up, .kept { width: 12px }
+</style>
+<svg width=20 height=20><image id=picture width=20 height=20 /></svg><i id=clicked style='pointer-events: all'></i>
+<i class=kept id=kept></i><span id=text>A</span>
+<script>
+    const none = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    test = async () => {
+        const heard = [];
+        const quiet = await new Promise(done => requestIdleCallback(done));
+        heard.push(quiet.didTimeout, quiet.timeRemaining() <= 50);
+        const never = requestIdleCallback(() => heard.push('no'));
+        cancelIdleCallback(never);
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync('#clicked { height: 5px }');
+        document.adoptedStyleSheets = [sheet];
+        heard.push(...sizes('clicked', 'kept').trim().split(' '), getComputedStyle(clicked).pointerEvents);
+        heard.push(await new Promise(done => {
+            picture.onload = event => done(event.type);
+            picture.setAttribute('href', none);
+        }));
+        // Scripts ask for fonts of the style sheet and bring some of their own.
+        const [font] = await document.fonts.load('20px weights');
+        heard.push(font.status, (await font.loaded) == font, document.fonts.check('20px weights'));
+        const own = new FontFace('own', 'url(/weights.ttf)', { weight: '100 900' });
+        document.fonts.add(own);
+        heard.push(document.fonts.check('20px own'), (await own.load()).status, document.fonts.check('20px own'));
+        text.style.font = '100px own';
+        heard.push(text.offsetWidth, document.fonts.size);
+        heard.push(await document.fonts.load('nothing').catch(error => error.name));
+        // Menus and dialogs ask how much of the page, or of the frame around them, is in sight.
+        heard.push(visualViewport.width == innerWidth, visualViewport.height == innerHeight, visualViewport.scale);
+        const frame = document.createElement('iframe');
+        frame.style.cssText = 'width: 200px; height: 100px';
+        document.body.append(frame);
+        const seen = frame.contentWindow.visualViewport;
+        frame.offsetWidth;
+        heard.push(await new Promise(done => {
+            seen.onresize = () => seen.width == 150 && done(`${seen.width}x${seen.height}`);
+            requestAnimationFrame(() => requestAnimationFrame(() => frame.style.width = '150px'));
+        }));
+        return heard;
+    };
+</script>

@@ -59,11 +59,22 @@ pub(crate) fn preferences() -> Preferences {
         dom_intersection_observer_enabled: true,
         layout_css_font_variations_enabled: true,
         layout_css_aspect_ratio_enabled: true,
+        layout_css_columns_enabled: true,
 
         // Parts of a page that go by the size of the box around them, such as the pictures on
         // GitHub's front page. Servo knows the words, but its layout doesn't. Ours does (engine
         // patch 27).
         layout_css_container_queries_enabled: true,
+
+        // Style sheets that scripts make, and the blurred bars at the top of many websites.
+        dom_adoptedstylesheet_enabled: true,
+        dom_web_animations_enabled: true,
+        dom_fontface_enabled: true,
+        // Menus and dialogs are placed with it (engine patch 33).
+        dom_visual_viewport_enabled: true,
+        layout_css_backdrop_filter_enabled: true,
+        // Words on a coloured background that shows only through the letters (engine patch 33).
+        layout_css_webkit_text_fill_color_enabled: true,
 
         // Keep post-load background timers responsive enough for SPAs (Servo's default is 1000 ms)
         // while stopped animations keep idle background tabs light on CPU.

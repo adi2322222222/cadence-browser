@@ -30,7 +30,7 @@ use crate::stylesheets::keyframes_rule::{KeyframesAnimation, KeyframesStep, Keyf
 use crate::stylesheets::layer_rule::LayerOrder;
 use crate::values::animated::{Animate, Procedure};
 use crate::values::computed::TimingFunction;
-use crate::values::generics::easing::BeforeFlag;
+use crate::values::generics::easing::{BeforeFlag, TimingKeyword};
 use crate::values::specified::TransitionBehavior;
 use debug_unreachable::debug_unreachable;
 use parking_lot::RwLock;
@@ -1175,6 +1175,140 @@ impl Transition {
     }
 }
 
+/// Hedgewren patch 33: an animation that a script made with `element.animate()`.
+///
+/// The script side knows the time and says how far the animation is. Here the keyframes turn into
+/// values, because that needs the style of the element.
+#[derive(Clone, MallocSizeOf)]
+pub struct ScriptedAnimation {
+    /// The number of the animation in its document.
+    pub id: u64,
+    /// The keyframes as the script gave them.
+    #[ignore_malloc_size_of = "Arc is hard"]
+    pub keyframes: Arc<KeyframesAnimation>,
+    /// What happens with the value that the element has without this animation.
+    pub composition: AnimationComposition,
+    /// How far the animation is. Can be below 0 or above 1 for a moment. Nothing if it has no
+    /// effect now.
+    pub progress: Option<f64>,
+    /// Whether the animation has ended and only holds its last values.
+    pub is_over: bool,
+    steps: Box<[ComputedKeyframe]>,
+    number_of_properties: usize,
+    /// The style of the element for which the steps were computed, without any animation.
+    #[ignore_malloc_size_of = "Arc is hard"]
+    base_style: Option<Arc<ComputedValues>>,
+}
+
+impl fmt::Debug for ScriptedAnimation {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("ScriptedAnimation")
+            .field("id", &self.id)
+            .field("progress", &self.progress)
+            .finish()
+    }
+}
+
+impl ScriptedAnimation {
+    /// An animation that has no effect yet.
+    pub fn new(
+        id: u64,
+        keyframes: Arc<KeyframesAnimation>,
+        composition: AnimationComposition,
+    ) -> Self {
+        Self {
+            id,
+            keyframes,
+            composition,
+            progress: None,
+            is_over: false,
+            steps: Box::new([]),
+            number_of_properties: 0,
+            base_style: None,
+        }
+    }
+
+    /// The computed value at each step can depend on everything else that the element has.
+    pub fn needs_steps(&self, base_style: &ComputedValues) -> bool {
+        self.progress.is_some() &&
+            !self
+                .base_style
+                .as_ref()
+                .is_some_and(|known| known.has_same_values(base_style))
+    }
+
+    /// Computes the value of each property at each step.
+    pub fn compute_steps<E: TElement>(
+        &mut self,
+        element: E,
+        context: &SharedStyleContext,
+        base_style: &Arc<ComputedValues>,
+        resolver: &mut StyleResolverForElement<E>,
+    ) {
+        let mut properties = PropertyDeclarationIdSet::default();
+        self.number_of_properties = 0;
+        for property in self.keyframes.properties_changed.iter() {
+            if properties.insert(property.to_physical(base_style.writing_mode)) {
+                self.number_of_properties += 1;
+            }
+        }
+        self.steps = ComputedKeyframe::generate_for_keyframes(
+            element,
+            &self.keyframes,
+            context,
+            base_style,
+            TimingFunction::Keyword(TimingKeyword::Linear),
+            self.composition,
+            resolver,
+            properties,
+            self.number_of_properties,
+        );
+        self.base_style = Some(base_style.clone());
+    }
+
+    /// <https://drafts.csswg.org/web-animations-1/#the-effect-value-of-a-keyframe-animation-effect>
+    fn add_values(&self, map: &mut AnimationValueMap) {
+        let (Some(progress), true) = (self.progress, self.steps.len() > 1) else {
+            return;
+        };
+        for property in 0..self.number_of_properties {
+            let defined: Vec<_> = self
+                .steps
+                .iter()
+                .filter_map(|step| match &step.values[property] {
+                    AnimationValueOrReference::AnimationValue(value) => Some((step, value)),
+                    AnimationValueOrReference::NotDefinedHere(..) => None,
+                })
+                .collect();
+            // Below 0 the first two steps count, above 1 the last two.
+            let after = defined
+                .iter()
+                .skip(1)
+                .position(|(step, _)| progress < step.start_percentage)
+                .map_or(defined.len().saturating_sub(1), |place| place + 1);
+            let (Some((from, from_value)), Some((to, to_value))) =
+                (defined.get(after.wrapping_sub(1)), defined.get(after))
+            else {
+                continue;
+            };
+            let length = to.start_percentage - from.start_percentage;
+            let animation = PropertyAnimation {
+                from: (*from_value).clone(),
+                to: (*to_value).clone(),
+                timing_function: from.timing_function.clone(),
+                duration: 1.,
+            };
+            let between = if length > 0. {
+                (progress - from.start_percentage) / length
+            } else {
+                1.
+            };
+            let value = animation.calculate_value(between);
+            map.insert(value.id().to_owned(), value);
+        }
+    }
+}
+
 /// Holds the animation state for a particular element.
 #[derive(Debug, Default, MallocSizeOf)]
 pub struct ElementAnimationSet {
@@ -1183,6 +1317,14 @@ pub struct ElementAnimationSet {
 
     /// The transitions for this element.
     pub transitions: Vec<Transition>,
+
+    /// Hedgewren patch 33: the animations that scripts made for this element, in the order in
+    /// which they were made.
+    pub scripted: Vec<ScriptedAnimation>,
+
+    /// Hedgewren patch 33: the properties that animations of scripts have just let go. Going back
+    /// to their own value isn't a change that starts a transition.
+    pub released: PropertyDeclarationIdSet,
 
     /// Whether or not this ElementAnimationSet has had animations or transitions
     /// which have been added, removed, or had their state changed.
@@ -1241,7 +1383,10 @@ impl ElementAnimationSet {
     /// Whether this `ElementAnimationSet` is empty, which means it doesn't
     /// hold any animations in any state.
     pub fn is_empty(&self) -> bool {
-        self.animations.is_empty() && self.transitions.is_empty()
+        self.animations.is_empty() &&
+            self.transitions.is_empty() &&
+            self.scripted.is_empty() &&
+            self.released.is_empty()
     }
 
     /// Whether or not this state needs animation ticks for its transitions
@@ -1598,13 +1743,19 @@ impl ElementAnimationSet {
     /// Generate a `AnimationValueMap` for this `ElementAnimationSet`'s
     /// active animations at the given time value.
     pub fn get_value_map_for_active_animations(&self, now: f64) -> Option<AnimationValueMap> {
-        if !self.has_active_animation() {
+        if !self.has_active_animation() && self.scripted.is_empty() {
             return None;
         }
 
         let mut map = Default::default();
         for animation in &self.animations {
             animation.get_property_declaration_at_time(now, &mut map);
+        }
+        for animation in &self.scripted {
+            animation.add_values(&mut map);
+        }
+        if map.is_empty() {
+            return None;
         }
 
         Some(map)
@@ -1795,6 +1946,16 @@ pub fn start_transitions_if_applicable(
         }
 
         properties_that_transition.insert(physical_property);
+        let is_animated = animation_state.scripted.iter().any(|animation| {
+            animation.progress.is_some() &&
+                animation
+                    .keyframes
+                    .properties_changed
+                    .contains(physical_property)
+        });
+        if is_animated || animation_state.released.contains(physical_property) {
+            continue;
+        }
         animation_state.start_transition_if_applicable(
             context,
             &physical_property,
@@ -1819,7 +1980,7 @@ pub fn maybe_start_animations<E>(
     E: TElement,
 {
     let style = new_style.get_ui();
-    for (i, name) in style.animation_name_iter().enumerate() {
+    'names: for (i, name) in style.animation_name_iter().enumerate() {
         let name = match name.as_atom() {
             Some(atom) => atom,
             None => continue,
@@ -1924,7 +2085,8 @@ pub fn maybe_start_animations<E>(
             if new_animation.name == existing_animation.name {
                 existing_animation
                     .update_from_other(&new_animation, context.current_time_for_animations);
-                return;
+                // Hedgewren patch 33: the names after this one count too.
+                continue 'names;
             }
         }
 

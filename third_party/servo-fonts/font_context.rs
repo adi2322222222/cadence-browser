@@ -692,6 +692,19 @@ impl FontContext {
             .fetch_sub(1, Ordering::SeqCst);
     }
 
+    /// Hedgewren patch 33: whether the font of a `@font-face` rule is there already.
+    pub fn has_font_of_rule(&self, rule: &ServoArc<FontFaceRuleInfo>) -> bool {
+        self.web_fonts.read().families.values().any(|family| {
+            family.templates.iter().any(|template| {
+                template
+                    .borrow()
+                    .font_face_rule
+                    .as_ref()
+                    .is_some_and(|known| ServoArc::ptr_eq(known, rule))
+            })
+        })
+    }
+
     /// Returns true iff a `@font-face` rule is part of the active set.
     ///
     /// A font face rule might be removed from this set if its stylesheet is removed for example.

@@ -1,0 +1,15 @@
+<style>
+    div { width: 65px }
+    .lines { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+    #dots { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+</style>
+<div class=lines id=three>A<br>A<br>A</div>
+<div class=lines id=one>A</div>
+<div id=dots>AAAAAAAAAAAA</div>
+<div id=long style='overflow-wrap: break-word'>AAAAAAAAAAAA</div>
+<div id=old style='word-break: break-word'>AAAAAAAAAAAA</div>
+<div id=out>AAAAAAAAAAAA</div>
+<div style='width: min-content; overflow-wrap: anywhere' id=thin>AAA</div>
+<script>
+    test = () => sizes('three', 'one', 'dots', 'long', 'old', 'out', 'thin') + dots.scrollWidth;
+</script>

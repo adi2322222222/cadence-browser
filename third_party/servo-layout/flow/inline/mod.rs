@@ -76,6 +76,7 @@ mod line_breaker;
 mod mathml_italics;
 mod shaping_queue;
 mod small_kana;
+mod text_box;
 pub mod text_run;
 pub mod text_transform;
 
@@ -106,6 +107,7 @@ use servo_base::text::{Utf8CodeUnits, Utf32CodeUnits};
 use style::Zero;
 use style::computed_values::line_break::T as LineBreak;
 use style::computed_values::text_wrap_mode::T as TextWrapMode;
+use style::computed_values::text_wrap_style::T as TextWrapStyle;
 use style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
 use style::computed_values::word_break::T as WordBreak;
 use style::context::{QuirksMode, SharedStyleContext};
@@ -113,6 +115,7 @@ use style::properties::ComputedValues;
 use style::values::computed::BaselineShift;
 use style::values::generics::box_::BaselineShiftKeyword;
 use style::values::generics::font::LineHeight;
+use style::values::computed::OverflowWrap;
 use style::values::specified::box_::BaselineSource;
 use style::values::specified::text::TextAlignKeyword;
 use style::values::specified::{AlignmentBaseline, DominantBaseline, TextAlignLast, TextJustify};
@@ -121,7 +124,7 @@ use unicode_bidi::{BidiInfo, Level};
 
 use super::float::{Clear, PlacementAmongFloats};
 use super::{IndependentFloatOrAtomicLayoutResult, IndependentFormattingContextLayoutResult};
-use crate::SharedStyle;
+use crate::{SharedStyle, cut};
 use crate::cell::{ArcRefCell, WeakRefCell};
 use crate::containing_block::{ConstraintSpace, ContainingBlock, IndefiniteContainingBlock};
 use crate::context::LayoutContext;
@@ -1073,6 +1076,14 @@ struct InlineFormattingContextLayout<'layout_data> {
     /// Whether block-level boxes inside this inline formatting context should ignore their
     /// margins for the purpose of stretching in the block axis.
     ignore_block_margins_for_stretch: LogicalSides1D<bool>,
+
+    /// Hedgewren patch 33: with `text-wrap: balance`, where lines end although there is more space.
+    line_limit: Option<Au>,
+
+    /// Hedgewren patch 33: whether there is a line already, and what `text-box-trim` takes away
+    /// below the latest one.
+    has_lines: bool,
+    space_below_letters: Au,
 }
 
 impl InlineFormattingContextLayout<'_> {
@@ -1290,6 +1301,28 @@ impl InlineFormattingContextLayout<'_> {
             self.current_line_max_block_size_including_nested_containers()
         };
 
+        // Hedgewren patch 33: `text-box-trim` moves the first line up.
+        let baseline_offset = effective_block_advance.find_baseline_offset();
+        let mut block_start_position = block_start_position;
+        if !is_phantom_line && !self.current_line.for_block_level {
+            if !self.has_lines {
+                block_start_position -= text_box::above_letters(
+                    self.containing_block().style,
+                    &self.root_nesting_level.font_metrics,
+                    baseline_offset,
+                );
+            }
+            self.has_lines = true;
+            self.space_below_letters = text_box::below_letters(
+                self.containing_block().style,
+                &self.root_nesting_level.font_metrics,
+                effective_block_advance.resolve() - baseline_offset,
+            );
+        } else if self.current_line.for_block_level {
+            self.has_lines = true;
+            self.space_below_letters = Au::zero();
+        }
+
         let resolved_block_advance = effective_block_advance.resolve();
         let block_end_position = if self.current_line.for_block_level {
             self.placement_state.current_block_direction_position
@@ -1352,7 +1385,6 @@ impl InlineFormattingContextLayout<'_> {
             inline: inline_start_position,
         };
 
-        let baseline_offset = effective_block_advance.find_baseline_offset();
         let start_positioning_context_length = self.positioning_context.len();
         let fragments = LineItemLayout::layout_line_items(
             self,
@@ -1406,12 +1438,17 @@ impl InlineFormattingContextLayout<'_> {
                 start_positioning_context_length,
             );
 
-        let fragment = Fragment::Positioning(PositioningFragment::new_anonymous(
+        let line = PositioningFragment::new_anonymous(
             self.root_nesting_level.style.clone(),
             physical_line_rect,
             FragmentChildren::Logical(fragments),
             true, /* is_line_box */
-        ));
+        );
+        // Hedgewren patch 33: `text-overflow: ellipsis`.
+        if cut::ends_with_dots(self.containing_block().style) {
+            cut::cut_long_line(&line);
+        }
+        let fragment = Fragment::Positioning(line);
         self.fragments
             .push(WithLogicalRect::new(fragment, logical_line_rect));
     }
@@ -1657,7 +1694,7 @@ impl InlineFormattingContextLayout<'_> {
                 .size
         } else {
             LogicalVec2 {
-                inline: containing_block.inline_size(),
+                inline: self.line_limit.unwrap_or_else(|| containing_block.inline_size()),
                 block: MAX_AU,
             }
         };
@@ -1777,6 +1814,38 @@ impl InlineFormattingContextLayout<'_> {
 
     fn push_line_item_to_unbreakable_segment(&mut self, line_item: LineItem) {
         self.current_line_segment.push_line_item(line_item);
+    }
+
+    /// Hedgewren patch 33: `overflow-wrap` and `word-break: break-word`. If this word is longer than
+    /// a whole line and may be broken anywhere, returns its pieces, each as long as fits on a line.
+    /// Goes to the next line first if the word can begin there.
+    fn pieces_of_long_word(&mut self, word: &ShapedTextSlice) -> Option<Vec<Arc<ShapedTextSlice>>> {
+        let style = &self.current_inline_container_state().style;
+        if !breaks_long_words(style) ||
+            style.get_inherited_text().text_wrap_mode != TextWrapMode::Wrap ||
+            word.is_rtl()
+        {
+            return None;
+        }
+        let word_size = word.total_advance() - word.removable_advance() - word.hangable_advance();
+        let segment_size = self.current_line_segment.inline_size;
+        let line_size = self.available_line_space();
+        if word_size + segment_size + self.current_line.inline_position <= line_size {
+            return None;
+        }
+        if self.current_line.has_content && !self.current_line_segment.has_content {
+            if word_size + segment_size <= line_size {
+                return None;
+            }
+            self.rewind_trailing_inline_box_starts();
+            self.process_line_break(
+                false, /* forced_line_break */
+                false, /* for_block_level */
+            );
+        }
+        let line_size = self.available_line_space();
+        let taken = self.current_line_segment.inline_size + self.current_line.inline_position;
+        Some(word.pieces(line_size - taken, line_size))
     }
 
     fn push_shaped_text_slice_to_unbreakable_segment(
@@ -2189,7 +2258,7 @@ impl InlineFormattingContext {
         });
         options.word_option = Some(match word_break {
             WordBreak::Normal | WordBreak::KeepAll => LineBreakWordOption::Normal,
-            // TODO: also apply `overflow-wrap: anywhere` for `break-word` once overflow-wrap is supported
+            // Hedgewren patch 33: `pieces_of_long_word` does the rest.
             WordBreak::BreakWord => LineBreakWordOption::Normal,
             WordBreak::BreakAll => LineBreakWordOption::BreakAll,
         });
@@ -2303,6 +2372,97 @@ impl InlineFormattingContext {
         collapsible_with_parent_start_margin: CollapsibleWithParentStartMargin,
         ignore_block_margins_for_stretch: LogicalSides1D<bool>,
     ) -> IndependentFormattingContextLayoutResult {
+        let line_limit = if sequential_layout_state.is_none() {
+            self.width_of_balanced_lines(
+                layout_context,
+                containing_block,
+                collapsible_with_parent_start_margin,
+                ignore_block_margins_for_stretch,
+            )
+        } else {
+            None
+        };
+        self.layout_with_line_limit(
+            layout_context,
+            positioning_context,
+            containing_block,
+            sequential_layout_state,
+            collapsible_with_parent_start_margin,
+            ignore_block_margins_for_stretch,
+            line_limit,
+        )
+    }
+
+    /// Hedgewren patch 33: `text-wrap: balance`. Returns the smallest width that needs no more
+    /// lines than the whole width does. Like in other browsers, only short texts are balanced.
+    /// <https://drafts.csswg.org/css-text-4/#valdef-text-wrap-style-balance>
+    fn width_of_balanced_lines(
+        &self,
+        layout_context: &LayoutContext,
+        containing_block: &ContainingBlock,
+        collapsible_with_parent_start_margin: CollapsibleWithParentStartMargin,
+        ignore_block_margins_for_stretch: LogicalSides1D<bool>,
+    ) -> Option<Au> {
+        const MOST_LINES: usize = 6;
+
+        let style = containing_block.style.get_inherited_text();
+        if style.text_wrap_style != TextWrapStyle::Balance ||
+            style.text_wrap_mode != TextWrapMode::Wrap ||
+            !self.inline_items.iter().all(|item| {
+                matches!(
+                    item,
+                    InlineItem::StartInlineBox(..) |
+                        InlineItem::EndInlineBox(..) |
+                        InlineItem::TextRun(..) |
+                        InlineItem::Atomic(..)
+                )
+            })
+        {
+            return None;
+        }
+
+        let lines = |line_limit| {
+            let result = self.layout_with_line_limit(
+                layout_context,
+                &mut PositioningContext::default(),
+                containing_block,
+                None,
+                collapsible_with_parent_start_margin,
+                ignore_block_margins_for_stretch,
+                line_limit,
+            );
+            let FragmentChildren::Logical(lines) = result.fragments;
+            lines.len()
+        };
+        let needed = lines(None);
+        if !(2..=MOST_LINES).contains(&needed) {
+            return None;
+        }
+
+        let mut enough = containing_block.size.inline_size;
+        let mut too_little = Au::zero();
+        while enough - too_little > Au::from_px(1) {
+            let middle = (enough + too_little).scale_by(0.5);
+            if lines(Some(middle)) <= needed {
+                enough = middle;
+            } else {
+                too_little = middle;
+            }
+        }
+        Some(enough)
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn layout_with_line_limit(
+        &self,
+        layout_context: &LayoutContext,
+        positioning_context: &mut PositioningContext,
+        containing_block: &ContainingBlock,
+        sequential_layout_state: Option<&mut SequentialLayoutState>,
+        collapsible_with_parent_start_margin: CollapsibleWithParentStartMargin,
+        ignore_block_margins_for_stretch: LogicalSides1D<bool>,
+        line_limit: Option<Au>,
+    ) -> IndependentFormattingContextLayoutResult {
         // Clear any cached inline fragments from previous layouts.
         for inline_box in self.inline_boxes.iter() {
             inline_box.borrow().base.clear_fragments();
@@ -2351,6 +2511,9 @@ impl InlineFormattingContext {
             white_space_collapse: style_text.white_space_collapse,
             text_wrap_mode: style_text.text_wrap_mode,
             ignore_block_margins_for_stretch,
+            line_limit,
+            has_lines: false,
+            space_below_letters: Au::zero(),
         };
 
         for item in self.inline_items.iter() {
@@ -2394,6 +2557,24 @@ impl InlineFormattingContext {
         }
 
         layout.finish_last_line();
+        // Hedgewren patch 33: `text-box-trim` ends the box where the letters of the last line end.
+        if !layout.space_below_letters.is_zero() {
+            layout.placement_state.current_block_direction_position -= layout.space_below_letters;
+            if let Some(sequential_layout_state) = layout.sequential_layout_state.as_mut() {
+                sequential_layout_state.advance_block_position(-layout.space_below_letters);
+            }
+        }
+        // Hedgewren patch 33: an empty field for text stands on the line that its text will have.
+        if self.is_single_line_text_input && layout.placement_state.inflow_baselines.last.is_none() {
+            let baseline = layout
+                .root_nesting_level
+                .strut_block_sizes
+                .find_baseline_offset();
+            layout.placement_state.inflow_baselines = Baselines {
+                first: Some(baseline),
+                last: Some(baseline),
+            };
+        }
         let (content_block_size, collapsible_margins_in_children, baselines) =
             layout.placement_state.finish();
 
@@ -2685,10 +2866,11 @@ impl InlineContainerState {
         let mut ascent = font_metrics.ascent;
         let mut descent = font_metrics.descent;
         if style.get_font().line_height == LineHeight::Normal {
-            let half_leading_from_line_gap =
-                (font_metrics.line_gap - descent - ascent).scale_by(0.5);
-            ascent += half_leading_from_line_gap;
-            descent += half_leading_from_line_gap;
+            // Hedgewren patch 33: letters stand on whole pixels, as in Chrome.
+            let gap = font_metrics.line_gap - descent - ascent;
+            let above = Au::from_px((gap.to_f64_px() / 2.).floor() as i32);
+            ascent += above;
+            descent += gap - above;
         }
 
         // The ascent and descent we use for computing the line's final line height isn't
@@ -2714,7 +2896,9 @@ impl InlineContainerState {
         if style.get_font().line_height != LineHeight::Normal {
             ascent = font_metrics_of_first_font.ascent;
             descent = font_metrics_of_first_font.descent;
-            let half_leading = (line_height - (ascent + descent)).scale_by(0.5);
+            // Hedgewren patch 33: whole pixels here, too.
+            let half_leading = (line_height - (ascent + descent)).to_f64_px() / 2.;
+            let half_leading = Au::from_px(half_leading.floor() as i32);
             // We want the sum of `ascent` and `descent` to equal `line_height`.
             // If we just add `half_leading` to both, then we may not get `line_height`
             // due to precision limitations of `Au`. Instead, we set `descent` to
@@ -3133,6 +3317,12 @@ impl ComputeInlineContentSizes for InlineFormattingContext {
 }
 
 /// A struct which takes care of computing [`ContentSizes`] for an [`InlineFormattingContext`].
+/// Hedgewren patch 33: whether a word that is longer than a whole line may be broken anywhere.
+fn breaks_long_words(style: &ComputedValues) -> bool {
+    let style = style.get_inherited_text();
+    style.overflow_wrap != OverflowWrap::Normal || style.word_break == WordBreak::BreakWord
+}
+
 struct ContentSizesComputation<'layout_data> {
     layout_context: &'layout_data LayoutContext<'layout_data>,
     constraint_space: &'layout_data ConstraintSpace<'layout_data>,
@@ -3339,7 +3529,21 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
             if run.has_non_hangable_non_removable_content() {
                 self.commit_pending_opening_pbm_for_inline_boxes();
                 self.commit_pending_whitespace();
-                self.add_inline_size(advance - removable_advance - hangable_advance);
+                let visible_advance = advance - removable_advance - hangable_advance;
+                // Hedgewren patch 33: words that may be broken anywhere also make a box narrower.
+                // That is the difference between `anywhere` and `break-word`.
+                if can_wrap &&
+                    (style_text.overflow_wrap == OverflowWrap::Anywhere ||
+                        style_text.word_break == WordBreak::BreakWord)
+                {
+                    self.current_line.max_content += visible_advance;
+                    let widest = run.glyphs().map(|glyph| glyph.advance()).max();
+                    self.current_line.min_content += widest.unwrap_or_default();
+                    self.line_break_opportunity();
+                    self.had_content_yet_for_min_content = true;
+                } else {
+                    self.add_inline_size(visible_advance);
+                }
             }
 
             self.pending_whitespace.min_content += hangable_advance;

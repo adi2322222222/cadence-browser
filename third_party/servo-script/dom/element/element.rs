@@ -87,6 +87,7 @@ use crate::dom::animation::Animation;
 use crate::dom::animations::keyframeeffect::KeyframeEffect;
 use crate::dom::attr::{Attr, is_relevant_attribute};
 use crate::dom::bindings::cell::AtomicSafeBorrowMut;
+use crate::dom::bindings::codegen::Bindings::AnimatableBinding::GetAnimationsOptions;
 use crate::dom::bindings::codegen::Bindings::AttrBinding::AttrMethods;
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
 use crate::dom::bindings::codegen::Bindings::ElementBinding::{
@@ -424,6 +425,53 @@ impl Element {
                 doc.note_dirty_element(no_gc, self);
                 restyle.damage.insert(RestyleDamage::reconstruct());
             },
+        }
+    }
+
+    /// Hedgewren patch 33: something was added to `parent` or taken out of it. The styles of the
+    /// elements around it that a `:has()` asked about are made again. A change of a class, an
+    /// attribute or a state is `has.rs` in `servo-layout`.
+    pub(crate) fn note_change_for_has(no_gc: &NoGC, parent: &Node) {
+        if !parent.is_connected() {
+            return;
+        }
+        let anchor = ElementSelectorFlags::ANCHORS_RELATIVE_SELECTOR;
+        let anchor_for_others = ElementSelectorFlags::ANCHORS_RELATIVE_SELECTOR_NON_SUBJECT;
+        let restyle = |element: &Element| {
+            let flags = element.get_selector_flags();
+            if flags.intersects(anchor_for_others) {
+                for node in element
+                    .upcast::<Node>()
+                    .inclusively_following_siblings_unrooted(no_gc)
+                {
+                    if let Some(element) = node.downcast::<Element>() {
+                        element.restyle(no_gc, NodeDamage::Style);
+                        element
+                            .node
+                            .owner_document_unrooted(no_gc)
+                            .ensure_pending_restyle(element)
+                            .hint
+                            .insert(RestyleHint::restyle_subtree());
+                    }
+                }
+            } else if flags.intersects(anchor) {
+                element.restyle(no_gc, NodeDamage::Style);
+            }
+        };
+        let siblings = ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING;
+        for node in parent.inclusive_ancestors_unrooted(no_gc, ShadowIncluding::No) {
+            let Some(element) = node.downcast::<Element>() else {
+                continue;
+            };
+            restyle(element);
+            // `:has(+ a)` looks at the elements beside it. Their parent has this flag, too.
+            if element.get_selector_flags().intersects(siblings) {
+                for child in node.children_unrooted(no_gc) {
+                    if let Some(child) = child.downcast::<Element>() {
+                        restyle(child);
+                    }
+                }
+            }
         }
     }
 
@@ -1436,36 +1484,6 @@ impl<'dom> LayoutDom<'dom, Element> {
             ));
         }
 
-        // Textual input, specifically text entry and domain specific input has
-        // a default preferred size.
-        //
-        // <https://html.spec.whatwg.org/multipage/#the-input-element-as-a-text-entry-widget>
-        // <https://html.spec.whatwg.org/multipage/#the-input-element-as-domain-specific-widgets>
-        let size = self
-            .downcast::<HTMLInputElement>()
-            .and_then(|input_element| {
-                // FIXME(pcwalton): More use of atoms, please!
-                match self.get_attr_val_for_layout(&ns!(), &local_name!("type")) {
-                    Some("hidden") | Some("range") | Some("color") | Some("checkbox") |
-                    Some("radio") | Some("file") | Some("submit") | Some("image") |
-                    Some("reset") | Some("button") => None,
-                    // Others
-                    _ => match input_element.size_for_layout() {
-                        0 => None,
-                        s => Some(s as i32),
-                    },
-                }
-            });
-
-        if let Some(size) = size {
-            let value = specified::NoCalcLength::from_servo_character_width(size);
-            push(PropertyDeclaration::Width(
-                specified::Size::LengthPercentage(NonNegative(
-                    specified::LengthPercentage::Length(value),
-                )),
-            ));
-        }
-
         let width = if let Some(this) = self.downcast::<HTMLEmbedElement>() {
             this.width()
         } else if let Some(this) = self.downcast::<HTMLIFrameElement>() {
@@ -1705,6 +1723,24 @@ impl<'dom> LayoutDom<'dom, Element> {
                 rows: element.get_rows(),
                 columns: element.get_cols(),
             })
+            .or_else(|| self.get_text_field_size())
+    }
+
+    /// Hedgewren patch 33: how many letters fit into an `<input>`, as a size without rows. This is
+    /// the width of its content, as in other browsers. As a hint for `width`, it kept fields from
+    /// being stretched in a grid or a column.
+    /// <https://html.spec.whatwg.org/multipage/#the-input-element-as-a-text-entry-widget>
+    fn get_text_field_size(self) -> Option<TextAreaSize> {
+        let input = self.downcast::<HTMLInputElement>()?;
+        match self.get_attr_val_for_layout(&ns!(), &local_name!("type")) {
+            Some("hidden") | Some("range") | Some("color") | Some("checkbox") | Some("radio") |
+            Some("file") | Some("submit") | Some("image") | Some("reset") | Some("button") => None,
+            _ => Some(TextAreaSize {
+                rows: 0,
+                columns: input.size_for_layout(),
+            })
+            .filter(|size| size.columns != 0),
+        }
     }
 
     #[inline]
@@ -5227,7 +5263,7 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
         cx: &mut JSContext,
         keyframes: *mut JSObject,
         options: UnrestrictedDoubleOrKeyframeAnimationOptions,
-    ) -> DomRoot<Animation> {
+    ) -> Fallible<DomRoot<Animation>> {
         let window = self.owner_window();
 
         // Step 1. Let target be the object on which this method was called.
@@ -5255,18 +5291,20 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
         //
         // If the above procedure causes an exception to be thrown, propagate the exception and
         // abort this procedure.
+        let mut id = DOMString::new();
         let parent_options = match options {
             UnrestrictedDoubleOrKeyframeAnimationOptions::UnrestrictedDouble(value) => {
                 UnrestrictedDoubleOrKeyframeEffectOptions::UnrestrictedDouble(value)
             },
             UnrestrictedDoubleOrKeyframeAnimationOptions::KeyframeAnimationOptions(options) => {
+                id = options.id.clone();
                 UnrestrictedDoubleOrKeyframeEffectOptions::KeyframeEffectOptions(
                     options.into_inner().parent,
                 )
             },
         };
         let effect =
-            KeyframeEffect::Constructor(cx, &window, None, Some(target), keyframes, parent_options);
+            KeyframeEffect::Constructor(cx, &window, None, Some(target), keyframes, parent_options)?;
 
         // Step 4. Construct a new Animation object, animation, in the relevant Realm of target by using
         // the same procedure as the Animation() constructor, passing effect and timeline as arguments of
@@ -5279,13 +5317,37 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
             Some(Some(&timeline)),
         );
 
-        // TODO: Step 5. If options is a KeyframeAnimationOptions object, assign the value of the id member of options
+        // Step 5. If options is a KeyframeAnimationOptions object, assign the value of the id member of options
         // to animation’s id attribute.
+        animation.set_id(id);
 
-        // TODO: Step 6. Run the procedure to play an animation for animation with the auto-rewind flag set to true.
+        // Step 6. Run the procedure to play an animation for animation with the auto-rewind flag set to true.
+        animation.begin()?;
 
         // Step 7. Return animation.
-        animation
+        Ok(animation)
+    }
+
+    /// <https://drafts.csswg.org/web-animations-1/#dom-animatable-getanimations>
+    fn GetAnimations(&self, options: &GetAnimationsOptions) -> Vec<DomRoot<Animation>> {
+        // Hedgewren patch 33: only the animations that scripts made. The ones of stylesheets have
+        // no object.
+        self.owner_document()
+            .animation_manager()
+            .script_animations()
+            .into_iter()
+            .filter(|animation| {
+                animation
+                    .keyframe_effect()
+                    .and_then(|effect| effect.target())
+                    .is_some_and(|target| {
+                        &*target == self ||
+                            (options.subtree &&
+                                self.upcast::<Node>()
+                                    .is_shadow_including_inclusive_ancestor_of(target.upcast()))
+                    })
+            })
+            .collect()
     }
 }
 

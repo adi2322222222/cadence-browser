@@ -35,6 +35,7 @@ mod running;
 mod sleep;
 #[cfg(any(test, fuzzing))]
 mod test_requests;
+pub mod through;
 
 use net_traits::pub_domains::{Site, reg_suffix};
 use net_traits::request::{Destination, Request};

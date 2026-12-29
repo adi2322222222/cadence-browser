@@ -3112,6 +3112,11 @@ impl Node {
 
         Self::maybe_dirty_visible_selection_for_newly_inserted_nodes(cx.no_gc(), parent, new_nodes);
 
+        // Hedgewren patch 33: `:has()` can have another answer now.
+        if new_nodes.iter().any(|node| node.is::<Element>()) {
+            Element::note_change_for_has(cx.no_gc(), parent);
+        }
+
         if let SuppressObserver::Unsuppressed = suppress_observers {
             // Step 9. Run the children changed steps for parent.
             // TODO(xiaochengh): If we follow the spec and move it out of the if block, some WPT fail. Investigate.
@@ -3340,6 +3345,11 @@ impl Node {
         }
 
         // TODO: Step 15. transient registered observers
+
+        // Hedgewren patch 33: as in `insert`.
+        if node.is::<Element>() {
+            Element::note_change_for_has(cx.no_gc(), parent);
+        }
 
         // Step 16.
         if let SuppressObserver::Unsuppressed = suppress_observers {

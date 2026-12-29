@@ -742,6 +742,54 @@ impl ShapedTextSlice {
         })
     }
 
+    /// Hedgewren patch 33: this slice in pieces that each fit on a line, with at least one character
+    /// in each. The first piece can have less room than the others. Only for text from left to right.
+    pub fn pieces(&self, first_line: Au, line: Au) -> Vec<Arc<Self>> {
+        let white_space =
+            self.trailing_white_space.hangable.count + self.trailing_white_space.removable.count;
+        let end_of_word = self.glyph_range.end - white_space;
+        let mut pieces = Vec::new();
+        let mut room = first_line;
+        let mut piece = self.empty_piece_at(self.glyph_range.start);
+        for (index, glyph) in self.glyph_range.clone().zip(self.glyphs()) {
+            if index < end_of_word &&
+                glyph.character_count().0 > 0 &&
+                !piece.glyph_range.is_empty() &&
+                piece.total_advance + glyph.advance() > room
+            {
+                pieces.push(Arc::new(std::mem::replace(
+                    &mut piece,
+                    self.empty_piece_at(index),
+                )));
+                room = line;
+            }
+            piece.glyph_range.end = index + 1;
+            piece.total_advance += glyph.advance();
+            piece.character_count += glyph.character_count();
+            if glyph.char_is_word_separator() {
+                piece.total_word_separators += 1;
+            }
+        }
+        piece.trailing_white_space = self.trailing_white_space.clone();
+        pieces.push(Arc::new(piece));
+        pieces
+    }
+
+    fn empty_piece_at(&self, start: usize) -> Self {
+        Self {
+            shaped_text: self.shaped_text.clone(),
+            glyph_range: start..start,
+            total_advance: Au::zero(),
+            character_count: Utf32CodeUnits(0),
+            total_word_separators: 0,
+            trailing_white_space: TrailingWhiteSpace {
+                hangable: GlyphCountAndAdvance::new(0, Au::zero()),
+                removable: GlyphCountAndAdvance::new(0, Au::zero()),
+            },
+            all_white_space: self.all_white_space,
+        }
+    }
+
     /// Produce a new [`ShapedTextSlice`] that includes all of the glyphs that `self`
     /// does except for the removable portion of the slice.
     pub fn without_removable_white_space(&self) -> Arc<Self> {

@@ -1,0 +1,34 @@
+<style>
+    p { color: rgb(0, 0, 0) }
+    .card:has(.on) { width: 10px }
+    .card:has(> .direct) p { width: 20px }
+    p:has(+ .next) { width: 30px }
+    form:has(input:checked) p { width: 40px }
+    .card:not(:has(img)) { height: 50px }
+</style>
+<div class=card id=card><p id=words>A</p><b id=deep>A</b></div>
+<form><input type=checkbox id=tick><p id=answer>A</p></form>
+<script>
+    const width = element => element.offsetWidth;
+    test = () => {
+        const heard = [width(card)];
+        deep.className = 'on';
+        heard.push(width(card));
+        deep.className = '';
+        heard.push(width(card));
+        const direct = document.createElement('i');
+        direct.className = 'direct';
+        card.append(direct);
+        heard.push(width(words));
+        direct.remove();
+        words.insertAdjacentHTML('afterend', '<i class=next></i>');
+        heard.push(width(words));
+        tick.click();
+        heard.push(width(answer));
+        tick.click();
+        heard.push(width(answer), card.offsetHeight);
+        deep.innerHTML = '<img>';
+        heard.push(card.offsetHeight != 50);
+        return heard;
+    };
+</script>

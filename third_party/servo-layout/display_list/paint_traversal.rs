@@ -9,6 +9,8 @@ use app_units::Au;
 use servo_base::id::ScrollTreeNodeId;
 use style::values::computed::TextDecorationLine;
 
+use crate::cut;
+use crate::display_list::text_background::TextBackground;
 use crate::display_list::{
     ClipId, ContainerTimingRootChain, ContainerTimingRoots, FragmentTextDecoration,
     StackingContext, StackingContextFragments, resolve_underline_offset,
@@ -587,6 +589,10 @@ pub(crate) struct TraversalState {
     /// Note that this does not include the box currently being visited, see
     /// [`Self::container_timing_roots_including`].
     pub container_timing_roots: ContainerTimingRoots,
+    /// Hedgewren patch 33: whether this is in a box that shows only its first lines.
+    pub shows_first_lines: bool,
+    /// Hedgewren patch 33: the background that shows only through the texts in this box.
+    pub text_background: Option<Rc<TextBackground>>,
 }
 
 impl Default for TraversalState {
@@ -599,6 +605,8 @@ impl Default for TraversalState {
             accumulated_opacity: 1.0,
             containing_element_tag: Default::default(),
             container_timing_roots: Default::default(),
+            shows_first_lines: false,
+            text_background: None,
         }
     }
 }
@@ -648,6 +656,10 @@ impl TraversalState {
             text_decorations,
             accumulated_opacity: self.accumulated_opacity * style.slow_clone_opacity(),
             container_timing_roots: self.container_timing_roots_including(box_fragment),
+            shows_first_lines: self.shows_first_lines || cut::shown_lines(&style).is_some(),
+            text_background: TextBackground::of(box_fragment, self.origin.to_vector())
+                .map(Rc::new)
+                .or_else(|| self.text_background.clone()),
             // From <https://www.w3.org/TR/paint-timing/#sec-modifications-dom>:
             // > Let element be the Element which determines the containing block of text.
             // > Append text to element’s set of owned text nodes.
@@ -680,6 +692,7 @@ impl TraversalState {
         Self {
             text_decorations: Default::default(),
             container_timing_roots: self.container_timing_roots.clone(),
+            text_background: self.text_background.clone(),
             ..*self
         }
     }
@@ -697,6 +710,8 @@ impl TraversalState {
                 positioning_fragment.style.borrow().slow_clone_opacity(),
             containing_element_tag: self.containing_element_tag,
             container_timing_roots: self.container_timing_roots.clone(),
+            shows_first_lines: self.shows_first_lines,
+            text_background: self.text_background.clone(),
         }
     }
 
@@ -712,6 +727,8 @@ impl TraversalState {
                     .map_or(1.0, |fragment| fragment.style().slow_clone_opacity()),
             containing_element_tag: self.containing_element_tag,
             container_timing_roots: stacking_context.container_timing_roots.clone(),
+            shows_first_lines: self.shows_first_lines,
+            text_background: self.text_background.clone(),
         }
     }
 }

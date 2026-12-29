@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use app_units::Au;
-use atomic_refcell::AtomicRef;
+use atomic_refcell::{AtomicRef, AtomicRefCell};
 use euclid::{Point2D, Rect, Size2D};
 use fonts::{FontMetrics, ShapedTextSlice};
 use layout_api::BoxAreaType;
@@ -27,8 +27,9 @@ use webrender_api::{FontInstanceKey, ImageKey};
 use super::{BaseFragment, BoxFragment, HoistedSharedFragment, PositioningFragment, Tag};
 use crate::SharedStyle;
 use crate::cell::{ArcRefCell, RefOrAtomicRef};
+use crate::cut::TextCut;
 use crate::drawing::Drawing;
-use crate::flow::inline::text_run::SharedTextRunData;
+use crate::flow::inline::text_run::{FontInfo, SharedTextRunData};
 use crate::fragment_tree::FragmentStatus;
 use crate::geom::{LogicalRect, LogicalSides, LogicalVec2, PhysicalPoint, PhysicalRect};
 use crate::layout_impl::LayoutThread;
@@ -139,6 +140,11 @@ pub(crate) struct TextFragment {
     /// Whether or not this [`TextFragment`] is an empty fragment added for the
     /// benefit of placing a text cursor on an otherwise empty editable line.
     pub is_empty_for_text_cursor: bool,
+    /// Hedgewren patch 33: the font, and in which direction the text runs.
+    #[conditional_malloc_size_of]
+    pub font_info: Arc<FontInfo>,
+    /// Hedgewren patch 33: how much of this is painted, if not everything (see `cut.rs`).
+    pub cut: AtomicRefCell<Option<TextCut>>,
 }
 
 #[derive(MallocSizeOf)]
@@ -585,8 +591,12 @@ impl TextFragment {
         Some(current_character)
     }
 
-    fn scrollable_overflow_for_parent(&self) -> PhysicalRect<Au> {
-        let rect = self.base.rect();
+    /// Hedgewren patch 33: how wide this is without the white space at its end.
+    pub(crate) fn visible_advance(&self) -> Au {
+        self.base.rect().size.width - self.hanging_advance()
+    }
+
+    fn hanging_advance(&self) -> Au {
         let mut hanging_advance = Au::zero();
         for slice in self.glyphs.iter().rev() {
             hanging_advance += slice.hangable_advance();
@@ -594,7 +604,12 @@ impl TextFragment {
                 break;
             }
         }
+        hanging_advance
+    }
 
+    fn scrollable_overflow_for_parent(&self) -> PhysicalRect<Au> {
+        let rect = self.base.rect();
+        let hanging_advance = self.hanging_advance();
         let writing_mode = self.writing_mode();
         let size = LogicalVec2::from_physical_size(&rect.size, writing_mode);
         LogicalRect {
@@ -743,6 +758,14 @@ impl FragmentChildren {
                 .iter()
                 .map(|fragment_and_logical_rect| &fragment_and_logical_rect.fragment),
         }
+    }
+
+    /// Hedgewren patch 33: every fragment with where it begins from the top.
+    pub(crate) fn fragments_and_block_starts(&self) -> impl Iterator<Item = (&Fragment, Au)> {
+        let FragmentChildren::Logical(children) = self;
+        children
+            .iter()
+            .map(|child| (&child.fragment, child.logical_rect.start_corner.block))
     }
 
     pub(crate) fn is_empty(&self) -> bool {

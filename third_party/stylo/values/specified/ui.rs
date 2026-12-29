@@ -252,7 +252,9 @@ pub enum MozTheme {
 }
 
 fn svg_pointer_events_enabled(_: &ParserContext) -> bool {
-    crate::pref!("layout.css.svg-properties.enabled", gecko = true)
+    // Hedgewren patch 33: pages say `all` for elements that aren't drawings, too. For those, every word
+    // but `none` means the same.
+    true
 }
 
 /// The pointer-events property
