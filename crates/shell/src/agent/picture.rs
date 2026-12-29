@@ -115,7 +115,8 @@ impl Session {
         };
         let mut small = shrink(&picture, scale);
         // Only there, a place in the picture is a place in the window.
-        self.known().picture = is_in_sight.then_some((small.dimensions(), scale));
+        let size = self.page(Page::size)?;
+        self.known().picture = is_in_sight.then_some((small.dimensions(), scale, size));
         write_labels(&mut small, &labels, scale);
         if columns > 1 {
             small = in_columns(&small, columns);

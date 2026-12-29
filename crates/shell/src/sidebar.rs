@@ -767,7 +767,7 @@ fn clean_pages(ui: &mut Ui, parts: &mut Parts) {
             // Clean pages have none.
             sound: None,
             can_close: true,
-            tip: &format!("{label}\nClick to watch the agent there."),
+            tip: &format!("{label}\nClick to see and use it."),
         };
         let (response, pressed) = row.show(ui);
         let name = format!("Watch {label}");

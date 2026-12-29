@@ -44,8 +44,8 @@ pub use running::OwnParts;
 pub use script::{Console, Form, Line, Mistake, Outcome, Script, Start};
 pub use servo::{
     ColorPicker, ContextMenu, ContextMenuAction, ContextMenuItem, EventLoopWaker, FilePicker,
-    RgbColor, SelectElement, SelectElementOption, SelectElementOptionOrOptgroup, SimpleDialog,
-    WebViewId as PageId,
+    InputMethodControl, RgbColor, SelectElement, SelectElementOption,
+    SelectElementOptionOrOptgroup, SimpleDialog, WebViewId as PageId,
 };
 use servo::{Servo, ServoBuilder, UserContentManager, WebViewBuilder};
 pub use surface::{CopyPage, Surface, SurfaceError, WindowSurface};

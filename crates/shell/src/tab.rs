@@ -22,6 +22,9 @@ const REMEMBERED: usize = 2000;
 const MOST_ADDRESSES: usize = 5000;
 /// For how many pages in a tab that someone can go back to the browser remembers the requests.
 const MOST_EARLIER: usize = 20;
+/// How many files a tab may offer at the same time. Without a limit, a page could fill the
+/// window with questions and the disk with files.
+const MOST_OFFERS: usize = 5;
 /// How long a page may still change its title in the history. Some use theirs as a clock.
 const TITLE_TIME: Duration = Duration::from_secs(10);
 
@@ -451,6 +454,15 @@ impl Tab {
             return tab.icon.as_ref();
         }
         self.icon.as_ref().filter(|_| self.shows_page())
+    }
+
+    /// Keeps a file that the website sent until the person decides about it.
+    pub fn offer(&mut self, download: Download) {
+        // Someone who clicks twice wants the file once.
+        self.offers.retain(|offer| offer.address != download.address);
+        if self.offers.len() < MOST_OFFERS {
+            self.offers.push(download);
+        }
     }
 
     /// Whether the tab is still waiting for its first page.

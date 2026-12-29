@@ -327,14 +327,7 @@ impl Page {
     /// Returns a function that copies the last picture of the page into the window, if the page has a
     /// surface of its own there.
     pub fn copy_own_picture(&self) -> Option<CopyPage> {
-        self.has_own_surface.then(|| surface::copy_picture(&*self.surface, None))?
-    }
-
-    /// Returns a function that copies a part of the last picture of the page into the window. The
-    /// four numbers are its left, top, width and height, in pixels from the top left corner of the
-    /// page. The page has to have a surface of its own there.
-    pub fn copy_picture(&self, part: [i32; 4]) -> Option<CopyPage> {
-        surface::copy_picture(&*self.surface, Some(part))
+        self.has_own_surface.then(|| surface::copy_picture(&*self.surface))?
     }
 
     /// How bright the last picture of the page is in each of `columns` by `rows` parts, row by row,
@@ -384,8 +377,9 @@ impl Page {
     }
 
     pub fn set_scale(&self, scale: f32) {
-        self.listener.scale.set(scale);
-        self.view.set_hidpi_scale_factor(euclid::Scale::new(scale));
+        if self.listener.scale.replace(scale) != scale {
+            self.view.set_hidpi_scale_factor(euclid::Scale::new(scale));
+        }
     }
 
     /// How much the person zoomed in, where 1 is normal.

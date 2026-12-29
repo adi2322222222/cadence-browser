@@ -31,9 +31,10 @@ changed. If you know several steps already, such as all the fields of a form, se
 with do_steps. In long pages, use find_in_page. take_screenshot and record_page show what text \
 can't, run_script runs JavaScript, and page_log shows the console and what the page loaded.
 
-If a website wants a password, ask the person to sign in themselves in the window, and go on \
-afterwards. Not possible: uploading files, videos in clean pages, their other tabs, bookmarks and \
-history, and their own computer or network, unless they allowed that in the settings of Hedgewren.";
+If only the person can do something, such as sign in, ask them. They can click and type in all your \
+pages, with Watch. Then use wait_for. Not possible: uploading files, videos in clean pages, their other \
+tabs, bookmarks and history, and their own computer or network, unless they allowed that in the settings \
+of Hedgewren.";
 
 /// The same for an agent that works somewhere else. The person may not be at that computer. They choose
 /// in the settings whether it gets real tabs or only clean pages, and most programs ask for this text
@@ -60,9 +61,9 @@ Pass the name of the page to every other tool. What you can use in it has a refe
 them together with do_steps. In long pages, use find_in_page. take_screenshot and record_page show what \
 text can't, run_script runs JavaScript, and page_log shows the console and what the page loaded.
 
-If a website wants a password, ask the person to sign in themselves in the window. Not possible: \
-uploading files, videos in clean pages, their other tabs, and their computer or network. The person \
-sees what you do, and can stop you.";
+If only the person can do something, such as sign in, ask them. They can click and type in all your \
+pages, with Watch. Then use wait_for. Not possible: uploading files, videos in clean pages, their other \
+tabs, and their computer or network. The person sees what you do, and can stop you.";
 
 /// The number of a tab or of a clean page. An agent has to give it every time, because one program
 /// can use the same browser for several tasks at once. It is random, so that no task can try its way

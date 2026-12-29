@@ -46,7 +46,7 @@ Hedgewren Dev calls itself `hedgewren-dev` there, so a program can know both.
 1. The agent asks. A card at the bottom of the window says which program it is, and nothing happens until you press **Allow**.
 2. It opens its page in the tab that you have in front, or in a clean page. [You choose](#a-real-tab-or-a-clean-page) which of them it gets. If you say "this page" to your AI program, it takes the page that is open already.
 3. The card says what it does, such as "Clicking “Save”". A line goes around the page, an arrow shows where it clicks, and the tab has a robot in the sidebar.
-4. Each clean page is a small picture on the card, with the name of its website below. The ones in which something happens have a dark line around them. You can [watch each of them](#watch-its-pages) in the window.
+4. Each clean page is a small picture on the card, with the name of its website below. The ones in which something happens have a dark line around them. You can [watch each of them](#watch-and-use-its-pages) in the window, and use it there.
 5. **Stop** ends it at once. The page in your tab stays open for you, and clean pages close. The agent learns that you stopped it, and has to ask again.
 
 You can go on using the browser in the meantime:
@@ -56,16 +56,18 @@ You can go on using the browser in the meantime:
 - **In another program**, the agent goes on, also if you minimise the window.
 - **Clean pages** never need to be in front, so you can do what you like in all your tabs.
 
-If no window is open, the agent opens one. An agent that did nothing for half an hour loses its tab and asks again. A clean page closes ten minutes after the agent used it last. The settings say how many are open, and you can close them there.
+If no window is open, the agent opens one. An agent that did nothing for half an hour loses its tab and asks again. A clean page closes ten minutes after the agent or you used it last. The settings say how many are open, and you can close them there.
 
-### Watch its pages
+### Watch and use its pages
 
 The clean pages of an agent are in the sidebar too, below your tabs. A robot is next to the ones in which something happens.
 
 - **Click a page there**, or its small picture on the card, and you see it in your window as it is at that moment: what the agent types, where it clicks and how the page scrolls.
 - **Watch** on the card shows the page in which the agent works, and goes on to the next one with it.
-- **You only look.** Your mouse and keyboard don't get into the page, so you can't disturb the agent by accident. The page keeps the size that the agent knows, and fills your window. If the two have different shapes, a little of the page is out of sight at two edges. Turn the wheel to see it. When the agent points there, the window goes there too.
-- **Esc** or **Back to my tab** leads back. So does everything that you do with your own tabs. The agent goes on.
+- **You can use it too**, like a tab of your own: click, type, scroll, choose from menus, answer messages, zoom and look for a text. So if the agent asks you to press a button or to sign in, press **Watch** and do it there. It can wait for that, and goes on afterwards. While it types or clicks itself, your clicks and keys wait for a moment, and none gets lost.
+- **It has the size of your window**, from the first time you look at it. The agent hears if a screenshot no longer fits.
+- **What you do there is for the agent to see.** It can read the page, and it can go on where you signed in. Give the page only what the agent may have.
+- **Back to my tab** or Ctrl+W leads back. So does everything that you do with your own tabs. The agent goes on.
 - **The X** next to a page closes only that one. The agent learns that it is gone.
 
 This works the same for an agent on this computer and for one from afar. Pages that an agent only reads, up to 20 at once with `read_pages`, are never drawn, so there is nothing to watch. The card says how many it has read.
@@ -77,9 +79,9 @@ An agent can work in two kinds of places. You choose in the settings, under **Wh
 | | A real tab | A clean page |
 |---|---|---|
 | Where it is | one of your tabs, in your window | beside your tabs, shut off from them |
-| Size and settings | the ones of your window, so you both see the same | 1280 by 800, whatever your window is like |
+| Size and settings | the ones of your window, so you both see the same | 1280 by 800, and the size of your window once you look at it |
 | Who websites see | you, wherever you are signed in | nobody they know |
-| Your mouse and keyboard | work there too | only watch |
+| Your mouse and keyboard | work there too | work there too, after **Watch** |
 | At first | for agents on this computer | for agents from afar |
 
 An agent with real tabs can still open clean pages, and does that to look things up. With **Clean pages**, it gets nothing else.
@@ -303,7 +305,7 @@ An agent that knows several things to do sends them together with `do_steps`, up
 - Reading a frame of another website, such as some payment forms, right in its page. The agent can see it in a screenshot and click there. It also gets the address of the frame, and can read that in a clean page.
 - The menu that Hedgewren opens with the right mouse button. The agent only gets menus that belong to the page.
 - Text fields that are editors of their own, as in some online word processors.
-- Everything on [the list for the whole browser](LIMITS.md#what-doesnt-work-yet), such as printing. Clean pages don't load films and sound at all, because nobody watches them. Some websites also turn away browsers that a program controls, or show a riddle first.
+- Everything on [the list for the whole browser](LIMITS.md#what-doesnt-work-yet), such as printing. Clean pages don't load films and sound at all, because an agent gets nothing out of them. Some websites also turn away browsers that a program controls, or show a riddle first.
 - Several agents at the same moment.
 
 An update of Hedgewren goes in when the window is closed, also while an AI program is open. After an update, quit the AI program and open it again, so that both sides are of the same version.

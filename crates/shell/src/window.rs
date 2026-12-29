@@ -10,8 +10,8 @@ use std::{fs, process, thread};
 use egui_winit::accesskit_winit;
 use hedgewren_core::{Route, Tabs, Url, site};
 use hedgewren_engine::{
-    Control, ControlId, Download, Engine, Errand, EventLoopWaker, Failure, Page, PageEvent,
-    SurfaceError, WindowSurface, site_name,
+    Control, ControlId, Download, Engine, Errand, EventLoopWaker, Failure, FilePicker,
+    InputMethodControl, Page, PageEvent, SurfaceError, WindowSurface, site_name,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -49,9 +49,11 @@ const PIXELS_PER_LINE: f64 = 76.0;
 /// The sizes that a page can have, where 1 is the usual one.
 const ZOOMS: [f32; 15] =
     [0.3, 0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
-/// How many files a tab may offer at the same time. Without a limit, a page could fill the
-/// window with questions and the disk with files.
-const MOST_OFFERS: usize = 5;
+/// How long a click or key can wait until the agent lets go of the page. After that, it would only
+/// surprise the person.
+const LATE: Duration = Duration::from_secs(2);
+/// How many of them can wait.
+const MOST_WAITING: usize = 100;
 /// How long pages may take to end once the window is closed.
 const CLOSING_TIME: Duration = Duration::from_secs(5);
 
@@ -90,6 +92,26 @@ struct App {
     folder: PathBuf,
     proxy: EventLoopProxy<Signal>,
     browser: Option<Browser>,
+}
+
+/// What a page wants from the window that shows it.
+pub enum Shown {
+    /// It has the cursor in a text field.
+    Field(InputMethodControl),
+    /// A menu or a field is gone.
+    Gone(ControlId),
+    /// It asks for files. The address says who asks.
+    Picker(FilePicker, Option<Url>),
+    /// It wants to fill the screen, or doesn't any more.
+    Full(bool, Option<Url>),
+}
+
+/// Something that the person did in a page while an agent pointed or typed there.
+struct Waiting {
+    event: WindowEvent,
+    /// Where the pointer was.
+    pointer: PhysicalPosition<f64>,
+    since: Instant,
 }
 
 /// Everything that exists only while the window is open.
@@ -158,6 +180,8 @@ pub struct Browser {
     pointer_on_page: bool,
     /// The text field in the page that receives text from an input method.
     text_field: Option<ControlId>,
+    /// What the person did in the page while the agent pointed or typed there.
+    waiting: Vec<Waiting>,
     /// When egui wants to lay out the window again.
     next_drawing: Arc<Mutex<Option<Instant>>>,
     /// When egui hears of the last moves of the pointer, if they changed nothing.
@@ -267,6 +291,7 @@ impl Browser {
             kept_tabs: Vec::new(),
             pointer_on_page: false,
             text_field: None,
+            waiting: Vec::new(),
             next_drawing,
             rests: None,
             earliest: None,
@@ -281,12 +306,24 @@ impl Browser {
         Ok(browser)
     }
 
-    /// The page that the person sees and uses, if there is one. One that they only watch isn't.
+    /// What the person sees and uses: the page of an agent that they watch, or the tab in front.
+    fn seen(&self) -> Option<&Tab> {
+        if self.aside.watch.is_some() { self.aside.watched() } else { self.tabs.front() }
+    }
+
+    fn seen_mut(&mut self) -> Option<&mut Tab> {
+        if self.aside.watch.is_some() { self.aside.watched_mut() } else { self.tabs.front_mut() }
+    }
+
+    /// The page there, if there is one.
     fn page(&self) -> Option<&Page> {
-        if self.aside.watch.is_some() {
-            return None;
-        }
-        self.tabs.front().filter(|tab| tab.shows_page())?.page.as_ref()
+        self.seen().filter(|tab| tab.shows_page())?.page.as_ref()
+    }
+
+    /// How large a page in the window is, and its scale.
+    pub fn room(&self) -> (PhysicalSize<u32>, f32) {
+        let scale = self.window.scale_factor() as f32;
+        (self.chrome.page_size(scale), scale)
     }
 
     /// Where the first tab like this is.
@@ -394,6 +431,7 @@ impl Browser {
     /// Gives the keyboard to the page that was just opened in front.
     pub fn show_new_page(&mut self) {
         self.page_has_keyboard = true;
+        self.ui.egui_ctx.memory_mut(|memory| memory.stop_text_input());
         // A new tab asks for the keyboard before it gets this page.
         self.chrome.stay_out_of_address();
         self.request_redraw();
@@ -470,6 +508,7 @@ impl Browser {
         }
         self.pressed_on_page = None;
         self.pointer_on_page = false;
+        self.waiting.clear();
         self.stop_text_input();
         self.stop_finding();
     }
@@ -498,6 +537,15 @@ impl Browser {
             self.chrome.go_to_address();
         }
         self.request_redraw();
+    }
+
+    /// Gives the keyboard of the engine back to the tab in front, after another page had it.
+    pub fn focus_front(&self) {
+        if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref())
+            && self.is_awake
+        {
+            page.show();
+        }
     }
 
     /// Shows the page that just came to the front, unless it rests.
@@ -554,12 +602,9 @@ impl Browser {
         self.schedule_redraw(TICK_REDRAW_DELAY);
     }
 
-    /// Shows the next picture of the clean page that someone watches.
-    pub fn show_new_picture(&mut self) {
-        if self.aside.take_new_picture() {
-            self.chrome.is_page_new = true;
-            self.has_picture.set(self.is_visible);
-        }
+    /// Shows the next picture of the page that the person sees.
+    pub fn show_picture(&self) {
+        self.has_picture.set(true);
     }
 
     pub fn tell(&mut self, text: &str) {
@@ -617,10 +662,8 @@ impl Browser {
 
     /// Where the page is, unless the window shows something of its own there.
     fn page_place(&self) -> Option<egui::Rect> {
-        if self.aside.watch.is_some() {
-            return Some(self.chrome.watched_area());
-        }
-        self.page().map(|_| self.chrome.page_area())
+        let is_there = self.aside.watch.is_some() || self.page().is_some();
+        is_there.then(|| self.chrome.page_area())
     }
 
     fn act(&mut self, action: Action) {
@@ -963,7 +1006,8 @@ impl Browser {
     fn try_file(&mut self, index: usize) {
         let Some(errand) = self.downloads.items()[index].again.clone() else { return };
         let address = errand.address.clone();
-        let page = self.page().or_else(|| self.tabs.iter().find_map(|tab| tab.page.as_ref()));
+        let page = self.tabs.front().into_iter().chain(self.tabs.iter());
+        let page = page.filter_map(|tab| tab.page.as_ref()).next();
         match page.and_then(|page| page.fetch(*errand)) {
             Some(download) => self.downloads.start_again(index, download),
             None => {
@@ -1037,7 +1081,7 @@ impl Browser {
         if !self.full_screen.for_page {
             return;
         }
-        if let Some(page) = self.tabs.front().and_then(|tab| tab.page.as_ref()) {
+        if let Some(page) = self.seen().and_then(|tab| tab.page.as_ref()) {
             page.leave_full_screen();
         }
         self.fill_screen(FullScreen { for_page: false, ..self.full_screen });
@@ -1102,7 +1146,6 @@ impl Browser {
     }
 
     fn start_finding(&mut self) {
-        self.stop_watching();
         if self.page().is_none() {
             self.chrome.start_finding_settings();
             return self.request_redraw();
@@ -1176,11 +1219,12 @@ impl Browser {
         }
     }
 
-    /// Takes a file out of the questions of the tab in front.
+    /// Takes a file out of the questions of the page that the person sees.
     fn answer_offer(&mut self, index: usize) -> Option<Download> {
-        let tab = self.tabs.front_mut()?;
+        let is_watching = self.aside.watch.is_some();
+        let tab = self.seen_mut()?;
         let download = tab.offers.remove(index);
-        if tab.is_empty() && tab.offers.is_empty() {
+        if !is_watching && tab.is_empty() && tab.offers.is_empty() {
             // The tab opened only for this file.
             *tab = Tab::default();
             if self.tabs.len() > 1 {
@@ -1209,6 +1253,7 @@ impl Browser {
     /// Lets Servo work and takes in what changed.
     fn update(&mut self) {
         self.serve_guests();
+        self.serve_person();
         self.engine.work();
         if self.downloads.work() | self.updates.work() | self.meter.work() {
             self.request_redraw();
@@ -1254,8 +1299,9 @@ impl Browser {
         let mut has_left = false;
         let mut has_new_visit = false;
         let mut has_new_address = false;
-        let mut picker = None;
-        let mut fills_screen = None;
+        let mut shown = Vec::new();
+        // Behind the page of an agent, nobody sees this tab.
+        let is_watching = self.aside.watch.is_some();
         let mut from_afar = Vec::new();
         let front_has_page = self.page().is_some();
         let is_in_sight = self.is_front_in_sight();
@@ -1265,6 +1311,7 @@ impl Browser {
                 if let Some(held) = &mut tab.agent {
                     held.take_in(&event);
                     if works_in == Some(held.id)
+                        && !held.is_persons_turn()
                         && let PageEvent::Control(control) = &event
                         && held.declines(control)
                     {
@@ -1306,7 +1353,7 @@ impl Browser {
                             ticks_changed = true;
                         }
                     }
-                    PageEvent::CursorChanged => cursor_changed |= index == front,
+                    PageEvent::CursorChanged => cursor_changed |= index == front && !is_watching,
                     PageEvent::Icon { address, icon } => {
                         tab.icon = icon.and_then(Icon::new);
                         if let (Some(address), Some(icon)) = (address, &tab.icon) {
@@ -1325,7 +1372,7 @@ impl Browser {
                     }
                     PageEvent::Leaving(address) => {
                         tab.leave(&address);
-                        has_left |= index == front;
+                        has_left |= index == front && !is_watching;
                         if let Some(held) = &tab.agent {
                             from_afar.push((held.seat.session, address));
                         }
@@ -1335,11 +1382,7 @@ impl Browser {
                         if in_tab {
                             tab.stay();
                         }
-                        // Someone who clicks twice wants the file once.
-                        tab.offers.retain(|offer| offer.address != download.address);
-                        if tab.offers.len() < MOST_OFFERS {
-                            tab.offers.push(download);
-                        }
+                        tab.offer(download);
                     }
                     PageEvent::Requested { url, blocked, is_page } => {
                         let counts = self.memory.counts();
@@ -1363,31 +1406,25 @@ impl Browser {
                     }
                     PageEvent::Closed => tab.closes = true,
                     PageEvent::Control(Control::InputMethod(field)) => {
-                        if index == front {
-                            let place = field.position();
-                            let corner =
-                                self.chrome.page_area().min * self.window.scale_factor() as f32;
-                            self.text_field = Some(field.id());
-                            self.window.set_ime_allowed(true);
-                            self.window.set_ime_cursor_area(
-                                PhysicalPosition::new(
-                                    place.min.x + corner.x as i32,
-                                    place.min.y + corner.y as i32,
-                                ),
-                                PhysicalSize::new(place.width(), place.height()),
-                            );
+                        if index == front && !is_watching {
+                            shown.push(Shown::Field(field));
                         }
                     }
                     // Nobody would know which page asks if it were in another tab.
-                    PageEvent::Control(Control::FilePicker(wanted)) if index == front => {
-                        picker = Some((wanted, tab.address()));
+                    PageEvent::Control(Control::FilePicker(wanted))
+                        if index == front && !is_watching =>
+                    {
+                        shown.push(Shown::Picker(wanted, tab.address()));
                     }
                     // An agent has no use for that, and the person would wonder what happened.
                     PageEvent::FullScreen(is_full)
                         if index == front
-                            && works_in.is_none_or(|id| tab.held_as() != Some(id)) =>
+                            && !is_watching
+                            && tab.agent.as_ref().is_none_or(|held| {
+                                works_in != Some(held.id) || held.is_persons_turn()
+                            }) =>
                     {
-                        fills_screen = Some((is_full, tab.address()));
+                        shown.push(Shown::Full(is_full, tab.address()));
                     }
                     PageEvent::FullScreen(_) => {
                         if let Some(page) = &tab.page {
@@ -1401,10 +1438,7 @@ impl Browser {
                     }
                     PageEvent::ControlGone(id) => {
                         tab.controls.retain(|control| control.id() != id);
-                        if self.text_field == Some(id) {
-                            self.text_field = None;
-                            self.window.set_ime_allowed(false);
-                        }
+                        shown.push(Shown::Gone(id));
                     }
                 }
                 has_new_address |= has_moved;
@@ -1417,19 +1451,8 @@ impl Browser {
         for (session, address) in from_afar {
             self.agent_visits(session, &address);
         }
-        let name = |address: Option<Url>| {
-            let site = address.as_ref().and_then(site);
-            site.unwrap_or("this page").to_owned()
-        };
-        if let Some((picker, address)) = picker {
-            self.dialogs.upload(&self.window, picker, &name(address));
-        }
-        if let Some((for_page, address)) = fills_screen {
-            self.fill_screen(FullScreen { for_page, ..self.full_screen });
-            if for_page {
-                let text = format!("{} fills the screen. Press Esc to leave.", name(address));
-                self.chrome.tell(text);
-            }
+        for shown in shown {
+            self.take_in(shown);
         }
         if has_new_address {
             self.note_sites();
@@ -1438,8 +1461,7 @@ impl Browser {
             self.keep_tabs();
         }
         if has_left {
-            self.stop_finding();
-            self.leave_full_page();
+            self.leaves_page();
         }
         if cursor_changed {
             self.update_cursor();
@@ -1451,7 +1473,7 @@ impl Browser {
                 continue;
             };
             // Someone who opens a link this way wants to stay where they are for now.
-            if self.modifiers.control_key() || self.used_middle_button {
+            if self.opens_behind() {
                 page.resize(self.chrome.page_size(self.window.scale_factor() as f32));
                 page.hide();
                 self.tabs.open_behind(index, Tab::with_page(page));
@@ -1472,6 +1494,55 @@ impl Browser {
             }
             if has_picture {
                 self.has_picture.set(true);
+            }
+        }
+    }
+
+    /// Whether the person clicked in a way that opens a link behind the page where they are.
+    pub fn opens_behind(&self) -> bool {
+        self.modifiers.control_key() || self.used_middle_button
+    }
+
+    /// The page that the person sees goes to another address.
+    pub fn leaves_page(&mut self) {
+        self.stop_finding();
+        self.leave_full_page();
+    }
+
+    /// Does what the page that the person sees wants from the window.
+    pub fn take_in(&mut self, shown: Shown) {
+        let name = |address: Option<Url>| {
+            let site = address.as_ref().and_then(site);
+            site.unwrap_or("this page").to_owned()
+        };
+        match shown {
+            Shown::Field(field) => {
+                let place = field.position();
+                let corner = self.chrome.page_area().min * self.window.scale_factor() as f32;
+                self.text_field = Some(field.id());
+                self.window.set_ime_allowed(true);
+                self.window.set_ime_cursor_area(
+                    PhysicalPosition::new(
+                        place.min.x + corner.x as i32,
+                        place.min.y + corner.y as i32,
+                    ),
+                    PhysicalSize::new(place.width(), place.height()),
+                );
+            }
+            Shown::Gone(id) => {
+                if self.text_field == Some(id) {
+                    self.stop_text_input();
+                }
+            }
+            Shown::Picker(picker, address) => {
+                self.dialogs.upload(&self.window, picker, &name(address));
+            }
+            Shown::Full(for_page, address) => {
+                self.fill_screen(FullScreen { for_page, ..self.full_screen });
+                if for_page {
+                    let text = format!("{} fills the screen. Press Esc to leave.", name(address));
+                    self.chrome.tell(text);
+                }
             }
         }
     }
@@ -1519,8 +1590,7 @@ impl Browser {
         self.has_picture.set(false);
         self.rests = None;
         *self.next_drawing() = None;
-        let seen = self.aside.watched().or(self.tabs.front());
-        let title = seen.filter(|tab| tab.page.is_some()).map(Tab::label);
+        let title = self.seen().filter(|tab| tab.page.is_some()).map(Tab::label);
         let name = if self.hidden.is_some() { hidden::NAME } else { hedgewren_core::NAME };
         let title = title.unwrap_or_else(|| name.to_owned());
         if self.title != title {
@@ -1540,16 +1610,19 @@ impl Browser {
         self.surface.activate();
         let mut actions = Vec::new();
         self.meter.arrange(self.tabs.iter(), self.aside.tabs());
+        let controls = self.aside.watched_mut().map(|tab| std::mem::take(&mut tab.controls));
+        let mut sight = self.guests.sight(
+            self.tabs.front(),
+            self.aside.in_sight(),
+            self.aside.watch.map(|watch| watch.id),
+        );
+        sight.controls = controls.unwrap_or_default().into();
         let sources = Sources {
             downloads: &self.downloads,
             updates: &self.updates,
             keeper: &self.keeper,
             hidden: self.hidden.as_ref(),
-            sight: self.guests.sight(
-                self.tabs.front(),
-                self.aside.in_sight(),
-                self.aside.watch.map(|watch| watch.id),
-            ),
+            sight,
             remote: self.guests.remote.as_ref(),
             meter: &self.meter,
             copy_page: &|| self.surface.copy_page(),
@@ -1557,6 +1630,10 @@ impl Browser {
         self.ui.run(&self.window, |root| {
             actions = self.chrome.show(root, &mut self.tabs, &mut self.memory, &sources);
         });
+        let controls = sources.sight.controls.take();
+        if let Some(tab) = self.aside.watched_mut() {
+            tab.controls = controls;
+        }
         let relay = self.hidden.as_ref().and_then(Hidden::relay);
         if let Some(time) = self.meter.go_on(&self.engine, relay) {
             let pause = time.saturating_duration_since(Instant::now());
@@ -1615,7 +1692,7 @@ impl Browser {
     }
 
     /// Lets the page choose the pointer while it is over the page.
-    fn update_cursor(&self) {
+    pub fn update_cursor(&self) {
         if !self.pointer_on_page {
             self.window.set_cursor_visible(true);
             return;
@@ -1631,8 +1708,7 @@ impl Browser {
     /// Whether the pointer is over the page and nothing covers it there.
     fn is_over_page(&self) -> bool {
         let position = self.pointer_place();
-        self.aside.watch.is_none()
-            && !wants_pointer(&self.ui.egui_ctx, &self.chrome, self.tabs.front(), position)
+        !wants_pointer(&self.ui.egui_ctx, &self.chrome, self.seen(), position)
     }
 
     /// The pointer's place in the window, in egui's units.
@@ -1648,6 +1724,7 @@ impl Browser {
     }
 
     fn window_event(&mut self, event: &WindowEvent) {
+        let what = event;
         match event {
             WindowEvent::KeyboardInput { is_synthetic: false, .. } => {
                 self.ui.motion.is_typing = true;
@@ -1724,10 +1801,12 @@ impl Browser {
                     self.with_page(Page::pointer_left);
                 }
             }
-            WindowEvent::MouseInput { state, button, .. } if self.mouse_button(*button, *state) => {
+            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }
+                if self.waits_for_agent(event) =>
+            {
                 return;
             }
-            WindowEvent::MouseWheel { .. } if self.is_over_page() && self.agent_has_hands() => {
+            WindowEvent::MouseInput { state, button, .. } if self.mouse_button(*button, *state) => {
                 return;
             }
             WindowEvent::MouseWheel { delta, .. }
@@ -1760,11 +1839,15 @@ impl Browser {
                 if event.state == ElementState::Pressed && self.shortcut(event) {
                     return;
                 }
+                if self.waits_for_agent(what) {
+                    return;
+                }
                 if self.is_typing_in_page() {
                     self.count_visit();
                     return self.with_page(|page| page.key(event, self.modifiers));
                 }
             }
+            WindowEvent::Ime(_) if self.waits_for_agent(event) => return,
             WindowEvent::Ime(event) if self.is_typing_in_page() => {
                 if self.text_field.is_some() || !matches!(event, Ime::Enabled) {
                     self.with_page(|page| page.input_method(event));
@@ -1778,17 +1861,68 @@ impl Browser {
         }
     }
 
-    /// Notes that the person uses the website in front. Only a click or a key counts, because a page
-    /// can open others by itself.
-    fn count_visit(&self) {
+    /// Keeps a click or key for the page until the agent lets go of it, because two who use the same
+    /// pointer would only confuse the page. That takes a moment. Returns whether it has to wait.
+    fn waits_for_agent(&mut self, event: &WindowEvent) -> bool {
+        if self.waiting.is_empty() && !self.agent_has_hands() {
+            return false;
+        }
+        let is_for_page = match event {
+            WindowEvent::MouseInput { button: MouseButton::Back | MouseButton::Forward, .. } => {
+                false
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, .. }
+            | WindowEvent::MouseWheel { .. } => self.is_over_page(),
+            // It belongs to a press that waits too.
+            WindowEvent::MouseInput { button, .. } => self.waiting.iter().any(|waiting| {
+                matches!(&waiting.event, WindowEvent::MouseInput { button: other, .. } if other == button)
+            }),
+            _ => self.is_typing_in_page(),
+        };
+        if is_for_page && self.waiting.len() < MOST_WAITING {
+            let (event, pointer, since) = (event.clone(), self.pointer, Instant::now());
+            self.waiting.push(Waiting { event, pointer, since });
+        }
+        is_for_page
+    }
+
+    /// Does what the person wanted while the agent pointed or typed in the same page.
+    fn serve_person(&mut self) {
+        if self.waiting.is_empty() || self.agent_has_hands() {
+            return;
+        }
+        let pointer = self.pointer;
+        for Waiting { event, pointer, since } in std::mem::take(&mut self.waiting) {
+            // A button that is down has to come up again, however late that is.
+            let ends = matches!(event, WindowEvent::MouseInput { button, .. }
+                if self.pressed_on_page == Some(button));
+            if since.elapsed() < LATE || ends {
+                self.pointer = pointer;
+                self.move_pointer();
+                self.window_event(&event);
+            }
+        }
+        self.pointer = pointer;
+        self.move_pointer();
+    }
+
+    /// Notes that the person uses the page in front. Only a click or a key counts, because a page can
+    /// open others by itself. The history hears nothing of clean pages.
+    fn count_visit(&mut self) {
+        if let Some(held) = self.seen_mut().and_then(|tab| tab.agent.as_mut()) {
+            held.person_uses();
+        }
+        if self.aside.watch.is_some() {
+            return;
+        }
         if let Some(address) = self.tabs.front().and_then(Tab::page_address) {
             self.keeper.count_visit(&address);
         }
     }
 
     fn is_typing_in_page(&self) -> bool {
-        let covered = self.tabs.front().is_some_and(|tab| !tab.controls.is_empty());
-        self.page_has_keyboard && self.page().is_some() && !covered && !self.agent_has_hands()
+        let covered = self.seen().is_some_and(|tab| !tab.controls.is_empty());
+        self.page_has_keyboard && self.page().is_some() && !covered
     }
 
     fn move_pointer(&mut self) {
@@ -1810,11 +1944,9 @@ impl Browser {
     /// Handles a mouse button. Returns whether it was for the page.
     fn mouse_button(&mut self, button: MouseButton, state: ElementState) -> bool {
         match (button, state) {
-            (MouseButton::Back, ElementState::Pressed) => self.act(Action::Back),
-            (MouseButton::Forward, ElementState::Pressed) => self.act(Action::Forward),
+            (MouseButton::Back, ElementState::Pressed) => self.move_in_page(Action::Back),
+            (MouseButton::Forward, ElementState::Pressed) => self.move_in_page(Action::Forward),
             (MouseButton::Back | MouseButton::Forward, ElementState::Released) => {}
-            // Two who use the same pointer would only confuse the page.
-            (_, ElementState::Pressed) if self.is_over_page() && self.agent_has_hands() => {}
             (_, ElementState::Pressed) if self.is_over_page() => {
                 self.pressed_on_page = Some(button);
                 self.used_middle_button = button == MouseButton::Middle;
@@ -1832,7 +1964,7 @@ impl Browser {
             }
             (_, ElementState::Pressed) => {
                 // A click on the browser's own parts takes the keyboard away from the page.
-                if self.tabs.front().is_none_or(|tab| tab.controls.is_empty()) {
+                if self.seen().is_none_or(|tab| tab.controls.is_empty()) {
                     self.page_has_keyboard = false;
                 }
                 return false;
@@ -1853,13 +1985,6 @@ impl Browser {
         match &event.logical_key {
             // A page can't take this away.
             Key::Named(NamedKey::Escape) if self.full_screen.for_page => self.leave_full_page(),
-            Key::Named(NamedKey::Escape)
-                if self.aside.watch.is_some()
-                    && !self.ui.egui_ctx.any_popup_open()
-                    && !self.ui.egui_ctx.egui_wants_keyboard_input() =>
-            {
-                self.act(Action::StopWatching);
-            }
             Key::Named(NamedKey::F11) if plain => self.act(Action::FillScreen),
             Key::Named(NamedKey::F4) if control => self.act(self.closing(front)),
             Key::Named(NamedKey::PageDown) if control => self.move_through_tabs(1),
@@ -1867,11 +1992,11 @@ impl Browser {
             Key::Character(text) if alt && text.eq_ignore_ascii_case("d") => self.edit_address(),
             Key::Named(NamedKey::Tab) if control => self.move_through_tabs(1),
             Key::Named(NamedKey::Tab) if control_shift => self.move_through_tabs(-1),
-            Key::Named(NamedKey::ArrowLeft) if alt => self.act(Action::Back),
-            Key::Named(NamedKey::ArrowRight) if alt => self.act(Action::Forward),
-            Key::Named(NamedKey::BrowserBack) => self.act(Action::Back),
-            Key::Named(NamedKey::BrowserForward) => self.act(Action::Forward),
-            Key::Named(NamedKey::F5) if plain => self.act(Action::Reload),
+            Key::Named(NamedKey::ArrowLeft) if alt => self.move_in_page(Action::Back),
+            Key::Named(NamedKey::ArrowRight) if alt => self.move_in_page(Action::Forward),
+            Key::Named(NamedKey::BrowserBack) => self.move_in_page(Action::Back),
+            Key::Named(NamedKey::BrowserForward) => self.move_in_page(Action::Forward),
+            Key::Named(NamedKey::F5) if plain => self.move_in_page(Action::Reload),
             Key::Named(NamedKey::F3) if plain || self.modifiers == ModifiersState::SHIFT => {
                 if self.chrome.is_finding() {
                     self.act(Action::FindNext(plain));
@@ -1902,7 +2027,7 @@ impl Browser {
                     "d" if control => self.act(Action::Bookmark),
                     "h" if control => self.act(Action::History),
                     "," if control => self.act(Action::Settings),
-                    "r" => self.act(Action::Reload),
+                    "r" => self.move_in_page(Action::Reload),
                     "+" | "=" => self.zoom(Zoom::Larger),
                     "-" => self.zoom(Zoom::Smaller),
                     "0" if control => self.zoom(Zoom::Usual),
@@ -1926,6 +2051,26 @@ impl Browser {
             _ => return false,
         }
         true
+    }
+
+    /// Goes back, forward or reloads with a key or the mouse, in the page that the person sees. The
+    /// buttons in the window are always about their own tab.
+    fn move_in_page(&mut self, action: Action) {
+        let Some(tab) = self.aside.watched_mut() else { return self.act(action) };
+        tab.crashed = false;
+        if let Some(page) = &tab.page {
+            match action {
+                Action::Back => page.go_back(),
+                Action::Forward => page.go_forward(),
+                _ => page.reload(),
+            };
+        }
+        if let Some(held) = &mut tab.agent {
+            held.failure = None;
+            held.pointer = None;
+            held.person_uses();
+        }
+        self.request_redraw();
     }
 
     /// What Ctrl+W does. Someone who watches an agent wants to be done with that, and not to lose the
