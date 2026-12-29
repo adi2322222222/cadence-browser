@@ -51,6 +51,44 @@ pub fn allow_fast_scripts<'a>(sites: impl IntoIterator<Item = &'a str>) {
     *lock(&FAST_SITES) = sites.into_iter().filter_map(|site| Host::parse(site).ok()).collect();
 }
 
+/// Who checks for a website whether someone is a person, with a page inside that website. They let
+/// the computer calculate for a moment. Without WebAssembly, that takes half a minute, and the website
+/// has given up by then:
+///
+/// - hCaptcha, for example when someone signs in to Claude.
+const CHECKS: [&str; 1] = ["hcaptcha.com"];
+
+/// Which websites may have checks in them that use WebAssembly.
+static CHECKED: LazyLock<Mutex<Checked>> = LazyLock::new(Mutex::default);
+
+#[derive(Default)]
+struct Checked {
+    checks: HashSet<Host>,
+    /// Whether all websites may. Otherwise only those with fast scripts.
+    is_usual: bool,
+    except: HashSet<Host>,
+}
+
+impl Checked {
+    /// Whether pages of `own` check for the website in the tab whether someone is a person.
+    fn has(&self, own: Option<&Host>, tab: &Tab) -> bool {
+        own.is_some_and(|own| *own != tab.site && self.checks.contains(own))
+            && !self.except.contains(&tab.site)
+            && (self.is_usual || tab.has_fast_scripts)
+    }
+}
+
+/// Sets which websites may have checks in them that use WebAssembly: `usually` all of them, `except`
+/// for some, or only those with fast scripts. `more` are sites that count as checks, for tests.
+pub fn allow_checks(usually: bool, except: &[String], more: &[&str]) {
+    let parse = |site: &str| Host::parse(site).ok();
+    *lock(&CHECKED) = Checked {
+        checks: CHECKS.iter().chain(more).filter_map(|site| parse(site)).collect(),
+        is_usual: usually,
+        except: except.iter().filter_map(|site| parse(site)).collect(),
+    };
+}
+
 /// What a tab shows.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Tab {
@@ -88,6 +126,9 @@ struct Pages {
     nameless: Host,
     /// The side of these pages, if they are clean ones.
     clean: Option<u64>,
+    /// Whether these pages check for the website in the tab whether someone is a person, and may use
+    /// WebAssembly for that.
+    is_check: bool,
     /// Servo's names for the tabs that these pages are in.
     tab_names: HashSet<WebViewId>,
     /// The tabs that these pages opened, and from which tab. What was stored for that one still has to
@@ -179,8 +220,10 @@ impl Gate {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let own = site(&address.origin());
         let nameless = Host::Domain(Uuid::new_v4().simple().to_string());
+        let tab = tab.unwrap_or_else(|| Tab::new(own.clone().unwrap_or_else(|| nameless.clone())));
         let pages = Pages {
-            tab: tab.unwrap_or_else(|| Tab::new(own.clone().unwrap_or_else(|| nameless.clone()))),
+            is_check: clean.is_none() && lock(&CHECKED).has(own.as_ref(), &tab),
+            tab,
             own,
             nameless,
             clean,
@@ -297,9 +340,19 @@ impl Gate {
         pages.tab.has_fast_scripts && pages.is_in_tab() && pages.clean.is_none()
     }
 
+    /// Whether scripts in this process may use WebAssembly, which becomes machine code too. A check
+    /// inside a website gets only this, and no JIT for its scripts.
+    pub fn has_web_assembly(&self) -> bool {
+        self.has_fast_scripts() || self.pages().is_check
+    }
+
     /// Whether the person took the machine code back from this site after the process started.
     pub fn is_outdated(&self) -> bool {
-        self.has_fast_scripts() && !lock(&FAST_SITES).contains(&self.tab().site)
+        if self.has_fast_scripts() {
+            return !lock(&FAST_SITES).contains(&self.tab().site);
+        }
+        let pages = self.pages();
+        pages.is_check && !lock(&CHECKED).has(pages.own.as_ref(), &pages.tab)
     }
 
     /// Whether these pages may say that this is their address or origin.
@@ -992,6 +1045,23 @@ mod tests {
         let frame = process.ask(navigate(page, WIDGET, WIDGET)).unwrap();
         assert_eq!(frame.destination, Destination::IFrame);
         assert_eq!(frame.client.unwrap().network_partition_key, Some(noted(NEWS)));
+    }
+
+    #[test]
+    fn only_a_check_inside_a_website_gets_web_assembly() {
+        const CHECK: &str = "https://newassets.hcaptcha.com/captcha";
+        allow_checks(true, &["shop.example".to_owned()], &[]);
+        let has = |own, tab| Process::inside(own, tab).gate.has_web_assembly();
+        assert!(has(CHECK, NEWS) && !has(CHECK, "https://shop.example/"));
+        assert!(!has(WIDGET, NEWS) && !has("https://hcaptcha.com.example/", NEWS));
+        let gate = Process::inside(CHECK, NEWS).gate;
+        assert!(!gate.has_fast_scripts() && !gate.is_outdated());
+        assert!(!Process::in_tab(CHECK).gate.has_web_assembly());
+        let clean = Gate::new(&url(CHECK), Some(Process::in_tab(NEWS).gate.tab()), Some(1), |_| ());
+        assert!(!clean.has_web_assembly());
+        // A process that is running keeps it, so nobody may go back to its pages.
+        allow_checks(false, &[], &[]);
+        assert!(gate.has_web_assembly() && gate.is_outdated() && !has(CHECK, NEWS));
     }
 
     #[test]

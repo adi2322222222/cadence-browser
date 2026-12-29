@@ -76,6 +76,8 @@ There is no sandbox on Linux. We only use Linux for testing.
 
 **Faster scripts:** a website that you come back to gets the JIT and WebAssembly, the parts that attackers use most. Coming back means that you clicked or typed something there, and half an hour later or more you open it again from Hedgewren or click there again. If a link on another website brings you back, the first page still runs without them. If someone breaks into such a website, they have more to work with. The sandbox stays on. The lightning bolt next to the address turns them on or off for a website at once, and under Protection in the settings you can keep them off until you do that. A page that is already open keeps its setting until it loads again.
 
+There is one exception. When a website asks hCaptcha whether you are a person, as Claude does when you sign in, the small page of hCaptcha gets WebAssembly, on websites that you never visited before too. Without it, the check takes so long that the website gives up. So whoever breaks into hCaptcha has more to work with on every website that uses it. Its page still has a process of its own in the sandbox, and it gets no JIT. If you turn faster scripts off for the website, or under Protection for all, hCaptcha loses this too.
+
 ## Devices at home and at work
 
 If a name led to the internet and later leads to a device in your network, for example because you joined the network of your office, it doesn't open until you restart Hedgewren. Without this rule, a website could lead its own name to one of your devices and send something there.

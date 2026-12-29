@@ -854,6 +854,12 @@ impl Memory {
         !self.refuses_fast_scripts(site) && sites.any(|other| other == site)
     }
 
+    /// Whether a check inside of any website may have a part of the faster scripts, and the sites for
+    /// which the person said no to that. Until the file is open, nobody knows.
+    pub fn checks(&self) -> (bool, &[String]) {
+        (self.is_open() && self.contents.has_fast_scripts(), &self.contents.slow_sites)
+    }
+
     /// Whether the person said no to the JIT for this site. Until the file is open, nobody knows.
     pub fn refuses_fast_scripts(&self, site: &str) -> bool {
         let is_chosen = self.contents.fast_sites.iter().any(|other| other == site);
@@ -1157,6 +1163,8 @@ mod tests {
         memory.set_fast_scripts("often.example", false);
         memory.set_fast_scripts("chosen.example", false);
         assert!(memory.fast_sites().is_empty() && !memory.has_fast_scripts("often.example"));
+        let slow = ["often.example".to_owned(), "chosen.example".to_owned()];
+        assert_eq!(memory.checks(), (true, &slow[..]));
         assert!(!memory.refuses_fast_scripts("other.example"));
         memory.set_fast_scripts("often.example", true);
         assert_eq!(memory.fast_sites(), ["often.example"]);
@@ -1168,6 +1176,7 @@ mod tests {
         assert_eq!(memory.fast_sites(), ["often.example"]);
         assert!(memory.refuses_fast_scripts("new.example"));
         assert!(!memory.refuses_fast_scripts("often.example"));
+        assert!(!memory.checks().0);
     }
 
     #[test]

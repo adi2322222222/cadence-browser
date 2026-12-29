@@ -262,7 +262,12 @@ impl EventLoop {
                 opts: (*opts::get()).clone(),
                 // Hedgewren patch 9
                 prefs: Box::new(Preferences {
-                    js_disable_jit: !gate.has_fast_scripts(),
+                    js_disable_jit: !gate.has_web_assembly(),
+                    js_baseline_interpreter_enabled: gate.has_fast_scripts(),
+                    js_baseline_jit_enabled: gate.has_fast_scripts(),
+                    js_ion_enabled: gate.has_fast_scripts(),
+                    js_native_regex_enabled: gate.has_fast_scripts(),
+                    js_asmjs_enabled: gate.has_fast_scripts(),
                     ..prefs::get().clone()
                 }),
                 broken_image_icon_data: constellation.broken_image_icon_data.clone(),

@@ -49,7 +49,9 @@ pub use download::{Arriving, Download, Progress, show_text};
 pub use errand::{Errand, fetch, is_errand, read_file, use_networks};
 pub use files::{FileCache, SiteName, forget_files_except, site_name, use_cache};
 pub use font::clean_font;
-pub use gate::{Gate, Load, Move, Next, Tab, Way, after, allow_fast_scripts, hand_over};
+pub use gate::{
+    Gate, Load, Move, Next, Tab, Way, after, allow_checks, allow_fast_scripts, hand_over,
+};
 pub use hedgewren_core::{Dressing, Proxy, ProxyKind, Resolver, StandIn};
 pub use hedgewren_names::behind as names_behind;
 pub use home::{

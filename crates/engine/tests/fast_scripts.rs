@@ -107,6 +107,19 @@ fn main() {
     page.go_back();
     wait_for(&page, "slow");
     println!("test only_the_allowed_site_gets_fast_scripts ... ok");
+
+    // A check gets WebAssembly inside a website that may have it, but not in a tab of its own.
+    let around = format!("{fast}/127.0.0.1");
+    engine.allow_checks(true, &[], &["127.0.0.1"]);
+    wait_for(&open(&around), "slow around fast");
+    wait_for(&open(&other), "slow");
+    wait_for(&open(&format!("{other}/localhost")), "slow around slow");
+    // Someone who turned fast scripts off for the website turned them off for its check, too.
+    engine.allow_checks(true, &["localhost".to_owned()], &["127.0.0.1"]);
+    wait_for(&open(&around), "slow around slow");
+    engine.allow_checks(false, &[], &["127.0.0.1"]);
+    wait_for(&open(&around), "slow around slow");
+    println!("test a_check_inside_a_website_gets_web_assembly ... ok");
 }
 
 #[derive(Clone)]

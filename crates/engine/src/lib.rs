@@ -108,6 +108,13 @@ impl Engine {
         hedgewren_gate::allow_fast_scripts(sites);
     }
 
+    /// Sets in which websites a check whether someone is a person may use WebAssembly: `usually` in
+    /// all of them, `except` for some, or only in those with fast scripts. `more` are sites that count
+    /// as checks, for tests. A page that is open keeps what it had until it loads again.
+    pub fn allow_checks(&self, usually: bool, except: &[String], more: &[&str]) {
+        hedgewren_gate::allow_checks(usually, except, more);
+    }
+
     /// Sets the way that all new connections take to the internet.
     pub fn use_route(&self, route: &Route) {
         hedgewren_gate::use_route(route);
