@@ -251,6 +251,7 @@ If Servo no longer compiles against the new source, the engine's interface chang
   - Elements and attributes that XML doesn't know, such as `@click` or `<sodipodi:namedview>`, are left out. Before, one of them made the whole icon disappear.
   - `<use>` also works with the older `xlink:href`, inside of what another `<use>` shows, and if the drawing with that part comes later.
   - `url(#name)`, and the `href` of a gradient or pattern, also reach a part of another drawing on the page. Many websites keep all of their gradients in one hidden drawing, and what used them wasn't drawn.
+  - An `<image>` shows a picture of another file, as dials have their colours. `resvg` loads nothing by itself, so the layout loads it as it loads a background and puts it into the source. SVG files as such pictures, and pictures of more than a million points, stay empty.
   - Words in a drawing have the font of the page. All drawings of a page share their fonts now. Before, only the first drawing with words showed them.
   - Equal drawings share one picture, and it stays until the last one is gone. Drawings that nobody shows any more go after a second.
   - `mask-image` and what belongs to it work with pictures and gradients. All layers of an element are put together into one grey picture, and the element is cut to that.
@@ -383,6 +384,14 @@ If Servo no longer compiles against the new source, the engine's interface chang
 - **Tests:** `boxes_decide_about_what_is_in_them` in `crates/engine/tests/today.rs`. Chrome gives the same answers for the same page.
 - **Limits:** `@container style(...)` and `scroll-state(...)` don't work. Seven or more of these boxes in each other can need another moment until all of them fit.
 - **Delete it when:** Servo switches on `layout_css_container_queries_enabled` by itself.
+
+## 28. A file fetched ahead is asked for as its element would
+
+- **Where:** `prefetch.rs` and `processingoptions.rs` under `dom` in `third_party/servo-script`, marked "Hedgewren patch 28".
+- **Why:** while a script runs, Servo reads on and asks for files before it gets to their elements. It took `crossorigin` without a value, and a module without the attribute, for "no CORS" and sent no `Origin`. Many file hosts then leave out who may read the answer. Servo kept it in the cache and gave it to the element, which wasn't allowed to use it: the page came up without its style, or blank, often only from the second visit on. speedtest.net did.
+- **What changed:** the fetch ahead uses the same rule as the element.
+- **Tests:** `a_file_fetched_ahead_is_asked_for_as_its_element_would` in `crates/engine/tests/web_rules.rs`.
+- **Delete it when:** Servo's prefetch does this itself.
 
 ### How patches 2, 3 and 10 were tested
 
