@@ -6,7 +6,7 @@ input[type="hidden"] {
   display: none !important;
 }
 
-/* Hedgewren patch 29: form controls have the sizes, borders and margins of other browsers, because
+/* Hedgewren patch 33: form controls have the sizes, borders and margins of other browsers, because
    websites are made for those. `-moz-default-appearance` stands for the look that a control keeps
    until a website gives it a border or a ground of its own (`adjust_for_own_look` in
    `stylo/style_adjuster.rs`): a fine line with round corners instead of the two pixels. */
@@ -519,7 +519,7 @@ details > summary:first-of-type {
 details[open] > summary:first-of-type {
   list-style-type: disclosure-open;
 }
-/* Hedgewren patch 29: the triangle often comes from another font, whose lines are higher. */
+/* Hedgewren patch 33: the triangle often comes from another font, whose lines are higher. */
 details > summary:first-of-type::marker {
   line-height: 0;
 }
@@ -564,5 +564,5 @@ slot {
   writing-mode: inherit !important;
 }
 
-/* Hedgewren patch 29: as in Chrome, a picture in a row may become smaller than it wants to be. */
+/* Hedgewren patch 33: as in Chrome, a picture in a row may become smaller than it wants to be. */
 *|svg:not(:root) { overflow: hidden; }

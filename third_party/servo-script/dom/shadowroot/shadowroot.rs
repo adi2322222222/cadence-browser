@@ -240,7 +240,7 @@ impl ShadowRoot {
             self.document.style_shared_author_lock(),
         );
         drop(author_styles);
-        // Hedgewren patch 29: without this, a `<style>` that came later didn't count.
+        // Hedgewren patch 33: without this, a `<style>` that came later didn't count.
         self.invalidate_stylesheets(no_gc);
     }
 

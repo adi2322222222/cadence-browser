@@ -459,7 +459,7 @@ impl LineItemLayout<'_, '_> {
                 block: if self.is_phantom_line {
                     Au::zero()
                 } else {
-                    // Hedgewren patch 29: without the gap between two lines, here and below.
+                    // Hedgewren patch 33: without the gap between two lines, here and below.
                     // Otherwise the last line of a box sticks out of it, and scripts that compare
                     // `scrollHeight` with `clientHeight` think that something is hidden.
                     inline_box_state.base.font_metrics.content_height()

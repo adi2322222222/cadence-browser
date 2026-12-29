@@ -270,7 +270,7 @@ impl InlineBoxContainerState {
     }
 
     pub(super) fn calculate_space_above_baseline(&self) -> Au {
-        // Hedgewren patch 29: see `FontMetrics::content_height`.
+        // Hedgewren patch 33: see `FontMetrics::content_height`.
         self.base.font_metrics.ascent
     }
 

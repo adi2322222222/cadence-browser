@@ -306,7 +306,7 @@ impl BoxFragment {
         // This applies even if there is no baseline set, so we unconditionally set the value here
         // and ignore anything that is set via [`Self::with_baselines`].
         //
-        // Hedgewren patch 29: except in a field for text, which stands on the line of its text.
+        // Hedgewren patch 33: except in a field for text, which stands on the line of its text.
         if style.establishes_scroll_container(self.base.flags) &&
             !(self.base.flags.contains(FragmentFlags::IS_TEXT_FIELD) && baselines.last.is_some())
         {

@@ -548,7 +548,7 @@ pub struct Constellation<STF, SWF> {
     /// Hedgewren patch 5: pages that have to close but haven't yet, and since when.
     closing: HashMap<PipelineId, Instant>,
 
-    /// Hedgewren patch 29: pages that moved to another process, and the process they left. It hasn't said
+    /// Hedgewren patch 33: pages that moved to another process, and the process they left. It hasn't said
     /// yet that the page is gone from there.
     moved: Vec<(PipelineId, ScriptEventLoopId)>,
 
@@ -1112,7 +1112,7 @@ where
         target_snapshot_params: TargetSnapshotParams,
         name: Option<String>,
     ) {
-        // Hedgewren patch 29: a page can go on in another process, so the browser hands the name on. A
+        // Hedgewren patch 33: a page can go on in another process, so the browser hands the name on. A
         // tab that nobody opened loses it on the way to another website.
         let is_known = parent_pipeline_id.is_some() || opener.is_some();
         let from = match &load_data.load_origin {
@@ -3320,7 +3320,7 @@ where
         // Hedgewren patches 16 and 24
         fence::ends(pipeline_id);
         apart::ends(pipeline_id);
-        // Hedgewren patch 29: processes that ended meanwhile say nothing more.
+        // Hedgewren patch 33: processes that ended meanwhile say nothing more.
         self.moved.retain(|(page, _)| *page != pipeline_id);
 
         self.stop_waiting_for_pending_service_worker_state_update(&pipeline_id);
@@ -4570,7 +4570,7 @@ where
         }
     }
 
-    /// Hedgewren patch 29: loads another address in a tab whose first page isn't there yet. Servo
+    /// Hedgewren patch 33: loads another address in a tab whose first page isn't there yet. Servo
     /// ignored it, so the person had to wait for the first one.
     fn load_instead(&mut self, webview_id: WebViewId, load_data: LoadData) {
         let browsing_context_id = BrowsingContextId::from(webview_id);
@@ -4764,7 +4764,7 @@ where
                     return None;
                 }
 
-                // Hedgewren patch 29: the latest address counts, as for a frame. Servo went on with the
+                // Hedgewren patch 33: the latest address counts, as for a frame. Servo went on with the
                 // first one, so a second link did nothing as long as the first one was slow.
                 let superseded_pending_changes = self
                     .webviews

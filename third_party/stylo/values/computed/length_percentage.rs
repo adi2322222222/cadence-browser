@@ -130,7 +130,7 @@ enum Serializable {
     Percentage(Percentage),
 }
 
-/// Hedgewren patch 29: a percentage of a length, rounded down. `100%` has to be exactly the whole
+/// Hedgewren patch 33: a percentage of a length, rounded down. `100%` has to be exactly the whole
 /// length. As pixels it was 1/60 too short for many lengths, so a text wrapped in a box that is as
 /// wide as the text.
 fn part_of(percentage: Percentage, length: Au) -> Au {

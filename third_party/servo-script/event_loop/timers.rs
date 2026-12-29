@@ -80,7 +80,7 @@ type RunStepsActiveMap = FxHashMap<TimerKey, RunStepsDeadline>;
 pub(crate) struct OneshotTimerHandle(i32);
 
 impl OneshotTimerHandle {
-    /// Hedgewren patch 29
+    /// Hedgewren patch 33
     pub(crate) fn number(self) -> u32 {
         self.0 as u32
     }
@@ -217,7 +217,7 @@ pub(crate) enum OneshotTimerCallback {
     XhrTimeout(XHRTimeoutCallback),
     /// Hedgewren patch 26
     XhrProgress(XHRProgressCallback),
-    /// Hedgewren patch 29
+    /// Hedgewren patch 33
     Idle(IdleCallback),
     EventSourceTimeout(EventSourceTimeoutCallback),
     /// <https://www.w3.org/TR/geolocation/#dom-positionoptions-timeout>
@@ -445,7 +445,7 @@ impl OneshotTimers {
         }
     }
 
-    /// Hedgewren patch 29: the script gets the number of the handle.
+    /// Hedgewren patch 33: the script gets the number of the handle.
     pub(crate) fn unschedule_idle_callback(&self, number: u32) {
         let is_it = |timer: &OneshotTimer| {
             timer.data.handle.0 as u32 == number &&

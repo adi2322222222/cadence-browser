@@ -219,7 +219,7 @@ impl PaintTraversalHandler for HitTest<'_> {
     }
 }
 
-/// Hedgewren patch 29: whether the pointer finds an element with this style at all.
+/// Hedgewren patch 33: whether the pointer finds an element with this style at all.
 pub(super) fn takes_pointer(style: &ComputedValues) -> bool {
     let ui = style.get_inherited_ui();
     ui.pointer_events != PointerEvents::None &&

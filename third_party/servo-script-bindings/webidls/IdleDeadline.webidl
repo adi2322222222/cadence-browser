@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// Hedgewren patch 29: Servo has none of this.
+// Hedgewren patch 33: Servo has none of this.
 // https://w3c.github.io/requestidlecallback/
 dictionary IdleRequestOptions {
   unsigned long timeout;

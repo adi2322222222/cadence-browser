@@ -766,7 +766,7 @@ trait PrivateMatchMethods: TElement {
             );
         }
 
-        // Hedgewren patch 29: the animations that scripts made. Their values belong to the style
+        // Hedgewren patch 33: the animations that scripts made. Their values belong to the style
         // without any animation.
         if !animation_set.scripted.is_empty() {
             let rules = context

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Hedgewren patch 29: a click goes to what a person sees on top, also where that lies over a frame.
+//! Hedgewren patch 33: a click goes to what a person sees on top, also where that lies over a frame.
 //!
 //! WebRender only learns which page is under the pointer, and the page finds the element itself. So
 //! everything that a page paints over one of its frames has to say that the page is on top again.

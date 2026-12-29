@@ -589,9 +589,9 @@ pub(crate) struct TraversalState {
     /// Note that this does not include the box currently being visited, see
     /// [`Self::container_timing_roots_including`].
     pub container_timing_roots: ContainerTimingRoots,
-    /// Hedgewren patch 29: whether this is in a box that shows only its first lines.
+    /// Hedgewren patch 33: whether this is in a box that shows only its first lines.
     pub shows_first_lines: bool,
-    /// Hedgewren patch 29: the background that shows only through the texts in this box.
+    /// Hedgewren patch 33: the background that shows only through the texts in this box.
     pub text_background: Option<Rc<TextBackground>>,
 }
 

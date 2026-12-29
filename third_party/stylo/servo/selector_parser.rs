@@ -63,7 +63,7 @@ pub enum PseudoElement {
     SliderTrack,
     MozProgressBar,
 
-    // Hedgewren patch 29: a `::-webkit-` pseudo-element that only other browsers have. It matches
+    // Hedgewren patch 33: a `::-webkit-` pseudo-element that only other browsers have. It matches
     // nothing, but a rule that names it is still valid.
     // https://drafts.csswg.org/selectors-4/#compat
     UnknownWebkit,
@@ -724,7 +724,7 @@ impl<'a, 'i> ::selectors::Parser<'i> for SelectorParser<'a> {
             "marker" => Marker,
             "details-content" => DetailsContent,
             "color-swatch" => ColorSwatch,
-            // Hedgewren patch 29: old names that websites still use.
+            // Hedgewren patch 33: old names that websites still use.
             "placeholder" | "-webkit-input-placeholder" => Placeholder,
             "-webkit-file-upload-button" => FileSelectorButton,
             "-servo-text-control-inner-container" => {

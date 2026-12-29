@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Hedgewren patch 29: a page can ask for a moment in which nothing else happens. Servo has nothing like
+//! Hedgewren patch 33: a page can ask for a moment in which nothing else happens. Servo has nothing like
 //! it, and scripts that use it without looking stopped with an error.
 
 use std::time::{Duration, Instant};

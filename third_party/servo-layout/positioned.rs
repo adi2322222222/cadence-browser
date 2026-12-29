@@ -767,7 +767,7 @@ impl IndependentFormattingContext {
         // The inline axis can be fully resolved, computing intrinsic sizes using the
         // extrinsic block size.
         let get_inline_content_size = || {
-            // Hedgewren patch 29: a box with a height and an `aspect-ratio` is as wide as they say.
+            // Hedgewren patch 33: a box with a height and an `aspect-ratio` is as wide as they say.
             if !is_table_or_replaced &&
                 let Some(ratio) = preferred_aspect_ratio &&
                 let SizeConstraint::Definite(block_size) = tentative_block_size

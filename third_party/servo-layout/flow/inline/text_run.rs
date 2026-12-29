@@ -291,7 +291,7 @@ impl TextRunSegment {
             }
 
             let run_start = text_run.run_data.character_range_in_ifc_text.start;
-            // Hedgewren patch 29
+            // Hedgewren patch 33
             if let Some(pieces) = ifc.pieces_of_long_word(run) {
                 for (piece_index, piece) in pieces.into_iter().enumerate() {
                     if piece_index != 0 {

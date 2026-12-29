@@ -437,7 +437,7 @@ impl VirtualMethods for HTMLLinkElement {
                         },
                         AttributeMutation::Removed => *media = StyleMediaList::empty(),
                     };
-                    // Hedgewren patch 29: it can be in a component.
+                    // Hedgewren patch 33: it can be in a component.
                     self.stylesheet_list_owner().invalidate_stylesheets(cx.no_gc());
                 }
 

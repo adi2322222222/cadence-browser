@@ -781,7 +781,7 @@ impl<'a, 'b: 'a> StyleAdjuster<'a, 'b> {
     ///
     /// https://github.com/w3c/csswg-drafts/issues/3257
     ///
-    /// Hedgewren patch 29: two more things follow from the appearance. A control keeps its own look
+    /// Hedgewren patch 33: two more things follow from the appearance. A control keeps its own look
     /// (`-moz-default-appearance`) only while the website leaves its border and its ground alone,
     /// and the arrow of a `<select>` goes away with `appearance: none`.
     /// https://drafts.csswg.org/css-ui-4/#appearance-disabling-properties
@@ -822,7 +822,7 @@ impl<'a, 'b: 'a> StyleAdjuster<'a, 'b> {
         }
     }
 
-    /// Hedgewren patch 29, see `adjust_for_appearance`.
+    /// Hedgewren patch 33, see `adjust_for_appearance`.
     #[cfg(feature = "servo")]
     fn adjust_for_own_look<E>(&mut self, element: Option<E>, specified: &LonghandIdSet)
     where

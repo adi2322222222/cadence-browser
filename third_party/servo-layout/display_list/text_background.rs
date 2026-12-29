@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Hedgewren patch 29: `background-clip: text`, which paints a background only where letters are.
+//! Hedgewren patch 33: `background-clip: text`, which paints a background only where letters are.
 //!
 //! WebRender has no way to cut anything out along letters. So this looks up the color that the
 //! background has at a place, and paints the letters there in that color, in cells that are small

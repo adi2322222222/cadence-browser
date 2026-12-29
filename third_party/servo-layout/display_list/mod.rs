@@ -161,7 +161,7 @@ pub(crate) struct DisplayListBuilder<'a> {
     /// an allocation per fragment.
     glyph_buffer: Vec<GlyphInstance>,
 
-    /// Hedgewren patch 29
+    /// Hedgewren patch 33
     frames_below: over_frames::FramesBelow,
 }
 
@@ -908,7 +908,7 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
         };
 
         let mut box_builder = BuilderForBoxFragment::new(fragment, state.origin);
-        // Hedgewren patch 29
+        // Hedgewren patch 33
         box_builder.cover_frames(self, state);
         box_builder.build(self, state)
     }
@@ -1080,7 +1080,7 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
         if style.get_inherited_box().visibility != Visibility::Visible {
             return;
         }
-        // Hedgewren patch 29
+        // Hedgewren patch 33
         let rect = fragment
             .base
             .rect()
@@ -1243,7 +1243,7 @@ impl Fragment {
         let mut baseline_origin = rect.origin;
         baseline_origin.y += fragment.font_metrics.ascent;
 
-        // Hedgewren patch 29: `text-overflow` and `-webkit-line-clamp`.
+        // Hedgewren patch 33: `text-overflow` and `-webkit-line-clamp`.
         let cut = fragment.cut.borrow();
         let cut = cut
             .as_ref()
@@ -1279,7 +1279,7 @@ impl Fragment {
         let glyph_fill_color =
             parent_style.resolve_color(parent_style.get__webkit_text_fill_color());
 
-        // Hedgewren patch 29: `background-clip: text`. Letters that can't be seen through hide it.
+        // Hedgewren patch 33: `background-clip: text`. Letters that can't be seen through hide it.
         if let Some(background) = &state.text_background &&
             glyph_fill_color.alpha < 1.0 &&
             !builder.glyph_buffer.is_empty()
@@ -1755,7 +1755,7 @@ impl<'a> BuilderForBoxFragment<'a> {
         }
     }
 
-    /// Hedgewren patch 29: a button or a field that the website left as it is. Scripts and layout
+    /// Hedgewren patch 33: a button or a field that the website left as it is. Scripts and layout
     /// see its old border of 2 pixels, but other browsers paint a fine line with round corners.
     fn has_own_look(&self) -> bool {
         *self.fragment.style().get_box().get__moz_default_appearance() != Appearance::None
@@ -1854,7 +1854,7 @@ impl<'a> BuilderForBoxFragment<'a> {
         maybe_clip
     }
 
-    /// Hedgewren patch 29: says that the page is on top here, if there is a frame below.
+    /// Hedgewren patch 33: says that the page is on top here, if there is a frame below.
     fn cover_frames(&self, builder: &mut DisplayListBuilder, state: &TraversalState) {
         let style = self.fragment.style();
         let base = &self.fragment.base;
@@ -1939,13 +1939,13 @@ impl<'a> BuilderForBoxFragment<'a> {
     ) {
         let b = painter.style.get_background();
         let mut background_color = painter.style.resolve_color(&b.background_color);
-        // Hedgewren patch 29: a `<select>` that the website left as it is looks like a field.
+        // Hedgewren patch 33: a `<select>` that the website left as it is looks like a field.
         if *painter.style.get_box().get__moz_default_appearance() == Appearance::Menulist &&
             background_color.components.0 > 0.5
         {
             background_color = AbsoluteColor::WHITE;
         }
-        // Hedgewren patch 29: the texts paint that color themselves.
+        // Hedgewren patch 33: the texts paint that color themselves.
         if background_color.alpha > 0.0 &&
             !text_background::is_for_text(painter.style, b.background_image.0.len() - 1)
         {

@@ -3532,7 +3532,7 @@ impl Document {
         if !fonts.waiting_to_fullfill_promise() {
             return false;
         }
-        // Hedgewren patch 29
+        // Hedgewren patch 33
         let still_loading = self.window().font_context().web_fonts_still_loading();
         let told = fonts.end_loading_for_css(cx, still_loading);
         if still_loading != 0 {

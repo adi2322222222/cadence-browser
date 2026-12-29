@@ -1983,7 +1983,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
     }
 
     /// <https://w3c.github.io/requestidlecallback/#the-requestidlecallback-method>
-    /// Hedgewren patch 29: after everything that already waits.
+    /// Hedgewren patch 33: after everything that already waits.
     fn RequestIdleCallback(
         &self,
         callback: RootedCallback<IdleRequestCallback>,
@@ -3632,7 +3632,7 @@ impl Window {
     /// triggering a reflow if any change occurred.
     pub(crate) fn set_viewport_details(&self, viewport_details: ViewportDetails) {
         self.viewport_details.set(viewport_details);
-        // Hedgewren patch 29: only the page itself hears about zooming. In a frame, the part in sight
+        // Hedgewren patch 33: only the page itself hears about zooming. In a frame, the part in sight
         // is always as large as the frame.
         if !self.is_top_level() &&
             let Some(visual_viewport) = self.visual_viewport.get()

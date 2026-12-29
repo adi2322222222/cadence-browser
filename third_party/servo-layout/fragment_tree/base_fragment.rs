@@ -62,7 +62,7 @@ pub(crate) struct BaseFragment {
     /// does not include padding, border, or margin -- it only includes content.
     rect: SyncPhysicalRectAu,
 
-    /// Hedgewren patch 29: where this fragment was before it went into another column. Fragments
+    /// Hedgewren patch 33: where this fragment was before it went into another column. Fragments
     /// are used again by the next layout, which has to begin from the place before the move.
     home: AtomicRefCell<Option<Box<PhysicalRect<Au>>>>,
 
@@ -105,12 +105,12 @@ impl BaseFragment {
         self.rect.set(new_rect);
     }
 
-    /// Hedgewren patch 29: the rectangle as it would be without columns.
+    /// Hedgewren patch 33: the rectangle as it would be without columns.
     pub(crate) fn home_rect(&self) -> PhysicalRect<Au> {
         self.home.borrow().as_deref().copied().unwrap_or(self.rect())
     }
 
-    /// Hedgewren patch 29: moves the fragment into its column.
+    /// Hedgewren patch 33: moves the fragment into its column.
     pub(crate) fn move_from_home(&self, new_rect: PhysicalRect<Au>) {
         let home = self.home_rect();
         *self.home.borrow_mut() = (home != new_rect).then(|| Box::new(home));
@@ -319,7 +319,7 @@ bitflags! {
         /// `containertimingignore` attribute, so that it and its descendants do not
         /// contribute to any enclosing container root.
         const IS_CONTAINER_TIMING_IGNORE = 1 << 15;
-        /// Hedgewren patch 29: whether this is an `<input>` that people write a line of text in.
+        /// Hedgewren patch 33: whether this is an `<input>` that people write a line of text in.
         const IS_TEXT_FIELD = 1 << 16;
     }
 }

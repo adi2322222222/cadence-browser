@@ -2005,7 +2005,7 @@ pub enum BreakBetween {
     Avoid,
     Left,
     Right,
-    /// Hedgewren patch 29, as the next two.
+    /// Hedgewren patch 33, as the next two.
     Column,
     AvoidPage,
     AvoidColumn,

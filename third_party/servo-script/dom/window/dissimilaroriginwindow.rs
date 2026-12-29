@@ -209,7 +209,7 @@ impl DissimilarOriginWindowMethods<crate::DomTypeHolder> for DissimilarOriginWin
     /// <https://html.spec.whatwg.org/multipage/#dom-opener>
     fn Opener(&self, _: &mut JSContext, mut retval: MutableHandleValue) {
         // TODO: Implement x-origin opener
-        // Hedgewren patch 29: `null` as in every window without one.
+        // Hedgewren patch 33: `null` as in every window without one.
         retval.set(NullValue());
     }
 

@@ -228,7 +228,7 @@ partial interface Document {
 // https://drafts.csswg.org/web-animations-1/#extensions-to-the-document-interface
 partial interface Document {
     readonly attribute DocumentTimeline timeline;
-    // Hedgewren patch 29
+    // Hedgewren patch 33
     [Pref="dom_web_animations_enabled"] sequence<Animation> getAnimations();
 };
 

@@ -315,7 +315,7 @@ impl HTMLStyleElement {
         if let Some(s) = self.stylesheet.safe_borrow_mut(no_gc).take() {
             let owner = self.stylesheet_list_owner();
             owner.remove_stylesheet(StylesheetSource::Element(Dom::from_ref(self.upcast())), &s);
-            // Hedgewren patch 29: without this, a component still looked as before.
+            // Hedgewren patch 33: without this, a component still looked as before.
             owner.invalidate_stylesheets(no_gc);
             let _ = self
                 .stylesheetcontents_cache_key
@@ -406,7 +406,7 @@ impl VirtualMethods for HTMLStyleElement {
                 AttributeMutation::Set(_) => *media = self.create_media_list(&attr.value()),
                 AttributeMutation::Removed => *media = StyleMediaList::empty(),
             };
-            // Hedgewren patch 29: it can be in a component.
+            // Hedgewren patch 33: it can be in a component.
             self.stylesheet_list_owner().invalidate_stylesheets(cx.no_gc());
         }
     }

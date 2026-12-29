@@ -3112,7 +3112,7 @@ impl Node {
 
         Self::maybe_dirty_visible_selection_for_newly_inserted_nodes(cx.no_gc(), parent, new_nodes);
 
-        // Hedgewren patch 29: `:has()` can have another answer now.
+        // Hedgewren patch 33: `:has()` can have another answer now.
         if new_nodes.iter().any(|node| node.is::<Element>()) {
             Element::note_change_for_has(cx.no_gc(), parent);
         }
@@ -3346,7 +3346,7 @@ impl Node {
 
         // TODO: Step 15. transient registered observers
 
-        // Hedgewren patch 29: as in `insert`.
+        // Hedgewren patch 33: as in `insert`.
         if node.is::<Element>() {
             Element::note_change_for_has(cx.no_gc(), parent);
         }

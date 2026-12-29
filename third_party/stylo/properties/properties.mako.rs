@@ -1646,7 +1646,7 @@ pub struct ComputedValues {
 }
 
 impl ComputedValues {
-    /// Hedgewren patch 29: whether everything that keyframes can depend on is the same.
+    /// Hedgewren patch 33: whether everything that keyframes can depend on is the same.
     #[cfg(feature = "servo")]
     pub fn has_same_values(&self, other: &Self) -> bool {
         std::ptr::eq(self, other) || (

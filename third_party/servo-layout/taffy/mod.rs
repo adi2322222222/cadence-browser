@@ -37,7 +37,7 @@ pub(crate) struct TaffyContainer {
     children: Vec<ArcRefCell<TaffyItemBox>>,
     style: Arc<ComputedValues>,
     fragment_flags: FragmentFlags,
-    /// Hedgewren patch 29, see `subgrid.rs`.
+    /// Hedgewren patch 33, see `subgrid.rs`.
     parent_tracks: AtomicRefCell<ParentTracks>,
 }
 

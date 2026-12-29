@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Hedgewren patch 29: texts that end in three dots, because the line is too short
+//! Hedgewren patch 33: texts that end in three dots, because the line is too short
 //! (`text-overflow: ellipsis`) or because only the first lines are shown (`-webkit-line-clamp`).
 //!
 //! Only the picture changes. The boxes stay as long as the whole text, because scripts compare

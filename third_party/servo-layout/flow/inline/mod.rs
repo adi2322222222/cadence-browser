@@ -1077,10 +1077,10 @@ struct InlineFormattingContextLayout<'layout_data> {
     /// margins for the purpose of stretching in the block axis.
     ignore_block_margins_for_stretch: LogicalSides1D<bool>,
 
-    /// Hedgewren patch 29: with `text-wrap: balance`, where lines end although there is more space.
+    /// Hedgewren patch 33: with `text-wrap: balance`, where lines end although there is more space.
     line_limit: Option<Au>,
 
-    /// Hedgewren patch 29: whether there is a line already, and what `text-box-trim` takes away
+    /// Hedgewren patch 33: whether there is a line already, and what `text-box-trim` takes away
     /// below the latest one.
     has_lines: bool,
     space_below_letters: Au,
@@ -1301,7 +1301,7 @@ impl InlineFormattingContextLayout<'_> {
             self.current_line_max_block_size_including_nested_containers()
         };
 
-        // Hedgewren patch 29: `text-box-trim` moves the first line up.
+        // Hedgewren patch 33: `text-box-trim` moves the first line up.
         let baseline_offset = effective_block_advance.find_baseline_offset();
         let mut block_start_position = block_start_position;
         if !is_phantom_line && !self.current_line.for_block_level {
@@ -1444,7 +1444,7 @@ impl InlineFormattingContextLayout<'_> {
             FragmentChildren::Logical(fragments),
             true, /* is_line_box */
         );
-        // Hedgewren patch 29: `text-overflow: ellipsis`.
+        // Hedgewren patch 33: `text-overflow: ellipsis`.
         if cut::ends_with_dots(self.containing_block().style) {
             cut::cut_long_line(&line);
         }
@@ -1816,7 +1816,7 @@ impl InlineFormattingContextLayout<'_> {
         self.current_line_segment.push_line_item(line_item);
     }
 
-    /// Hedgewren patch 29: `overflow-wrap` and `word-break: break-word`. If this word is longer than
+    /// Hedgewren patch 33: `overflow-wrap` and `word-break: break-word`. If this word is longer than
     /// a whole line and may be broken anywhere, returns its pieces, each as long as fits on a line.
     /// Goes to the next line first if the word can begin there.
     fn pieces_of_long_word(&mut self, word: &ShapedTextSlice) -> Option<Vec<Arc<ShapedTextSlice>>> {
@@ -2258,7 +2258,7 @@ impl InlineFormattingContext {
         });
         options.word_option = Some(match word_break {
             WordBreak::Normal | WordBreak::KeepAll => LineBreakWordOption::Normal,
-            // Hedgewren patch 29: `pieces_of_long_word` does the rest.
+            // Hedgewren patch 33: `pieces_of_long_word` does the rest.
             WordBreak::BreakWord => LineBreakWordOption::Normal,
             WordBreak::BreakAll => LineBreakWordOption::BreakAll,
         });
@@ -2393,7 +2393,7 @@ impl InlineFormattingContext {
         )
     }
 
-    /// Hedgewren patch 29: `text-wrap: balance`. Returns the smallest width that needs no more
+    /// Hedgewren patch 33: `text-wrap: balance`. Returns the smallest width that needs no more
     /// lines than the whole width does. Like in other browsers, only short texts are balanced.
     /// <https://drafts.csswg.org/css-text-4/#valdef-text-wrap-style-balance>
     fn width_of_balanced_lines(
@@ -2557,14 +2557,14 @@ impl InlineFormattingContext {
         }
 
         layout.finish_last_line();
-        // Hedgewren patch 29: `text-box-trim` ends the box where the letters of the last line end.
+        // Hedgewren patch 33: `text-box-trim` ends the box where the letters of the last line end.
         if !layout.space_below_letters.is_zero() {
             layout.placement_state.current_block_direction_position -= layout.space_below_letters;
             if let Some(sequential_layout_state) = layout.sequential_layout_state.as_mut() {
                 sequential_layout_state.advance_block_position(-layout.space_below_letters);
             }
         }
-        // Hedgewren patch 29: an empty field for text stands on the line that its text will have.
+        // Hedgewren patch 33: an empty field for text stands on the line that its text will have.
         if self.is_single_line_text_input && layout.placement_state.inflow_baselines.last.is_none() {
             let baseline = layout
                 .root_nesting_level
@@ -2866,7 +2866,7 @@ impl InlineContainerState {
         let mut ascent = font_metrics.ascent;
         let mut descent = font_metrics.descent;
         if style.get_font().line_height == LineHeight::Normal {
-            // Hedgewren patch 29: letters stand on whole pixels, as in Chrome.
+            // Hedgewren patch 33: letters stand on whole pixels, as in Chrome.
             let gap = font_metrics.line_gap - descent - ascent;
             let above = Au::from_px((gap.to_f64_px() / 2.).floor() as i32);
             ascent += above;
@@ -2896,7 +2896,7 @@ impl InlineContainerState {
         if style.get_font().line_height != LineHeight::Normal {
             ascent = font_metrics_of_first_font.ascent;
             descent = font_metrics_of_first_font.descent;
-            // Hedgewren patch 29: whole pixels here, too.
+            // Hedgewren patch 33: whole pixels here, too.
             let half_leading = (line_height - (ascent + descent)).to_f64_px() / 2.;
             let half_leading = Au::from_px(half_leading.floor() as i32);
             // We want the sum of `ascent` and `descent` to equal `line_height`.
@@ -3317,7 +3317,7 @@ impl ComputeInlineContentSizes for InlineFormattingContext {
 }
 
 /// A struct which takes care of computing [`ContentSizes`] for an [`InlineFormattingContext`].
-/// Hedgewren patch 29: whether a word that is longer than a whole line may be broken anywhere.
+/// Hedgewren patch 33: whether a word that is longer than a whole line may be broken anywhere.
 fn breaks_long_words(style: &ComputedValues) -> bool {
     let style = style.get_inherited_text();
     style.overflow_wrap != OverflowWrap::Normal || style.word_break == WordBreak::BreakWord
@@ -3530,7 +3530,7 @@ impl<'layout_data> ContentSizesComputation<'layout_data> {
                 self.commit_pending_opening_pbm_for_inline_boxes();
                 self.commit_pending_whitespace();
                 let visible_advance = advance - removable_advance - hangable_advance;
-                // Hedgewren patch 29: words that may be broken anywhere also make a box narrower.
+                // Hedgewren patch 33: words that may be broken anywhere also make a box narrower.
                 // That is the difference between `anywhere` and `break-word`.
                 if can_wrap &&
                     (style_text.overflow_wrap == OverflowWrap::Anywhere ||

@@ -140,10 +140,10 @@ pub(crate) struct TextFragment {
     /// Whether or not this [`TextFragment`] is an empty fragment added for the
     /// benefit of placing a text cursor on an otherwise empty editable line.
     pub is_empty_for_text_cursor: bool,
-    /// Hedgewren patch 29: the font, and in which direction the text runs.
+    /// Hedgewren patch 33: the font, and in which direction the text runs.
     #[conditional_malloc_size_of]
     pub font_info: Arc<FontInfo>,
-    /// Hedgewren patch 29: how much of this is painted, if not everything (see `cut.rs`).
+    /// Hedgewren patch 33: how much of this is painted, if not everything (see `cut.rs`).
     pub cut: AtomicRefCell<Option<TextCut>>,
 }
 
@@ -591,7 +591,7 @@ impl TextFragment {
         Some(current_character)
     }
 
-    /// Hedgewren patch 29: how wide this is without the white space at its end.
+    /// Hedgewren patch 33: how wide this is without the white space at its end.
     pub(crate) fn visible_advance(&self) -> Au {
         self.base.rect().size.width - self.hanging_advance()
     }
@@ -760,7 +760,7 @@ impl FragmentChildren {
         }
     }
 
-    /// Hedgewren patch 29: every fragment with where it begins from the top.
+    /// Hedgewren patch 33: every fragment with where it begins from the top.
     pub(crate) fn fragments_and_block_starts(&self) -> impl Iterator<Item = (&Fragment, Au)> {
         let FragmentChildren::Logical(children) = self;
         children

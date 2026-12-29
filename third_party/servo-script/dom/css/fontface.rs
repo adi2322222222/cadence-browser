@@ -474,7 +474,7 @@ impl FontFace {
         }
     }
 
-    /// Hedgewren patch 29: a font of a style sheet is there now, or there is none. Servo loads these
+    /// Hedgewren patch 33: a font of a style sheet is there now, or there is none. Servo loads these
     /// fonts by itself and never told the object, so scripts waited for them forever.
     pub(super) fn end_loading_for_css(&self, cx: &mut JSContext, is_there: bool) {
         if is_there {

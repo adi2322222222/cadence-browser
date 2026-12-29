@@ -226,7 +226,7 @@ impl FlexLineItem<'_> {
             },
         );
 
-        // Hedgewren patch 29: in a column, too, the baselines are counted from the start of the
+        // Hedgewren patch 33: in a column, too, the baselines are counted from the start of the
         // line, and an item without one (such as an icon) stands on its lower edge.
         let content_start = content_rect.start_corner.block;
         let adjust_baseline = |baseline: Au| content_start + baseline;
@@ -415,7 +415,7 @@ struct FlexItemBoxInlineContentSizesInfo {
     min_flex_factors: DesiredFlexFractionAndGrowOrShrinkFactor,
     max_flex_factors: DesiredFlexFractionAndGrowOrShrinkFactor,
     min_content_main_size_for_multiline_container: Au,
-    /// Hedgewren patch 29: how wide the item alone wants to be.
+    /// Hedgewren patch 33: how wide the item alone wants to be.
     contribution: ContentSizes,
     can_grow: bool,
     can_shrink: bool,
@@ -583,7 +583,7 @@ impl FlexContainer {
             depends_on_block_constraints,
         } in item_infos.iter()
         {
-            // Hedgewren patch 29: no other browser follows the rules of the specification here,
+            // Hedgewren patch 33: no other browser follows the rules of the specification here,
             // because websites break with them. With an icon that can't shrink beside a text, the
             // whole row would become as wide as the text on one line. They add up what each item
             // wants instead, or its `flex-basis` if it can't grow or shrink from there.
@@ -1929,7 +1929,7 @@ impl FlexItem<'_> {
             {
                 SizeConstraint::Definite(used_main_size)
             } else {
-                // Hedgewren patch 29: percentages can't use this size, but the item is exactly this
+                // Hedgewren patch 33: percentages can't use this size, but the item is exactly this
                 // big. With its own limits here, a layout from before the item grew was used again,
                 // and the items of a growing column inside of another one stayed small.
                 SizeConstraint::MinMax(used_main_size, Some(used_main_size))
@@ -2486,7 +2486,7 @@ impl FlexItemBox {
 
         let get_automatic_minimum_size = || {
             // This is an implementation of <https://drafts.csswg.org/css-flexbox/#min-size-auto>.
-            // Hedgewren patch 29: in other browsers this goes for pictures, too.
+            // Hedgewren patch 33: in other browsers this goes for pictures, too.
             let overflow_x = style.get_box().overflow_x;
             // Text fields have hidden overflow, but it isn't from their website.
             let is_text_field = self
@@ -2514,7 +2514,7 @@ impl FlexItemBox {
             // > preferred aspect ratio, by any definite minimum and maximum cross sizes converted through the
             // > aspect ratio.
             let content_size_suggestion = match preferred_aspect_ratio {
-                // Hedgewren patch 29: the content itself, not the size that the ratio leads to.
+                // Hedgewren patch 33: the content itself, not the size that the ratio leads to.
                 Some(ratio) if ratio.grows_with_content && !cross_axis_is_item_block_axis => self
                     .layout_for_block_content_size(
                         flex_context_getter(),

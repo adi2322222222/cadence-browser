@@ -742,7 +742,7 @@ impl ShapedTextSlice {
         })
     }
 
-    /// Hedgewren patch 29: this slice in pieces that each fit on a line, with at least one character
+    /// Hedgewren patch 33: this slice in pieces that each fit on a line, with at least one character
     /// in each. The first piece can have less room than the others. Only for text from left to right.
     pub fn pieces(&self, first_line: Au, line: Au) -> Vec<Arc<Self>> {
         let white_space =

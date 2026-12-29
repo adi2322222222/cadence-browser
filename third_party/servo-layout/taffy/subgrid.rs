@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Hedgewren patch 29: `grid-template-rows: subgrid` and `grid-template-columns: subgrid`.
+//! Hedgewren patch 33: `grid-template-rows: subgrid` and `grid-template-columns: subgrid`.
 //!
 //! Taffy lays out one grid at a time and doesn't know subgrids. So a grid with subgrids in it is
 //! laid out several times, and in between the sizes of the tracks go from one to the other:

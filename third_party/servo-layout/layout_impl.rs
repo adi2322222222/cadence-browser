@@ -881,7 +881,7 @@ impl LayoutThread {
     fn new(config: LayoutConfig) -> LayoutThread {
         // Hedgewren patch 18: Servo has no switch for this one.
         stylo_static_prefs::set_pref!("layout.css.masking.enabled", true);
-        // Hedgewren patch 29: nor for these.
+        // Hedgewren patch 33: nor for these.
         stylo_static_prefs::set_pref!("layout.css.has-selector.enabled", true);
         stylo_static_prefs::set_pref!("layout.css.nth-child-of.enabled", true);
         stylo_static_prefs::set_pref!("layout.css.text-overflow.enabled", true);
@@ -1391,7 +1391,7 @@ impl LayoutThread {
             .invalidation_set
             .process_style(dangerous_root_element, Some(&snapshot_map));
 
-        // Hedgewren patch 29: `:has()` can change styles above and before what has changed.
+        // Hedgewren patch 33: `:has()` can change styles above and before what has changed.
         let marked_for_has = has::mark_changed(
             &self.stylist,
             self.stylist.quirks_mode(),
@@ -2118,7 +2118,7 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
         FontMetrics {
             x_height,
             zero_advance_measure,
-            // Hedgewren patch 29: the unit `cap`, and `text-box`.
+            // Hedgewren patch 33: the unit `cap`, and `text-box`.
             cap_height: Some(first_font_metrics.cap_height)
                 .filter(|cap_height| !cap_height.is_zero())
                 .map(CSSPixelLength::from),

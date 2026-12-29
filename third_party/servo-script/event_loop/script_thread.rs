@@ -2856,7 +2856,7 @@ impl ScriptThread {
                 self.devtools_state
                     .notify_pipeline_created(new_pipeline_info.new_pipeline_id);
 
-                // Hedgewren patch 29
+                // Hedgewren patch 33
                 self.task_queue
                     .reopen_pipeline(&new_pipeline_info.new_pipeline_id);
 
@@ -3329,7 +3329,7 @@ impl ScriptThread {
             }
         }
 
-        // Hedgewren patch 29: Servo kept what was still loading. A page that moves to another process
+        // Hedgewren patch 33: Servo kept what was still loading. A page that moves to another process
         // and back has the same name again, and then the old entry got the new answer.
         self.incomplete_loads.borrow_mut().retain(|load| load.pipeline_id != pipeline_id);
         self.incomplete_parser_contexts.0.borrow_mut().retain(|(page, _)| *page != pipeline_id);

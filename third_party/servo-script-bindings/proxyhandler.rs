@@ -685,7 +685,7 @@ pub fn report_cross_origin_denial<D: DomTypes>(
     id: HandleId,
     access: &str,
 ) -> bool {
-    // Hedgewren patch 29: the message says what was asked for.
+    // Hedgewren patch 33: the message says what was asked for.
     let name = id_to_source(cx, id).map(|id| format!(" property {}", &*id.str()));
     let message = format!(
         "Permission denied to {access}{} on cross-origin object",

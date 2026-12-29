@@ -326,7 +326,7 @@ impl HTMLOptionElement {
                 .perform_validation_and_update(cx, ValidationFlags::all());
             select.update_shadow_tree(cx);
 
-            // Hedgewren patch 29.
+            // Hedgewren patch 33.
             if self.cached_nearest_ancestor_select.get().as_ref() == Some(&select) {
                 select.note_width_of_option(cx, self);
             }
@@ -645,7 +645,7 @@ impl VirtualMethods for HTMLOptionElement {
             super_type.children_changed(cx, mutation);
         }
 
-        // Hedgewren patch 29.
+        // Hedgewren patch 33.
         if let Some(select) = self.cached_nearest_ancestor_select() {
             select.note_width_of_option(cx, self);
         }

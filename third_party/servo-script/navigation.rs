@@ -570,7 +570,7 @@ pub(crate) fn navigate(
             .map(|window| window.as_global_scope().policy_container());
     }
 
-    // Hedgewren patch 29: the page may go on in another process, where nobody knows the name. The
+    // Hedgewren patch 33: the page may go on in another process, where nobody knows the name. The
     // name of the header is that of `NAME` in `crates/gate/src/apart.rs`.
     let name = window_proxy.get_name();
     if !name.is_empty() && let Ok(name) = HeaderValue::from_bytes(name.str().as_bytes()) {

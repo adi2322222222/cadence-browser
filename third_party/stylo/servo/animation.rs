@@ -1175,7 +1175,7 @@ impl Transition {
     }
 }
 
-/// Hedgewren patch 29: an animation that a script made with `element.animate()`.
+/// Hedgewren patch 33: an animation that a script made with `element.animate()`.
 ///
 /// The script side knows the time and says how far the animation is. Here the keyframes turn into
 /// values, because that needs the style of the element.
@@ -1318,11 +1318,11 @@ pub struct ElementAnimationSet {
     /// The transitions for this element.
     pub transitions: Vec<Transition>,
 
-    /// Hedgewren patch 29: the animations that scripts made for this element, in the order in
+    /// Hedgewren patch 33: the animations that scripts made for this element, in the order in
     /// which they were made.
     pub scripted: Vec<ScriptedAnimation>,
 
-    /// Hedgewren patch 29: the properties that animations of scripts have just let go. Going back
+    /// Hedgewren patch 33: the properties that animations of scripts have just let go. Going back
     /// to their own value isn't a change that starts a transition.
     pub released: PropertyDeclarationIdSet,
 
@@ -2085,7 +2085,7 @@ pub fn maybe_start_animations<E>(
             if new_animation.name == existing_animation.name {
                 existing_animation
                     .update_from_other(&new_animation, context.current_time_for_animations);
-                // Hedgewren patch 29: the names after this one count too.
+                // Hedgewren patch 33: the names after this one count too.
                 continue 'names;
             }
         }

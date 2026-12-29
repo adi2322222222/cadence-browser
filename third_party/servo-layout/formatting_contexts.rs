@@ -224,7 +224,7 @@ impl IndependentFormattingContext {
             Contents::NonReplaced(non_replaced_contents) => non_replaced_contents,
         };
 
-        // Hedgewren patch 29: a text field is a block inside, whatever `display` says.
+        // Hedgewren patch 33: a text field is a block inside, whatever `display` says.
         let display_inside = match node_and_style_info.node.textarea_size() {
             Some(..) if base_fragment_info.flags.contains(FragmentFlags::IS_WIDGET) => {
                 DisplayInside::FlowRoot { is_list_item: false }
@@ -433,7 +433,7 @@ impl IndependentFormattingContext {
         )
     }
 
-    /// Hedgewren patch 29.
+    /// Hedgewren patch 33.
     pub(crate) fn grid(&self) -> Option<&TaffyContainer> {
         match &self.contents {
             IndependentFormattingContextContents::Grid(grid) => Some(grid),
@@ -611,7 +611,7 @@ impl IndependentFormattingContext {
         if ignores_height {
             result.content_block_size = Au::zero();
         }
-        // Hedgewren patch 29: `-webkit-line-clamp`.
+        // Hedgewren patch 33: `-webkit-line-clamp`.
         if let Some(lines) = cut::shown_lines(self.style()) {
             cut::show_first_lines(&mut result, lines);
         }

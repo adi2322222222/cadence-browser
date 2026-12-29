@@ -90,7 +90,7 @@ pub(crate) struct KeyframeEffect {
     /// <https://drafts.csswg.org/web-animations-1/#keyframe>
     keyframes: DomRefCell<Vec<Keyframe>>,
 
-    /// Hedgewren patch 29: the same keyframes in the form in which the style needs them.
+    /// Hedgewren patch 33: the same keyframes in the form in which the style needs them.
     #[no_trace]
     #[ignore_malloc_size_of = "Arc is hard"]
     for_style: DomRefCell<Option<ServoArc<KeyframesAnimation>>>,
@@ -131,7 +131,7 @@ impl KeyframeEffect {
         }
     }
 
-    /// Hedgewren patch 29: the names of all properties that this effect changes.
+    /// Hedgewren patch 33: the names of all properties that this effect changes.
     pub(crate) fn property_names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         for declaration in self
@@ -150,7 +150,7 @@ impl KeyframeEffect {
         names
     }
 
-    /// Hedgewren patch 29: the keyframes, sorted and with a place for each of them.
+    /// Hedgewren patch 33: the keyframes, sorted and with a place for each of them.
     pub(crate) fn keyframes_for_style(&self) -> ServoArc<KeyframesAnimation> {
         if let Some(keyframes) = &*self.for_style.borrow() {
             return keyframes.clone();
@@ -525,7 +525,7 @@ fn process_a_keyframes_argument(
     Ok(keyframes)
 }
 
-/// Hedgewren patch 29: keyframes as one object with a list for each property, such as
+/// Hedgewren patch 33: keyframes as one object with a list for each property, such as
 /// `{ opacity: [0, 1] }`.
 ///
 /// <https://drafts.csswg.org/web-animations-1/#process-a-keyframes-argument>, step 5, "Otherwise"
@@ -765,7 +765,7 @@ fn process_a_keyframe_like_object(
 /// Implements Step 2-6 of  <https://drafts.csswg.org/web-animations-1/#process-a-keyframe-like-object>.
 #[expect(unsafe_code)]
 ///
-/// Hedgewren patch 29: gives the values as texts, and more than one for each property if the
+/// Hedgewren patch 33: gives the values as texts, and more than one for each property if the
 /// `allow lists` flag is set.
 fn get_property_values(
     cx: &mut JSContext,

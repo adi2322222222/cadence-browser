@@ -56,7 +56,7 @@ impl SVGImageElement {
 
     /// <https://svgwg.org/svg2-draft/linking.html#processingURL>
     fn fetch_image_resource(&self) {
-        // Hedgewren patch 29: the drawing library shows the picture, or the layout puts it in (patch
+        // Hedgewren patch 33: the drawing library shows the picture, or the layout puts it in (patch
         // 25). Servo always said that it failed, and pages then hide it, as Google does with the
         // colours of its letter on the button for signing in. A picture that is broken isn't told.
         self.owner_global()

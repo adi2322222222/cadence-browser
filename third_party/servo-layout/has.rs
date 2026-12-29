@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Hedgewren patch 29: `:has()`.
+//! Hedgewren patch 33: `:has()`.
 //!
 //! The style system knows this selector, but it only looks downwards by itself when a class, an
 //! attribute or a state changes. With `:has()`, the elements above and before the changed one can get

@@ -379,7 +379,7 @@ impl ComputeInlineContentSizes for TaffyContainer {
         layout_context: &LayoutContext,
         _constraint_space: &ConstraintSpace,
     ) -> InlineContentSizesResult {
-        // Hedgewren patch 29.
+        // Hedgewren patch 33.
         let style_as_subgrid = self.style_as_subgrid(&self.style);
         let style = style_as_subgrid.as_ref().unwrap_or(&self.style);
 
@@ -468,7 +468,7 @@ impl TaffyContainer {
         content_box_size_override: &ContainingBlock,
         containing_block: &ContainingBlock,
     ) -> IndependentFormattingContextLayoutResult {
-        // Hedgewren patch 29.
+        // Hedgewren patch 33.
         let style_as_subgrid = self.style_as_subgrid(content_box_size_override.style);
         let style_with_shared_tracks;
 
@@ -524,7 +524,7 @@ impl TaffyContainer {
             },
         };
 
-        // Hedgewren patch 29.
+        // Hedgewren patch 33.
         style_with_shared_tracks = self.share_tracks(
             layout_context,
             content_box_size_override,

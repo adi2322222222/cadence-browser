@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Hedgewren patch 29: `text-box`, which takes away the empty space above the first and below
+//! Hedgewren patch 33: `text-box`, which takes away the empty space above the first and below
 //! the last line of a box, so that its letters sit exactly in the middle of a button.
 
 use app_units::Au;

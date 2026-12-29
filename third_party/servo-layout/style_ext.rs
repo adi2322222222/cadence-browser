@@ -215,7 +215,7 @@ pub(crate) struct AspectRatio {
     box_sizing_adjustment: LogicalVec2<Au>,
     /// The ratio itself (inline over block).
     i_over_b: CSSFloat,
-    /// Hedgewren patch 29: whether a box that got its height from this ratio still becomes at
+    /// Hedgewren patch 33: whether a box that got its height from this ratio still becomes at
     /// least as high as its content.
     pub(crate) grows_with_content: bool,
 }
@@ -1472,7 +1472,7 @@ impl From<stylo::Display> for Display {
             stylo::DisplayInside::FlowRoot => DisplayInside::FlowRoot {
                 is_list_item: packed.is_list_item(),
             },
-            // Hedgewren patch 29: websites only use this one to show the first lines of a text
+            // Hedgewren patch 33: websites only use this one to show the first lines of a text
             // (`-webkit-line-clamp`, see `cut.rs`).
             stylo::DisplayInside::WebkitBox => DisplayInside::FlowRoot {
                 is_list_item: false,

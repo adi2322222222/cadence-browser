@@ -46,7 +46,7 @@ interface FontFaceSet : EventTarget {
 
   // return whether all fonts in the fontlist are loaded
   // (does not initiate load if not available)
-  // Hedgewren patch 29
+  // Hedgewren patch 33
   [Pref="dom_fontface_enabled", Throws]
   boolean check(DOMString font, optional DOMString text = " ");
 

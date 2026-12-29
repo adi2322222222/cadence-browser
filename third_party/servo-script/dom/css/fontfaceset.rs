@@ -74,7 +74,7 @@ pub(crate) struct FontFaceSet {
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontfaceset-failedfonts-slot>
     failed_fonts: DomRefCell<Vec<Dom<FontFace>>>,
 
-    /// Hedgewren patch 29: how many fonts were loading when this last looked at them.
+    /// Hedgewren patch 33: how many fonts were loading when this last looked at them.
     seen_loading: Cell<usize>,
 }
 
@@ -245,7 +245,7 @@ impl FontFaceSet {
         true
     }
 
-    /// Hedgewren patch 29: tells the fonts of style sheets when they are there, or that they won't come.
+    /// Hedgewren patch 33: tells the fonts of style sheets when they are there, or that they won't come.
     /// Returns whether there was something to tell.
     pub(crate) fn end_loading_for_css(&self, cx: &mut JSContext, still_loading: usize) -> bool {
         if self.seen_loading.replace(still_loading) == still_loading && still_loading != 0 {
@@ -390,7 +390,7 @@ impl FontFaceSet {
     fn query_fonts(&self, target_family: &FamilyName, sample_text: &str) -> Vec<DomRoot<FontFace>> {
         let mut matching_fonts = Vec::default();
         for font in self.set_entries.borrow().iter() {
-            // Hedgewren patch 29: also the fonts that scripts made, and names as style sheets compare
+            // Hedgewren patch 33: also the fonts that scripts made, and names as style sheets compare
             // them.
             let family = font.Family().to_string();
             let family = family.trim().trim_matches(['"', '\'']);
@@ -599,7 +599,7 @@ impl FontFaceSetMethods<crate::DomTypeHolder> for FontFaceSet {
                 // Step 4.2. Resolve promise with the result of waiting for all of the
                 // [[FontStatusPromise]]s of each font face in the font face list, in order.
                 //
-                // Hedgewren patch 29: this waited for `document.fonts.ready`, and so for the whole page.
+                // Hedgewren patch 33: this waited for `document.fonts.ready`, and so for the whole page.
                 // As the list has all weights of a family, one that is missing doesn't stop the others.
                 if font_face_objects.is_empty() {
                     load_promise.resolve_native(cx, &font_face_objects);
@@ -624,7 +624,7 @@ impl FontFaceSetMethods<crate::DomTypeHolder> for FontFaceSet {
         load_promise
     }
 
-    /// Hedgewren patch 29: Servo doesn't have this. A name that no style sheet brings is a font of the
+    /// Hedgewren patch 33: Servo doesn't have this. A name that no style sheet brings is a font of the
     /// computer, or nothing that could still come.
     ///
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontfaceset-check>
@@ -645,7 +645,7 @@ impl FontFaceSetMethods<crate::DomTypeHolder> for FontFaceSet {
     }
 }
 
-/// Hedgewren patch 29: one of several fonts that a script waits for has come, or won't come.
+/// Hedgewren patch 33: one of several fonts that a script waits for has come, or won't come.
 #[derive(JSTraceable, MallocSizeOf)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 struct FontsAreThere {

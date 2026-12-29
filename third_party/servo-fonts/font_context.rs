@@ -692,7 +692,7 @@ impl FontContext {
             .fetch_sub(1, Ordering::SeqCst);
     }
 
-    /// Hedgewren patch 29: whether the font of a `@font-face` rule is there already.
+    /// Hedgewren patch 33: whether the font of a `@font-face` rule is there already.
     pub fn has_font_of_rule(&self, rule: &ServoArc<FontFaceRuleInfo>) -> bool {
         self.web_fonts.read().families.values().any(|family| {
             family.templates.iter().any(|template| {

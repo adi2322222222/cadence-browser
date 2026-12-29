@@ -91,7 +91,7 @@ bitflags! {
     }
 }
 
-/// Hedgewren patch 29: the area of a fragment, and for an inline box also those of the blocks
+/// Hedgewren patch 33: the area of a fragment, and for an inline box also those of the blocks
 /// inside it, as in `<a><div>…</div></a>`. The inline box alone has no size then, but scripts of
 /// websites want to know where the link is.
 /// <https://drafts.csswg.org/cssom-view/#dom-element-getclientrects>

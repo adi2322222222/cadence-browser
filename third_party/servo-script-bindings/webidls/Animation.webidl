@@ -4,7 +4,7 @@
 
 // https://drafts.csswg.org/web-animations-1/#animation
 
-// Hedgewren patch 29: everything that wasn't there but `replaceState`, `onremove` and `persist()`
+// Hedgewren patch 33: everything that wasn't there but `replaceState`, `onremove` and `persist()`
 // (animations are never replaced while a script still holds them).
 [Exposed=Window, Pref="dom_web_animations_enabled"]
 interface Animation : EventTarget {

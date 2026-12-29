@@ -490,7 +490,7 @@ impl BlockFormattingContext {
         lazy_block_size: &LazySize,
         base: Option<&LayoutBoxBase>,
     ) -> IndependentFormattingContextLayoutResult {
-        // Hedgewren patch 29: columns.
+        // Hedgewren patch 33: columns.
         if self.textarea_size.is_none() &&
             let Some(base) = base &&
             let Some(columns) = columns::columns(
@@ -649,7 +649,7 @@ impl BlockFormattingContext {
         }
     }
 
-    /// Hedgewren patch 29: lays the contents out in columns. Children with `column-span: all`
+    /// Hedgewren patch 33: lays the contents out in columns. Children with `column-span: all`
     /// go across, with columns of their own above and below them.
     fn layout_in_columns(
         &self,
@@ -853,7 +853,7 @@ impl ComputeInlineContentSizes for BlockFormattingContext {
             // scrollbar size into consideration (but we don't have a scrollbar yet!)
             //
             // <https://html.spec.whatwg.org/multipage/#textarea-effective-width>
-            // Hedgewren patch 29: the letters of a `<textarea>` are 0.55 em wide (Consolas), and
+            // Hedgewren patch 33: the letters of a `<textarea>` are 0.55 em wide (Consolas), and
             // other browsers keep 15 pixels for its scrollbar.
             // An `<input>` has no rows.
             let font_size = constraint_space.style.get_font().font_size.computed_size();
@@ -873,7 +873,7 @@ impl ComputeInlineContentSizes for BlockFormattingContext {
         let mut result = self
             .contents
             .compute_inline_content_sizes(layout_context, constraint_space);
-        // Hedgewren patch 29
+        // Hedgewren patch 33
         result.sizes = columns::content_sizes(constraint_space.style, result.sizes);
         result
     }
@@ -2407,7 +2407,7 @@ impl<'container> PlacementState<'container> {
         let box_block_offset = fragment.logical_rect.start_corner.block;
         let mut box_fragment_baselines =
             box_fragment.baselines(self.containing_block.style.writing_mode);
-        // Hedgewren patch 29: as in other browsers, a row of boxes counts with its first line.
+        // Hedgewren patch 33: as in other browsers, a row of boxes counts with its first line.
         if matches!(
             box_fragment.style().get_display().inside(),
             DisplayInside::Flex | DisplayInside::Grid

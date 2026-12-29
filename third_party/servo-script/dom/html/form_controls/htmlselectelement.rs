@@ -73,10 +73,10 @@ const SELECT_BOX_STYLE: &str = "
 
 const TEXT_CONTAINER_STYLE: &str = "flex: 1; white-space: pre; overflow: clip;";
 
-/// Hedgewren patch 29: a `<select>` is as wide as its longest option, not as the chosen one.
+/// Hedgewren patch 33: a `<select>` is as wide as its longest option, not as the chosen one.
 const LONGEST_STYLE: &str = "height: 0; overflow: clip; visibility: hidden; white-space: pre;";
 
-/// Hedgewren patch 29: the space around the words. Like the arrow it is a `<span>`, and those go
+/// Hedgewren patch 33: the space around the words. Like the arrow it is a `<span>`, and those go
 /// away with `appearance: none` (`adjust_for_own_look` in `stylo/style_adjuster.rs`).
 const SPACE_STYLE: &str = "appearance: inherit; width: 4px; padding-block: 1px;";
 
@@ -147,7 +147,7 @@ pub(crate) struct HTMLSelectElement {
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 struct ShadowTree {
     selected_option: Dom<Text>,
-    /// Hedgewren patch 29.
+    /// Hedgewren patch 33.
     longest_options: Dom<Text>,
 }
 
@@ -510,7 +510,7 @@ impl HTMLSelectElement {
         }
     }
 
-    /// Hedgewren patch 29: remembers the label of a new option if it is one of the three longest.
+    /// Hedgewren patch 33: remembers the label of a new option if it is one of the three longest.
     /// Which of those is the widest depends on the letters. Going through all options here would
     /// take long in a long list, because this is called for each of them.
     pub(crate) fn note_width_of_option(&self, cx: &mut JSContext, option: &HTMLOptionElement) {

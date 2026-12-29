@@ -67,7 +67,7 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
 
     #[inline]
     fn overflow(&self) -> taffy::Point<taffy::Overflow> {
-        // Hedgewren patch 29: a text field doesn't get narrower than its content by itself.
+        // Hedgewren patch 33: a text field doesn't get narrower than its content by itself.
         if self.fragment_flags.contains(FragmentFlags::IS_TEXT_FIELD) {
             return taffy::Point {
                 x: taffy::Overflow::Visible,

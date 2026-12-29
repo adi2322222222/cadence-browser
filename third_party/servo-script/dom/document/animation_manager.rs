@@ -89,14 +89,14 @@ pub(crate) struct AnimationManager {
     #[no_trace]
     image_callback_timer_id: Cell<Option<TimerId>>,
 
-    /// Hedgewren patch 29: the animations that scripts made and that still do something, in the
+    /// Hedgewren patch 33: the animations that scripts made and that still do something, in the
     /// order in which they were made.
     script_animations: DomRefCell<Vec<Dom<ScriptAnimation>>>,
 
-    /// Hedgewren patch 29: what scripts still have to hear about their animations.
+    /// Hedgewren patch 33: what scripts still have to hear about their animations.
     script_news: DomRefCell<Vec<(Dom<ScriptAnimation>, AnimationNews)>>,
 
-    /// Hedgewren patch 29
+    /// Hedgewren patch 33
     last_script_animation_number: Cell<u64>,
 }
 
@@ -318,7 +318,7 @@ impl AnimationManager {
     }
 
     pub(crate) fn update_for_new_timeline_value(&self, window: &Window, now: f64) {
-        // Hedgewren patch 29
+        // Hedgewren patch 33
         for animation in self.script_animations() {
             animation.tick();
         }
@@ -406,7 +406,7 @@ impl AnimationManager {
             self.handle_new_animations(key, set, now, pipeline_id);
         }
 
-        // Hedgewren patch 29: all styles are up to date now.
+        // Hedgewren patch 33: all styles are up to date now.
         for set in sets.values_mut() {
             set.released.clear();
         }
@@ -811,7 +811,7 @@ impl AnimationManager {
     /// An implementation of the final steps of
     /// <https://drafts.csswg.org/web-animations-1/#update-animations-and-send-events>.
     pub(crate) fn send_pending_events(&self, window: &Window, cx: &mut js::context::JSContext) {
-        // Hedgewren patch 29
+        // Hedgewren patch 33
         let news = std::mem::take(&mut *self.script_news.safe_borrow_mut(cx.no_gc()));
         let had_news = !news.is_empty();
         rooted_vec!(let animations <- news.iter().map(|(animation, _)| Dom::from_ref(&**animation)));

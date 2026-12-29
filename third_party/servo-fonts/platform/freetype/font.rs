@@ -267,7 +267,7 @@ impl PlatformFontMethods for PlatformFont {
         // impossible or impractical to determine the x-height, a value of
         // 0.5em should be used."
         let mut x_height = 0.5 * em_height;
-        // Hedgewren patch 29: the height of capital letters, for `text-box`.
+        // Hedgewren patch 33: the height of capital letters, for `text-box`.
         let mut cap_height = 0.0;
         let mut average_advance = 0.0;
 

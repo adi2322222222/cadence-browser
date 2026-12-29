@@ -139,7 +139,7 @@ pub(crate) fn compute_ratio_dependent_block_size(
     })
 }
 
-/// Hedgewren patch 29: a block size that comes from a preferred aspect ratio.
+/// Hedgewren patch 33: a block size that comes from a preferred aspect ratio.
 #[derive(Clone, Copy)]
 pub(crate) struct RatioDependentSize {
     pub size: Au,

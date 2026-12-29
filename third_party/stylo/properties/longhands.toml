@@ -100,7 +100,7 @@ initial = "computed::LineClamp::none()"
 struct = "box"
 boxed = true
 servo_pref = "layout.css.line-clamp.enabled"
-# Hedgewren patch 29
+# Hedgewren patch 33
 aliases = ["-webkit-line-clamp"]
 servo_restyle_damage = "rebuild_box"
 gecko_pref = "layout.css.line-clamp.enabled"

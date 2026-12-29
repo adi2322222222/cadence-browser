@@ -39,7 +39,7 @@ pub(crate) struct AnimationEffect {
 
     specified_timing_properties: DomRefCell<SpecifiedTimingProperties>,
 
-    /// Hedgewren patch 29: the animation that plays this effect.
+    /// Hedgewren patch 33: the animation that plays this effect.
     animation: MutNullableDom<Animation>,
 }
 
@@ -94,12 +94,12 @@ impl AnimationEffect {
         }
     }
 
-    /// Hedgewren patch 29
+    /// Hedgewren patch 33
     pub(crate) fn set_animation(&self, animation: Option<&Animation>) {
         self.animation.set(animation);
     }
 
-    /// Hedgewren patch 29
+    /// Hedgewren patch 33
     pub(crate) fn animation(&self) -> Option<DomRoot<Animation>> {
         self.animation.get()
     }
@@ -120,7 +120,7 @@ impl AnimationEffect {
         (*timing.start_delay + self.active_duration() + *timing.end_delay).max(0.)
     }
 
-    /// Hedgewren patch 29: how far the effect is at this time, which can be a little below 0 or
+    /// Hedgewren patch 33: how far the effect is at this time, which can be a little below 0 or
     /// above 1. `None` if it has no effect.
     pub(crate) fn progress(&self, time: f64, playback_rate: f64) -> Option<f64> {
         self.progress_and_iteration(time, playback_rate)
@@ -365,7 +365,7 @@ impl AnimationEffectMethods<crate::DomTypeHolder> for AnimationEffect {
             specified_timing_properties.fill_mode
         };
 
-        // Hedgewren patch 29
+        // Hedgewren patch 33
         let animation = self.animation();
         let time = animation
             .as_ref()

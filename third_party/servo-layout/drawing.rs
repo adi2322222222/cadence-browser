@@ -457,7 +457,7 @@ fn paint(paint: &SVGPaint, style: &ComputedValues) -> Option<String> {
     }
 }
 
-/// Hedgewren patch 29: the rule and the path of a `clip-path: path(…)`.
+/// Hedgewren patch 33: the rule and the path of a `clip-path: path(…)`.
 fn path_of_clip(node: ServoLayoutNode<'_>) -> Option<(String, String)> {
     let element = node.as_element()?;
     element.style_data()?;
@@ -631,7 +631,7 @@ impl<'dom, 'a> Writer<'dom, 'a> {
         // What the page says about the place that a copy comes from doesn't count here.
         let styled = (!is_copy).then_some(node);
         let inherited = self.style(styled, node == self.root, inherited, &mut attributes);
-        // Hedgewren patch 29
+        // Hedgewren patch 33
         if node != self.root && let Some((rule, path)) = styled.and_then(path_of_clip) {
             self.write_clip(&rule, &path, &mut attributes);
         }
@@ -649,7 +649,7 @@ impl<'dom, 'a> Writer<'dom, 'a> {
         inherited
     }
 
-    /// Hedgewren patch 29: `resvg` only cuts to a `<clipPath>`, not to a `path()` of a style sheet.
+    /// Hedgewren patch 33: `resvg` only cuts to a `<clipPath>`, not to a `path()` of a style sheet.
     /// The path counts from the corner of the drawing, and not from the one of the element.
     fn write_clip(&mut self, rule: &str, path: &str, attributes: &mut Vec<Attribute<'_>>) {
         let name = format!("hedgewren-clip-{}", self.names.len());

@@ -601,7 +601,7 @@ where
             &mut matching_context,
         );
 
-        // Hedgewren patch 29: the ring, box and tick of `<input>` are made of `::before` and
+        // Hedgewren patch 33: the ring, box and tick of `<input>` are made of `::before` and
         // `::after`. With `appearance: none` they belong to the website alone.
         #[cfg(feature = "servo")]
         if (pseudo_element.is_before() || pseudo_element.is_after())

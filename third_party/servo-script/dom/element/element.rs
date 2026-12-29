@@ -428,7 +428,7 @@ impl Element {
         }
     }
 
-    /// Hedgewren patch 29: something was added to `parent` or taken out of it. The styles of the
+    /// Hedgewren patch 33: something was added to `parent` or taken out of it. The styles of the
     /// elements around it that a `:has()` asked about are made again. A change of a class, an
     /// attribute or a state is `has.rs` in `servo-layout`.
     pub(crate) fn note_change_for_has(no_gc: &NoGC, parent: &Node) {
@@ -1726,7 +1726,7 @@ impl<'dom> LayoutDom<'dom, Element> {
             .or_else(|| self.get_text_field_size())
     }
 
-    /// Hedgewren patch 29: how many letters fit into an `<input>`, as a size without rows. This is
+    /// Hedgewren patch 33: how many letters fit into an `<input>`, as a size without rows. This is
     /// the width of its content, as in other browsers. As a hint for `width`, it kept fields from
     /// being stretched in a grid or a column.
     /// <https://html.spec.whatwg.org/multipage/#the-input-element-as-a-text-entry-widget>
@@ -5330,7 +5330,7 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
 
     /// <https://drafts.csswg.org/web-animations-1/#dom-animatable-getanimations>
     fn GetAnimations(&self, options: &GetAnimationsOptions) -> Vec<DomRoot<Animation>> {
-        // Hedgewren patch 29: only the animations that scripts made. The ones of stylesheets have
+        // Hedgewren patch 33: only the animations that scripts made. The ones of stylesheets have
         // no object.
         self.owner_document()
             .animation_manager()

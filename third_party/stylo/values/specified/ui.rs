@@ -252,7 +252,7 @@ pub enum MozTheme {
 }
 
 fn svg_pointer_events_enabled(_: &ParserContext) -> bool {
-    // Hedgewren patch 29: pages say `all` for elements that aren't drawings, too. For those, every word
+    // Hedgewren patch 33: pages say `all` for elements that aren't drawings, too. For those, every word
     // but `none` means the same.
     true
 }

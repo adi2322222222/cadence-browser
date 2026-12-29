@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Hedgewren patch 29: animations that scripts make now play. All times in here are in
+//! Hedgewren patch 33: animations that scripts make now play. All times in here are in
 //! milliseconds.
 
 use std::cell::Cell;

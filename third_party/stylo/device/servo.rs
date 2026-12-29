@@ -148,7 +148,7 @@ impl Device {
         _element: Option<()>,
     ) -> NonNegativeLength {
         (match font.line_height {
-            // Hedgewren patch 29: the units `lh` and `rlh` were 0 here.
+            // Hedgewren patch 33: the units `lh` and `rlh` were 0 here.
             LineHeight::Normal => {
                 self.extra
                     .font_metrics_provider
@@ -529,7 +529,7 @@ impl Device {
                 | SystemColor::Buttonshadow
                 | SystemColor::Threedface
                 | SystemColor::Threedhighlight
-                | SystemColor::Threedlightshadow => srgb(239, 239, 239), // Hedgewren patch 29: as in Chrome
+                | SystemColor::Threedlightshadow => srgb(239, 239, 239), // Hedgewren patch 33: as in Chrome
                 SystemColor::Buttontext => srgb(0, 0, 0),
                 SystemColor::Canvas
                 // Deprecated system colors (CSS Color 4) mapped to Canvas.
