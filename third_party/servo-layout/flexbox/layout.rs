@@ -45,7 +45,8 @@ use crate::positioned::{
 };
 use crate::sizing::{
     ComputeInlineContentSizes, ContentSizes, InlineContentSizesResult, IntrinsicSizingMode,
-    LazySize, Size, SizeConstraint, Sizes, compute_ratio_dependent_block_size,
+    LazySize, RatioDependentSize, Size, SizeConstraint, Sizes,
+    compute_ratio_dependent_block_size,
 };
 use crate::style_ext::{AspectRatio, Clamp, ComputedValuesExt, ContentBoxSizesAndPBM, LayoutStyle};
 
@@ -120,9 +121,9 @@ struct FlexItemLayoutResult {
     fragments: FragmentChildren,
     positioning_context: PositioningContext,
 
-    /// Baselines from the item’s content, relative to the item’s margin box.
+    /// Baselines from the item’s content, relative to its content box.
     /// Used only for baseline propagation to parent layout contexts.
-    content_baselines_for_parent_relative_to_margin_box: Baselines,
+    content_baselines_for_parent: Baselines,
 
     /// This is the single baseline this item uses for flex alignment.
     /// Either the first or the last baseline or None, depending on ‘align-self’.
@@ -225,16 +226,23 @@ impl FlexLineItem<'_> {
             },
         );
 
-        let adjust_baseline = |baseline: Au| {
-            baseline + item_content_cross_start_position -
-                self.item.border.cross_start -
-                self.item.padding.cross_start -
-                item_margin.cross_start
-        };
+        // Hedgewren patch 29: in a column, too, the baselines are counted from the start of the
+        // line, and an item without one (such as an icon) stands on its lower edge.
+        let content_start = content_rect.start_corner.block;
+        let adjust_baseline = |baseline: Au| content_start + baseline;
+        let own_edge = content_rect.size.block +
+            flex_context
+                .sides_to_flow_relative(self.item.padding)
+                .block_end +
+            flex_context
+                .sides_to_flow_relative(self.item.border)
+                .block_end;
 
-        let baselines = self
-            .layout_result
-            .content_baselines_for_parent_relative_to_margin_box;
+        let baselines = self.layout_result.content_baselines_for_parent;
+        let baselines = Baselines {
+            first: baselines.first.or(Some(own_edge)),
+            last: baselines.last.or(Some(own_edge)),
+        };
         if flex_context.config.flex_direction_is_reversed {
             if let Some(last_baseline) = baselines.last {
                 all_baselines
@@ -407,6 +415,10 @@ struct FlexItemBoxInlineContentSizesInfo {
     min_flex_factors: DesiredFlexFractionAndGrowOrShrinkFactor,
     max_flex_factors: DesiredFlexFractionAndGrowOrShrinkFactor,
     min_content_main_size_for_multiline_container: Au,
+    /// Hedgewren patch 29: how wide the item alone wants to be.
+    contribution: ContentSizes,
+    can_grow: bool,
+    can_shrink: bool,
     depends_on_block_constraints: bool,
 }
 
@@ -565,9 +577,34 @@ impl FlexContainer {
             min_flex_factors,
             max_flex_factors,
             min_content_main_size_for_multiline_container,
+            contribution,
+            can_grow,
+            can_shrink,
             depends_on_block_constraints,
         } in item_infos.iter()
         {
+            // Hedgewren patch 29: no other browser follows the rules of the specification here,
+            // because websites break with them. With an icon that can't shrink beside a text, the
+            // whole row would become as wide as the text on one line. They add up what each item
+            // wants instead, or its `flex-basis` if it can't grow or shrink from there.
+            if self.config.flex_axis == FlexAxis::Row {
+                let fixed_size =
+                    outer_flex_base_size.clamp_between_extremums(*outer_min_main_size, *outer_max_main_size);
+                let used = |wanted: Au| {
+                    let is_stuck = (wanted > *outer_flex_base_size && !can_grow) ||
+                        (wanted < *outer_flex_base_size && !can_shrink);
+                    if is_stuck { fixed_size } else { wanted }
+                };
+                container_max_content_size += used(contribution.max_content);
+                if self.config.flex_wrap == FlexWrap::NOWRAP {
+                    container_min_content_size += used(contribution.min_content);
+                } else {
+                    container_min_content_size.max_assign(contribution.min_content);
+                }
+                container_depends_on_block_constraints |= depends_on_block_constraints;
+                continue;
+            }
+
             // > 4. Add each item’s flex base size to the product of its flex grow factor (scaled flex shrink
             // > factor, if shrinking) and the chosen flex fraction, then clamp that result by the max main size
             // > floored by the min main size.
@@ -1892,7 +1929,10 @@ impl FlexItem<'_> {
             {
                 SizeConstraint::Definite(used_main_size)
             } else {
-                SizeConstraint::MinMax(self.content_min_main_size, self.content_max_main_size)
+                // Hedgewren patch 29: percentages can't use this size, but the item is exactly this
+                // big. With its own limits here, a layout from before the item grew was used again,
+                // and the items of a growing column inside of another one stayed small.
+                SizeConstraint::MinMax(used_main_size, Some(used_main_size))
             };
             (cross_size, main_size)
         };
@@ -1960,9 +2000,9 @@ impl FlexItem<'_> {
                 self.border.cross_start,
         );
 
-        let content_baselines_for_parent_relative_to_margin_box =
+        let content_baselines_for_parent =
             if item_inline_axis_parallel_to_container_inline_axis {
-                content_baselines_relative_to_margin_box
+                content_box_baselines
             } else {
                 Baselines::default()
             };
@@ -1983,7 +2023,7 @@ impl FlexItem<'_> {
             hypothetical_cross_size,
             fragments,
             positioning_context,
-            content_baselines_for_parent_relative_to_margin_box,
+            content_baselines_for_parent,
             flex_alignment_baseline_relative_to_margin_box,
             content_block_size,
             containing_block_size: item_as_containing_block.size,
@@ -2206,7 +2246,7 @@ impl FlexItem<'_> {
         cross_axis: LogicalAxis,
         line_cross_size: Au,
         get_content_size: impl FnOnce() -> ContentSizes,
-        ratio_dependent_block_size: Option<Au>,
+        ratio_dependent_block_size: Option<RatioDependentSize>,
     ) -> Au {
         self.content_cross_sizes.resolve(
             cross_axis,
@@ -2446,7 +2486,17 @@ impl FlexItemBox {
 
         let get_automatic_minimum_size = || {
             // This is an implementation of <https://drafts.csswg.org/css-flexbox/#min-size-auto>.
-            if style.establishes_scroll_container(self.base_fragment_info().flags) {
+            // Hedgewren patch 29: in other browsers this goes for pictures, too.
+            let overflow_x = style.get_box().overflow_x;
+            // Text fields have hidden overflow, but it isn't from their website.
+            let is_text_field = self
+                .base_fragment_info()
+                .flags
+                .contains(FragmentFlags::IS_TEXT_FIELD);
+            if !is_text_field &&
+                (style.establishes_scroll_container(self.base_fragment_info().flags) ||
+                    overflow_x.is_scrollable())
+            {
                 return Au::zero();
             }
 
@@ -2464,6 +2514,16 @@ impl FlexItemBox {
             // > preferred aspect ratio, by any definite minimum and maximum cross sizes converted through the
             // > aspect ratio.
             let content_size_suggestion = match preferred_aspect_ratio {
+                // Hedgewren patch 29: the content itself, not the size that the ratio leads to.
+                Some(ratio) if ratio.grows_with_content && !cross_axis_is_item_block_axis => self
+                    .layout_for_block_content_size(
+                        flex_context_getter(),
+                        &pbm_auto_is_zero,
+                        content_box_sizes,
+                        preferred_aspect_ratio,
+                        automatic_cross_size_for_intrinsic_sizing,
+                        IntrinsicSizingMode::Size,
+                    ),
                 Some(ratio) => main_content_sizes.min_content.clamp_between_extremums(
                     ratio.compute_dependent_size(main_axis, min_cross_size),
                     max_cross_size.map(|l| ratio.compute_dependent_size(main_axis, l)),
@@ -2621,6 +2681,9 @@ impl FlexItemBox {
             min_flex_factors,
             max_flex_factors,
             min_content_main_size_for_multiline_container,
+            contribution: content_contribution_sizes,
+            can_grow: !style_position.flex_grow.is_zero(),
+            can_shrink: !style_position.flex_shrink.is_zero(),
             depends_on_block_constraints,
         }
     }
@@ -2810,7 +2873,13 @@ impl FlexItemBox {
                 inner_block_size + pbm_auto_is_zero.main
             },
             IntrinsicSizingMode::Size => {
-                get_ratio_dependent_block_size().unwrap_or_else(content_block_size)
+                match get_ratio_dependent_block_size() {
+                    Some(ratio) if ratio.grows_with_content => {
+                        ratio.size.max(content_block_size())
+                    },
+                    Some(ratio) => ratio.size,
+                    None => content_block_size(),
+                }
             },
         }
     }

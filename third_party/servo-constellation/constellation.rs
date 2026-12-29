@@ -548,6 +548,10 @@ pub struct Constellation<STF, SWF> {
     /// Hedgewren patch 5: pages that have to close but haven't yet, and since when.
     closing: HashMap<PipelineId, Instant>,
 
+    /// Hedgewren patch 29: pages that moved to another process, and the process they left. It hasn't said
+    /// yet that the page is gone from there.
+    moved: Vec<(PipelineId, ScriptEventLoopId)>,
+
     /// The async runtime.
     async_runtime: Box<dyn AsyncRuntime>,
 
@@ -796,6 +800,7 @@ where
                     #[cfg(feature = "multiprocess")]
                     process_manager: crate::process_manager::ProcessManager::new(),
                     closing: HashMap::new(),
+                    moved: Vec::new(),
                     async_runtime: state.async_runtime,
                     event_loop_join_handles: Default::default(),
                     privileged_urls: state.privileged_urls,
@@ -1102,11 +1107,20 @@ where
         // here, because it will be send on an ipc channel,
         // and ipc channels take onership of their data.
         // https://github.com/servo/ipc-channel/issues/138
-        load_data: LoadData,
+        mut load_data: LoadData,
         is_private: bool,
         target_snapshot_params: TargetSnapshotParams,
         name: Option<String>,
     ) {
+        // Hedgewren patch 29: a page can go on in another process, so the browser hands the name on. A
+        // tab that nobody opened loses it on the way to another website.
+        let is_known = parent_pipeline_id.is_some() || opener.is_some();
+        let from = match &load_data.load_origin {
+            LoadOrigin::Script(origin) => origin.immutable().clone(),
+            _ => ImmutableOrigin::new_opaque(),
+        };
+        let to = load_data.url.clone();
+        let name = apart::take_name(&mut load_data.headers, &from, &to, is_known).or(name);
         debug!("Creating new pipeline ({new_pipeline_id:?}) in {browsing_context_id}");
         let Some(webview) = self.webviews.get(&webview_id) else {
             warn!("Tried to create Pipeline for unknown WebViewId: {webview_id:?}");
@@ -1528,8 +1542,6 @@ where
                 self.handle_allow_navigation_response(pipeline_id, allowed);
             },
             // Load a new page from a typed url
-            // If there is already a pending page (self.pending_changes), it will not be overridden;
-            // However, if the id is not encompassed by another change, it will be.
             EmbedderToConstellationMessage::LoadUrl(webview_id, url_request) => {
                 let mut load_data = LoadData::new_for_new_unrelated_webview(url_request.url);
 
@@ -1540,9 +1552,7 @@ where
                 let ctx_id = BrowsingContextId::from(webview_id);
                 let pipeline_id = match self.browsing_contexts.get(&ctx_id) {
                     Some(ctx) => ctx.pipeline_id,
-                    None => {
-                        return warn!("{}: LoadUrl for unknown browsing context", webview_id);
-                    },
+                    None => return self.load_instead(webview_id, load_data),
                 };
                 // Since this is a top-level load, initiated by the embedder, go straight to load_url,
                 // bypassing schedule_navigation.
@@ -3310,6 +3320,8 @@ where
         // Hedgewren patches 16 and 24
         fence::ends(pipeline_id);
         apart::ends(pipeline_id);
+        // Hedgewren patch 29: processes that ended meanwhile say nothing more.
+        self.moved.retain(|(page, _)| *page != pipeline_id);
 
         self.stop_waiting_for_pending_service_worker_state_update(&pipeline_id);
 
@@ -4558,9 +4570,46 @@ where
         }
     }
 
+    /// Hedgewren patch 29: loads another address in a tab whose first page isn't there yet. Servo
+    /// ignored it, so the person had to wait for the first one.
+    fn load_instead(&mut self, webview_id: WebViewId, load_data: LoadData) {
+        let browsing_context_id = BrowsingContextId::from(webview_id);
+        let Some(webview) = self.webviews.get_mut(&webview_id) else {
+            return warn!("{webview_id}: LoadUrl for unknown browsing context");
+        };
+        let mut changes =
+            webview.remove_pending_changes_for_browsing_context_id(browsing_context_id);
+        let Some(change) = changes.pop() else {
+            return warn!("{webview_id}: LoadUrl for unknown browsing context");
+        };
+        let is_private = change
+            .new_browsing_context_info
+            .as_ref()
+            .is_some_and(|info| info.is_private);
+        let old_pipeline_id = change.new_pipeline_id;
+        let new_pipeline_id = PipelineId::new();
+        self.new_pipeline(
+            new_pipeline_id,
+            browsing_context_id,
+            webview_id,
+            None,
+            None,
+            change.viewport_details,
+            load_data,
+            is_private,
+            TargetSnapshotParams::default(),
+            None,
+        );
+        if let Some(webview) = self.webviews.get_mut(&webview_id) {
+            webview.add_pending_change(SessionHistoryChange {
+                new_pipeline_id,
+                ..change
+            });
+        }
+        self.close_pipeline(old_pipeline_id, DiscardBrowsingContext::No);
+    }
+
     /// Perform a navigation previously requested by script, if approved by the embedder.
-    /// If there is already a pending page (self.pending_changes), it will not be overridden;
-    /// However, if the id is not encompassed by another change, it will be.
     fn handle_allow_navigation_response(&mut self, pipeline_id: PipelineId, allowed: bool) {
         let pending = self.pending_approval_navigations.remove(&pipeline_id);
 
@@ -4707,16 +4756,6 @@ where
             None => {
                 // Hedgewren patch 21: those of the tab. Servo took the limits of the frame that led here.
                 load_data.creation_sandboxing_flag_set = target_snapshot_params.sandboxing_flags;
-                // Make sure no pending page would be overridden.
-                if let Some(webview) = self.webviews.get(&webview_id) &&
-                    webview.pending_changes.iter().any(|pending_change| {
-                        pending_change.browsing_context_id == browsing_context_id
-                    })
-                {
-                    // id that sent load msg is being changed already; abort
-                    return None;
-                }
-
                 if self.get_activity(source_id) == DocumentActivity::Inactive {
                     // Disregard this load if the navigating pipeline is not actually
                     // active. This could be caused by a delayed navigation (eg. from
@@ -4725,8 +4764,18 @@ where
                     return None;
                 }
 
-                // Being here means either there are no pending changes, or none of the pending
-                // changes would be overridden by changing the subframe associated with source_id.
+                // Hedgewren patch 29: the latest address counts, as for a frame. Servo went on with the
+                // first one, so a second link did nothing as long as the first one was slow.
+                let superseded_pending_changes = self
+                    .webviews
+                    .get_mut(&webview_id)
+                    .map(|webview| {
+                        webview.remove_pending_changes_for_browsing_context_id(browsing_context_id)
+                    })
+                    .unwrap_or_default();
+                for change in superseded_pending_changes {
+                    self.close_pipeline(change.new_pipeline_id, DiscardBrowsingContext::No);
+                }
 
                 // Create the new pipeline
 

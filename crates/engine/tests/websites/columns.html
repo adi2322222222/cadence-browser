@@ -1,0 +1,29 @@
+<style>
+    i { width: auto }
+    .page { width: 210px; column-gap: 10px }
+</style>
+<div class=page id=three style='columns: 3; column-gap: 0'><i id=a>A</i><i id=b>A</i><i id=c>A</i><i id=d>A</i><i id=e>A</i><i
+    id=f>A</i><i id=g>A</i></div>
+<div class=page style='columns: 2' id=mixed><i id=h style='break-inside: avoid; height: 40px'>A</i><i id=k>A</i><i id=l
+    style='column-span: all; height: 9px'>A</i><i id=m>A</i><i id=n style='break-before: column'>A</i></div>
+<div class=page style='columns: 2; height: 40px'><i id=o>A</i><i id=p>A</i><i id=q>A</i><i id=r>A</i><i id=s>A</i></div>
+<div class=page style='columns: 100px' id=words>A<br>A<br>A<br>A<br>A<br><span id=last>A</span></div>
+<script>
+    test = () => {
+        const ids = ['three', 'c', 'd', 'g', 'mixed', 'k', 'l', 'm', 'n', 'q', 's', 'words', 'last'];
+        const heard = [boxes(...ids)];
+        // What changes later looks the same as if it had been so from the start.
+        const same = change => {
+            change();
+            const now = boxes(...ids);
+            three.style.display = 'none';
+            boxes('three');
+            three.style.display = '';
+            return now == boxes(...ids);
+        };
+        heard.push(same(() => { b.innerHTML = 'A<br>A<br>A'; }), boxes('three', 'g'));
+        heard.push(same(() => { three.style.columnCount = 2; }), boxes('three', 'g'));
+        heard.push(same(() => { three.style.columns = 'auto'; }), boxes('three', 'g'));
+        return heard.join(' ');
+    };
+</script>

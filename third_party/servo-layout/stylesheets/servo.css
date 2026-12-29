@@ -6,23 +6,27 @@ input[type="hidden"] {
   display: none !important;
 }
 
+/* Hedgewren patch 29: form controls have the sizes, borders and margins of other browsers, because
+   websites are made for those. `-moz-default-appearance` stands for the look that a control keeps
+   until a website gives it a border or a ground of its own (`adjust_for_own_look` in
+   `stylo/style_adjuster.rs`): a fine line with round corners instead of the two pixels. */
+
 /* Textual inputs */
-input:not([type="file"], [type="image"]),
+input:not([type="file"], [type="image"], [type="checkbox"], [type="radio"], [type="range"]),
 textarea {
   background-color: Field;
-  border: solid grey 1px;
+  border: 2px inset #767676;
   color: FieldText;
-}
-
-input[type="radio"] {
-  border: none;
+  -moz-default-appearance: textfield;
 }
 
 textarea {
+    border: 1px solid #767676;
     padding: 2px;
+    vertical-align: text-bottom;
 }
 
-input:not([type="image"]) {
+input:not([type="image"], [type="checkbox"], [type="radio"], [type="range"], [type="file"]) {
     padding: 1px 2px;
 }
 
@@ -31,8 +35,7 @@ button,
 input,
 select,
 textarea {
-  font-family: sans-serif;
-  font-size: 0.8333em;
+  font: 13.3333px sans-serif;
   appearance: auto;
   letter-spacing: initial;
   line-height: initial;
@@ -43,15 +46,15 @@ textarea {
   word-spacing: initial;
 }
 
+textarea {
+  font-family: monospace;
+}
+
 input:disabled,
 textarea:disabled {
   cursor: unset;
   color: grey;
   border-color: lightgrey;
-}
-
-input[type="radio"]:disabled {
-  border: none;
 }
 
 /* FIXME(#36982): Use `display: block; align-content: center` instead of flex. */
@@ -92,7 +95,7 @@ textarea:placeholder-shown::-servo-text-control-inner-editor {
 
 input::placeholder,
 textarea::placeholder {
-  color: grey;
+  color: #757575;
 }
 
 input::-servo-text-control-inner-editor {
@@ -119,10 +122,18 @@ input[type="color"],
 input[type="file"]::file-selector-button {
   cursor: default;
   background: ButtonFace;
-  border-radius: 2px;
-  border: 1px solid ButtonBorder;
-  padding: 4px;
+  border: 2px outset #767676;
+  padding: 1px 6px;
   color: ButtonText;
+  -moz-default-appearance: button;
+}
+
+select {
+  border-width: 1px;
+  border-style: solid;
+  padding: 0;
+  color: FieldText;
+  -moz-default-appearance: menulist;
 }
 
 input[type="text"],
@@ -148,7 +159,7 @@ input[type="submit"]:hover,
 input[type="reset"]:hover,
 input[type="color"]:hover,
 input[type="file"]:hover::file-selector-button {
-  background: lightgrey;
+  background: #e5e5e5;
 }
 
 button:active,
@@ -188,18 +199,19 @@ input[type="file"]:disabled::file-selector-button {
 
 input[type="file"]::file-selector-button {
   display: inline-block;
-  margin-inline-end: 0.25em;
+  margin-inline-end: 4px;
 }
 
 input[type="file"] {
   cursor: default;
   display: inline-block;
-  padding-inline-end: 0.5em;
+  width: 34ch;
 }
 
 input[type="color"] {
-  width: 64px;
-  height: 32px;
+  width: 50px;
+  height: 27px;
+  padding: 1px 2px;
 }
 
 input::color-swatch {
@@ -213,9 +225,9 @@ input::color-swatch {
 
 /* Range inputs */
 input[type="range"] {
-  margin-inline: 8px;
-  width: 100px;
-  min-height: 16px;
+  margin: 2px;
+  width: 129px;
+  height: 16px;
   padding: 0px;
   position: relative;
   background: initial;
@@ -257,15 +269,15 @@ input[type="range"]:active::slider-track {
 
 input[type="range"]::slider-fill {
   height: 4px;
-  background-color: #007aff;
-  border-color: #007aff;
+  background-color: #0075ff;
+  border-color: #0075ff;
 }
 
 input[type="range"]::slider-thumb {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #007aff;
+  background: #0075ff;
 
   /* The thumb is placed by setting `inset-inline-start` to the value's position within the
      input's padding box. Adjust inline direction by width so thumb is centered on range value. */
@@ -278,123 +290,96 @@ input[type="range"]:disabled::slider-thumb {
   border-color: rgba(180, 180, 180);
 }
 
-/* Checkbox and radio button inputs */
+/* Checkbox and radio button inputs. The input itself is an empty square of 13 pixels, as in other
+   browsers. Its box or ring is `::before` and the tick or dot is `::after`, and both go away with
+   `appearance: none` (see `match_pseudo` in `stylo/style_resolver.rs`). */
 input[type="checkbox"],
 input[type="radio"] {
-  margin-inline: 4px 2px;
-
-  /* Offset the outline a bit so that it doesn't just make the rounded border thicker. */
-  outline-offset: 0.4px;
-
-  /* Allow for centering the bullet or check. */
-  position: relative;
-}
-
-input[type="checkbox"] {
-  border: 1px solid grey;
-}
-
-input[type="checkbox"]:disabled {
-  border-color: lightgrey;
-}
-
-input[type="checkbox"] {
   display: inline-block;
-  position: relative;
-
-  width: 14px;
-  height: 14px;
-  max-width: 14px;
-  max-height: 14px;
-  min-width: 14px;
-  min-height: 14px;
-
-  border-radius: 2px;
+  width: 13px;
+  height: 13px;
+  margin: 3px 3px 3px 4px;
 
   /* This prevents the baseline from escaping and changing the baseline of the containing line. */
   overflow: hidden;
 }
 
-input[type="checkbox"]::before {
-  content: "";
-  font-size: 12px;
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-}
-
-input[type="checkbox"]:disabled::before {
-  color: grey;
-}
-
-input[type="checkbox"]:checked::before {
-  content: "✔";
-}
-
-input[type="checkbox"]:indeterminate::before {
-  content: "—";
-}
-
 input[type="radio"] {
-  display: inline-block;
-
-  /* TODO: According to https://wpt.fyi/results/css/css-grid/stretch-grid-item-radio-input.html,
-     radio buttons should be able to grow / shrink depending of the width/height of the input
-     element. These values should probably be changed once `aspect-ratio` has been supported
-     for non-replaced elements.
-  */
-  min-height: 14px;
-  min-width: 14px;
-  height: 14px;
-  width: 14px;
+  margin: 3px 3px 0 5px;
 }
 
-/* This creates the ring of the radio input. TODO: It might be better to add a UA shadow tree instead of using pseudo elements. */
+input:is([type="checkbox"], [type="radio"])::before {
+  content: "";
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border: 1px solid #767676;
+  border-radius: 2.5px;
+  background: Field;
+}
+
 input[type="radio"]::before {
-  content: "";
-  background: transparent;
-
-  /* TODO: The ring should be able to grow & shrink according to min(width, height).
-    However, this is currently not possible to be implemented as `aspect-ratio` hasn't
-    been supported for non-replaced elements.
-  */
-  width: 10px;
-  height: 10px;
-
-  /* Center the bullet in the containing block. */
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  border: 2px solid grey;
   border-radius: 50%;
 }
 
-/* This creates the bullet of the radio input. TODO: It might be better to add a UA shadow tree instead of using pseudo elements.*/
-input[type="radio"]::after {
+input:is([type="checkbox"], [type="radio"]):hover::before {
+  border-color: #4f4f4f;
+}
+
+input[type="checkbox"]:is(:checked, :indeterminate)::before {
+  border-color: #0075ff;
+  background: #0075ff;
+}
+
+input[type="radio"]:checked::before {
+  border-color: #0075ff;
+}
+
+input:is([type="checkbox"], [type="radio"]):disabled::before {
+  border-color: lightgrey;
+}
+
+input[type="checkbox"]:is(:checked, :indeterminate):disabled::before {
+  background: lightgrey;
+}
+
+input[type="checkbox"]:checked::after {
   content: "";
-  background: transparent;
+  display: block;
+  box-sizing: border-box;
+  width: 42%;
+  height: 76%;
+  margin: -94% auto 0;
+  border: solid white;
+  border-width: 0 2px 2px 0;
+  transform: rotate(42deg);
+}
 
-  /* TODO:  The bullet should be able to grow & shrink according to min(width, height).
-  However, this is currently not possible to be implemented as `aspect-ratio` hasn't been supported for non-replaced elements. */
-  width: 8px;
-  height: 8px;
-
-  /* Center the bullet in the containing block. */
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
+input[type="checkbox"]:indeterminate::after {
+  content: "";
+  display: block;
+  box-sizing: border-box;
+  width: 60%;
+  height: 2px;
+  margin: -58% auto 0;
+  border: none;
+  background: white;
+  transform: none;
 }
 
 input[type="radio"]:checked::after {
-  background: black;
+  content: "";
+  display: block;
+  width: 54%;
+  height: 54%;
+  margin: -77% auto 0;
+  border-radius: 50%;
+  background: #0075ff;
 }
 
 input[type="radio"]:checked:disabled::after {
-  background: grey;
+  background: lightgrey;
 }
 
 center { text-align: -moz-center; }
@@ -419,6 +404,11 @@ input:is([type=submit i], [type=reset i], [type=button i], [type=checkbox i], [t
 textarea {
   cursor: text;
   overflow: auto;
+  overflow-wrap: break-word;
+}
+
+legend {
+  width: fit-content;
 }
 
 /* https://html.spec.whatwg.org/multipage/rendering.html#the-details-and-summary-elements */
@@ -494,9 +484,10 @@ details[open]::details-content {
 
 meter {
   display: inline-block;
-  width: 100px;
-  height: 12px;
-  border-radius: 6px;
+  box-sizing: border-box;
+  width: 5em;
+  height: 1em;
+  vertical-align: -0.2em;
   background: linear-gradient(#e6e6e6, #e6e6e6, #eeeeee 20%, #cccccc 45%, #cccccc 55%);
   overflow: clip;
 }
@@ -528,20 +519,25 @@ details > summary:first-of-type {
 details[open] > summary:first-of-type {
   list-style-type: disclosure-open;
 }
+/* Hedgewren patch 29: the triangle often comes from another font, whose lines are higher. */
+details > summary:first-of-type::marker {
+  line-height: 0;
+}
 
 /* Styles for the <progress> element */
 progress {
   display: inline-block;
-  width: 200px;
-  height: 6px;
-  border-radius: 3px;
-  border: 1px solid rgba(0, 0, 0, 0.5);
+  box-sizing: border-box;
+  width: 10em;
+  height: 1em;
+  vertical-align: -0.2em;
+  background-color: #e6e6e6;
 }
 
 progress::-moz-progress-bar {
   display: block;
   height: 100%;
-  background-color: #7a3;
+  background-color: #0075ff;
 }
 
 slot {
@@ -567,3 +563,6 @@ slot {
 ::-moz-progress-bar {
   writing-mode: inherit !important;
 }
+
+/* Hedgewren patch 29: as in Chrome, a picture in a row may become smaller than it wants to be. */
+*|svg:not(:root) { overflow: hidden; }

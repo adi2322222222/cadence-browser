@@ -459,7 +459,10 @@ impl LineItemLayout<'_, '_> {
                 block: if self.is_phantom_line {
                     Au::zero()
                 } else {
-                    inline_box_state.base.font_metrics.line_gap
+                    // Hedgewren patch 29: without the gap between two lines, here and below.
+                    // Otherwise the last line of a box sticks out of it, and scripts that compare
+                    // `scrollHeight` with `clientHeight` think that something is hidden.
+                    inline_box_state.base.font_metrics.content_height()
                 },
             },
         };
@@ -520,7 +523,7 @@ impl LineItemLayout<'_, '_> {
         };
         let font_metrics = &inline_box_state.base.font_metrics;
         let style = &inline_box_state.base.style;
-        let line_gap = font_metrics.line_gap;
+        let line_gap = font_metrics.content_height();
 
         // The baseline offset that we have in `Self::baseline_offset` is relative to the line
         // baseline, so we need to make it relative to the line block start.
@@ -578,7 +581,7 @@ impl LineItemLayout<'_, '_> {
         let content_rect = LogicalRect {
             start_corner,
             size: LogicalVec2 {
-                block: font_metrics.line_gap,
+                block: font_metrics.content_height(),
                 inline: inline_advance,
             },
         };
@@ -601,6 +604,8 @@ impl LineItemLayout<'_, '_> {
                     justification_adjustment: self.justification_adjustment,
                     character_range_in_dom_node: text_item.character_range_in_dom_node,
                     is_empty_for_text_cursor: text_item.is_empty_for_text_cursor,
+                    font_info: text_item.info.font_info,
+                    cut: Default::default(),
                 })),
                 content_rect,
             ));

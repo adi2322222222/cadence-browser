@@ -386,6 +386,12 @@ pub(crate) fn convert_request_to_csp_request(request: &Request) -> Option<csp::R
     if request.is_internal_request == InternalRequest::Yes {
         return None;
     }
+    // Hedgewren patch 29: `connect-src` and `default-src` say what a page may load, not where it may
+    // lead. A form that is sent brings along the rules of its page (patch 21), and they kept many
+    // forms from going anywhere. `form-action` is asked before.
+    if request.mode == RequestMode::Navigate && request.destination == Destination::Document {
+        return None;
+    }
     let origin = match &request.origin {
         Origin::Client => return None,
         Origin::Origin(origin) => origin,

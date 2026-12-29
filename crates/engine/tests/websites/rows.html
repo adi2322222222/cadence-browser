@@ -1,0 +1,23 @@
+<style>
+    .row { display: flex; gap: 10px }
+    .fits { width: fit-content }
+    .icon { flex-shrink: 0; width: 16px; height: 16px }
+    .page { display: flex; flex-direction: column; min-height: 100px; width: 50px }
+    .part { display: flex; flex-direction: column; flex: 1 }
+    .rest { flex: 1 1 0% }
+    .square { aspect-ratio: 1; width: 40px }
+</style>
+<div class='row fits' id=share><div style='flex: 1' id=one>AAAA</div><div style='flex: 2' id=two>AA</div></div>
+<div class='row fits' id=half><div style='flex: 0 0 60px'></div><div style='width: 50%' id=part>AA</div></div>
+<div style='display: grid; width: 100px'><div class=row><div class=icon></div><span id=words>AA<wbr>AA<wbr>AA<wbr>AA</span></div></div>
+<div class=page id=page><div class=part><div class=part id=middle><div class=rest id=rest>A</div></div></div>A</div>
+<div class=square id=square><div style='height: 70px'></div></div>
+<div class=row style='width: 40px'><div class=square id=grows><div style='height: 90px'></div></div></div>
+<div class=row style='align-items: baseline; font-size: 40px; line-height: 40px' id=line>A<input id=field
+    style='height: 20px; font: 20px/20px weights; padding: 0; border: 0'></div>
+<div style='width: 33.3px'><div style='width: 100%' id=whole></div></div>
+<div class=row style='width: 20px'><svg id=drawing width=50 height=50></svg></div>
+<script>
+    test = () => boxes('share', 'one', 'two', 'half', 'part', 'words', 'middle', 'rest', 'square', 'grows',
+        'line', 'drawing') + ' ' + (whole.getBoundingClientRect().width == whole.parentNode.getBoundingClientRect().width);
+</script>

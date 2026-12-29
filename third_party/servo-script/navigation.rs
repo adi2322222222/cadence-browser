@@ -13,7 +13,7 @@ use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use crossbeam_channel::Sender;
 use embedder_traits::ViewportDetails;
 use embedder_traits::user_contents::UserContentManagerId;
-use http::header;
+use http::header::{self, HeaderName, HeaderValue};
 use js::context::JSContext;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::fetch::fetch_controller::FetchController;
@@ -568,6 +568,13 @@ pub(crate) fn navigate(
             .creator_pipeline_id
             .and_then(ScriptThread::find_window)
             .map(|window| window.as_global_scope().policy_container());
+    }
+
+    // Hedgewren patch 29: the page may go on in another process, where nobody knows the name. The
+    // name of the header is that of `NAME` in `crates/gate/src/apart.rs`.
+    let name = window_proxy.get_name();
+    if !name.is_empty() && let Ok(name) = HeaderValue::from_bytes(name.str().as_bytes()) {
+        load_data.headers.insert(HeaderName::from_static("hedgewren-name"), name);
     }
 
     // Step 24.9. Attempt to populate the history entry's document for historyEntry,

@@ -2005,6 +2005,10 @@ pub enum BreakBetween {
     Avoid,
     Left,
     Right,
+    /// Hedgewren patch 29, as the next two.
+    Column,
+    AvoidPage,
+    AvoidColumn,
 }
 
 impl BreakBetween {
@@ -2020,7 +2024,12 @@ impl BreakBetween {
             BreakBetween::Auto | BreakBetween::Avoid | BreakBetween::Left | BreakBetween::Right => {
                 Ok(break_value)
             },
-            BreakBetween::Page => Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError)),
+            BreakBetween::Page |
+            BreakBetween::Column |
+            BreakBetween::AvoidPage |
+            BreakBetween::AvoidColumn => {
+                Err(ParseError::custom(StyleParseErrorKind::UnspecifiedError))
+            },
         }
     }
 
@@ -2037,7 +2046,10 @@ impl BreakBetween {
                 self.to_css(dest)
             },
             BreakBetween::Page => dest.write_str("always"),
-            BreakBetween::Always => Ok(()),
+            BreakBetween::Always |
+            BreakBetween::Column |
+            BreakBetween::AvoidPage |
+            BreakBetween::AvoidColumn => Ok(()),
         }
     }
 }

@@ -100,6 +100,9 @@ initial = "computed::LineClamp::none()"
 struct = "box"
 boxed = true
 servo_pref = "layout.css.line-clamp.enabled"
+# Hedgewren patch 29
+aliases = ["-webkit-line-clamp"]
+servo_restyle_damage = "rebuild_box"
 gecko_pref = "layout.css.line-clamp.enabled"
 gecko_ffi_name = "mWebkitLineClamp"
 spec = "https://drafts.csswg.org/css-overflow-4/#propdef-line-clamp"
@@ -473,7 +476,8 @@ affects = "overflow"
 type = "BreakBetween"
 initial = "computed::BreakBetween::Auto"
 struct = "box"
-engine = "gecko"
+aliases = ["-webkit-column-break-after"]
+servo_restyle_damage = "rebuild_box"
 spec = "https://drafts.csswg.org/css-break/#propdef-break-after"
 animation_type = "discrete"
 affects = "layout"
@@ -482,7 +486,8 @@ affects = "layout"
 type = "BreakBetween"
 initial = "computed::BreakBetween::Auto"
 struct = "box"
-engine = "gecko"
+aliases = ["-webkit-column-break-before"]
+servo_restyle_damage = "rebuild_box"
 spec = "https://drafts.csswg.org/css-break/#propdef-break-before"
 animation_type = "discrete"
 affects = "layout"
@@ -491,7 +496,8 @@ affects = "layout"
 type = "BreakWithin"
 initial = "computed::BreakWithin::Auto"
 struct = "box"
-engine = "gecko"
+aliases = ["-webkit-column-break-inside"]
+servo_restyle_damage = "rebuild_box"
 spec = "https://drafts.csswg.org/css-break/#propdef-break-inside"
 animation_type = "discrete"
 affects = "layout"
@@ -570,6 +576,7 @@ servo_restyle_damage = "repaint"
 affects = "paint"
 
 [column-count]
+aliases = ["-webkit-column-count"]
 type = "ColumnCount"
 initial = "computed::ColumnCount::Auto"
 struct = "column"
@@ -582,7 +589,7 @@ affects = "layout"
 type = "length::NonNegativeLengthPercentageOrNormal"
 initial = "computed::length::NonNegativeLengthPercentageOrNormal::normal()"
 struct = "position"
-aliases = ["grid-column-gap"]
+aliases = ["grid-column-gap", "-webkit-column-gap"]
 spec = "https://drafts.csswg.org/css-align-3/#propdef-column-gap"
 servo_restyle_damage = "rebuild_box"
 affects = "layout"
@@ -615,6 +622,7 @@ spec = "https://drafts.csswg.org/css-multicol/#propdef-column-rule-width"
 affects = "layout"
 
 [column-width]
+aliases = ["-webkit-column-width"]
 type = "length::NonNegativeLengthOrAuto"
 initial = "computed::length::NonNegativeLengthOrAuto::auto()"
 struct = "column"
@@ -3770,7 +3778,7 @@ initial = "computed::Orient::Inline"
 
 [column-fill]
 struct = "column"
-engine = "gecko"
+servo_restyle_damage = "rebuild_box"
 spec = "https://drafts.csswg.org/css-multicol/#propdef-column-fill"
 animation_type = "discrete"
 affects = "layout"
@@ -3778,6 +3786,7 @@ type = "ColumnFill"
 initial = "computed::ColumnFill::Balance"
 
 [column-span]
+aliases = ["-webkit-column-span"]
 struct = "column"
 spec = "https://drafts.csswg.org/css-multicol/#propdef-column-span"
 animation_type = "discrete"

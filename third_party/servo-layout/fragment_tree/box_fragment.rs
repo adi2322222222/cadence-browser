@@ -187,7 +187,7 @@ pub(crate) struct BoxFragment {
     pub cumulative_parent_content_rect: SyncPhysicalRectAu,
 
     /// The physical padding, border, and margin of this [`BoxFragment`].
-    sides: PhysicalBoxSides,
+    pub(crate) sides: PhysicalBoxSides,
 
     /// When this [`BoxFragment`] is for content that has a baseline, this tracks
     /// the first and last baselines of that content. This is used to propagate baselines
@@ -305,7 +305,11 @@ impl BoxFragment {
         //
         // This applies even if there is no baseline set, so we unconditionally set the value here
         // and ignore anything that is set via [`Self::with_baselines`].
-        if style.establishes_scroll_container(self.base.flags) {
+        //
+        // Hedgewren patch 29: except in a field for text, which stands on the line of its text.
+        if style.establishes_scroll_container(self.base.flags) &&
+            !(self.base.flags.contains(FragmentFlags::IS_TEXT_FIELD) && baselines.last.is_some())
+        {
             let content_rect_size =
                 LogicalVec2::from_physical_size(&self.content_rect().size, writing_mode);
             let padding = LogicalSides::from_physical(&self.sides.padding, writing_mode);

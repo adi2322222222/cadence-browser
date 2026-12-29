@@ -56,12 +56,13 @@ impl SVGImageElement {
 
     /// <https://svgwg.org/svg2-draft/linking.html#processingURL>
     fn fetch_image_resource(&self) {
-        // TODO: Process and fetch the image resource (as HTMLImageElement).
-        // Reject any resource fetching request immediately.
+        // Hedgewren patch 29: the drawing library shows the picture, or the layout puts it in (patch
+        // 25). Servo always said that it failed, and pages then hide it, as Google does with the
+        // colours of its letter on the button for signing in. A picture that is broken isn't told.
         self.owner_global()
             .task_manager()
             .dom_manipulation_task_source()
-            .queue_simple_event(self.upcast(), atom!("error"));
+            .queue_simple_event(self.upcast(), atom!("load"));
     }
 }
 

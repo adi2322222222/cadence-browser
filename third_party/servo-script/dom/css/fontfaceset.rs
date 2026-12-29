@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use cssparser::{Parser, UnicodeRange};
 use dom_struct::dom_struct;
@@ -72,6 +73,9 @@ pub(crate) struct FontFaceSet {
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontfaceset-failedfonts-slot>
     failed_fonts: DomRefCell<Vec<Dom<FontFace>>>,
+
+    /// Hedgewren patch 29: how many fonts were loading when this last looked at them.
+    seen_loading: Cell<usize>,
 }
 
 impl FontFaceSet {
@@ -87,6 +91,7 @@ impl FontFaceSet {
             loading_fonts: Default::default(),
             loaded_fonts: Default::default(),
             failed_fonts: Default::default(),
+            seen_loading: Cell::new(usize::MAX),
         }
     }
 
@@ -240,6 +245,35 @@ impl FontFaceSet {
         true
     }
 
+    /// Hedgewren patch 29: tells the fonts of style sheets when they are there, or that they won't come.
+    /// Returns whether there was something to tell.
+    pub(crate) fn end_loading_for_css(&self, cx: &mut JSContext, still_loading: usize) -> bool {
+        if self.seen_loading.replace(still_loading) == still_loading && still_loading != 0 {
+            return false;
+        }
+        let global = self.global();
+        let mut ended = Vec::new();
+        for font_face in self.set_entries.borrow().iter() {
+            if font_face.Status() != FontFaceLoadStatus::Loading {
+                continue;
+            }
+            if let Some(rule) = font_face.css_font_face_rule().as_ref() {
+                let is_there = global.font_context().has_font_of_rule(rule);
+                if is_there || still_loading == 0 {
+                    ended.push((font_face.as_rooted(), is_there));
+                }
+            }
+        }
+        for (font_face, is_there) in &ended {
+            font_face.end_loading_for_css(cx, *is_there);
+            let fonts = if *is_there { &self.loaded_fonts } else { &self.failed_fonts };
+            fonts
+                .safe_borrow_mut(cx.no_gc())
+                .push(Dom::from_ref(font_face));
+        }
+        !ended.is_empty()
+    }
+
     pub(crate) fn waiting_to_fullfill_promise(&self) -> bool {
         !self.promise.borrow().is_fulfilled()
     }
@@ -356,20 +390,18 @@ impl FontFaceSet {
     fn query_fonts(&self, target_family: &FamilyName, sample_text: &str) -> Vec<DomRoot<FontFace>> {
         let mut matching_fonts = Vec::default();
         for font in self.set_entries.borrow().iter() {
-            let font_face_rule = font.css_font_face_rule();
-            let Some(font_face_rule) = font_face_rule.as_ref() else {
-                // FIXME: Don't ignore font faces that are not css-connected here.
-                continue;
-            };
-
-            if font_face_rule
-                .descriptors
-                .font_family
-                .as_ref()
-                .is_none_or(|family| family != target_family)
-            {
+            // Hedgewren patch 29: also the fonts that scripts made, and names as style sheets compare
+            // them.
+            let family = font.Family().to_string();
+            let family = family.trim().trim_matches(['"', '\'']);
+            if !family.eq_ignore_ascii_case(&target_family.name) {
                 continue;
             }
+            let font_face_rule = font.css_font_face_rule();
+            let Some(font_face_rule) = font_face_rule.as_ref() else {
+                matching_fonts.push(font.as_rooted());
+                continue;
+            };
 
             if font_face_rule
                 .descriptors
@@ -541,28 +573,6 @@ impl FontFaceSetMethods<crate::DomTypeHolder> for FontFaceSet {
         // promise be a newly-created promise object.
         let load_promise = Promise::new(cx, &self.global());
 
-        // Step 2. Return promise. Complete the rest of these steps asynchronously.
-        #[derive(MallocSizeOf, JSTraceable)]
-        #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
-        struct LoadPromiseFulfillmentHandler {
-            /// The font faces that this should wait on.
-            ///
-            /// (Our current implementation waits for `document.fonts.ready` instead)
-            font_face_objects: Vec<Dom<FontFace>>,
-
-            load_promise: TracedPromise,
-        }
-        impl Callback for LoadPromiseFulfillmentHandler {
-            fn callback(&self, cx: &mut CurrentRealm, _: Handle<Value>) {
-                let font_face_objects: Vec<DomRoot<FontFace>> = self
-                    .font_face_objects
-                    .iter()
-                    .map(|font_face| font_face.as_rooted())
-                    .collect();
-                self.load_promise.resolve_native(cx, &font_face_objects);
-            }
-        }
-
         // Step 4. Queue a task to run the following steps synchronously:
         let trusted_this = Trusted::new(self);
         let trusted_load_promise = TrustedPromise::from(&load_promise);
@@ -589,35 +599,80 @@ impl FontFaceSetMethods<crate::DomTypeHolder> for FontFaceSet {
                 // Step 4.2. Resolve promise with the result of waiting for all of the
                 // [[FontStatusPromise]]s of each font face in the font face list, in order.
                 //
-                // TODO: These steps are not implemented. Instead we wait until all fonts
-                // are loaded by resolving the returned promise when
-                // `document.fonts.ready` is resolved. The return list of fonts will not
-                // be correct, but any code that waits on the promise will have
-                // conservatively consistent behavior. This is important for preventing
-                // intermittent results in WPT tests.
+                // Hedgewren patch 29: this waited for `document.fonts.ready`, and so for the whole page.
+                // As the list has all weights of a family, one that is missing doesn't stop the others.
+                if font_face_objects.is_empty() {
+                    load_promise.resolve_native(cx, &font_face_objects);
+                    return;
+                }
                 let global = this.global();
-                let handler = PromiseNativeHandler::new(
-                    cx,
-                    &global,
-                    Some(Box::new(LoadPromiseFulfillmentHandler {
-                        font_face_objects: font_face_objects.into_iter().map(|font_face| font_face.as_traced()).collect(),
-                        load_promise: load_promise.to_traced(),
-                    })),
-                    None,
-                );
-
-                let ready_promise = this.Ready(cx);
-                let mut realm = enter_auto_realm(cx, &*global);
-                ready_promise.append_native_handler(&mut realm.current_realm(), &handler);
+                let still_loading = Rc::new(Cell::new(font_face_objects.len()));
+                for font_face in &font_face_objects {
+                    let step = || Box::new(FontsAreThere {
+                        font_faces: font_face_objects.iter().map(|font_face| font_face.as_traced()).collect(),
+                        still_loading: still_loading.clone(),
+                        promise: load_promise.to_traced(),
+                    });
+                    let handler = PromiseNativeHandler::new(cx, &global, Some(step()), Some(step()));
+                    let loaded = font_face.Load(cx);
+                    let mut realm = enter_auto_realm(cx, &*global);
+                    loaded.append_native_handler(&mut realm.current_realm(), &handler);
+                }
             }));
 
         // Step 2. Return promise. Complete the rest of these steps asynchronously.
         load_promise
     }
 
+    /// Hedgewren patch 29: Servo doesn't have this. A name that no style sheet brings is a font of the
+    /// computer, or nothing that could still come.
+    ///
+    /// <https://drafts.csswg.org/css-font-loading/#dom-fontfaceset-check>
+    fn Check(&self, cx: &mut JSContext, font: DOMString, text: DOMString) -> Fallible<bool> {
+        self.flush_author_font_set(cx);
+        self.find_the_matching_font_faces(&self.global(), &font.to_string(), &text.to_string())
+            .map(|font_faces| {
+                font_faces
+                    .iter()
+                    .all(|font_face| font_face.Status() == FontFaceLoadStatus::Loaded)
+            })
+            .map_err(|_| Error::Syntax(Some("Failed to parse font query".into())))
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#customstateset>
     fn Size(&self, cx: &mut JSContext) -> u32 {
         self.size(cx)
+    }
+}
+
+/// Hedgewren patch 29: one of several fonts that a script waits for has come, or won't come.
+#[derive(JSTraceable, MallocSizeOf)]
+#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
+struct FontsAreThere {
+    font_faces: Vec<Dom<FontFace>>,
+    #[conditional_malloc_size_of]
+    still_loading: Rc<Cell<usize>>,
+    promise: TracedPromise,
+}
+
+impl Callback for FontsAreThere {
+    fn callback(&self, cx: &mut CurrentRealm, _: Handle<Value>) {
+        self.still_loading.set(self.still_loading.get() - 1);
+        if self.still_loading.get() != 0 {
+            return;
+        }
+        let there: Vec<DomRoot<FontFace>> = self
+            .font_faces
+            .iter()
+            .filter(|font_face| font_face.Status() == FontFaceLoadStatus::Loaded)
+            .map(|font_face| font_face.as_rooted())
+            .collect();
+        if there.is_empty() {
+            let error = Error::Network(Some("Failed to load font data".into()));
+            self.promise.reject_error(cx, error);
+        } else {
+            self.promise.resolve_native(cx, &there);
+        }
     }
 }
 

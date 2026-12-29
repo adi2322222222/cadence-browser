@@ -77,6 +77,10 @@ name = "today"
 harness = false
 
 [[test]]
+name = "websites"
+harness = false
+
+[[test]]
 name = "drawings"
 harness = false
 
@@ -150,6 +154,10 @@ harness = false
 
 [[test]]
 name = "background_load"
+harness = false
+
+[[test]]
+name = "ways"
 harness = false
 
 [lints]

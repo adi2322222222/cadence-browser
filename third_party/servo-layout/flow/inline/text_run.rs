@@ -291,6 +291,24 @@ impl TextRunSegment {
             }
 
             let run_start = text_run.run_data.character_range_in_ifc_text.start;
+            // Hedgewren patch 29
+            if let Some(pieces) = ifc.pieces_of_long_word(run) {
+                for (piece_index, piece) in pieces.into_iter().enumerate() {
+                    if piece_index != 0 {
+                        ifc.process_soft_wrap_opportunity();
+                    }
+                    let start = character_range_start;
+                    character_range_start = start + piece.character_count();
+                    ifc.push_shaped_text_slice_to_unbreakable_segment(
+                        piece,
+                        text_run,
+                        &self.info,
+                        start - run_start..character_range_start - run_start,
+                    );
+                }
+                character_range_start = new_character_range_end;
+                continue;
+            }
             ifc.push_shaped_text_slice_to_unbreakable_segment(
                 run.clone(),
                 text_run,

@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use app_units::Au;
+use atomic_refcell::AtomicRefCell;
 use bitflags::bitflags;
 use layout_api::{LayoutElement, LayoutNode, PseudoElementChain, combine_id_with_fragment_type};
 use malloc_size_of::malloc_size_of_is_0;
@@ -15,7 +16,6 @@ use num_traits::FromPrimitive;
 use script::layout_dom::ServoLayoutNode;
 use style::dom::OpaqueNode;
 use style::selector_parser::PseudoElement;
-use stylo_atoms::atom;
 use web_atoms::{LocalName, local_name, ns};
 
 use crate::dom::NodeExt;
@@ -62,6 +62,10 @@ pub(crate) struct BaseFragment {
     /// does not include padding, border, or margin -- it only includes content.
     rect: SyncPhysicalRectAu,
 
+    /// Hedgewren patch 29: where this fragment was before it went into another column. Fragments
+    /// are used again by the next layout, which has to begin from the place before the move.
+    home: AtomicRefCell<Option<Box<PhysicalRect<Au>>>>,
+
     /// A [`FragmentStatus`] used to track fragment reuse when collecting reflow statistics.
     pub status: AtomicU8,
 }
@@ -85,6 +89,7 @@ impl BaseFragment {
             tag: base_fragment_info.tag,
             flags: base_fragment_info.flags,
             rect: SyncPhysicalRectAu::new(rect),
+            home: AtomicRefCell::new(None),
             status: AtomicU8::new(FragmentStatus::New as u8),
         }
     }
@@ -96,6 +101,19 @@ impl BaseFragment {
 
     #[inline]
     pub(crate) fn set_rect(&self, new_rect: PhysicalRect<Au>) {
+        self.home.borrow_mut().take();
+        self.rect.set(new_rect);
+    }
+
+    /// Hedgewren patch 29: the rectangle as it would be without columns.
+    pub(crate) fn home_rect(&self) -> PhysicalRect<Au> {
+        self.home.borrow().as_deref().copied().unwrap_or(self.rect())
+    }
+
+    /// Hedgewren patch 29: moves the fragment into its column.
+    pub(crate) fn move_from_home(&self, new_rect: PhysicalRect<Au>) {
+        let home = self.home_rect();
+        *self.home.borrow_mut() = (home != new_rect).then(|| Box::new(home));
         self.rect.set(new_rect);
     }
 
@@ -106,6 +124,9 @@ impl BaseFragment {
 
     #[inline]
     pub(crate) fn set_rect_origin(&self, offset: PhysicalPoint<Au>) {
+        if let Some(home) = self.home.borrow_mut().take() {
+            self.rect.set_size(home.size);
+        }
         self.rect.set_origin(offset)
     }
 
@@ -208,16 +229,15 @@ impl From<ServoLayoutNode<'_>> for BaseFragmentInfo {
                 },
                 &local_name!("input") => {
                     flags.insert(FragmentFlags::IS_INPUT_ELEMENT);
-                    if element
+                    let kind = element
                         .attribute(&ns!(), &local_name!("type"))
-                        .is_some_and(|attr| {
-                            matches!(
-                                attr.as_atom().to_ascii_lowercase(),
-                                atom!("button") | atom!("color") | atom!("reset") | atom!("submit")
-                            )
-                        })
-                    {
-                        flags.insert(FragmentFlags::IS_BUTTON);
+                        .map(|attr| attr.as_atom().to_ascii_lowercase());
+                    match kind.as_deref() {
+                        Some("button" | "color" | "reset" | "submit") => {
+                            flags.insert(FragmentFlags::IS_BUTTON)
+                        },
+                        Some("checkbox" | "file" | "hidden" | "image" | "radio" | "range") => {},
+                        _ => flags.insert(FragmentFlags::IS_TEXT_FIELD),
                     }
                 },
                 &local_name!("button") => {
@@ -250,7 +270,7 @@ impl From<ServoLayoutNode<'_>> for BaseFragmentInfo {
 bitflags! {
     /// Flags used to track various information about a DOM node during layout.
     #[derive(Clone, Copy, Debug)]
-    pub(crate) struct FragmentFlags: u16 {
+    pub(crate) struct FragmentFlags: u32 {
         /// Whether or not the node that created this fragment is a `<body>` element on an HTML document.
         const IS_BODY_ELEMENT_OF_HTML_ELEMENT_ROOT = 1 << 0;
         /// Whether or not the node that created this Fragment is a `<br>` element, or a `::before`
@@ -299,6 +319,8 @@ bitflags! {
         /// `containertimingignore` attribute, so that it and its descendants do not
         /// contribute to any enclosing container root.
         const IS_CONTAINER_TIMING_IGNORE = 1 << 15;
+        /// Hedgewren patch 29: whether this is an `<input>` that people write a line of text in.
+        const IS_TEXT_FIELD = 1 << 16;
     }
 }
 

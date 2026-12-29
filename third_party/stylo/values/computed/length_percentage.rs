@@ -130,6 +130,15 @@ enum Serializable {
     Percentage(Percentage),
 }
 
+/// Hedgewren patch 29: a percentage of a length, rounded down. `100%` has to be exactly the whole
+/// length. As pixels it was 1/60 too short for many lengths, so a text wrapped in a box that is as
+/// wide as the text.
+fn part_of(percentage: Percentage, length: Au) -> Au {
+    const ERROR_OF_F32: f64 = 0.01;
+    let part = percentage.0 as f64 * length.0 as f64;
+    Au::from_f64_au((part + ERROR_OF_F32.copysign(part)).trunc())
+}
+
 impl LengthPercentage {
     /// 1px length value for SVG defaults
     #[inline]
@@ -375,11 +384,10 @@ impl LengthPercentage {
     /// Returns the used value.
     #[inline]
     pub fn to_used_value(&self, containing_length: Au) -> Au {
-        let length = self.to_pixel_length(containing_length);
-        if let Unpacked::Percentage(_) = self.unpack() {
-            return Au::from_f32_px_trunc(length.px());
+        if let Unpacked::Percentage(percentage) = self.unpack() {
+            return part_of(percentage, containing_length);
         }
-        Au::from(length)
+        Au::from(self.to_pixel_length(containing_length))
     }
 
     /// Returns the used value as CSSPixelLength.
@@ -391,12 +399,11 @@ impl LengthPercentage {
     /// Convert the computed value into used value.
     #[inline]
     pub fn maybe_to_used_value(&self, container_len: Option<Au>) -> Option<Au> {
+        if let Unpacked::Percentage(percentage) = self.unpack() {
+            return container_len.map(|length| part_of(percentage, length));
+        }
         self.maybe_percentage_relative_to(container_len.map(Length::from))
-            .map(if let Unpacked::Percentage(_) = self.unpack() {
-                |length: Length| Au::from_f32_px_trunc(length.px())
-            } else {
-                Au::from
-            })
+            .map(Au::from)
     }
 
     /// If there are special rules for computing percentages in a value (e.g.

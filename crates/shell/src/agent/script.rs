@@ -417,7 +417,10 @@ fn describe_file(file: &File) -> String {
         (None, None) => format!("no answer for {}", time(file.since.elapsed())),
         (None, Some(answer)) => match answer.status {
             Some(status) => format!("{status}, {}, {}", size(answer.size), time(answer.took)),
-            None => format!("failed after {}", time(answer.took)),
+            None => {
+                let why = answer.failure.as_ref().map(|why| format!(" ({why})"));
+                format!("failed after {}{}", time(answer.took), why.unwrap_or_default())
+            }
         },
     };
     let from = file.answer.as_ref().and_then(|answer| answer.from.as_ref());

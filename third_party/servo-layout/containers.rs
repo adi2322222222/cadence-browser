@@ -11,7 +11,7 @@
 
 use app_units::Au;
 use euclid::default::Size2D;
-use layout_api::{DangerousStyleElement, LayoutElement, LayoutNode};
+use layout_api::{LayoutElement, LayoutNode};
 use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
 use style::dom::TElement;
 use style::invalidation::element::restyle_hints::RestyleHint;

@@ -25,6 +25,9 @@ use crate::gate::Gate;
 /// scripts says so with this header of the empty page in the new tab. It never goes to a website.
 pub const ALONE: &str = "hedgewren-alone";
 
+/// The page before says in this header what name its tab or frame has. It never goes to a website.
+pub const NAME: &str = "hedgewren-name";
+
 static PAGES: LazyLock<Mutex<Pages>> = LazyLock::new(Mutex::default);
 
 #[derive(Default)]
@@ -112,6 +115,21 @@ pub fn opens(
     gate: &Gate,
 ) -> bool {
     lock().open(page, tab, opener, origin, is_alone, gate.number)
+}
+
+/// Takes the name of the tab or frame out of what the page `from` loads into it. `is_known` is whether another page can
+/// reach it. If nobody can, the name is only for pages of the same website, because it could tell the
+/// next one something about the person.
+pub fn take_name(
+    headers: &mut HeaderMap,
+    from: &ImmutableOrigin,
+    to: &ServoUrl,
+    is_known: bool,
+) -> Option<String> {
+    let name = headers.remove(NAME)?;
+    let is_same = *from == to.origin();
+    let name = str::from_utf8(name.as_bytes()).ok()?;
+    (is_known || is_same).then(|| name.to_owned())
 }
 
 /// Announces that a page is gone.
@@ -379,6 +397,29 @@ mod tests {
     const WITH_POPUPS: &str = "same-origin-allow-popups";
     const NO_OPENER: &str = "noopener-allow-popups";
     const NOTHING: &str = "unsafe-none";
+
+    /// A name goes along inside a website, and to another one only if a page can reach the window by it.
+    #[test]
+    fn names_go_along_where_nobody_learns_from_them() {
+        let from = url(SHOP).origin();
+        let named = |name: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(NAME, HeaderValue::from_bytes(name.as_bytes()).unwrap());
+            headers
+        };
+        for (to, is_known, wanted) in [
+            (SHOP, false, Some("Läden")),
+            (BANK, false, None),
+            (LOGIN, false, None),
+            (LOGIN, true, Some("Läden")),
+        ] {
+            let mut headers = named("Läden");
+            let name = take_name(&mut headers, &from, &url(to), is_known);
+            assert_eq!(name.as_deref(), wanted, "{to}");
+            assert!(headers.is_empty(), "no website may see it");
+        }
+        assert_eq!(take_name(&mut HeaderMap::new(), &from, &url(SHOP), true), None);
+    }
 
     struct World(Pages);
 

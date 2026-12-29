@@ -58,7 +58,7 @@ const OPENED: &str = "<!DOCTYPE html><title>none</title><link rel=icon href=data
         setInterval(() => {
             opener?.postMessage('the window', '*');
             rounds += 1;
-            const state = opener ? 'opened' : 'alone';
+            const state = opener ? `opened as ${name}` : 'alone';
             if (rounds > 20) {
                 document.title = `METHOD, ${state}, ${frames.length} frames, heard ${[...heard].join() || 'nobody'}`;
             }
@@ -89,7 +89,7 @@ fn main() {
     let bank = serve([127, 0, 0, 2]);
 
     const BOTH: [&str; 2] =
-        ["open, 2 frames, heard the window", "GET, opened, 2 frames, heard the opener"];
+        ["open, 2 frames, heard the window", "GET, opened as other, 2 frames, heard the opener"];
     const NOBODY: [&str; 2] =
         ["closed, 0 frames, heard nobody", "GET, alone, 2 frames, heard nobody"];
 

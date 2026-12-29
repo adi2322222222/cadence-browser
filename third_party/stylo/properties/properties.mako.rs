@@ -1646,6 +1646,18 @@ pub struct ComputedValues {
 }
 
 impl ComputedValues {
+    /// Hedgewren patch 29: whether everything that keyframes can depend on is the same.
+    #[cfg(feature = "servo")]
+    pub fn has_same_values(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other) || (
+            self.writing_mode == other.writing_mode &&
+            self.custom_properties() == other.custom_properties()
+            % for style_struct in data.active_style_structs():
+            && self.get_${style_struct.name_lower}() == other.get_${style_struct.name_lower}()
+            % endfor
+        )
+    }
+
     /// Returns the pseudo-element that this style represents.
     #[cfg(feature = "servo")]
     pub fn pseudo(&self) -> Option<PseudoElement> {

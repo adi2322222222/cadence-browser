@@ -42,7 +42,7 @@ use crate::sizing::{
 };
 use crate::style_ext::{Clamp, ContentBoxSizesAndPBM, LayoutStyle};
 
-const DUMMY_NODE_ID: taffy::NodeId = taffy::NodeId::new(u64::MAX);
+pub(super) const DUMMY_NODE_ID: taffy::NodeId = taffy::NodeId::new(u64::MAX);
 
 fn resolve_content_size(constraint: AvailableSpace, content_sizes: ContentSizes) -> f32 {
     match constraint {
@@ -71,20 +71,20 @@ fn with_independent_formatting_context<T>(
 
 /// Layout parameters and intermediate results about a taffy container,
 /// grouped to avoid passing around many parameters
-struct TaffyContainerContext<'a> {
-    source_child_nodes: &'a [ArcRefCell<TaffyItemBox>],
-    layout_context: &'a LayoutContext<'a>,
-    positioning_context: &'a mut PositioningContext,
-    content_box_size_override: &'a ContainingBlock<'a>,
-    style: &'a ComputedValues,
-    fragment_flags: FragmentFlags,
-    specific_layout_info: Option<SpecificLayoutInfo>,
+pub(super) struct TaffyContainerContext<'a> {
+    pub(super) source_child_nodes: &'a [ArcRefCell<TaffyItemBox>],
+    pub(super) layout_context: &'a LayoutContext<'a>,
+    pub(super) positioning_context: &'a mut PositioningContext,
+    pub(super) content_box_size_override: &'a ContainingBlock<'a>,
+    pub(super) style: &'a ComputedValues,
+    pub(super) fragment_flags: FragmentFlags,
+    pub(super) specific_layout_info: Option<SpecificLayoutInfo>,
 
     /// Temporary location for children specific info, which will be moved into child fragments
-    child_specific_layout_infos: Vec<Option<SpecificLayoutInfo>>,
+    pub(super) child_specific_layout_infos: Vec<Option<SpecificLayoutInfo>>,
 }
 
-struct ChildIter(std::ops::Range<usize>);
+pub(super) struct ChildIter(std::ops::Range<usize>);
 impl Iterator for ChildIter {
     type Item = taffy::NodeId;
     fn next(&mut self) -> Option<Self::Item> {
@@ -379,7 +379,9 @@ impl ComputeInlineContentSizes for TaffyContainer {
         layout_context: &LayoutContext,
         _constraint_space: &ConstraintSpace,
     ) -> InlineContentSizesResult {
-        let style = &self.style;
+        // Hedgewren patch 29.
+        let style_as_subgrid = self.style_as_subgrid(&self.style);
+        let style = style_as_subgrid.as_ref().unwrap_or(&self.style);
 
         let max_content_inputs = taffy::LayoutInput {
             run_mode: taffy::RunMode::ComputeSize,
@@ -466,11 +468,17 @@ impl TaffyContainer {
         content_box_size_override: &ContainingBlock,
         containing_block: &ContainingBlock,
     ) -> IndependentFormattingContextLayoutResult {
+        // Hedgewren patch 29.
+        let style_as_subgrid = self.style_as_subgrid(content_box_size_override.style);
+        let style_with_shared_tracks;
+
         let mut container_ctx = TaffyContainerContext {
             layout_context,
             positioning_context,
             content_box_size_override,
-            style: content_box_size_override.style,
+            style: style_as_subgrid
+                .as_ref()
+                .unwrap_or(content_box_size_override.style),
             fragment_flags: self.fragment_flags,
             source_child_nodes: &self.children,
             specific_layout_info: None,
@@ -515,6 +523,17 @@ impl TaffyContainer {
                 height: AvailableSpace::MaxContent,
             },
         };
+
+        // Hedgewren patch 29.
+        style_with_shared_tracks = self.share_tracks(
+            layout_context,
+            content_box_size_override,
+            container_ctx.style,
+            layout_input,
+        );
+        if let Some(style) = &style_with_shared_tracks {
+            container_ctx.style = style;
+        }
 
         let output = match container_ctx.style.get_display().inside() {
             DisplayInside::Grid => {

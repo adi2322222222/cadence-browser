@@ -702,8 +702,8 @@ impl Painter {
         let world_point = WorldPoint::from_untyped(point.to_untyped());
         let results = webrender_api.hit_test(webrender_document, world_point);
 
-        results
-            .items
+        // Hedgewren patch 29: the pointer goes through some frames.
+        hedgewren_gate::through::without_open_frames(results.items, |item| (item.pipeline, item.tag))
             .iter()
             .map(|item| {
                 let pipeline_id = item.pipeline.into();

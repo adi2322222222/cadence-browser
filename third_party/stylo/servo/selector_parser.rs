@@ -17,6 +17,7 @@ use crate::properties::longhands::display::computed_value::T as Display;
 use crate::properties::{ComputedValues, PropertyFlags};
 use crate::selector_parser::AttrValue as SelectorAttrValue;
 use crate::selector_parser::{PseudoElementCascadeType, SelectorParser};
+use crate::str::starts_with_ignore_ascii_case;
 use crate::values::{AtomIdent, AtomString};
 use crate::{Atom, CaseSensitivityExt, LocalName, Namespace, Prefix};
 use cssparser::{Parser as CssParser, ToCss, match_ignore_ascii_case, serialize_identifier};
@@ -62,6 +63,11 @@ pub enum PseudoElement {
     SliderTrack,
     MozProgressBar,
 
+    // Hedgewren patch 29: a `::-webkit-` pseudo-element that only other browsers have. It matches
+    // nothing, but a rule that names it is still valid.
+    // https://drafts.csswg.org/selectors-4/#compat
+    UnknownWebkit,
+
     // Private, Servo-specific implemented pseudos. Only matchable in UA sheet.
     ServoTextControlInnerContainer,
     ServoTextControlInnerEditor,
@@ -100,6 +106,7 @@ impl ToCss for PseudoElement {
             SliderTrack => "::slider-track",
             SliderThumb => "::slider-thumb",
             MozProgressBar => "::-moz-progress-bar",
+            UnknownWebkit => "::-webkit-unknown",
             ServoTextControlInnerContainer => "::-servo-text-control-inner-container",
             ServoTextControlInnerEditor => "::-servo-text-control-inner-editor",
             ServoAnonymousBox => "::-servo-anonymous-box",
@@ -159,7 +166,7 @@ impl PseudoElement {
     /// Whether this is an unknown ::-webkit- pseudo-element.
     #[inline]
     pub fn is_unknown_webkit_pseudo_element(&self) -> bool {
-        false
+        *self == PseudoElement::UnknownWebkit
     }
 
     /// Whether this pseudo-element is the ::marker pseudo.
@@ -260,6 +267,7 @@ impl PseudoElement {
             | PseudoElement::SliderThumb
             | PseudoElement::SliderTrack
             | PseudoElement::MozProgressBar
+            | PseudoElement::UnknownWebkit
             | PseudoElement::ServoTextControlInnerContainer
             | PseudoElement::ServoTextControlInnerEditor => PseudoElementCascadeType::Lazy,
             PseudoElement::ServoAnonymousBox
@@ -620,8 +628,8 @@ impl<'a, 'i> ::selectors::Parser<'i> for SelectorParser<'a> {
     fn parse_non_ts_pseudo_class(&self, name: &str) -> Result<NonTSPseudoClass, ParseError> {
         let pseudo_class = match_ignore_ascii_case! { &name,
             "active" => NonTSPseudoClass::Active,
-            "any-link" => NonTSPseudoClass::AnyLink,
-            "autofill" => NonTSPseudoClass::Autofill,
+            "any-link" | "-webkit-any-link" | "-moz-any-link" => NonTSPseudoClass::AnyLink,
+            "autofill" | "-webkit-autofill" => NonTSPseudoClass::Autofill,
             "checked" => NonTSPseudoClass::Checked,
             "default" => NonTSPseudoClass::Default,
             "defined" => NonTSPseudoClass::Defined,
@@ -630,7 +638,7 @@ impl<'a, 'i> ::selectors::Parser<'i> for SelectorParser<'a> {
             "focus" => NonTSPseudoClass::Focus,
             "focus-visible" => NonTSPseudoClass::FocusVisible,
             "focus-within" => NonTSPseudoClass::FocusWithin,
-            "fullscreen" => NonTSPseudoClass::Fullscreen,
+            "fullscreen" | "-webkit-full-screen" | "-moz-full-screen" => NonTSPseudoClass::Fullscreen,
             "hover" => NonTSPseudoClass::Hover,
             "in-range" => NonTSPseudoClass::InRange,
             "indeterminate" => NonTSPseudoClass::Indeterminate,
@@ -716,7 +724,9 @@ impl<'a, 'i> ::selectors::Parser<'i> for SelectorParser<'a> {
             "marker" => Marker,
             "details-content" => DetailsContent,
             "color-swatch" => ColorSwatch,
-            "placeholder" => Placeholder,
+            // Hedgewren patch 29: old names that websites still use.
+            "placeholder" | "-webkit-input-placeholder" => Placeholder,
+            "-webkit-file-upload-button" => FileSelectorButton,
             "-servo-text-control-inner-container" => {
                 if !self.in_user_agent_stylesheet() {
                     return Err(ParseError::custom(SelectorParseErrorKind::UnexpectedIdent))
@@ -732,7 +742,7 @@ impl<'a, 'i> ::selectors::Parser<'i> for SelectorParser<'a> {
             "slider-fill" => SliderFill,
             "slider-thumb" => SliderThumb,
             "slider-track" => SliderTrack,
-            "-moz-progress-bar" => MozProgressBar,
+            "-moz-progress-bar" | "-webkit-progress-value" => MozProgressBar,
             "-servo-anonymous-box" => {
                 if !self.in_user_agent_stylesheet() {
                     return Err(ParseError::custom(SelectorParseErrorKind::UnexpectedIdent))
@@ -769,7 +779,12 @@ impl<'a, 'i> ::selectors::Parser<'i> for SelectorParser<'a> {
                 }
                 ServoTableWrapper
             },
-            _ => return Err(ParseError::custom(SelectorParseErrorKind::UnexpectedIdent))
+            _ => {
+                if !self.for_supports_rule && starts_with_ignore_ascii_case(name, "-webkit-") {
+                    return Ok(UnknownWebkit);
+                }
+                return Err(ParseError::custom(SelectorParseErrorKind::UnexpectedIdent))
+            }
 
         };
 

@@ -3,9 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 mod layout;
 mod stylo_taffy;
+mod subgrid;
 use std::fmt;
 
 use app_units::Au;
+use atomic_refcell::AtomicRefCell;
 use malloc_size_of_derive::MallocSizeOf;
 use script::layout_dom::ServoLayoutNode;
 use servo_arc::Arc;
@@ -26,12 +28,17 @@ use crate::fragment_tree::{BoxFragment, FragmentChildren, FragmentFlags};
 use crate::geom::{PhysicalPoint, PhysicalRect, PhysicalSize};
 use crate::layout_box_base::LayoutBoxBase;
 use crate::positioned::{AbsolutelyPositionedBox, PositioningContext};
+use layout::DUMMY_NODE_ID;
+use stylo_taffy::stylo;
+use subgrid::ParentTracks;
 
 #[derive(Debug, MallocSizeOf)]
 pub(crate) struct TaffyContainer {
     children: Vec<ArcRefCell<TaffyItemBox>>,
     style: Arc<ComputedValues>,
     fragment_flags: FragmentFlags,
+    /// Hedgewren patch 29, see `subgrid.rs`.
+    parent_tracks: AtomicRefCell<ParentTracks>,
 }
 
 impl TaffyContainer {
@@ -78,6 +85,7 @@ impl TaffyContainer {
             children,
             style: info.style.clone(),
             fragment_flags,
+            parent_tracks: Default::default(),
         }
     }
 

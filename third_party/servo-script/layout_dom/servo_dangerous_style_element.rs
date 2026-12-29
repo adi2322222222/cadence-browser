@@ -939,6 +939,14 @@ impl<'dom> ::selectors::Element for ServoDangerousStyleElement<'dom> {
         {
             p.element.insert_selector_flags(flags);
         }
+
+        // Hedgewren patch 29: so `Element::note_change_for_has` knows where to look for siblings.
+        let siblings = ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING;
+        if flags.contains(siblings) &&
+            let Some(parent) = self.as_node().parent_element()
+        {
+            parent.element.insert_selector_flags(siblings);
+        }
     }
 
     fn add_element_unique_hashes(&self, filter: &mut BloomFilter) -> bool {

@@ -108,7 +108,7 @@ use crate::query::{
 };
 use crate::selection::PositionInInlineFormattingContext;
 use crate::traversal::{RecalcStyle, compute_damage_and_rebuild_box_tree};
-use crate::{BoxTree, FragmentTree};
+use crate::{BoxTree, FragmentTree, has};
 
 // This mutex is necessary due to syncronisation issues between two different types of thread-local storage
 // which manifest themselves when the layout thread tries to layout iframes in parallel with the main page
@@ -881,6 +881,21 @@ impl LayoutThread {
     fn new(config: LayoutConfig) -> LayoutThread {
         // Hedgewren patch 18: Servo has no switch for this one.
         stylo_static_prefs::set_pref!("layout.css.masking.enabled", true);
+        // Hedgewren patch 29: nor for these.
+        stylo_static_prefs::set_pref!("layout.css.has-selector.enabled", true);
+        stylo_static_prefs::set_pref!("layout.css.nth-child-of.enabled", true);
+        stylo_static_prefs::set_pref!("layout.css.text-overflow.enabled", true);
+        stylo_static_prefs::set_pref!("layout.css.display-webkit-box.enabled", true);
+        stylo_static_prefs::set_pref!("layout.css.line-clamp.enabled", true);
+        stylo_static_prefs::set_pref!("layout.css.background-clip.text.enabled", true);
+        stylo_static_prefs::set_pref!("layout.css.word-break.break-word.enabled", true);
+        stylo_static_prefs::set_pref!("layout.css.at-scope.enabled", true);
+        stylo_static_prefs::set_pref!("layout.css.appearance.enabled", true);
+        stylo_static_prefs::set_pref!("layout.css.text-box.enabled", true);
+        stylo_static_prefs::set_pref!("layout.css.zoom.enabled", true);
+        stylo_static_prefs::set_pref!("layout.css.text-wrap-style.balance.enabled", true);
+        stylo_static_prefs::set_pref!("layout.css.text-wrap-style.pretty.enabled", true);
+        stylo_static_prefs::set_pref!("layout.css.grid-template-subgrid-value.enabled", true);
 
         // Let webrender know about this pipeline by sending an empty display list.
         config
@@ -1336,7 +1351,7 @@ impl LayoutThread {
         mut accessibility_damage: Option<&mut AccessibilityDamageMap<'dom>>,
     ) -> (ReflowPhasesRun, IFrameSizes, WebFontSetDifference) {
         let mut snapshot_map = SnapshotMap::new();
-        let _snapshot_setter = match reflow_request.restyle.as_mut() {
+        let snapshot_setter = match reflow_request.restyle.as_mut() {
             Some(restyle) => SnapshotSetter::new(restyle, &mut snapshot_map),
             None => return Default::default(),
         };
@@ -1375,6 +1390,14 @@ impl LayoutThread {
         stylist_update
             .invalidation_set
             .process_style(dangerous_root_element, Some(&snapshot_map));
+
+        // Hedgewren patch 29: `:has()` can change styles above and before what has changed.
+        let marked_for_has = has::mark_changed(
+            &self.stylist,
+            self.stylist.quirks_mode(),
+            &snapshot_setter.elements_with_snapshot,
+            &snapshot_map,
+        );
 
         if self.previously_highlighted_dom_node.get() != reflow_request.highlighted_dom_node {
             // Need to manually force layout to build a new display list regardless of whether the box tree
@@ -1427,7 +1450,7 @@ impl LayoutThread {
             &layout_context,
             rayon_pool,
             root_element,
-            original_dirty_root,
+            if marked_for_has { dangerous_root_element } else { original_dirty_root },
             device_has_changed,
             &mut accessibility_damage,
         );
@@ -2095,9 +2118,13 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
         FontMetrics {
             x_height,
             zero_advance_measure,
-            cap_height: None,
+            // Hedgewren patch 29: the unit `cap`, and `text-box`.
+            cap_height: Some(first_font_metrics.cap_height)
+                .filter(|cap_height| !cap_height.is_zero())
+                .map(CSSPixelLength::from),
             ic_width,
             ascent: first_font_metrics.ascent.into(),
+            line_height: first_font_metrics.line_gap.into(),
             script_percent_scale_down: None,
             script_script_percent_scale_down: None,
         }

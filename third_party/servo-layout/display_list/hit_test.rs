@@ -219,6 +219,14 @@ impl PaintTraversalHandler for HitTest<'_> {
     }
 }
 
+/// Hedgewren patch 29: whether the pointer finds an element with this style at all.
+pub(super) fn takes_pointer(style: &ComputedValues) -> bool {
+    let ui = style.get_inherited_ui();
+    ui.pointer_events != PointerEvents::None &&
+        ui._moz_inert != Inert::Inert &&
+        ui.interactivity != Interactivity::Inert
+}
+
 impl Clip {
     fn contains(&self, point: LayoutPoint) -> bool {
         rounded_rect_contains_point(self.rect, &self.radii, point)
@@ -245,11 +253,7 @@ impl Fragment {
                 if !is_root_element {
                     // <https://drafts.csswg.org/css-ui-4/#inertness>
                     // > Hit-testing must act as if the pointer-events property were set to none.
-                    let inherited_ui = style.get_inherited_ui();
-                    if inherited_ui.pointer_events == PointerEvents::None ||
-                        inherited_ui._moz_inert == Inert::Inert ||
-                        inherited_ui.interactivity == Interactivity::Inert
-                    {
+                    if !takes_pointer(style) {
                         return false;
                     }
                     if style.get_inherited_box().visibility != Visibility::Visible {

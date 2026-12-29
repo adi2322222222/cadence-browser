@@ -165,6 +165,8 @@ pub struct FontMetrics {
     pub strikeout_offset: Au,
     pub leading: Au,
     pub x_height: Au,
+    /// Hedgewren patch 29: the height of capital letters, for `text-box`.
+    pub cap_height: Au,
     pub em_size: Au,
     pub ascent: Au,
     pub descent: Au,
@@ -184,6 +186,11 @@ impl FontMetrics {
     pub fn empty() -> Arc<Self> {
         static EMPTY: OnceLock<Arc<FontMetrics>> = OnceLock::new();
         EMPTY.get_or_init(Default::default).clone()
+    }
+
+    /// Hedgewren patch 29: the height of a letter's box, without the gap between two lines.
+    pub fn content_height(&self) -> Au {
+        self.ascent + self.descent
     }
 
     /// Whether or not the block metrics of the two `FontMetrics` instances differ in a way
@@ -398,7 +405,17 @@ impl Font {
     }
 
     pub fn metrics(&self) -> &Arc<FontMetrics> {
-        self.metrics.get_or_init(|| Arc::new(self.handle.metrics()))
+        self.metrics.get_or_init(|| {
+            // Hedgewren patch 29: whole pixels, as in every other browser. Otherwise long texts and
+            // everything below them end up a few pixels further down than the website expects.
+            let whole = |size: Au| Au::from_f64_px(size.to_f64_px().round());
+            let mut metrics = self.handle.metrics();
+            let gap = metrics.line_gap - metrics.ascent - metrics.descent;
+            metrics.ascent = whole(metrics.ascent);
+            metrics.descent = whole(metrics.descent);
+            metrics.line_gap = metrics.ascent + metrics.descent + whole(gap.max(Au::zero()));
+            Arc::new(metrics)
+        })
     }
 
     /// Return a reference to the [`SkrifaFont`] for this [`Font`].

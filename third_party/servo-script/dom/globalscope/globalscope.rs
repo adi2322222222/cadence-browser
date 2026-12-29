@@ -2749,6 +2749,11 @@ impl GlobalScope {
         self.with_timers(|timers| timers.schedule_callback(callback, duration, self.timer_source()))
     }
 
+    /// Hedgewren patch 29
+    pub(crate) fn unschedule_idle_callback(&self, number: u32) {
+        self.with_timers(|timers| timers.unschedule_idle_callback(number));
+    }
+
     pub(crate) fn unschedule_callback(&self, handle: OneshotTimerHandle) {
         self.with_timers(|timers| timers.unschedule_callback(handle));
     }

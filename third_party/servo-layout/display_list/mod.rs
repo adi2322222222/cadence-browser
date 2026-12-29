@@ -22,6 +22,7 @@ use servo_config::{pref, prefs};
 use servo_url::ServoUrl;
 use style::Zero;
 use style::color::{AbsoluteColor, ColorSpace};
+use style::computed_values::appearance::T as Appearance;
 use style::computed_values::background_blend_mode::SingleComputedValue as BackgroundBlendMode;
 use style::computed_values::border_image_outset::T as BorderImageOutset;
 use style::computed_values::mix_blend_mode::T as ComputedMixBlendMode;
@@ -55,6 +56,7 @@ use webrender_api::{
 use wr::units::LayoutVector2D;
 
 use crate::context::{ImageResolver, ResolvedImage};
+use crate::cut::TextCut;
 use crate::display_list::background::BackgroundPainter;
 use crate::display_list::conversions::FilterToWebRender;
 pub(crate) use crate::display_list::conversions::ToWebRender;
@@ -76,10 +78,12 @@ mod conversions;
 mod gradient;
 mod hit_test;
 mod mask;
+mod over_frames;
 mod paint_timing_handler;
 mod paint_traversal;
 mod painted_region;
 mod stacking_context;
+mod text_background;
 
 pub(crate) use hit_test::{ClosestFragmentSearch, HitTest};
 pub(crate) use mask::{Masks, has_mask};
@@ -156,6 +160,9 @@ pub(crate) struct DisplayListBuilder<'a> {
     /// Glyphs of the text fragment being built, reused across fragments to avoid
     /// an allocation per fragment.
     glyph_buffer: Vec<GlyphInstance>,
+
+    /// Hedgewren patch 29
+    frames_below: over_frames::FramesBelow,
 }
 
 struct InspectorHighlight {
@@ -254,6 +261,7 @@ impl DisplayListBuilder<'_> {
             shell_background_color,
             frame_focused,
             glyph_buffer: Vec::new(),
+            frames_below: Default::default(),
         };
 
         // Clear any caret color from previous display list constructions.
@@ -899,7 +907,10 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             return;
         };
 
-        BuilderForBoxFragment::new(fragment, state.origin).build(self, state)
+        let mut box_builder = BuilderForBoxFragment::new(fragment, state.origin);
+        // Hedgewren patch 29
+        box_builder.cover_frames(self, state);
+        box_builder.build(self, state)
     }
 
     fn visit_iframe(&mut self, state: &TraversalState, fragment: &Arc<IFrameFragment>) {
@@ -932,17 +943,18 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             ),
         );
 
-        let common = self.common_properties(state, rect, &style);
-        self.wr().push_iframe(
-            rect,
-            common.clip_rect,
-            &wr::SpaceAndClipInfo {
-                spatial_id: common.spatial_id,
-                clip_chain_id: common.clip_chain_id,
-            },
-            pipeline_id,
-            true,
-        );
+        self.paint_frame(state, &style, rect, pipeline_id, |builder, common| {
+            builder.wr().push_iframe(
+                rect,
+                common.clip_rect,
+                &wr::SpaceAndClipInfo {
+                    spatial_id: common.spatial_id,
+                    clip_chain_id: common.clip_chain_id,
+                },
+                pipeline_id,
+                true,
+            );
+        });
         // From <https://www.w3.org/TR/paint-timing/#mark-paint-timing>:
         // > A parent frame should not be aware of the paint events from its
         // > child iframes, and vice versa. This means that a frame that
@@ -1067,6 +1079,15 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
         let style = fragment.style();
         if style.get_inherited_box().visibility != Visibility::Visible {
             return;
+        }
+        // Hedgewren patch 29
+        let rect = fragment
+            .base
+            .rect()
+            .translate(state.origin.to_vector())
+            .to_webrender();
+        if self.covers_frame(state, &style, fragment.base.tag, rect) {
+            self.push_cover(state, &style, rect, None);
         }
         Fragment::build_display_list_for_text_fragment(fragment, self, state, &line_box_rect);
     }
@@ -1222,12 +1243,22 @@ impl Fragment {
         let mut baseline_origin = rect.origin;
         baseline_origin.y += fragment.font_metrics.ascent;
 
-        let (largest_advance, entirely_white_space) = collect_glyphs(
+        // Hedgewren patch 29: `text-overflow` and `-webkit-line-clamp`.
+        let cut = fragment.cut.borrow();
+        let cut = cut
+            .as_ref()
+            .filter(|cut| state.shows_first_lines || !cut.for_first_lines);
+        let (largest_advance, entirely_white_space, painted_advance) = collect_glyphs(
             &mut builder.glyph_buffer,
             &fragment.glyphs,
             baseline_origin,
             fragment.justification_adjustment,
+            cut,
         );
+        let mut rect = rect;
+        if cut.is_some() {
+            rect.size.width = painted_advance;
+        }
 
         if builder.glyph_buffer.is_empty() && !fragment.is_empty_for_text_cursor {
             return;
@@ -1242,6 +1273,29 @@ impl Fragment {
         // twice the size of the biggest advance in the advance dimention.
         let glyph_bounds = rect.inflate(largest_advance * 2, Au::zero()).to_webrender();
         let common = builder.common_properties(state, glyph_bounds, &parent_style);
+
+        // For glyphs, we use `-webkit-text-fill-color` resolved against `color`, rather than `color` directly.
+        // See <https://compat.spec.whatwg.org/#the-webkit-text-fill-color>.
+        let glyph_fill_color =
+            parent_style.resolve_color(parent_style.get__webkit_text_fill_color());
+
+        // Hedgewren patch 29: `background-clip: text`. Letters that can't be seen through hide it.
+        if let Some(background) = &state.text_background &&
+            glyph_fill_color.alpha < 1.0 &&
+            !builder.glyph_buffer.is_empty()
+        {
+            let glyphs = std::mem::take(&mut builder.glyph_buffer);
+            let above = fragment.font_metrics.em_size / 4;
+            background.paint(
+                builder,
+                &common,
+                rect.inflate(above, above).to_webrender(),
+                &glyphs,
+                largest_advance.to_f32_px(),
+                fragment.font_key,
+            );
+            builder.glyph_buffer = glyphs;
+        }
 
         // Shadows. According to CSS-BACKGROUNDS, text shadows render in *reverse* order (front to
         // back).
@@ -1278,11 +1332,6 @@ impl Fragment {
                 decoration,
             );
         }
-
-        // For glyphs, we use `-webkit-text-fill-color` resolved against `color`, rather than `color` directly.
-        // See <https://compat.spec.whatwg.org/#the-webkit-text-fill-color>.
-        let glyph_fill_color =
-            parent_style.resolve_color(parent_style.get__webkit_text_fill_color());
 
         builder.webrender_display_list_builder.push_text(
             &common,
@@ -1706,10 +1755,19 @@ impl<'a> BuilderForBoxFragment<'a> {
         }
     }
 
+    /// Hedgewren patch 29: a button or a field that the website left as it is. Scripts and layout
+    /// see its old border of 2 pixels, but other browsers paint a fine line with round corners.
+    fn has_own_look(&self) -> bool {
+        *self.fragment.style().get_box().get__moz_default_appearance() != Appearance::None
+    }
+
     fn border_radius(&self) -> BorderRadius {
         *self
             .border_radius
-            .get_or_init(|| self.fragment.border_radius())
+            .get_or_init(|| match self.has_own_look() {
+                true => BorderRadius::uniform(2.5),
+                false => self.fragment.border_radius(),
+            })
     }
 
     fn content_rect(&self) -> &units::LayoutRect {
@@ -1796,6 +1854,18 @@ impl<'a> BuilderForBoxFragment<'a> {
         maybe_clip
     }
 
+    /// Hedgewren patch 29: says that the page is on top here, if there is a frame below.
+    fn cover_frames(&self, builder: &mut DisplayListBuilder, state: &TraversalState) {
+        let style = self.fragment.style();
+        let base = &self.fragment.base;
+        if !base.flags.contains(FragmentFlags::IS_ROOT_ELEMENT) &&
+            builder.covers_frame(state, style, base.tag, self.border_rect)
+        {
+            let clip = self.border_edge_clip(builder, state, false);
+            builder.push_cover(state, style, self.border_rect, clip);
+        }
+    }
+
     fn build(&mut self, builder: &mut DisplayListBuilder, state: &TraversalState) {
         if self
             .fragment
@@ -1868,8 +1938,17 @@ impl<'a> BuilderForBoxFragment<'a> {
         painter: &BackgroundPainter,
     ) {
         let b = painter.style.get_background();
-        let background_color = painter.style.resolve_color(&b.background_color);
-        if background_color.alpha > 0.0 {
+        let mut background_color = painter.style.resolve_color(&b.background_color);
+        // Hedgewren patch 29: a `<select>` that the website left as it is looks like a field.
+        if *painter.style.get_box().get__moz_default_appearance() == Appearance::Menulist &&
+            background_color.components.0 > 0.5
+        {
+            background_color = AbsoluteColor::WHITE;
+        }
+        // Hedgewren patch 29: the texts paint that color themselves.
+        if background_color.alpha > 0.0 &&
+            !text_background::is_for_text(painter.style, b.background_image.0.len() - 1)
+        {
             // https://drafts.csswg.org/css-backgrounds/#background-color
             // “The background color is clipped according to the background-clip
             //  value associated with the bottom-most background image layer.”
@@ -2017,6 +2096,9 @@ impl<'a> BuilderForBoxFragment<'a> {
         let node = self.fragment.base.tag.map(|tag| tag.node);
         // Reverse because the property is top layer first, we want to paint bottom layer first.
         for (index, image) in b.background_image.0.iter().enumerate().rev() {
+            if text_background::is_for_text(style, index) {
+                continue;
+            }
             let Ok(resolved_image) = builder.image_resolver.resolve_image(node, image) else {
                 continue;
             };
@@ -2288,10 +2370,15 @@ impl<'a> BuilderForBoxFragment<'a> {
 
         let style = self.fragment.style();
         let border = style.get_border();
-        let border_widths = self.fragment.border().to_webrender();
+        let mut border_widths = self.fragment.border().to_webrender();
 
         if border_widths == SideOffsets2D::zero() {
             return;
+        }
+
+        let own_look = self.has_own_look();
+        if own_look {
+            border_widths = SideOffsets2D::new_all_same(1.0);
         }
 
         // `border-image` replaces an element's border entirely.
@@ -2299,7 +2386,17 @@ impl<'a> BuilderForBoxFragment<'a> {
             return;
         }
 
-        let style_color = BorderStyleColor::from_style(style);
+        let mut style_color = BorderStyleColor::from_style(style);
+        if own_look {
+            for side in [
+                &mut style_color.top,
+                &mut style_color.right,
+                &mut style_color.bottom,
+                &mut style_color.left,
+            ] {
+                side.style = BorderStyle::Solid;
+            }
+        }
         let details = wr::BorderDetails::Normal(wr::NormalBorder {
             top: self.build_border_side(style_color.top),
             right: self.build_border_side(style_color.right),
@@ -2559,19 +2656,25 @@ fn rgba(color: AbsoluteColor) -> wr::ColorF {
 ///
 /// - The measure of the largest advance
 /// - A boolean which is true if the slices only contained white space.
+/// - How wide everything is that gets painted.
 fn collect_glyphs(
     glyphs: &mut Vec<GlyphInstance>,
     shaped_text_slices: &[Arc<ShapedTextSlice>],
     mut baseline_origin: PhysicalPoint<Au>,
     justification_adjustment: Au,
-) -> (Au, bool) {
+    cut: Option<&TextCut>,
+) -> (Au, bool, Au) {
     glyphs.clear();
+    let start = baseline_origin.x;
     let mut largest_advance = Au::zero();
     let mut entirely_white_space = true;
 
-    for shaped_text_slice in shaped_text_slices {
+    'all: for shaped_text_slice in shaped_text_slices {
         entirely_white_space &= shaped_text_slice.all_white_space();
         for glyph in shaped_text_slice.glyphs() {
+            if cut.is_some_and(|cut| baseline_origin.x + glyph.advance() - start > cut.shown) {
+                break 'all;
+            }
             let glyph_offset = glyph.offset().unwrap_or(Point2D::zero());
             let point = LayoutPoint::new(
                 baseline_origin.x.to_f32_px() + glyph_offset.x.to_f32_px(),
@@ -2592,7 +2695,22 @@ fn collect_glyphs(
             largest_advance.max_assign(advance);
         }
     }
-    (largest_advance, entirely_white_space)
+    for (index, advance) in cut.iter().flat_map(|cut| &cut.dots) {
+        glyphs.push(GlyphInstance {
+            index: *index,
+            point: LayoutPoint::new(
+                baseline_origin.x.to_f32_px(),
+                baseline_origin.y.to_f32_px(),
+            ),
+        });
+        baseline_origin.x += *advance;
+        largest_advance.max_assign(*advance);
+    }
+    (
+        largest_advance,
+        entirely_white_space,
+        baseline_origin.x - start,
+    )
 }
 
 /// The position of an underline relative to the top of the text fragment box.

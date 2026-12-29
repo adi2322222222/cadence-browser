@@ -601,6 +601,18 @@ where
             &mut matching_context,
         );
 
+        // Hedgewren patch 29: the ring, box and tick of `<input>` are made of `::before` and
+        // `::after`. With `appearance: none` they belong to the website alone.
+        #[cfg(feature = "servo")]
+        if (pseudo_element.is_before() || pseudo_element.is_after())
+            && *self.element.local_name() == *local_name!("input")
+            && *originating_element_style.get_box().get_appearance()
+                == crate::properties::longhands::appearance::computed_value::T::None
+        {
+            applicable_declarations
+                .retain(|block| block.level().origin() != crate::rule_tree::CascadeOrigin::UA);
+        }
+
         if applicable_declarations.is_empty() {
             return None;
         }

@@ -46,6 +46,7 @@ use crate::dom::globalscope::GlobalScope;
 use crate::dom::testbinding::TestBindingCallback;
 use crate::dom::trustedtypes::trustedscript::TrustedScript;
 use crate::dom::types::Window;
+use crate::dom::window::idledeadline::IdleCallback;
 use crate::dom::xmlhttprequest::{XHRProgressCallback, XHRTimeoutCallback};
 use crate::event_loop::script_thread::ScriptThread;
 use crate::runtime::script_runtime::IntroductionType;
@@ -77,6 +78,13 @@ type RunStepsActiveMap = FxHashMap<TimerKey, RunStepsDeadline>;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, JSTraceable, MallocSizeOf, Ord, PartialEq, PartialOrd)]
 pub(crate) struct OneshotTimerHandle(i32);
+
+impl OneshotTimerHandle {
+    /// Hedgewren patch 29
+    pub(crate) fn number(self) -> u32 {
+        self.0 as u32
+    }
+}
 
 #[derive(DenyPublicFields, JSTraceable, MallocSizeOf)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
@@ -209,6 +217,8 @@ pub(crate) enum OneshotTimerCallback {
     XhrTimeout(XHRTimeoutCallback),
     /// Hedgewren patch 26
     XhrProgress(XHRProgressCallback),
+    /// Hedgewren patch 29
+    Idle(IdleCallback),
     EventSourceTimeout(EventSourceTimeoutCallback),
     /// <https://www.w3.org/TR/geolocation/#dom-positionoptions-timeout>
     GeolocationTimeout(GeolocationTimeoutCallback),
@@ -235,6 +245,7 @@ impl OneshotTimerCallback {
         match self {
             OneshotTimerCallback::XhrTimeout(callback) => callback.invoke(cx),
             OneshotTimerCallback::XhrProgress(callback) => callback.invoke(cx),
+            OneshotTimerCallback::Idle(callback) => callback.invoke(cx, global),
             OneshotTimerCallback::EventSourceTimeout(callback) => callback.invoke(),
             OneshotTimerCallback::GeolocationTimeout(callback) => callback.invoke(),
             #[cfg(feature = "testbinding")]
@@ -431,6 +442,26 @@ impl OneshotTimers {
 
         if self.is_next_timer(new_handle) {
             self.schedule_timer_call();
+        }
+    }
+
+    /// Hedgewren patch 29: the script gets the number of the handle.
+    pub(crate) fn unschedule_idle_callback(&self, number: u32) {
+        let is_it = |timer: &OneshotTimer| {
+            timer.data.handle.0 as u32 == number &&
+                matches!(
+                    timer.callback,
+                    OneshotTimerOrJsCallback::NonJs(OneshotTimerCallback::Idle(_))
+                )
+        };
+        let handle = self
+            .timers
+            .borrow()
+            .iter()
+            .find(|timer| is_it(timer))
+            .map(|timer| timer.data.handle);
+        if let Some(handle) = handle {
+            self.unschedule_callback(handle);
         }
     }
 

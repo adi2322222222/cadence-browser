@@ -71,6 +71,11 @@ impl<T: QueuedTaskConversion> TaskQueue<T> {
         self.closed_pipelines.borrow_mut().insert(*pipeline_id);
     }
 
+    /// Hedgewren patch 29: a page that moved to another process is back.
+    pub(crate) fn reopen_pipeline(&self, pipeline_id: &PipelineId) {
+        self.closed_pipelines.borrow_mut().remove(pipeline_id);
+    }
+
     pub(crate) fn is_pipeline_closed(&self, pipeline_id: &PipelineId) -> bool {
         self.closed_pipelines.borrow().contains(pipeline_id)
     }

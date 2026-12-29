@@ -38,8 +38,8 @@ pub const VERSIONS: &[Version] = &[
             Change {
                 icon: dots::SCREEN,
                 what: "More websites work",
-                how: "Pages that load while you scroll no longer stay empty, bold letters look \
-                      bold, and websites can encrypt, which some sign-ins need.",
+                how: "Pages sit where other browsers put them, and signing in with \
+                      Google or another website no longer gets stuck. Pages that load while you scroll don't stay empty.",
                 offers_look: false,
             },
             Change {

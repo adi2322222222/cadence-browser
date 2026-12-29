@@ -215,6 +215,9 @@ pub(crate) struct AspectRatio {
     box_sizing_adjustment: LogicalVec2<Au>,
     /// The ratio itself (inline over block).
     i_over_b: CSSFloat,
+    /// Hedgewren patch 29: whether a box that got its height from this ratio still becomes at
+    /// least as high as its content.
+    pub(crate) grows_with_content: bool,
 }
 
 impl AspectRatio {
@@ -243,6 +246,7 @@ impl AspectRatio {
         Self {
             box_sizing_adjustment: LogicalVec2::zero(),
             i_over_b,
+            grows_with_content: false,
         }
     }
 }
@@ -1032,7 +1036,13 @@ impl ComputedValuesExt for ComputedValues {
         padding_border_sums: &LogicalVec2<Au>,
     ) -> Option<AspectRatio> {
         if pref!(layout_css_aspect_ratio_enabled) {
+            // <https://drafts.csswg.org/css-sizing-4/#aspect-ratio-minimum>
+            let grows_with_content = !self.get_box().overflow_x.is_scrollable();
             self.preferred_aspect_ratio(None, padding_border_sums)
+                .map(|ratio| AspectRatio {
+                    grows_with_content,
+                    ..ratio
+                })
         } else {
             None
         }
@@ -1101,6 +1111,7 @@ impl ComputedValuesExt for ComputedValues {
                 Some(AspectRatio {
                     i_over_b: to_logical_ratio((preferred_ratio.0).0 / (preferred_ratio.1).0),
                     box_sizing_adjustment,
+                    grows_with_content: false,
                 })
             },
         }
@@ -1461,6 +1472,11 @@ impl From<stylo::Display> for Display {
             stylo::DisplayInside::FlowRoot => DisplayInside::FlowRoot {
                 is_list_item: packed.is_list_item(),
             },
+            // Hedgewren patch 29: websites only use this one to show the first lines of a text
+            // (`-webkit-line-clamp`, see `cut.rs`).
+            stylo::DisplayInside::WebkitBox => DisplayInside::FlowRoot {
+                is_list_item: false,
+            },
             stylo::DisplayInside::Flex => DisplayInside::Flex,
             stylo::DisplayInside::Grid => DisplayInside::Grid,
             stylo::DisplayInside::Table => DisplayInside::Table,
@@ -1482,8 +1498,7 @@ impl From<stylo::Display> for Display {
             stylo::DisplayInside::RubyBase |
             stylo::DisplayInside::RubyBaseContainer |
             stylo::DisplayInside::RubyText |
-            stylo::DisplayInside::RubyTextContainer |
-            stylo::DisplayInside::WebkitBox => {
+            stylo::DisplayInside::RubyTextContainer => {
                 unreachable!("Should be disabled behind a pref")
             },
         };

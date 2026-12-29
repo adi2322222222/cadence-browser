@@ -96,6 +96,7 @@ use url::{Host, Position};
 
 use crate::css::stylesheet_loader::StylesheetContextId;
 use crate::css::stylesheet_set::StylesheetSetRef;
+use crate::dom::animation::Animation;
 use crate::dom::animationtimeline::AnimationTimeline;
 use crate::dom::attr::Attr;
 use crate::dom::beforeunloadevent::BeforeUnloadEvent;
@@ -3531,17 +3532,20 @@ impl Document {
         if !fonts.waiting_to_fullfill_promise() {
             return false;
         }
-        if self.window().font_context().web_fonts_still_loading() != 0 {
-            return false;
+        // Hedgewren patch 29
+        let still_loading = self.window().font_context().web_fonts_still_loading();
+        let told = fonts.end_loading_for_css(cx, still_loading);
+        if still_loading != 0 {
+            return told;
         }
         if self.ReadyState() != DocumentReadyState::Complete {
-            return false;
+            return told;
         }
         if !self.restyle_reason(cx.no_gc()).is_empty() {
-            return false;
+            return told;
         }
         if !self.rendering_update_reasons.get().is_empty() {
-            return false;
+            return told;
         }
 
         let result = fonts.fulfill_ready_promise_if_needed(cx);
@@ -7656,6 +7660,11 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
             index,
             &StyleSheetListOwner::Document(Dom::from_ref(self)),
         )
+    }
+
+    /// <https://drafts.csswg.org/web-animations-1/#dom-documentorshadowroot-getanimations>
+    fn GetAnimations(&self) -> Vec<DomRoot<Animation>> {
+        self.animation_manager.script_animations()
     }
 
     fn Timeline(&self) -> DomRoot<DocumentTimeline> {

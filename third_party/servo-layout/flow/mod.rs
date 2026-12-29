@@ -20,13 +20,16 @@ use style::context::{QuirksMode, SharedStyleContext};
 use style::logical_geometry::LogicalAxis;
 use style::properties::ComputedValues;
 use style::servo::selector_parser::PseudoElement;
-use style::values::computed::{AlignmentBaseline, BaselineShift};
+use style::values::computed::{AlignmentBaseline, BaselineShift, Length};
 use style::values::generics::box_::BaselineShiftKeyword;
 use style::values::specified::align::AlignFlags;
+use style::values::specified::box_::DisplayInside;
+use style::values::specified::column::ColumnSpan;
 use style::values::specified::length::compute_unitless_value_as_servo_character_width;
 use style::values::specified::{Display, TextAlignKeyword};
 
 use crate::cell::ArcRefCell;
+use crate::columns::{self, Columns};
 use crate::containing_block::{
     ConstraintSpace, ContainingBlock, ContainingBlockSize, IndefiniteContainingBlock,
 };
@@ -487,6 +490,23 @@ impl BlockFormattingContext {
         lazy_block_size: &LazySize,
         base: Option<&LayoutBoxBase>,
     ) -> IndependentFormattingContextLayoutResult {
+        // Hedgewren patch 29: columns.
+        if self.textarea_size.is_none() &&
+            let Some(base) = base &&
+            let Some(columns) = columns::columns(
+                &base.style,
+                containing_block.inline_size(),
+                containing_block.size.maybe_quirky_block_size,
+            )
+        {
+            return self.layout_in_columns(
+                layout_context,
+                positioning_context,
+                containing_block,
+                &columns,
+            );
+        }
+
         let mut sequential_layout_state =
             if self.contains_floats || !layout_context.allow_parallel_layout {
                 Some(SequentialLayoutState::new(containing_block.inline_size()))
@@ -531,6 +551,7 @@ impl BlockFormattingContext {
         let intrinsic_block_size = self
             .textarea_size
             .as_ref()
+            .filter(|size| size.rows != 0)
             .and_then(|textarea_size| {
                 // Use the "textarea effective height" as the intrinsic block size.
                 //
@@ -623,6 +644,116 @@ impl BlockFormattingContext {
             content_inline_size_for_table: None,
             baselines: flow_layout.baselines,
             depends_on_block_constraints: flow_layout.depends_on_block_constraints,
+            specific_layout_info: None,
+            collapsible_margins_in_children: CollapsedBlockMargins::zero(),
+        }
+    }
+
+    /// Hedgewren patch 29: lays the contents out in columns. Children with `column-span: all`
+    /// go across, with columns of their own above and below them.
+    fn layout_in_columns(
+        &self,
+        layout_context: &LayoutContext,
+        positioning_context: &mut PositioningContext,
+        containing_block: &ContainingBlock,
+        columns: &Columns,
+    ) -> IndependentFormattingContextLayoutResult {
+        let column = ContainingBlock {
+            size: ContainingBlockSize {
+                inline_size: columns.width,
+                maybe_quirky_block_size: containing_block.size.maybe_quirky_block_size,
+                has_quirky_block_size: containing_block.size.has_quirky_block_size,
+            },
+            style: containing_block.style,
+        };
+        let goes_across = |child: &ArcRefCell<BlockLevelBox>| {
+            child.borrow().with_base(|base| {
+                base.style.get_column().column_span == ColumnSpan::All
+            })
+        };
+        let parts: Vec<(Option<&[ArcRefCell<BlockLevelBox>]>, bool)> = match &self.contents {
+            BlockContainer::BlockLevelBoxes(children) => children
+                .chunk_by(|one, other| goes_across(one) == goes_across(other))
+                .map(|part| (Some(part), part.first().is_some_and(goes_across)))
+                .collect(),
+            BlockContainer::InlineFormattingContext(_) => vec![(None, false)],
+        };
+
+        let mut fragments = Vec::new();
+        let mut height = Au::zero();
+        let mut baselines = Baselines::default();
+        for (children, across) in parts {
+            let containing_block = if across { containing_block } else { &column };
+            let mut state = (self.contains_floats || !layout_context.allow_parallel_layout)
+                .then(|| SequentialLayoutState::new(containing_block.inline_size()));
+            let margin = CollapsibleWithParentStartMargin(false);
+            let ignored = LogicalSides1D::new(false, false);
+            let length = positioning_context.len();
+            let mut part = match children {
+                Some(children) => layout_block_level_children(
+                    layout_context,
+                    positioning_context,
+                    children,
+                    containing_block,
+                    state.as_mut(),
+                    margin,
+                    ignored,
+                ),
+                None => self.contents.layout(
+                    layout_context,
+                    positioning_context,
+                    containing_block,
+                    state.as_mut(),
+                    margin,
+                    ignored,
+                ),
+            };
+            let clearance = state.and_then(|state| {
+                state.calculate_clearance(Clear::Both, &CollapsedMargin::zero())
+            });
+            let mut part_height = part.content_block_size +
+                part.collapsible_margins_in_children.end.solve() +
+                clearance.unwrap_or_default();
+            if !across {
+                part_height = columns::fill(
+                    &columns.below(height),
+                    &mut part.fragments,
+                    part_height,
+                );
+            }
+
+            positioning_context.adjust_static_position_of_hoisted_fragments(
+                &LogicalRect {
+                    start_corner: LogicalVec2 {
+                        inline: Au::zero(),
+                        block: height,
+                    },
+                    size: LogicalVec2 {
+                        inline: containing_block.inline_size(),
+                        block: part_height,
+                    },
+                },
+                containing_block.style.writing_mode,
+                length,
+            );
+            let FragmentChildren::Logical(mut children) = part.fragments;
+            for child in &mut children {
+                child.logical_rect.start_corner.block += height;
+            }
+            fragments.append(&mut children);
+            let part_baselines = part.baselines.offset(height);
+            baselines.first = baselines.first.or(part_baselines.first);
+            baselines.last = part_baselines.last.or(baselines.last);
+            height += part_height;
+        }
+
+        IndependentFormattingContextLayoutResult {
+            fragments: FragmentChildren::Logical(fragments),
+            content_block_size: height,
+            content_inline_size_for_table: None,
+            baselines,
+            // The height of the box decides how much goes into each column.
+            depends_on_block_constraints: true,
             specific_layout_info: None,
             collapsible_margins_in_children: CollapsedBlockMargins::zero(),
         }
@@ -722,17 +853,29 @@ impl ComputeInlineContentSizes for BlockFormattingContext {
             // scrollbar size into consideration (but we don't have a scrollbar yet!)
             //
             // <https://html.spec.whatwg.org/multipage/#textarea-effective-width>
-            let effective_width = compute_unitless_value_as_servo_character_width(
-                textarea_size.columns as f32,
-                constraint_space.style.get_font().font_size.computed_size(),
-            );
+            // Hedgewren patch 29: the letters of a `<textarea>` are 0.55 em wide (Consolas), and
+            // other browsers keep 15 pixels for its scrollbar.
+            // An `<input>` has no rows.
+            let font_size = constraint_space.style.get_font().font_size.computed_size();
+            let effective_width = if textarea_size.rows == 0 {
+                compute_unitless_value_as_servo_character_width(
+                    textarea_size.columns as f32,
+                    font_size,
+                )
+            } else {
+                font_size * (0.55 * textarea_size.columns as f32) + Length::new(15.)
+            };
             return InlineContentSizesResult {
                 sizes: Au::from(effective_width).into(),
                 depends_on_block_constraints: false,
             };
         }
-        self.contents
-            .compute_inline_content_sizes(layout_context, constraint_space)
+        let mut result = self
+            .contents
+            .compute_inline_content_sizes(layout_context, constraint_space);
+        // Hedgewren patch 29
+        result.sizes = columns::content_sizes(constraint_space.style, result.sizes);
+        result
     }
 }
 
@@ -2262,8 +2405,15 @@ impl<'container> PlacementState<'container> {
         }
 
         let box_block_offset = fragment.logical_rect.start_corner.block;
-        let box_fragment_baselines =
+        let mut box_fragment_baselines =
             box_fragment.baselines(self.containing_block.style.writing_mode);
+        // Hedgewren patch 29: as in other browsers, a row of boxes counts with its first line.
+        if matches!(
+            box_fragment.style().get_display().inside(),
+            DisplayInside::Flex | DisplayInside::Grid
+        ) {
+            box_fragment_baselines.last = box_fragment_baselines.first;
+        }
         if let (None, Some(first)) = (self.inflow_baselines.first, box_fragment_baselines.first) {
             self.inflow_baselines.first = Some(first + box_block_offset);
         }

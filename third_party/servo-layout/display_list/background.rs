@@ -104,10 +104,11 @@ impl<'a> BackgroundPainter<'a> {
             Clip::PaddingBox => {
                 fragment_builder.padding_edge_clip(builder, state, force_clip_creation)
             },
-            Clip::BorderBox => {
+            // Hedgewren patch 29: `text_background.rs` paints what is only for texts.
+            Clip::BorderBox | Clip::Text => {
                 fragment_builder.border_edge_clip(builder, state, force_clip_creation)
             },
-            Clip::BorderArea | Clip::Text => unreachable!("Should be disabled behind a pref"),
+            Clip::BorderArea => unreachable!("Should be disabled behind a pref"),
         }
     }
 
